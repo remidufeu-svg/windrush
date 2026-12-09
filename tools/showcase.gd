@@ -34,11 +34,12 @@ func _ready() -> void:
 		["asset_1_rafalesail_rider", _scene_full.bind("rafale", "rocket"), Vector3(8.0, 3.0, 4.2), Vector3(0, 2.7, 0.7), 52.0],
 		["asset_2_voiles_slalom_course_rafale", _scene_sails, Vector3(11.0, 3.0, -2.0), Vector3(0, 2.7, 1.0), 50.0],
 		["asset_3_wishbone_dessus", _scene_full.bind("rafale", "slalom", false), Vector3(-2.2, 8.5, 0.9), Vector3(0, 1.0, 0.9), 26.0],
-		["asset_4_planches_100L", _scene_boards, Vector3(0.0, 4.6, 0.01), Vector3(0, 0, 0), 42.0],
+		["asset_4_planches_100L", _scene_boards, Vector3(0.0, 5.6, -0.1), Vector3(0, 0, -0.11), 42.0],
 		["asset_6_bouees_barge", _scene_buoys, Vector3(-2.5, 4.5, 17.0), Vector3(-1.0, 2.2, -2.0), 64.0],
 		["asset_7_pads_gros_plan", _scene_boards, Vector3(0.05, 0.45, 1.25), Vector3(-0.47, 0.0, 0.55), 38.0],
 		["asset_8_voile_profil", _scene_one_sail, Vector3(7.2, 2.6, 1.4), Vector3(0, 2.6, 1.1), 50.0],
-		["asset_9_carenes", _scene_boards_bottom, Vector3(0.0, 4.6, 0.01), Vector3(0, 0, 0), 42.0],
+		["asset_9_carenes", _scene_boards_bottom, Vector3(0.0, 5.6, -0.1), Vector3(0, 0, -0.11), 42.0],
+		["asset_10_bouts_harnais", _scene_full.bind("slalom", "slalom", false, true), Vector3(1.6, 0.55, 1.9), Vector3(0.1, 0.9, 0.5), 40.0],
 		["asset_5_rider_cheveux_straps", _scene_full.bind("race", "rocket"), Vector3(1.9, 1.7, 1.6), Vector3(0.1, 1.15, 0.35), 45.0],
 	]
 	_next()
@@ -81,7 +82,7 @@ func _rig(model: String, parent: Node3D, at: Vector3, sheet: float, flutter: flo
 	r.set_state(1.0, sheet, 0.6, 0.3, flutter, 0.15)
 	return r
 
-func _scene_full(sail: String, board_model: String, rider_on := true) -> void:
+func _scene_full(sail: String, board_model: String, rider_on := true, show_sail := false) -> void:
 	var hull := Node3D.new()
 	_root.add_child(hull)
 	var b := Gear.build_board(Color(1.0, 0.42, 0.18), 44.0, board_model)
@@ -90,7 +91,7 @@ func _scene_full(sail: String, board_model: String, rider_on := true) -> void:
 	var mf := Gear.MAST_TRACK_BACK.lerp(Gear.MAST_TRACK_FRONT, 0.5)
 	var r := _rig(sail, hull, mf, 0.35, 0.5)
 	if not rider_on:
-		r.get_node("Turn/Sail").visible = false
+		r.get_node("Turn/Sail").visible = show_sail
 		r.transform = Transform3D(Basis.IDENTITY, mf)
 		r.set_state(1.0, 0.0, 0.6, 0.3, 0.0, 0.0)
 		return

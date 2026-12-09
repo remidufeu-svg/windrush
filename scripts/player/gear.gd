@@ -1,12 +1,15 @@
 class_name Gear
 extends RefCounted
-## Matériel de slalom généré par code (aucun asset) : planche 216 × 75 cm (~100 L, esprit
+## Matériel de slalom généré par code (aucun asset) : planche 238 × 75 cm (~100 L, esprit
 ## Falcon Slalom), aileron Tuttle de 44 cm, quatre straps, pied de mât à cardan, pad EVA.
 ## Repère planche : origine au centre de la planche, sous la coque. Avant = -Z, tribord = +X.
 ## Les utilitaires `loft` et `sweep` servent aussi à SailRig et à Rider.
 
-const LENGTH := 2.16
-const HALF_L := 1.08
+const LENGTH := 2.38
+const HALF_L := 1.19
+## Le tableau reste à z = TAIL_Z (straps, aileron et pied de mât ne bougent pas) : la planche
+## s'allonge vers le nez.
+const TAIL_Z := 1.08
 const HALF_W := 0.375
 const TAIL_HALF_W := 0.135
 const FIN_DEPTH := 0.44
@@ -30,7 +33,7 @@ const PAD_T1 := 0.975
 const PAD_U := 0.80
 const PAD_H := 0.011
 const WING := 0.022     # décrochement de contour de la poupe
-const WING_T := 0.875   # position (fraction de longueur) des wings / cut-outs
+const WING_T := 0.885   # position (fraction de longueur) des wings / cut-outs
 
 ## Demi-profil de la coque (u = x / demi-largeur, v = hauteur / épaisseur),
 ## du milieu du pont jusqu'au milieu de la carène en passant par le rail.
@@ -46,10 +49,10 @@ const HULL_PROF := [
 const DECK_K := 11  # quads 0..10 : pont + rail jusque sous son point le plus large
 const EDGE_K := 99  # plus d'arête vive : tout est lissé
 
-## Modèles de planche : "slalom" (231 × 64 cm, ~100 L) et "rocket" (« BABOU STARSHIPS »,
-## 226 × 66 cm, ~100 L, nez arrondi, arrière carré à pans coupés, déjauge plus tôt).
+## Modèles de planche : "slalom" (238 × 75 cm, ~100 L) et "rocket" (« BABOU STARSHIPS »,
+## 234 × 78 cm, ~100 L, nez arrondi, arrière carré à pans coupés, déjauge plus tôt).
 const BOARD_MODELS := ["slalom", "rocket"]
-const ROCKET_LENGTH := 2.12
+const ROCKET_LENGTH := 2.34
 const ROCKET_HALF_W := 0.39
 const ROCKET_TAIL_HALF_W := 0.145
 
@@ -60,6 +63,7 @@ static var _pad_tex: ImageTexture
 static var _rocket := false
 static var _len := LENGTH
 static var _hl := HALF_L
+static var _z0 := TAIL_Z - LENGTH
 
 
 ## Fiche du modèle, pour l'interface et la physique (multiplicateurs autour de 1).
@@ -67,10 +71,10 @@ static var _hl := HALF_L
 ## drag_mult : traînée planante ; volume_l : flottabilité.
 static func board_specs(model: String) -> Dictionary:
 	if model == "rocket":
-		return {"model": "rocket", "name": "BABOU STARSHIPS", "pro": true, "length_cm": 212,
+		return {"model": "rocket", "name": "BABOU STARSHIPS", "pro": true, "length_cm": 234,
 				"width_cm": 78, "volume_l": 100.0, "plane_on_mult": 0.86, "speed_mult": 1.05,
 				"drag_mult": 0.93}
-	return {"model": "slalom", "name": "Slalom 100", "pro": false, "length_cm": 216,
+	return {"model": "slalom", "name": "Slalom 100", "pro": false, "length_cm": 238,
 			"width_cm": 75, "volume_l": 100.0, "plane_on_mult": 1.0, "speed_mult": 1.0,
 			"drag_mult": 1.0}
 
@@ -79,6 +83,7 @@ static func _set_model(model: String) -> void:
 	_rocket = model == "rocket"
 	_len = ROCKET_LENGTH if _rocket else LENGTH
 	_hl = _len * 0.5
+	_z0 = TAIL_Z - _len
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +91,7 @@ static func _set_model(model: String) -> void:
 # ---------------------------------------------------------------------------
 
 static func station_t(z: float) -> float:
-	return clampf((z + _hl) / _len, 0.0, 1.0)
+	return clampf((z - _z0) / _len, 0.0, 1.0)
 
 
 ## Demi-largeur au paramètre t (0 = nez, 1 = tableau).
@@ -103,7 +108,7 @@ static func half_width_t(t: float) -> float:
 		w = hw * pow(maxf(0.0, 1.0 - pow(q, 2.3)), 1.0 / 2.3)
 	else:
 		# rails presque parallèles au milieu, puis la poupe se resserre derrière les straps
-		var f := clampf((t - 0.58) / 0.42, 0.0, 1.0)
+		var f := clampf((t - 0.6) / 0.4, 0.0, 1.0)
 		w = lerpf(hw, tw + WING, pow(f, 1.5))
 		# décrochements (wings) sur les côtés de la poupe
 		w -= WING * smoothstep(WING_T - 0.006, WING_T + 0.006, t)
@@ -122,7 +127,8 @@ static func bottom_t(t: float) -> float:
 ## Épaisseur au centre : fine au nez, 10,8 cm au pied de mât, 6,6 cm au tableau (≈ 100 L).
 static func thick_t(t: float) -> float:
 	# planche plus courte et plus large : un peu plus fine pour garder ~100 L
-	return 0.024 + 0.072 * smoothstep(0.0, 0.36, t) - 0.036 * smoothstep(0.62, 1.0, t)
+	# planche plus longue : un peu plus fine pour rester vers 100 L
+	return 0.022 + 0.066 * smoothstep(0.0, 0.4, t) - 0.032 * smoothstep(0.64, 1.0, t)
 
 
 ## Hauteur du pont (sans pad) en un point du plan de la planche.
@@ -278,7 +284,7 @@ static func _build_hull(st_deck: SurfaceTool, st_bot: SurfaceTool) -> void:
 		var w := half_width_t(t)
 		var b := bottom_t(t)
 		var th := thick_t(t)
-		var z := -_hl + t * _len
+		var z := _z0 + t * _len
 		var ring := PackedVector3Array()
 		# cut-outs : marche creusée dans la carène, côté rail, derrière les wings
 		var cut := 0.014 * smoothstep(WING_T - 0.01, WING_T + 0.004, t)
@@ -320,10 +326,10 @@ static func _build_hull(st_deck: SurfaceTool, st_bot: SurfaceTool) -> void:
 	var last := ts.size() - 1
 	var tail := rings[last]
 	var wt := half_width_t(1.0)
-	var ct := Vector3(0.0, bottom_t(1.0) + thick_t(1.0) * 0.5, _hl)
+	var ct := Vector3(0.0, bottom_t(1.0) + thick_t(1.0) * 0.5, _z0 + _len)
 	var nose := rings[0]
 	var wn := half_width_t(0.0)
-	var cn := Vector3(0.0, bottom_t(0.0) + thick_t(0.0) * 0.5, -_hl)
+	var cn := Vector3(0.0, bottom_t(0.0) + thick_t(0.0) * 0.5, _z0)
 	for k in np - 1:
 		for sgn: float in [1.0, -1.0]:
 			var p0 := _mx(tail[k], sgn)
@@ -350,7 +356,7 @@ static func _build_pad(st: SurfaceTool, t0: float, t1: float, u0: float, u1: flo
 	var uvs := PackedVector2Array()
 	for i in ni + 1:
 		var t := lerpf(t0, t1, float(i) / ni)
-		var z := -_hl + t * _len
+		var z := _z0 + t * _len
 		var w := half_width_t(t)
 		for k in nk + 1:
 			var x := lerpf(ua, ub, float(k) / nk) * w
@@ -763,7 +769,7 @@ static func _deck_material(accent: Color) -> StandardMaterial3D:
 			var d2 := t - 0.2 * sx
 			if d2 > 0.86 and t > 0.7:
 				c = red.darkened(0.15)
-			c = _deck_decals(c, sx, t, "SLALOM", Color(0.95, 0.93, 0.9), accent.lightened(0.15), Color(0.85, 0.3, 0.2), "100L 216X75")
+			c = _deck_decals(c, sx, t, "SLALOM", Color(0.95, 0.93, 0.9), accent.lightened(0.15), Color(0.85, 0.3, 0.2), "100L 238X75")
 			if a > 0.93:
 				c = c.darkened(0.3)
 			img.set_pixel(x, y, c)
@@ -825,7 +831,7 @@ static func _rocket_deck_material() -> StandardMaterial3D:
 			# pointe turquoise qui remonte vers le rail de mât
 			if absf(sx) < 0.05 and t > 0.4 and t < 0.47:
 				c = turq
-			c = _deck_decals(c, sx, t, "STARSHIPS", Color(0.78, 0.95, 0.95), red, blue, "100L 212X78")
+			c = _deck_decals(c, sx, t, "STARSHIPS", Color(0.78, 0.95, 0.95), red, blue, "100L 234X78")
 			if a > 0.93:
 				c = c.darkened(0.25)
 			img.set_pixel(x, y, c)
@@ -965,7 +971,33 @@ const GLYPHS := {
 
 ## Vrai si (a, b) dans [0,1]² tombe sur un pixel plein du texte (a le long du texte, b = 1 en
 ## haut des lettres), en italique.
+const DECAL_FILES := {"SHOTSAIL": "shotsail", "STARSHIPS": "starships", "SLALOM": "slalom",
+		"BABOU": "babou", "100L 238X75": "spec_slalom", "100L 234X78": "spec_rocket"}
+static var _decal_img := {}
+
+
+## Masque du texte rendu dans la police Designer (assets/decals/*.png, générés depuis
+## assets/fonts/Designer.otf), ou null si absent.
+static func _decal(text: String) -> Image:
+	if _decal_img.has(text):
+		return _decal_img[text]
+	var img: Image = null
+	if DECAL_FILES.has(text):
+		var path := "res://assets/decals/%s.png" % DECAL_FILES[text]
+		if FileAccess.file_exists(path):
+			img = Image.load_from_file(path)
+	_decal_img[text] = img
+	return img
+
+
 static func block_text(text: String, a: float, b: float) -> bool:
+	var dimg := _decal(text)
+	if dimg != null:
+		if a < 0.0 or a >= 1.0 or b < 0.0 or b >= 1.0:
+			return false
+		var px := clampi(int(a * dimg.get_width()), 0, dimg.get_width() - 1)
+		var py := clampi(int((1.0 - b) * dimg.get_height()), 0, dimg.get_height() - 1)
+		return dimg.get_pixel(px, py).r > 0.5
 	var n := text.length()
 	var cols := n * 6 - 1
 	a += (b - 0.5) * 0.06

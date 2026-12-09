@@ -18,13 +18,16 @@ const REF_BOOM := 2.34
 const REF_MAST := 4.60
 const COLS := 13
 const ROWS := 29
-const BATTENS := [0.075, 0.2, 0.33, 0.47, 0.61, 0.75, 0.88]
+const BATTENS := [0.11, 0.3, 0.49, 0.67, 0.84]
+const SHORT_FROM := 3          # lattes du haut (index >= 3) : ne vont pas jusqu'au mât
+const SHORT_C := 2             # colonne où elles commencent
 const HAND_S_FRONT := 0.14    # position des mains le long du wishbone (0 = tête, 1 = arrière)
 const HAND_S_BACK := 0.42
-const HARNESS_S0 := 0.25      # attaches du bout de harnais
-const HARNESS_S1 := 0.34
+const HARNESS_S0 := 0.27      # attaches du bout de harnais (sangles autour du tube)
+const HARNESS_S1 := 0.315
 const SLEEVE_P := 8           # points par section du fourreau
-const LINE_P := 9             # points par bout de harnais
+const LINE_P := 13            # points par bout de harnais
+const LINE_S := 6             # côtés de la section du bout
 const BATTEN_P := 4           # points par section de latte (voile course)
 const BATTEN_R := COLS + 2    # sections par latte : came, fourreau, puis une par colonne
 ## Modèles : "slalom" (voile de base) et "race" (« Voile course » : haute et étroite,
@@ -106,7 +109,7 @@ func _init() -> void:
 	_sail_mi.mesh = _mesh
 	_turn.add_child(_sail_mi)
 	# marque SHOTSAIL imprimée le long du fourreau, des deux côtés
-	var font := UITheme._sport("BarlowCondensed-BoldItalic.ttf", ["Bahnschrift", "Arial"], 700)
+	var font := UITheme._sport("Designer.otf", ["Bahnschrift", "Arial"], 700)
 	for i in 2:
 		var lb := Label3D.new()
 		lb.name = "Brand%d" % i
@@ -260,7 +263,7 @@ func boom_point(s: float, sg: float) -> Vector3:
 ## Largeur du fourreau : maximale à hauteur de wishbone, plus fine en bas, puis se réduit
 ## progressivement jusqu'à la tête.
 func _sleeve_chord(s: float) -> float:
-	var peak := 0.24 if not _race else (0.29 if not _rafale else 0.32)
+	var peak := 0.3 if not _race else (0.35 if not _rafale else 0.38)
 	var sb := clampf((BOOM_H - TACK_Y) / (_head_y - TACK_Y), 0.05, 0.6)
 	var f: float
 	if s < sb:
@@ -312,10 +315,10 @@ func _alloc_buffers() -> void:
 	_kv.resize(kr * SLEEVE_P)
 	_kn.resize(kr * SLEEVE_P)
 	_tube_indices(_ki, kr, SLEEVE_P, 0)
-	_lv.resize(2 * LINE_P * 3)
-	_ln.resize(2 * LINE_P * 3)
-	_tube_indices(_li, LINE_P, 3, 0)
-	_tube_indices(_li, LINE_P, 3, LINE_P * 3)
+	_lv.resize(2 * LINE_P * LINE_S)
+	_ln.resize(2 * LINE_P * LINE_S)
+	_tube_indices(_li, LINE_P, LINE_S, 0)
+	_tube_indices(_li, LINE_P, LINE_S, LINE_P * LINE_S)
 	# Lattes de la voile course : 7 tubes, couleurs fixes (came sombre, fourreau turquoise,
 	# embout de chute sombre).
 	var nb := BATTENS.size()
@@ -443,8 +446,11 @@ func _rebuild() -> void:
 			var tu := head_l.lerp(head_r, u)
 			var p := fu * (1.0 - v) + tu * v + lp * (1.0 - u) + rp * u \
 				- (tack * ((1.0 - u) * (1.0 - v)) + clew * (u * (1.0 - v)) + head_l * ((1.0 - u) * v) + head_r * (u * v))
-			# encoche : seulement la bordure, s'efface dès la première rangée
-			p.y += _foot_notch(u) * exp(-v / 0.02)
+			# retrait au point d'écoute : petit décrochement rentrant sous le bout du wishbone,
+			# puis la bordure repart en diagonale vers le pied de mât
+			var ret := smoothstep(0.84, 0.93, u) * (1.0 - smoothstep(0.965, 1.0, u)) * exp(-v / 0.025)
+			if ret > 0.0:
+				p += Vector3(0.0, 0.07 * _k, -0.09 * _k) * ret
 			var prof := pow(u, 0.5) * (1.0 - u) / 0.385 if _rafale else pow(u, 0.75) * (1.0 - u) / 0.3027
 			var dz := p.z - lp.z
 			var x := belly * (depth * prof + dz * sb)
@@ -515,23 +521,30 @@ func _rebuild() -> void:
 		var a := boom_point(HARNESS_S0, sg)
 		var b := boom_point(HARNESS_S1, sg)
 		var hidden := _hooked and sg == _side
+		# boucle en U épaisse : deux brins qui tombent droit puis un arrondi en bas
+		var tan := (b - a).normalized()
+		var hw := a.distance_to(b) * 0.5
+		var ls := 0.27
 		var mid := (a + b) * 0.5
-		var ctrl := mid + down * 0.52
-		var base_i := li * LINE_P * 3
+		var pts := PackedVector3Array([a, a + down * (ls * 0.5), a + down * ls])
+		for k in 7:
+			var th := PI * float(k + 1) / 8.0
+			pts.append(mid + down * ls + tan * (-cos(th) * hw) + down * (sin(th) * hw * 1.3))
+		pts.append_array(PackedVector3Array([b + down * ls, b + down * (ls * 0.5), b]))
+		var base_i := li * LINE_P * LINE_S
 		for k in LINE_P:
-			var t := float(k) / (LINE_P - 1)
-			var q := a.lerp(ctrl, t).lerp(ctrl.lerp(b, t), t)
+			var q := pts[k]
 			if hidden:
 				q = a
-			var tan := (b - a).normalized()
-			var n1 := tan.cross(down).normalized()
+			var tk := (pts[mini(k + 1, LINE_P - 1)] - pts[maxi(k - 1, 0)]).normalized()
+			var n1 := tk.cross(tan.cross(down)).normalized()
 			if n1.length_squared() < 0.5:
-				n1 = Vector3.RIGHT
-			var n2 := tan.cross(n1)
-			var rr := 0.0 if hidden else 0.011
-			for j in 3:
-				var ang := TAU * j / 3.0
-				_lv[base_i + k * 3 + j] = q + (n1 * cos(ang) + n2 * sin(ang)) * rr
+				n1 = tan
+			var n2 := tk.cross(n1).normalized()
+			var rr := 0.0 if hidden else 0.0145
+			for j in LINE_S:
+				var ang := TAU * j / float(LINE_S)
+				_lv[base_i + k * LINE_S + j] = q + (n1 * cos(ang) + n2 * sin(ang)) * rr
 	_accum_normals(_lv, _li, _ln)
 
 	_mesh.clear_surfaces()
@@ -605,7 +618,13 @@ func _build_battens(belly: float) -> void:
 		var mz := mast_z(y)
 		var mr := mast_r(y)
 		var rr := 0.0105 if bv < 0.8 else 0.008
+		var short := b >= SHORT_FROM
+		var cs0 := _sv[r0 * COLS + SHORT_C].lerp(_sv[(r0 + 1) * COLS + SHORT_C], f)
 		for r in BATTEN_R:
+			if short and r < SHORT_C + 2:
+				for j in BATTEN_P:
+					_bv[base + r * BATTEN_P + j] = cs0
+				continue
 			var p: Vector3
 			var rad := rr
 			if r == 0:
@@ -651,21 +670,22 @@ func _build_battens(belly: float) -> void:
 ## Lettrage du fourreau : à plat sur chaque flanc, lu de la tête vers le pied, centré vers
 ## le milieu du guindant (là où le mât est presque droit).
 func _place_brand(belly: float) -> void:
-	var s := 0.5
+	var s := 0.56
 	var y := lerpf(TACK_Y, _head_y, s)
 	var mz := mast_z(y)
 	var dir := Vector3(0.0, -0.1, -(mast_z(y + 0.05) - mast_z(y - 0.05))).normalized()
-	var h := _sleeve_half(y, s)
+	# le fourreau est plus épais vers le bas du mot : on se cale sur l'épaisseur maxi du tronçon
+	var h := maxf(_sleeve_half(y, s), _sleeve_half(y - 0.5 * _k, s - 0.1))
 	var c := _sleeve_chord(s)
 	for i in _brand_lbl.size():
 		var sg := 1.0 if i == 0 else -1.0
-		var kp := 1.0 + 0.22 * belly * (1.0 - s) * sg
+		var kp := 1.0 + 0.22 * belly * (1.1 - s) * sg
 		var nrm := Vector3(sg, 0.0, 0.0)
 		var up := nrm.cross(dir)
 		var lb := _brand_lbl[i]
 		lb.transform = Transform3D(Basis(dir, up, nrm), Vector3(sg * (h * kp + 0.004), y, mz + c * 0.36))
 		lb.font_size = 64
-		lb.pixel_size = 0.0042 * _k
+		lb.pixel_size = 0.0036 * _k
 
 
 ## Paramètre du guindant pour la rangée v : au-dessus du wishbone, la rangée part du mât à
@@ -729,6 +749,18 @@ func _build_spars() -> ArrayMesh:
 			var s2 := 0.035 + 0.965 * float(i) / m
 			return grip if (s2 > 0.06 and s2 < 0.6) else carbon
 		G.sweep(st, ap, ar, Vector3.UP, 8, id, colf, false)
+	# sangles des bouts de harnais enroulées autour des bras
+	for sg: float in [1.0, -1.0]:
+		for hs: float in [HARNESS_S0, HARNESS_S1]:
+			var c0 := boom_point(hs - 0.006, sg)
+			var c1 := boom_point(hs + 0.006, sg)
+			var ax := (c1 - c0).normalized()
+			var bxx := ax.cross(Vector3.UP).normalized()
+			var bx := Basis(bxx, ax, bxx.cross(ax))
+			var xw := Transform3D(bx, (c0 + c1) * 0.5)
+			G.loft(st, [Vector4(-0.022, 0.026, 0.026, 0.0), Vector4(0.022, 0.026, 0.026, 0.0)], 10, xw,
+					func(y: float, _a: float) -> Color: return Color(0.86, 0.78, 0.1) if absf(y) < 0.009 else Color(0.05, 0.05, 0.055),
+					Callable(), true)
 	var z0 := mast_z(BOOM_H) - 0.08
 	var hp := PackedVector3Array([boom_point(0.05, -1.0), Vector3(-0.045, BOOM_H, z0 + 0.02),
 			Vector3(0.0, BOOM_H, z0 - 0.015), Vector3(0.045, BOOM_H, z0 + 0.02), boom_point(0.05, 1.0)])
@@ -843,8 +875,8 @@ static func _brand(c: Color, u: float, v: float, ink: Color, logo: Color) -> Col
 	if v > 0.115 and v < 0.17 and u > 0.18 and u < 0.78:
 		if _brand_text(1.0 - (u - 0.18) / 0.6, (v - 0.115) / 0.055):
 			return ink
-	if v > 0.74 and v < 0.84 and u > 0.22 and u < 0.58:
-		if _brand_logo(1.0 - (u - 0.22) / 0.36, (v - 0.74) / 0.1):
+	if v > 0.6 and v < 0.76 and u > 0.16 and u < 0.66:
+		if _brand_logo(1.0 - (u - 0.16) / 0.5, (v - 0.6) / 0.16):
 			return logo
 	return c
 
@@ -858,17 +890,15 @@ static func _sail_details(c: Color, u: float, v: float, batten: Color, trim: Col
 		if absf(u - tu - 0.04 * v) < 0.0045 and v > 0.04 and v < 0.93:
 			c = Color(c.r * 0.72, c.g * 0.74, c.b * 0.76, maxf(c.a, 0.75))
 	# grandes lattes : fourreau sur toute la corde
-	for b: float in BATTENS:
+	for bi in BATTENS.size():
+		var b: float = BATTENS[bi]
 		var d := absf(v - b)
+		if bi >= SHORT_FROM and u < float(SHORT_C) / (COLS - 1) - 0.02:
+			continue
 		if d < 0.0095 and u < 1.0:
 			c = batten if d < 0.0075 else batten.darkened(0.3)
 		elif d < 0.012 and u < 0.988:
 			c = Color(c.r * 0.7, c.g * 0.7, c.b * 0.7, maxf(c.a, 0.85))
-	# lattes intermédiaires : courtes, entre deux grandes, côté chute
-	for k in BATTENS.size() - 1:
-		var mid := (float(BATTENS[k]) + float(BATTENS[k + 1])) * 0.5
-		if absf(v - mid) < 0.0065 and u > 0.8 and u < 1.0:
-			c = batten
 	# tendeurs de lattes qui dépassent à la chute
 	for b: float in BATTENS:
 		if absf(v - b) < 0.006 and u > 0.975:
