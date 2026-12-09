@@ -1,14 +1,14 @@
 class_name Gear
 extends RefCounted
-## Matériel de slalom généré par code (aucun asset) : planche 233 × 66 cm (~100 L, esprit
+## Matériel de slalom généré par code (aucun asset) : planche 216 × 75 cm (~100 L, esprit
 ## Falcon Slalom), aileron Tuttle de 44 cm, quatre straps, pied de mât à cardan, pad EVA.
 ## Repère planche : origine au centre de la planche, sous la coque. Avant = -Z, tribord = +X.
 ## Les utilitaires `loft` et `sweep` servent aussi à SailRig et à Rider.
 
-const LENGTH := 2.33
-const HALF_L := 1.165
-const HALF_W := 0.33
-const TAIL_HALF_W := 0.215
+const LENGTH := 2.16
+const HALF_L := 1.08
+const HALF_W := 0.375
+const TAIL_HALF_W := 0.135
 const FIN_DEPTH := 0.44
 
 ## Pied de mât (dessus du pont, axe du cardan), à 1,30 m du tableau arrière.
@@ -19,7 +19,7 @@ const MAST_TRACK_FRONT := Vector3(0.0, 0.115, -0.255)
 ## Centre des straps tribord, à la surface du pad (bâbord : x opposé).
 ## Avant à 80 cm du tableau, arrière à 30 cm, collé au rail.
 const STRAP_FRONT := Vector3(0.15, 0.115, 0.36)
-const STRAP_BACK := Vector3(0.215, 0.078, 0.86)
+const STRAP_BACK := Vector3(0.185, 0.078, 0.84)
 ## Appuis hors straps (allure lente, tribord) : pied avant juste derrière le pied de mât.
 const FOOT_FRONT_SLOW := Vector3(0.07, 0.12, 0.04)
 const FOOT_BACK_SLOW := Vector3(0.06, 0.108, 0.58)
@@ -28,7 +28,7 @@ const FOOT_BACK_SLOW := Vector3(0.06, 0.108, 0.58)
 const PAD_T0 := 0.50
 const PAD_T1 := 0.975
 const PAD_U := 0.80
-const PAD_H := 0.006
+const PAD_H := 0.011
 
 ## Demi-profil de la coque (u = x / demi-largeur, v = hauteur / épaisseur),
 ## du milieu du pont jusqu'au milieu de la carène en passant par le rail.
@@ -41,12 +41,12 @@ const HULL_PROF := [
 const DECK_K := 8   # quads 0..7 : pont + haut du rail (carbone)
 const EDGE_K := 10  # arête vive de la carène
 
-## Modèles de planche : "slalom" (233 × 66 cm, ~100 L) et "rocket" (« BABou rocket »,
-## 228 × 72 cm, ~106 L, nez arrondi, arrière carré à pans coupés, déjauge plus tôt).
+## Modèles de planche : "slalom" (231 × 64 cm, ~100 L) et "rocket" (« BABou rocket »,
+## 226 × 66 cm, ~100 L, nez arrondi, arrière carré à pans coupés, déjauge plus tôt).
 const BOARD_MODELS := ["slalom", "rocket"]
-const ROCKET_LENGTH := 2.28
-const ROCKET_HALF_W := 0.36
-const ROCKET_TAIL_HALF_W := 0.25
+const ROCKET_LENGTH := 2.12
+const ROCKET_HALF_W := 0.39
+const ROCKET_TAIL_HALF_W := 0.145
 
 static var _carbon_tex: ImageTexture
 static var _pad_tex: ImageTexture
@@ -62,11 +62,11 @@ static var _hl := HALF_L
 ## drag_mult : traînée planante ; volume_l : flottabilité.
 static func board_specs(model: String) -> Dictionary:
 	if model == "rocket":
-		return {"model": "rocket", "name": "BABou rocket", "pro": true, "length_cm": 228,
-				"width_cm": 72, "volume_l": 108.0, "plane_on_mult": 0.86, "speed_mult": 1.05,
+		return {"model": "rocket", "name": "BABou rocket", "pro": true, "length_cm": 212,
+				"width_cm": 78, "volume_l": 100.0, "plane_on_mult": 0.86, "speed_mult": 1.05,
 				"drag_mult": 0.93}
-	return {"model": "slalom", "name": "Slalom 100", "pro": false, "length_cm": 233,
-			"width_cm": 66, "volume_l": 100.0, "plane_on_mult": 1.0, "speed_mult": 1.0,
+	return {"model": "slalom", "name": "Slalom 100", "pro": false, "length_cm": 216,
+			"width_cm": 75, "volume_l": 100.0, "plane_on_mult": 1.0, "speed_mult": 1.0,
 			"drag_mult": 1.0}
 
 
@@ -85,25 +85,21 @@ static func station_t(z: float) -> float:
 
 
 ## Demi-largeur au paramètre t (0 = nez, 1 = tableau).
-## Slalom : nez pointu, maître-bau à 56 %, arrière carré avec découpes dans les 3 derniers cm.
-## Rocket : nez rond en ogive, maître-bau à 57 %, large et trapue, arrière carré à pans coupés.
+## Contour de windsurf moderne (pas de paddle) : nez large et rond, maître-bau un peu en avant
+## du milieu, arrière qui s'affine en courbe régulière vers une poupe étroite à pans coupés.
 static func half_width_t(t: float) -> float:
+	var hw := ROCKET_HALF_W if _rocket else HALF_W
+	var tw := ROCKET_TAIL_HALF_W if _rocket else TAIL_HALF_W
+	var tm := 0.33  # point le plus large à 1/3 depuis le nez
 	var w: float
-	if _rocket:
-		if t < 0.57:
-			w = ROCKET_HALF_W * pow(sin(t / 0.57 * PI * 0.5), 0.5)
-		else:
-			w = lerpf(ROCKET_HALF_W, ROCKET_TAIL_HALF_W, pow((t - 0.57) / 0.43, 1.45))
-		# Pans coupés aux coins du tableau (≈ 3 cm à 45°) puis petite encoche.
-		if t > 0.975:
-			w = minf(w, ROCKET_TAIL_HALF_W - (t - 0.975) / 0.025 * 0.055)
-		return maxf(w, 0.003)
-	if t < 0.56:
-		w = HALF_W * pow(sin(t / 0.56 * PI * 0.5), 0.72)
+	if t < tm:
+		# exposant faible : nez émoussé et arrondi, avant large
+		w = hw * pow(sin(t / tm * PI * 0.5), 0.55 if _rocket else 0.6)
 	else:
-		w = lerpf(HALF_W, TAIL_HALF_W, pow((t - 0.56) / 0.44, 1.7))
-	if t > 0.987:
-		w = minf(w, 0.165)
+		w = lerpf(hw, tw, pow((t - tm) / (1.0 - tm), 1.7))
+	# pans coupés aux coins de la poupe
+	if t > 0.982:
+		w = minf(w, tw - (t - 0.982) / 0.018 * 0.04)
 	return maxf(w, 0.003)
 
 
@@ -113,9 +109,10 @@ static func bottom_t(t: float) -> float:
 	return 0.085 * k * k
 
 
-## Épaisseur au centre : fine au nez, 11 cm au pied de mât, 6,5 cm au tableau.
+## Épaisseur au centre : fine au nez, 10,8 cm au pied de mât, 6,6 cm au tableau (≈ 100 L).
 static func thick_t(t: float) -> float:
-	return 0.028 + 0.087 * smoothstep(0.0, 0.38, t) - 0.045 * smoothstep(0.62, 1.0, t)
+	# planche plus courte et plus large : un peu plus fine pour garder ~100 L
+	return 0.024 + 0.072 * smoothstep(0.0, 0.36, t) - 0.036 * smoothstep(0.62, 1.0, t)
 
 
 ## Hauteur du pont (sans pad) en un point du plan de la planche.
@@ -153,17 +150,38 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	_commit(st_deck, mesh, _rocket_deck_material() if _rocket else _deck_material(accent))
 	_commit(st_bot, mesh, _bottom_material())
 
+	# Pads EVA découpés en pans coupés : deux pads avant séparés (un par strap avant),
+	# un pad arrière d'une seule pièce qui épouse la poupe. Texture en losanges.
+	var front_col := PAD_FRONT_ROCKET if _rocket else PAD_FRONT_SLALOM
+	var back_col := PAD_BACK_ROCKET if _rocket else PAD_FRONT_SLALOM
 	var st_pad := SurfaceTool.new()
 	st_pad.begin(Mesh.PRIMITIVE_TRIANGLES)
-	if _rocket:
-		# Deux grands pads autour du rail de mât et des straps avant, deux petits à l'arrière
-		# (le centre arrière reste libre pour la position de strap centrale).
-		for sgn: float in [1.0, -1.0]:
-			_build_pad(st_pad, 0.335, 0.735, 0.06 * sgn, 0.86 * sgn)
-			_build_pad(st_pad, 0.79, 0.972, 0.24 * sgn, 0.84 * sgn)
-	else:
-		_build_pad(st_pad, PAD_T0, PAD_T1, -PAD_U, PAD_U)
-	_commit(st_pad, mesh, _pad_material(accent))
+	var st_edge := SurfaceTool.new()
+	st_edge.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sgn: float in [1.0, -1.0]:
+		var fp := PackedVector2Array()
+		for q: Vector2 in [Vector2(0.035, 0.17), Vector2(0.16, 0.085), Vector2(0.285, 0.15),
+				Vector2(0.285, 0.47), Vector2(0.19, 0.56), Vector2(0.035, 0.5)]:
+			fp.append(Vector2(q.x * sgn, q.y))
+		# bourrelet d'appui côté rail (talon) et cale de voûte plantaire au centre
+		var sg := sgn
+		var bump := func(q: Vector2) -> float:
+			var rail := smoothstep(0.21, 0.27, q.x * sg) * smoothstep(0.17, 0.26, q.y) * (1.0 - smoothstep(0.42, 0.5, q.y))
+			var arch := exp(-pow((q.x * sg - 0.13) / 0.05, 2.0) - pow((q.y - 0.33) / 0.07, 2.0))
+			return 0.009 * rail + 0.006 * arch
+		_build_pad_poly(st_pad, fp, st_edge, front_col, bump)
+	_commit(st_pad, mesh, _pad_material(front_col))
+	var st_pad2 := SurfaceTool.new()
+	st_pad2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# kick de poupe : bourrelet relevé sur l'arrière du pad arrière
+	var kick := func(q: Vector2) -> float:
+		return 0.016 * smoothstep(0.95, 1.01, q.y) + 0.005 * smoothstep(0.17, 0.23, absf(q.x)) * smoothstep(0.66, 0.74, q.y) * (1.0 - smoothstep(0.86, 0.95, q.y))
+	_build_pad_poly(st_pad2, PackedVector2Array([Vector2(-0.215, 0.665), Vector2(-0.08, 0.62),
+			Vector2(0.08, 0.62), Vector2(0.215, 0.665), Vector2(0.24, 0.76), Vector2(0.155, 0.985),
+			Vector2(0.085, 1.035), Vector2(-0.085, 1.035), Vector2(-0.155, 0.985), Vector2(-0.24, 0.76)]),
+			st_edge, back_col, kick)
+	_commit(st_pad2, mesh, _pad_material(back_col))
+	_commit(st_edge, mesh, _pad_edge_material())
 
 	var st_fin := SurfaceTool.new()
 	st_fin.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -186,7 +204,28 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	mi.name = "Hull"
 	mi.mesh = mesh
 	root.add_child(mi)
+
+	# Pied de mât : pièce à part, qui coulisse dans le rail avec le réglage.
+	var st_mf := SurfaceTool.new()
+	st_mf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_build_mast_foot(st_mf)
+	var mf_mesh := ArrayMesh.new()
+	_commit(st_mf, mf_mesh, hw_mat)
+	var mf := MeshInstance3D.new()
+	mf.name = "MastFoot"
+	mf.mesh = mf_mesh
+	mf.position = MAST_FOOT
+	root.add_child(mf)
 	return root
+
+
+## Place le pied de mât dans le rail (0 = tout en arrière, 1 = tout en avant).
+static func set_mast_foot(board: Node3D, t: float) -> void:
+	if board == null:
+		return
+	var mf := board.get_node_or_null("MastFoot") as Node3D
+	if mf:
+		mf.position = MAST_TRACK_BACK.lerp(MAST_TRACK_FRONT, clampf(t, 0.0, 1.0))
 
 
 static func _commit(st: SurfaceTool, mesh: ArrayMesh, mat: Material) -> void:
@@ -330,6 +369,99 @@ static func _build_pad(st: SurfaceTool, t0: float, t1: float, u0: float, u1: flo
 		_wall(st, b0, b1, drop)
 
 
+## Pad EVA de contour quelconque (polygone en mètres, plan x/z du pont), subdivisé pour
+## suivre le bombé du pont : dessus en losanges (bump = relief en plus : bourrelets, kick),
+## chanfrein de 9 mm sur tout le tour et chant vertical, sur la surface st_edge (EVA brut).
+static func _build_pad_poly(st: SurfaceTool, poly: PackedVector2Array, st_edge: SurfaceTool = null,
+		col: Color = Color.WHITE, bump: Callable = Callable()) -> void:
+	var m := poly.size()
+	var area := 0.0
+	for i in m:
+		area += poly[i].cross(poly[(i + 1) % m])
+	# contour intérieur (dessus) : décalage de chaque arête vers l'intérieur
+	var bev := 0.009
+	var inner := PackedVector2Array()
+	for i in m:
+		var p_prev := poly[(i - 1 + m) % m]
+		var p := poly[i]
+		var p_next := poly[(i + 1) % m]
+		var d0 := (p - p_prev).normalized()
+		var d1 := (p_next - p).normalized()
+		var n0 := Vector2(-d0.y, d0.x) * signf(area)
+		var n1 := Vector2(-d1.y, d1.x) * signf(area)
+		var bis := (n0 + n1).normalized()
+		inner.append(p + bis * bev / maxf(bis.dot(n0), 0.3))
+	var top_h := func(q: Vector2) -> float:
+		return PAD_H + (float(bump.call(q)) if bump.is_valid() else 0.0)
+	var lift := func(q: Vector2) -> Vector3:
+		return Vector3(q.x, deck_y(q.x, q.y) + float(top_h.call(q)), q.y)
+	var idx := Geometry2D.triangulate_polygon(inner)
+	st.set_smooth_group(0)
+	for i in range(0, idx.size(), 3):
+		var a := inner[idx[i]]
+		var b := inner[idx[i + 1]]
+		var c := inner[idx[i + 2]]
+		# triangles orientés vers le haut
+		if (b - a).cross(c - a) < 0.0:
+			var tmp := b
+			b = c
+			c = tmp
+		var n := 9
+		for r in n:
+			for k in n - r:
+				_pad_tri(st, lift, a, b, c, n, [[r, k], [r + 1, k], [r, k + 1]])
+				if k < n - r - 1:
+					_pad_tri(st, lift, a, b, c, n, [[r + 1, k], [r + 1, k + 1], [r, k + 1]])
+	st.set_smooth_group(-1)
+	var es := st_edge if st_edge != null else st
+	if st_edge != null:
+		es.set_smooth_group(-1)
+	for i in m:
+		var o0 := poly[i]
+		var o1 := poly[(i + 1) % m]
+		var i0 := inner[i]
+		var i1 := inner[(i + 1) % m]
+		var segs := 8
+		for j in segs:
+			var f0 := float(j) / segs
+			var f1 := float(j + 1) / segs
+			var ti0: Vector3 = lift.call(i0.lerp(i1, f0))
+			var ti1: Vector3 = lift.call(i0.lerp(i1, f1))
+			var qo0 := o0.lerp(o1, f0)
+			var qo1 := o0.lerp(o1, f1)
+			var to0 := Vector3(qo0.x, deck_y(qo0.x, qo0.y) + 0.4 * float(top_h.call(qo0)), qo0.y)
+			var to1 := Vector3(qo1.x, deck_y(qo1.x, qo1.y) + 0.4 * float(top_h.call(qo1)), qo1.y)
+			var b0 := Vector3(to0.x, deck_y(qo0.x, qo0.y) - 0.003, to0.z)
+			var b1 := Vector3(to1.x, deck_y(qo1.x, qo1.y) - 0.003, to1.z)
+			# chanfrein (incliné) puis chant vertical
+			es.set_uv(Vector2(0.0, 0.0))
+			if area > 0.0:
+				_quad(es, ti0, ti1, to1, to0)
+				_quad(es, to0, to1, b1, b0)
+			else:
+				_quad(es, ti1, ti0, to0, to1)
+				_quad(es, to1, to0, b0, b1)
+
+
+static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	st.add_vertex(a)
+	st.add_vertex(b)
+	st.add_vertex(c)
+	st.add_vertex(a)
+	st.add_vertex(c)
+	st.add_vertex(d)
+
+
+static func _pad_tri(st: SurfaceTool, lift: Callable, a: Vector2, b: Vector2, c: Vector2, n: int, tri: Array) -> void:
+	for rk in tri:
+		var u := float(rk[0]) / n
+		var v := float(rk[1]) / n
+		var q := a + (b - a) * u + (c - a) * v
+		# UV en mètres (losanges réguliers sur tous les pads)
+		st.set_uv(Vector2(q.x * 5.5, q.y * 6.3))
+		st.add_vertex(lift.call(q))
+
+
 ## Mur vertical sous l'arête p (gauche vue de l'extérieur) -> q (droite).
 static func _wall(st: SurfaceTool, p: Vector3, q: Vector3, drop: Vector3) -> void:
 	st.set_uv(Vector2(0.0, 0.0))
@@ -372,6 +504,20 @@ static func _naca(x: float, tc: float) -> float:
 	return 5.0 * tc * (0.2969 * sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x * x * x - 0.1036 * x * x * x * x)
 
 
+## Pied de mât : embase, cardan caoutchouc, tête (repère local, origine = centre de l'embase).
+static func _build_mast_foot(st: SurfaceTool) -> void:
+	var black := Color(0.035, 0.035, 0.04)
+	var grey := Color(0.5, 0.52, 0.55)
+	var xf := Transform3D()
+	st.set_smooth_group(0)
+	loft(st, [Vector4(-0.004, 0.044, 0.044, 0.0), Vector4(0.01, 0.044, 0.044, 0.0),
+			Vector4(0.016, 0.034, 0.034, 0.0)], 16, xf, func(_y: float, _a: float) -> Color: return grey,
+			Callable(), true)
+	loft(st, [Vector4(0.014, 0.02, 0.02, 0.0), Vector4(0.025, 0.025, 0.025, 0.0),
+			Vector4(0.04, 0.022, 0.022, 0.0), Vector4(0.05, 0.016, 0.016, 0.0)], 12, xf,
+			func(_y: float, _a: float) -> Color: return black, Callable(), true)
+
+
 static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
 	var black := Color(0.035, 0.035, 0.04)
 	var grey := Color(0.5, 0.52, 0.55)
@@ -388,22 +534,18 @@ static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
 	st.add_vertex(p00); st.add_vertex(p01); st.add_vertex(p11)
 	st.add_vertex(p00); st.add_vertex(p11); st.add_vertex(p10)
 
-	# Pied de mât : embase, cardan caoutchouc, tête.
-	var xf := Transform3D(Basis(), MAST_FOOT)
-	st.set_smooth_group(0)
-	loft(st, [Vector4(-0.004, 0.044, 0.044, 0.0), Vector4(0.01, 0.044, 0.044, 0.0),
-			Vector4(0.016, 0.034, 0.034, 0.0)], 16, xf, func(_y: float, _a: float) -> Color: return grey,
-			Callable(), true)
-	loft(st, [Vector4(0.014, 0.02, 0.02, 0.0), Vector4(0.025, 0.025, 0.025, 0.0),
-			Vector4(0.04, 0.022, 0.022, 0.0), Vector4(0.05, 0.016, 0.016, 0.0)], 12, xf,
-			func(_y: float, _a: float) -> Color: return black, Callable(), true)
 
 	# Straps : deux devant, deux derrière près des rails.
 	for sgn: float in [1.0, -1.0]:
 		var fpos := _mx(STRAP_FRONT, sgn)
-		_strap(st, fpos, Vector3(0.85 * sgn, 0.0, -0.53), accent)
+		# straps orientés vers l'extérieur : avant en V de part et d'autre de l'axe
+		# (bout extérieur vers le nez), arrière presque dans l'axe, pied tourné vers le rail
+		_strap(st, fpos, Vector3(0.62 * sgn, 0.0, -0.78), accent)
 		var bpos := _mx(STRAP_BACK, sgn)
-		_strap(st, bpos, Vector3(0.12 * sgn, 0.0, 1.0), accent)
+		_strap(st, bpos, Vector3(-0.22 * sgn, 0.0, 1.0), accent)
+		# rangées d'inserts libres (réglage des straps) devant et derrière chaque vis
+		_insert_row(st, fpos, Vector3(0.62 * sgn, 0.0, -0.78), 0.07)
+		_insert_row(st, bpos, Vector3(-0.22 * sgn, 0.0, 1.0), 0.07)
 
 	if _rocket:
 		# Position de strap centrale arrière : deux paires d'inserts libres dans l'axe.
@@ -413,6 +555,24 @@ static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
 				var xi := Transform3D(Basis(), p)
 				loft(st, [Vector4(-0.002, 0.011, 0.011, 0.0), Vector4(0.0025, 0.009, 0.009, 0.0)],
 						10, xi, func(_y: float, _a: float) -> Color: return grey, Callable(), true)
+
+
+## Inserts libres : 2 positions de plus à chaque bout de strap (bague inox, trou noir).
+static func _insert_row(st: SurfaceTool, center: Vector3, span: Vector3, half: float) -> void:
+	var n := deck_normal(center.x, center.z)
+	var x := (span - n * span.dot(n)).normalized()
+	var along := x.cross(n)
+	var grey := Color(0.62, 0.63, 0.66)
+	var black := Color(0.02, 0.02, 0.02)
+	for sx: float in [-half, half]:
+		for dz: float in [-0.035, 0.035]:
+			var c := center + x * sx + along * dz
+			var p := Vector3(c.x, deck_y(c.x, c.z) + PAD_H - 0.001, c.z)
+			var xi := Transform3D(Basis(x, n, along), p)
+			loft(st, [Vector4(-0.002, 0.0105, 0.0105, 0.0), Vector4(0.0015, 0.0095, 0.0095, 0.0)],
+					12, xi, func(_y: float, _a: float) -> Color: return grey, Callable(), true)
+			loft(st, [Vector4(0.0012, 0.0045, 0.0045, 0.0), Vector4(0.0018, 0.0045, 0.0045, 0.0)],
+					8, xi, func(_y: float, _a: float) -> Color: return black, Callable(), true)
 
 
 static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Color) -> void:
@@ -441,6 +601,15 @@ static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Colo
 		var xs := Transform3D(xf.basis, xf * Vector3(sx, 0.0, 0.0))
 		loft(st, [Vector4(-0.002, 0.016, 0.016, 0.0), Vector4(0.006, 0.014, 0.014, 0.0)], 10, xs,
 				func(_y: float, _a: float) -> Color: return grey, Callable(), true)
+		# tête de vis bombée + empreinte cruciforme
+		loft(st, [Vector4(0.006, 0.009, 0.009, 0.0), Vector4(0.0085, 0.007, 0.007, 0.0),
+				Vector4(0.0095, 0.004, 0.004, 0.0)], 12, xs,
+				func(_y: float, _a: float) -> Color: return Color(0.75, 0.76, 0.78), Callable(), true)
+		for ang: float in [0.0, PI * 0.5]:
+			var bx := Basis(xf.basis.y, ang) * xf.basis
+			var xc := Transform3D(bx, xs * Vector3(0.0, 0.0097, 0.0))
+			loft(st, [Vector4(0.0, 0.0055, 0.0011, 0.0), Vector4(0.0006, 0.0055, 0.0011, 0.0)], 4, xc,
+					func(_y: float, _a: float) -> Color: return Color(0.05, 0.05, 0.05), Callable(), true)
 
 
 # ---------------------------------------------------------------------------
@@ -589,36 +758,38 @@ static func carbon_texture() -> ImageTexture:
 
 
 static func _deck_material(accent: Color) -> StandardMaterial3D:
-	var w := 64
-	var h := 512
+	# Grands aplats diagonaux : nez rouge brique, bande prune en travers, arrière bleu nuit,
+	# un coin rouge qui revient sur la poupe. Pas de logo.
+	var w := 128
+	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var carbon := Color(0.12, 0.12, 0.13)
-	var light := Color(0.75, 0.76, 0.78)
+	var red := Color(0.5, 0.13, 0.13)
+	var plum := Color(0.33, 0.12, 0.22)
+	var navy := Color(0.19, 0.19, 0.32)
+	var line := accent.lightened(0.2)
 	for y in h:
 		var t := (float(y) + 0.5) / h
 		for x in w:
-			var a := absf((float(x) + 0.5) / w * 2.0 - 1.0)
-			var c := carbon
-			# Chevron d'accent vers le nez, doublé d'un filet clair.
-			var chev := t - 0.10 * a
-			if chev > 0.155 and chev < 0.2:
-				c = accent
-			elif chev > 0.207 and chev < 0.214:
-				c = light
-			# Filet d'accent le long des rails.
-			if a > 0.855 and a < 0.885 and t > 0.12 and t < 0.97:
-				c = accent
-			# Ligne centrale fine à l'avant.
-			if a < 0.015 and t > 0.03 and t < 0.15:
-				c = light
-			# Haut du rail plus sombre.
+			var sx := (float(x) + 0.5) / w * 2.0 - 1.0
+			var a := absf(sx)
+			var d := t + 0.16 * sx
+			var c := red.lerp(Color(0.72, 0.2, 0.16), clampf(0.5 - absf(t - 0.25) * 2.0, 0.0, 1.0) * 0.4)
+			if d > 0.42:
+				c = plum
+			if d > 0.62:
+				c = navy
+			if d > 0.418 and d < 0.424:
+				c = line
+			var d2 := t - 0.2 * sx
+			if d2 > 0.86 and t > 0.7:
+				c = red.darkened(0.15)
 			if a > 0.93:
-				c = c.darkened(0.25)
+				c = c.darkened(0.3)
 			img.set_pixel(x, y, c)
 	img.generate_mipmaps()
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.detail_enabled = true
+	m.detail_enabled = false
 	m.detail_albedo = carbon_texture()
 	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 	m.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
@@ -649,75 +820,34 @@ const ROCKET_NAME := "BABou rocket"
 ## Pont de la « BABou rocket » : nez lie-de-vin, bande diagonale bleu-violet au milieu,
 ## carbone à l'arrière, petit hexagone au nez et nom peint le long des deux rails avant.
 static func _rocket_deck_material() -> StandardMaterial3D:
+	# Nez turquoise clair, grand aplat bleu en diagonale sur l'arrière, filet clair. Pas de nom.
 	var w := 128
 	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var wine := Color(0.36, 0.04, 0.1)
-	var violet := Color(0.25, 0.2, 0.62)
-	var carbon := Color(0.13, 0.13, 0.145)
-	var light := Color(0.9, 0.92, 0.94)
+	var turq := Color(0.42, 0.8, 0.72)
+	var blue := Color(0.1, 0.38, 0.62)
+	var deep := Color(0.08, 0.27, 0.52)
 	for y in h:
 		var t := (float(y) + 0.5) / h
 		for x in w:
-			var s := (float(x) + 0.5) / w * 2.0 - 1.0
-			var a := absf(s)
-			# Frontières diagonales (montent vers tribord-avant).
-			var d := t + 0.11 * s
-			var c := carbon
-			if d < 0.31:
-				c = wine.lerp(Color(0.5, 0.06, 0.14), clampf(1.0 - d / 0.31, 0.0, 1.0) * 0.5)
-			elif d < 0.318:
-				c = ROCKET_TURQ
-			elif d < 0.335:
-				c = wine.darkened(0.3)
-			elif d < 0.52:
-				c = violet.lerp(Color(0.18, 0.26, 0.72), (d - 0.335) / 0.185)
-			elif d < 0.527:
-				c = light
-			# Filet turquoise le long des rails sur tout l'arrière.
-			if a > 0.87 and a < 0.89 and t > 0.33 and t < 0.97:
-				c = ROCKET_TURQ
+			var sx := (float(x) + 0.5) / w * 2.0 - 1.0
+			var a := absf(sx)
+			var d := t - 0.2 * sx
+			var c := turq.lerp(turq.lightened(0.15), clampf(1.0 - t * 2.0, 0.0, 1.0) * 0.4)
+			if d > 0.42:
+				c = blue.lerp(deep, clampf((d - 0.42) * 1.6, 0.0, 1.0))
+			if d > 0.414 and d < 0.42:
+				c = Color(0.92, 0.97, 0.97)
+			# pointe turquoise qui remonte vers le rail de mât
+			if absf(sx) < 0.06 and t > 0.38 and t < 0.48:
+				c = turq
 			if a > 0.93:
-				c = c.darkened(0.3)
+				c = c.darkened(0.25)
 			img.set_pixel(x, y, c)
-	# Hexagone abstrait au nez (contour).
-	var hc := Vector2(64.0, 0.06 * h)
-	for y in range(int(hc.y) - 14, int(hc.y) + 15):
-		for x in range(int(hc.x) - 14, int(hc.x) + 15):
-			var q := Vector2(absf(x + 0.5 - hc.x), absf(y + 0.5 - hc.y))
-			var hd := maxf(q.x * 0.866 + q.y * 0.5, q.y)
-			if hd > 7.5 and hd < 10.5:
-				img.set_pixel(x, y, ROCKET_TURQ)
-			elif hd < 3.0:
-				img.set_pixel(x, y, light)
-	# Nom le long du rail tribord (haut des lettres vers le rail, lecture vers l'arrière),
-	# recopié côté bâbord par rotation de 180°.
-	var sv := 4       # pixels par colonne de glyphe, le long de la planche
-	var su := 2       # pixels par ligne de glyphe, en travers
-	var v0 := int(0.105 * h)
-	var x_top := 108  # bord haut des lettres
-	var n := ROCKET_NAME.length()
-	var v1 := v0 + n * 6 * sv
-	for ci in n:
-		var ch := ROCKET_NAME[ci]
-		if not _GLYPHS.has(ch):
-			continue
-		var rows: Array = _GLYPHS[ch]
-		for ry in 7:
-			var line: String = rows[ry]
-			for cx in 5:
-				if line[cx] != "1":
-					continue
-				for dy in sv:
-					for dx in su:
-						var py := v0 + (ci * 6 + cx) * sv + dy
-						var px := x_top - ry * su - dx
-						img.set_pixel(px, py, light)
-						img.set_pixel(w - 1 - px, v0 + v1 - 1 - py, light)
 	img.generate_mipmaps()
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.detail_enabled = true
+	m.detail_enabled = false
 	m.detail_albedo = carbon_texture()
 	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 	m.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
@@ -737,35 +867,58 @@ static func _bottom_material() -> StandardMaterial3D:
 	return m
 
 
-static func _pad_material(accent: Color) -> StandardMaterial3D:
-	var w := 64
-	var h := 128
-	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var base := Color(0.15, 0.155, 0.16)
-	var groove := Color(0.07, 0.07, 0.075)
-	var edge := accent.darkened(0.25)
-	if _rocket:
-		base = Color(0.55, 0.88, 0.86)
-		groove = Color(0.36, 0.7, 0.69)
-		edge = Color(0.86, 0.96, 0.95)
-	for y in h:
-		var v := (float(y) + 0.5) / h
+const PAD_FRONT_SLALOM := Color(0.3, 0.62, 0.64)
+const PAD_FRONT_ROCKET := Color(0.12, 0.5, 0.52)
+const PAD_BACK_ROCKET := Color(0.78, 0.2, 0.2)
+
+## Pad EVA à losanges (texture répétée, UV en mètres x 5,5) : losanges bombés à rainures
+## profondes (normal map), petits picots dans chaque losange, grain de mousse.
+static func _pad_material(col: Color) -> StandardMaterial3D:
+	var w := 128
+	var img := Image.create(w, w, false, Image.FORMAT_RGBA8)
+	var hgt := Image.create(w, w, false, Image.FORMAT_RGBA8)
+	var groove := col.darkened(0.45)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for y in w:
+		var v := (float(y) + 0.5) / w
 		for x in w:
 			var u := (float(x) + 0.5) / w
-			var c := base
-			var g1 := fposmod(u * 9.0 + v * 22.0, 1.0)
-			var g2 := fposmod(u * 9.0 - v * 22.0, 1.0)
-			if g1 < 0.09 or g2 < 0.09:
-				c = groove
-			var a := absf(u * 2.0 - 1.0)
-			if a > 0.9 and a < 0.94:
-				c = edge
-			if v > 0.965:
-				c = edge
+			# losanges : deux familles de rainures à ±60°
+			var g1 := fposmod(u * 4.0 + v * 2.0, 1.0)
+			var g2 := fposmod(u * 4.0 - v * 2.0, 1.0)
+			var e := minf(minf(g1, 1.0 - g1), minf(g2, 1.0 - g2))
+			var h := smoothstep(0.03, 0.16, e)
+			# picot central de chaque losange
+			var cu := g1 - 0.5
+			var cv := g2 - 0.5
+			var dot := 1.0 - smoothstep(0.06, 0.12, sqrt(cu * cu + cv * cv))
+			h = h * 0.8 + 0.2 * dot * h
+			var grain := rng.randf_range(-0.04, 0.04)
+			var c := groove.lerp(col.lightened(0.06), h)
+			c = c.lightened(0.1 * dot).darkened(maxf(0.0, -grain))
 			img.set_pixel(x, y, c)
+			var hv := clampf(h + grain * 0.5, 0.0, 1.0)
+			hgt.set_pixel(x, y, Color(hv, hv, hv))
 	img.generate_mipmaps()
+	hgt.bump_map_to_normal_map(6.0)
+	hgt.generate_mipmaps()
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.roughness = 0.95
-	m.metallic_specular = 0.2
+	m.normal_enabled = true
+	m.normal_texture = ImageTexture.create_from_image(hgt)
+	m.normal_scale = 1.4
+	m.texture_repeat = true
+	m.roughness = 0.93
+	m.metallic_specular = 0.25
+	return m
+
+
+## Chant et chanfrein des pads : EVA brut, plus sombre, mat.
+static func _pad_edge_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.07, 0.075, 0.08)
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.roughness = 0.97
+	m.metallic_specular = 0.15
 	return m

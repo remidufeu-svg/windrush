@@ -61,7 +61,7 @@ var q := {
 	"grain": true,
 	"chromatic": true,
 	"speed_lines": true,
-	"spray": true,
+	"spray": false,             # gerbes en particules de la planche (coupées : l'écume est dans la mer)
 	"wake": true,
 	"camera_shake": true,
 	"rider": true,

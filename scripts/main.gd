@@ -17,7 +17,6 @@ var sfx: Sfx
 var props: Props
 var reefs: Array = Terrain.REEFS   # Vector4(x, z, rayon, profondeur du plateau)
 var ocean: Ocean
-var breakers: BreakerSpray
 var sky: SkyEnv
 var hud: Hud
 var menu: GameMenu
@@ -37,6 +36,7 @@ var paused := false
 var built := false
 var _fade := 0.0
 var _respawn_t := -1.0
+var _death := 0.0
 var _forecast_from_menu := false
 
 func _ready() -> void:
@@ -130,6 +130,7 @@ func _build() -> void:
 	wind.terrain = terrain
 	waves = WaveField.new()
 	waves.terrain = terrain
+	waves.wind = wind
 	waves.shore_on = Settings.get_q("shore_waves")
 	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 
@@ -137,9 +138,6 @@ func _build() -> void:
 	ocean = Ocean.new()
 	add_child(ocean)
 	ocean.setup(waves, terrain, wind)
-	breakers = BreakerSpray.new()
-	add_child(breakers)
-	breakers.setup(self)
 
 	await _step(0.68, "Phare, club et blocs de granit")
 	props = Props.new()
@@ -156,6 +154,8 @@ func _build() -> void:
 	player.setup(self)
 	player.notify.connect(_on_notify)
 	player.sound.connect(_on_sound)
+	player.feel.connect(func(a: float) -> void: camera.impulse(a))
+	player.surge.connect(func(a: float) -> void: camera.surge(a))
 	player.died.connect(_on_died)
 
 	camera = CameraRig.new()
@@ -281,13 +281,16 @@ func start_nazare() -> void:
 	_set_nazare(true)
 	player.respawn(free_spawn())
 	camera.reset()
-	hud.notify("Nazaré : séries géantes toutes les 2 min, surfez la face", "info")
+	hud.notify("Grosse houle de tempête : les séries arrivent toutes les 2 min, surfez la face", "info")
 
 func _set_nazare(on: bool) -> void:
 	nazare = on
 	waves.giga = 1.0 if on else 0.0
-	if on and weather:
-		weather.set_level(4)
+	if weather:
+		if on:
+			weather.set_level(4)
+		# ciel de tempête : bas et sombre, pluie, vent qui forcit par rafales
+		weather.storm = 0.72 if on else 0.0
 	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 	if ocean:
 		ocean.update_waves()
@@ -423,6 +426,7 @@ func _on_died(reason: String) -> void:
 	sfx.play("splash_big")
 	camera.impulse(1.2)
 	_respawn_t = 0.0
+	_death = 0.0
 
 func _on_setting_changed(key: String) -> void:
 	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "sail_model"]:
@@ -444,8 +448,6 @@ func _apply_quality() -> void:
 	ocean.apply_settings()
 	sky.apply_settings()
 	props.visible = Settings.get_q("props")
-	if breakers:
-		breakers.visible = Settings.get_q("spray")
 	terrain.material.set_shader_parameter("caustics_on", 1.0 if Settings.get_q("ocean_caustics") else 0.0)
 	var keys := ["grading", "vignette", "grain", "chromatic", "speed_lines"]
 	var any := false
@@ -529,15 +531,23 @@ func _process(delta: float) -> void:
 				race.update(dt, player.pos)
 		camera.follow(dt)
 	if _respawn_t >= 0.0:
-		_respawn_t += delta
-		_fade = clampf(_respawn_t / 0.5, 0.0, 1.0) if _respawn_t < 0.7 else clampf(1.0 - (_respawn_t - 0.7) / 0.5, 0.0, 1.0)
-		if _respawn_t >= 0.7 and _respawn_t - delta < 0.7:
+		# temps réel (le ralenti ne doit pas rallonger la transition)
+		var rd := delta / maxf(Engine.time_scale, 0.05)
+		_respawn_t += rd
+		# 0 - 1,0 s : ralenti et image qui se brouille ; 1,0 - 1,5 : fondu bleu nuit ;
+		# retour à l'eau ; 1,6 - 2,2 : l'image revient
+		_death = clampf(_respawn_t / 0.35, 0.0, 1.0) if _respawn_t < 1.5 else clampf(1.0 - (_respawn_t - 1.5) / 0.5, 0.0, 1.0)
+		Engine.time_scale = lerpf(1.0, 0.3, smoothstep(0.0, 0.25, _respawn_t)) if _respawn_t < 1.0 else 1.0
+		_fade = smoothstep(0.9, 1.45, _respawn_t) if _respawn_t < 1.55 else clampf(1.0 - (_respawn_t - 1.6) / 0.6, 0.0, 1.0)
+		if _respawn_t >= 1.55 and _respawn_t - rd < 1.55:
 			# fondu au noir puis retour en position de waterstart, pas au départ
 			player.recover()
 			camera.reset()
-		if _respawn_t > 1.2:
+		if _respawn_t > 2.2:
 			_respawn_t = -1.0
 			_fade = 0.0
+			_death = 0.0
+			Engine.time_scale = 1.0
 	var sun := sky.sun_dir()
 	ocean.tick(camera.global_position, time_s, -sun)
 	terrain.material.set_shader_parameter("time_s", time_s)
@@ -546,6 +556,8 @@ func _process(delta: float) -> void:
 	var s01 := clampf((player.vh.length() - 6.0) / 9.0, 0.0, 1.0) if (mode == "free" or mode == "race") else 0.0
 	post_mat.set_shader_parameter("speed01", s01 * player.planing)
 	post_mat.set_shader_parameter("flash", _fade)
+	post_mat.set_shader_parameter("death", _death)
+	post_mat.set_shader_parameter("gopro", 1.0 if (camera.mode == 3 and (mode == "free" or mode == "race")) else 0.0)
 	if not paused:
 		weather.tick(dt, camera)
 		if mode == "free" or mode == "race":

@@ -67,6 +67,7 @@ func rebuild() -> void:
 		_board_key = key
 	rig.configure(Settings.sail_m2, Settings.outhaul, Settings.sail_model)
 	rig.position = _mast_foot()
+	Gear.set_mast_foot(board, Settings.mast_foot)
 
 func _mast_foot() -> Vector3:
 	return Gear.MAST_TRACK_BACK.lerp(Gear.MAST_TRACK_FRONT, Settings.mast_foot)

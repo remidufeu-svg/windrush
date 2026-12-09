@@ -10,7 +10,10 @@ uniform float ca_on = 1.0;
 uniform float lines_on = 1.0;
 uniform float speed01 = 0.0;
 uniform float flash = 0.0;
+uniform float death = 0.0;       // transition de chute grave : ralenti, désaturation, flou radial, fondu bleu nuit
+uniform float glare = 1.0;       // éblouissement face au soleil
 uniform float wet = 0.0;          // eau sur l'objectif 0..1
+uniform float gopro = 0.0;        // vue embarquée : grand angle bombé, bords flous
 uniform float aspect = 1.78;
 uniform vec2 sun_uv = vec2(0.5, 0.2);
 uniform float sun_vis = 0.0;      // soleil à l'écran et pas caché par le gros temps
@@ -88,6 +91,13 @@ void fragment() {
 		drop_m = clamp(s1.z + s2.z + sl.z, 0.0, 1.0) * rim;
 		uv = clamp(uv - off, vec2(0.001), vec2(0.999));
 	}
+	// objectif grand angle type GoPro : légère déformation en barillet
+	if (gopro > 0.01) {
+		vec2 gc = (uv - 0.5) * vec2(aspect, 1.0);
+		float rr = dot(gc, gc);
+		gc *= 1.0 - 0.07 * gopro * rr;
+		uv = clamp(gc / vec2(aspect, 1.0) + 0.5, vec2(0.001), vec2(0.999));
+	}
 	vec2 c = uv - 0.5;
 	float r = length(c);
 	vec3 col;
@@ -99,6 +109,15 @@ void fragment() {
 		col.b = textureLod(screen, uv - c * ca, 0.0).b;
 	} else {
 		col = textureLod(screen, uv, 0.0).rgb;
+	}
+	// filé de vitesse : les bords de l'image s'étirent vers l'extérieur, le centre reste net
+	if (sp > 0.02) {
+		float edge = smoothstep(0.22, 0.62, r) * sp;
+		vec3 acc = col;
+		for (int i = 1; i < 6; i++) {
+			acc += textureLod(screen, uv - c * float(i) * 0.011 * edge, 0.0).rgb;
+		}
+		col = mix(col, acc / 6.0, clamp(edge * 1.4, 0.0, 0.85));
 	}
 	// voile d'eau : l'image entière s'adoucit un peu sous la pluie, plus dans les gouttes
 	if (wet > 0.01) {
@@ -121,6 +140,31 @@ void fragment() {
 		float near_sun = 1.0 - smoothstep(0.0, 1.1, length((uv - sun_uv) * vec2(aspect, 1.0)));
 		col += vec3(1.0, 0.9, 0.75) * acc * 0.09 * sun_vis * near_sun;
 	}
+	// éblouissement : regarder le soleil voile l'image, halo large, traînée horizontale et
+	// reflets d'objectif sur la ligne soleil-centre (seulement si le soleil n'est pas caché)
+	if (glare > 0.5 && sun_vis > 0.01) {
+		float occ = smoothstep(0.75, 0.98, dot(textureLod(screen, clamp(sun_uv, vec2(0.0), vec2(1.0)), 3.0).rgb, vec3(0.333)));
+		vec2 dvs = (uv - sun_uv) * vec2(aspect, 1.0);
+		float ds = length(dvs);
+		float onscreen = smoothstep(-0.15, 0.05, min(min(sun_uv.x, sun_uv.y), min(1.0 - sun_uv.x, 1.0 - sun_uv.y)));
+		float k = sun_vis * occ * onscreen;
+		vec3 sc = vec3(1.0, 0.93, 0.8);
+		col += sc * (exp(-ds * 9.0) * 0.55 + exp(-ds * 2.4) * 0.22) * k;
+		col += sc * exp(-abs(dvs.y) * 90.0) * exp(-abs(dvs.x) * 2.6) * 0.18 * k;
+		// voile d'éblouissement : contraste écrasé quand le soleil est près du centre
+		float center = 1.0 - smoothstep(0.0, 0.7, length((sun_uv - 0.5) * vec2(aspect, 1.0)));
+		col = mix(col, col * 0.8 + sc * 0.22, center * k * 0.6);
+		// reflets d'objectif
+		vec2 axis = 0.5 - sun_uv;
+		for (int g2 = 0; g2 < 4; g2++) {
+			float tt = 0.6 + float(g2) * 0.45;
+			vec2 gp = sun_uv + axis * tt * 2.0;
+			float gr = 0.025 + 0.02 * float(g2);
+			float gd = length((uv - gp) * vec2(aspect, 1.0));
+			vec3 gcol = g2 % 2 == 0 ? vec3(0.4, 0.8, 1.0) : vec3(1.0, 0.7, 0.4);
+			col += gcol * smoothstep(gr, gr * 0.6, gd) * 0.06 * k;
+		}
+	}
 	if (sp > 0.02) {
 		// flou radial sur les bords
 		vec3 acc = col;
@@ -137,6 +181,13 @@ void fragment() {
 		float streak = step(0.86, h) * smoothstep(0.3, 0.75, r) * smoothstep(0.0, 0.25, run) * (1.0 - smoothstep(0.25, 0.6, run));
 		col = mix(col, vec3(0.95, 0.98, 1.0), streak * sp * 0.22);
 	}
+	// vue embarquée : le centre reste net, les bords se brouillent (petite optique, profondeur de champ)
+	if (gopro > 0.01) {
+		float e = smoothstep(0.28, 0.75, length(c * vec2(aspect / 1.78, 1.0) * vec2(0.9, 1.1)));
+		vec3 b1 = textureLod(screen, uv, 1.5).rgb;
+		vec3 b2 = textureLod(screen, uv, 3.0).rgb;
+		col = mix(col, mix(b1, b2, e), e * 0.85 * gopro);
+	}
 	if (grading_on > 0.5) {
 		float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
 		col *= mix(shadow_tint, high_tint, smoothstep(0.05, 0.75, l));
@@ -150,6 +201,18 @@ void fragment() {
 	if (grain_on > 0.5) {
 		col += (hash(uv * 811.0 + fract(TIME) * 37.0) - 0.5) * 0.028;
 	}
-	col = mix(col, vec3(1.0), flash);
+	if (death > 0.01) {
+		// choc : flou radial, aberration, désaturation froide, vignette serrée
+		vec3 acc2 = col;
+		for (int i = 1; i <= 6; i++) {
+			acc2 += textureLod(screen, uv - c * float(i) * 0.012 * death, 1.0).rgb;
+		}
+		col = mix(col, acc2 / 7.0, death);
+		float lg = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		col = mix(col, vec3(lg) * vec3(0.8, 0.92, 1.05), death * 0.75);
+		col *= 1.0 - death * 0.6 * smoothstep(0.15, 0.75, r);
+	}
+	// fondu au bleu nuit (retour à l'eau)
+	col = mix(col, vec3(0.01, 0.03, 0.06), flash);
 	COLOR = vec4(max(col, vec3(0.0)), 1.0);
 }

@@ -10,7 +10,7 @@ const G := preload("res://scripts/player/gear.gd")
 
 const EXT_Y0 := 0.03          # bas de la rallonge (au-dessus du cardan)
 const TACK_Y := 0.10          # point d'amure : la voile descend jusqu'au pont
-const BOOM_H := 1.40          # hauteur du wishbone sur le mât (identique pour toutes les tailles)
+const BOOM_H := 1.12          # hauteur du wishbone sur le mât (identique pour toutes les tailles)
 ## Référence Warp 7,8 m² ; les autres tailles suivent la racine de la surface.
 const REF_AREA := 7.8
 const REF_LUFF := 4.88
@@ -29,14 +29,19 @@ const BATTEN_P := 4           # points par section de latte (voile course)
 const BATTEN_R := COLS + 2    # sections par latte : came, fourreau, puis une par colonne
 ## Modèles : "slalom" (voile de base) et "race" (« Voile course » : haute et étroite,
 ## têtière coupée en biais, 7 lattes à fourreaux turquoise et cames visibles, plus raide).
-const SAIL_MODELS := ["slalom", "race"]
+## "rafale" (« RafaleSail ») : voile de course 3 cambers, plus rigide, plus creuse devant et
+## plus lourde ; guindant courbe, têtière large coupée à plat, chute presque droite.
+const SAIL_MODELS := ["slalom", "race", "rafale"]
 const RACE_TURQ := Color(0.25, 0.82, 0.8)
+const RAFALE_TEAL := Color(0.015, 0.2, 0.23)
+const RAFALE_ORANGE := Color(0.9, 0.3, 0.02)
 
 var accent := Color(0.93, 0.3, 0.08)
 var area_m2 := REF_AREA
 var outhaul := 0.5            # 0 bordure molle (creux, chute fermée) .. 1 dure (plate, chute ouverte)
 var model := "slalom"
 var _race := false
+var _rafale := false
 var _clew_gap := 0.05         # recul du point d'écoute par rapport au bout du wishbone
 
 var _k := 1.0                 # échelle linéaire = sqrt(surface / 7,8)
@@ -107,40 +112,49 @@ func _init() -> void:
 func configure(area: float, outhaul_tension: float, sail_model: String = "slalom") -> void:
 	area_m2 = clampf(area, 3.0, 12.0)
 	outhaul = clampf(outhaul_tension, 0.0, 1.0)
-	var was_race := _race
-	model = "race" if sail_model == "race" else "slalom"
-	_race = model == "race"
-	_clew_gap = 0.15 if _race else 0.05
+	var was_model := model
+	model = sail_model if SAIL_MODELS.has(sail_model) else "slalom"
+	_rafale = model == "rafale"
+	_race = model == "race" or _rafale
+	_clew_gap = 0.08 if _rafale else (0.15 if _race else 0.05)
 	_k = sqrt(area_m2 / REF_AREA)
-	_head_y = TACK_Y + REF_LUFF * _k * (1.04 if _race else 1.0)
+	_head_y = TACK_Y + REF_LUFF * _k * (1.04 if model == "race" else 1.0)
 	_mast_top_y = _head_y
 	_mast_base_y = _head_y - REF_MAST * _k
 	_boom_len = REF_BOOM * _k
 	_spars.mesh = _build_spars()
-	if was_race != _race:
+	if was_model != model:
 		set_accent(accent)
+		_color_battens()
 	_rebuild()
 
 
 ## Fiche du modèle, pour l'interface et la physique (multiplicateurs autour de 1).
 ## power_mult : puissance à surface égale ; flutter_mult : faseyement ; top_speed_mult : vitesse de pointe.
 static func sail_specs(sail_model: String) -> Dictionary:
+	if sail_model == "rafale":
+		return {"model": "rafale", "name": "RafaleSail", "pro": true, "battens": 7, "cams": 3,
+				"power_mult": 1.08, "top_speed_mult": 1.02, "flutter_mult": 0.25, "weight_mult": 1.25}
 	if sail_model == "race":
 		return {"model": "race", "name": "Voile course", "pro": true, "battens": 7, "cams": 4,
-				"power_mult": 1.06, "top_speed_mult": 1.03, "flutter_mult": 0.5}
+				"power_mult": 1.06, "top_speed_mult": 1.03, "flutter_mult": 0.5, "weight_mult": 1.0}
 	return {"model": "slalom", "name": "Voile slalom", "pro": false, "battens": 7, "cams": 4,
-			"power_mult": 1.0, "top_speed_mult": 1.0, "flutter_mult": 1.0}
+			"power_mult": 1.0, "top_speed_mult": 1.0, "flutter_mult": 1.0, "weight_mult": 1.0}
 
 
 ## Change la couleur d'accent de la voile (régénère la texture). La voile course garde ses couleurs.
 func set_accent(c: Color) -> void:
 	accent = c
-	if _race:
+	if _rafale:
+		_mat_sail.albedo_texture = _rafale_texture()
+		_mat_sleeve.albedo_color = Color(RAFALE_ORANGE.r * 0.75, RAFALE_ORANGE.g * 0.7, RAFALE_ORANGE.b, 0.93)
+	elif _race:
 		_mat_sail.albedo_texture = _race_texture()
-		_mat_sleeve.albedo_color = Color(0.2, 0.025, 0.04, 0.8)
+		_mat_sleeve.albedo_color = Color(0.06, 0.08, 0.32, 0.96)
 	else:
 		_mat_sail.albedo_texture = _sail_texture(accent)
-		_mat_sleeve.albedo_color = Color(accent.r * 0.55, accent.g * 0.55, accent.b * 0.55, 0.92)
+		_mat_sleeve.albedo_color = Color(accent.r, accent.g, accent.b, 0.96)
+	_color_battens()
 
 
 ## Masque le bout de harnais au vent quand il est accroché (le Rider dessine alors le V).
@@ -191,10 +205,11 @@ func _to_global_turn(p: Vector3) -> Vector3:
 # Géométrie de référence (repère tournant : corde vers +Z)
 # ---------------------------------------------------------------------------
 
-## Cintre du mât : le haut part vers l'arrière (~22 cm en tête).
+## Cintre du mât : mât prébendé par la tension de guindant, le haut part nettement
+## vers l'arrière (~1 m en tête sur une 7,8 m²), courbe forte et régulière.
 func mast_z(y: float) -> float:
 	var s := clampf(y / _mast_top_y, 0.0, 1.0)
-	return 0.22 * s * s
+	return 1.0 * _k * pow(s, 1.75)
 
 
 func mast_r(y: float) -> float:
@@ -207,19 +222,43 @@ func mast_r(y: float) -> float:
 ## Point du bras de wishbone (sg = +1 bras +X, -1 bras -X), s de 0 (tête) à 1 (arrière).
 func boom_point(s: float, sg: float) -> Vector3:
 	var z0 := mast_z(BOOM_H) - 0.08
-	var hw := 0.045 + 0.285 * sin(PI * pow(clampf(s, 0.0, 1.0), 0.85))
+	# forme en goutte (wishbone de slalom) : tête ronde, plus large vers 22 % (≈ 50 cm),
+	# puis bras presque droits qui se resserrent jusqu'à un arrière étroit (≈ 11 cm)
+	var sc := clampf(s, 0.0, 1.0)
+	var hw: float
+	if sc < 0.22:
+		hw = 0.25 * pow(sin(PI * 0.5 * sc / 0.22), 0.6)
+	else:
+		hw = lerpf(0.25, 0.055, pow((sc - 0.22) / 0.78, 0.9))
 	return Vector3(sg * hw, BOOM_H + 0.08 * s, z0 + s * _boom_len)
 
 
 ## Corde du fourreau (large à 4 cambers sur la voile course).
+## Fourreau large (cambers), qui s'élargit encore dans le haut comme sur les voiles de slalom
+## et de course actuelles, puis se referme sous la têtière.
+## Largeur du fourreau : maximale à hauteur de wishbone, plus fine en bas, puis se réduit
+## progressivement jusqu'à la tête.
 func _sleeve_chord(s: float) -> float:
-	if _race:
-		return lerpf(0.235, 0.065, s)
-	return lerpf(0.17, 0.05, s)
+	var peak := 0.24 if not _race else (0.29 if not _rafale else 0.32)
+	var sb := clampf((BOOM_H - TACK_Y) / (_head_y - TACK_Y), 0.05, 0.6)
+	var f: float
+	if s < sb:
+		f = lerpf(0.55, 1.0, smoothstep(0.0, 1.0, s / sb))
+	else:
+		f = lerpf(1.0, 0.32, pow((s - sb) / (1.0 - sb), 0.85))
+	return peak * f * (1.0 - 0.3 * smoothstep(0.95, 1.0, s)) * _k
 
 
 func _sleeve_half(y: float, s: float) -> float:
-	return mast_r(y) + lerpf(0.02, 0.01, s)
+	var sb := clampf((BOOM_H - TACK_Y) / (_head_y - TACK_Y), 0.05, 0.6)
+	var bulge := exp(-pow((s - sb) / 0.22, 2.0))
+	return mast_r(y) + lerpf(0.022, 0.014, s) + 0.026 * bulge
+
+
+## Découpe en creux dans la bordure (relevée en arrondi), à ~22 % depuis le pied de mât.
+func _foot_notch(u: float) -> float:
+	var d := (u - 0.22) / 0.075
+	return 0.13 * _k * exp(-pow(absf(d), 2.6))
 
 
 static func _bez3(a: Vector3, b: Vector3, c: Vector3, d: Vector3, t: float) -> Vector3:
@@ -259,18 +298,30 @@ func _alloc_buffers() -> void:
 	_bv.resize(nb * BATTEN_R * BATTEN_P)
 	_bn.resize(_bv.size())
 	_bc.resize(_bv.size())
-	var cam := Color(0.03, 0.03, 0.035)
 	for b in nb:
 		_tube_indices(_bi, BATTEN_R, BATTEN_P, b * BATTEN_R * BATTEN_P)
+	_color_battens()
+	_arr.resize(Mesh.ARRAY_MAX)
+
+
+## Couleurs des lattes : voile course = fourreaux turquoise et 4 cames ; RafaleSail = lattes
+## orange et 3 cames (sur les 3 lattes basses seulement).
+func _color_battens() -> void:
+	if _bc.is_empty():
+		return
+	var cam := Color(0.03, 0.03, 0.035)
+	for b in BATTENS.size():
 		for r in BATTEN_R:
-			var col := RACE_TURQ
+			var col := RAFALE_ORANGE if _rafale else (RACE_TURQ if _race else accent)
 			if r < 2:
-				col = cam
+				if _rafale and b >= 3:
+					col = RAFALE_TEAL.darkened(0.3) if r == 0 else RAFALE_ORANGE
+				else:
+					col = cam
 			elif r == BATTEN_R - 1:
 				col = Color(0.08, 0.08, 0.09)
 			for j in BATTEN_P:
 				_bc[(b * BATTEN_R + r) * BATTEN_P + j] = col
-	_arr.resize(Mesh.ARRAY_MAX)
 
 
 static func _tube_indices(idx: PackedInt32Array, rings: int, pts: int, base: int) -> void:
@@ -306,26 +357,25 @@ func _rebuild() -> void:
 	var clew := _clew_point()
 	var head_l := _luff_point(head_s, belly)
 	var span := _head_y - BOOM_H
-	var head_r := Vector3(0.0, _head_y - 0.12 * _k, mast_z(_head_y) + 0.17 * _k)
-	var f1 := Vector3(0.0, -0.05, tack.z + 0.6 * _k)
-	var f2 := Vector3(0.0, 0.25, clew.z - 0.6 * _k)
-	var l1 := Vector3(0.0, BOOM_H + 0.28 * span, clew.z - 0.03 * _k)
-	var l2 := Vector3(0.0, BOOM_H + 0.70 * span, mast_z(BOOM_H + 0.7 * span) + 1.0 * _k)
-	if _race:
-		# Têtière coupée en biais, chute très arrondie (rond fort), bordure au ras du pont.
-		head_r = Vector3(0.0, _head_y - 0.42 * _k, mast_z(_head_y) + 0.36 * _k)
-		f1 = Vector3(0.0, -0.07, tack.z + 0.6 * _k)
-		f2 = Vector3(0.0, 0.1, clew.z - 0.55 * _k)
-		l1 = Vector3(0.0, BOOM_H + 0.3 * span, clew.z + 0.06 * _k)
-		l2 = Vector3(0.0, BOOM_H + 0.72 * span, mast_z(BOOM_H + 0.72 * span) + 1.2 * _k)
+	# Voiles modernes (slalom / course) : têtière large coupée à plat, chute droite et
+	# tendue (à peine un rond), bordure découpée qui plonge vers le pied de mât.
+	var head_w := 0.58 if not _race else (0.68 if not _rafale else 0.8)
+	var head_r := Vector3(0.0, _head_y - 0.14 * _k, mast_z(_head_y) + head_w * _k)
+	var l1 := clew.lerp(head_r, 0.33) + Vector3(0.0, 0.0, 0.045 * _k)
+	var l2 := clew.lerp(head_r, 0.67) + Vector3(0.0, 0.0, 0.045 * _k)
+	var f1 := tack.lerp(clew, 0.33) + Vector3(0.0, -0.1, 0.0)
+	var f2 := tack.lerp(clew, 0.7) + Vector3(0.0, -0.06, 0.0)
 
 	# Bordure molle : creux profond et chute qui ferme ; dure : voile plate, chute qui ouvre.
 	# Faseyement : les lattes tiennent le profil (chaque latte reste une courbe rigide qui ne
 	# bouge qu'en bloc), les panneaux entre lattes frémissent de quelques centimètres à 8-14 Hz,
 	# seules la chute et la bordure claquent vraiment. Le creux se perd en partie.
-	var fl := _flutter * (0.5 if _race else 1.0)
-	var depth_frac := (0.035 + 0.1 * _camber) * lerpf(1.3, 0.72, outhaul) * (1.0 - 0.45 * fl)
-	var twist_max := 0.04 + 0.42 * _twist + lerpf(-0.05, 0.12, outhaul) + 0.1 * fl
+	# RafaleSail : 3 cambers, rigide ; seul le haut de la chute (coin haut arrière) faseye.
+	var fl := _flutter * (0.5 if model == "race" else 1.0)
+	var depth_frac := (0.035 + 0.1 * _camber) * lerpf(1.3, 0.72, outhaul) * (1.0 - (0.15 if _rafale else 0.45) * fl)
+	if _rafale:
+		depth_frac *= 1.12
+	var twist_max := (0.04 + 0.42 * _twist + lerpf(-0.05, 0.12, outhaul) + 0.1 * fl) * (0.7 if _rafale else 1.0)
 	var tt := _clock * TAU
 	var a_block := 0.025 * fl * _k     # déplacement d'ensemble d'une latte
 	var a_panel := 0.035 * fl          # frémissement entre lattes
@@ -362,20 +412,27 @@ func _rebuild() -> void:
 			var u := float(c) / (COLS - 1)
 			# Carreau de Coons sur le contour.
 			var fu := _bez3(tack, f1, f2, clew, u)
+			# encoche de bordure entre le pied de mât et le point d'écoute
+			fu.y += _foot_notch(u)
 			var tu := head_l.lerp(head_r, u)
 			var p := fu * (1.0 - v) + tu * v + lp * (1.0 - u) + rp * u \
 				- (tack * ((1.0 - u) * (1.0 - v)) + clew * (u * (1.0 - v)) + head_l * ((1.0 - u) * v) + head_r * (u * v))
-			var prof := pow(u, 0.75) * (1.0 - u) / 0.3027
+			var prof := pow(u, 0.5) * (1.0 - u) / 0.385 if _rafale else pow(u, 0.75) * (1.0 - u) / 0.3027
 			var dz := p.z - lp.z
 			var x := belly * (depth * prof + dz * sb)
 			x += lp.x * (1.0 - u)
 			var zf := 0.0
 			if fl > 0.0:
-				x += block * u
+				var fm := 1.0
+				if _rafale:
+					fm = smoothstep(0.68, 0.9, v) * smoothstep(0.45, 0.85, u)
+				x += block * u * fm
 				var dist := u * chord
-				x += a_panel * w_panel * sin(PI * u) * sin(dist * 9.0 - tt * 11.0 + v * 13.0)
+				x += a_panel * w_panel * sin(PI * u) * sin(dist * 9.0 - tt * 11.0 + v * 13.0) * fm
 				var lk := clampf((u - 0.8) / 0.2, 0.0, 1.0)
 				var free := maxf(lk * lk, w_foot * w_foot * sin(PI * u))
+				if _rafale:
+					free = fm * 1.6
 				var slap := sin(tt * 9.0 + v * 17.0 + u * 4.0) + 0.4 * sin(tt * 13.5 + v * 29.0)
 				x += a_leech * free * slap
 				zf = -0.15 * a_leech * lk * absf(slap)
@@ -435,7 +492,7 @@ func _rebuild() -> void:
 			if n1.length_squared() < 0.5:
 				n1 = Vector3.RIGHT
 			var n2 := tan.cross(n1)
-			var rr := 0.0 if hidden else 0.005
+			var rr := 0.0 if hidden else 0.011
 			for j in 3:
 				var ang := TAU * j / 3.0
 				_lv[base_i + k * 3 + j] = q + (n1 * cos(ang) + n2 * sin(ang)) * rr
@@ -456,7 +513,7 @@ func _rebuild() -> void:
 	_arr[Mesh.ARRAY_NORMAL] = _ln
 	_arr[Mesh.ARRAY_INDEX] = _li
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arr)
-	if _race:
+	if true:
 		_build_battens(belly)
 		_arr[Mesh.ARRAY_VERTEX] = _bv
 		_arr[Mesh.ARRAY_NORMAL] = _bn
@@ -471,8 +528,22 @@ func _rebuild() -> void:
 	_mesh.surface_set_material(0, _mat_sail)
 	_mesh.surface_set_material(1, _mat_sleeve)
 	_mesh.surface_set_material(2, _mat_line)
-	if _race:
-		_mesh.surface_set_material(3, _mat_batten)
+	_mesh.surface_set_material(3, _mat_batten)
+
+
+## Points de la voile en coordonnées globales : grille régulière du triangle
+## amure / tête / point d'écoute (sert à savoir quelle part de la voile touche l'eau).
+func sail_points(n: int = 6) -> PackedVector3Array:
+	var a := Vector3(0.0, TACK_Y, mast_z(TACK_Y))
+	var h := Vector3(0.0, _head_y, mast_z(_head_y))
+	var c := _clew_point()
+	var out := PackedVector3Array()
+	for i in n + 1:
+		for j in n + 1 - i:
+			var u := float(i) / n
+			var v := float(j) / n
+			out.append(_to_global_turn(a + (h - a) * u + (c - a) * v))
+	return out
 
 
 ## Point d'écoute (repère tournant), reculé quand la bordure est molle.
@@ -670,126 +741,155 @@ func _make_materials() -> void:
 	_mat_batten.metallic_specular = 0.5
 
 
-## Texture de la voile : monofilm translucide, panneaux colorés, x-ply, coutures, lattes.
-## u = 0 au guindant, 1 à la chute ; ligne 0 de l'image = têtière.
+## Détails communs à toutes les voiles (u = 0 guindant, 1 chute ; v = 0 bordure, 1 têtière) :
+## fourreaux des grandes lattes, lattes intermédiaires courtes côté chute, ruban de chute,
+## renforts d'écoute, d'amure et de têtière, coutures fines.
+static func _sail_details(c: Color, u: float, v: float, batten: Color, trim: Color) -> Color:
+	# coutures horizontales fines entre panneaux (légèrement plus opaques)
+	if fposmod(v * 22.0 - u * 1.2, 1.0) < 0.018 and c.a > 0.2:
+		c = Color(c.r * 0.88, c.g * 0.88, c.b * 0.88, maxf(c.a, 0.6))
+	# grandes lattes : fourreau sur toute la corde
+	for b: float in BATTENS:
+		var d := absf(v - b)
+		if d < 0.0055 and u < 0.988:
+			c = batten
+		elif d < 0.0085 and u < 0.988:
+			c = Color(c.r * 0.7, c.g * 0.7, c.b * 0.7, maxf(c.a, 0.85))
+	# lattes intermédiaires : courtes, entre deux grandes, côté chute
+	for k in BATTENS.size() - 1:
+		var mid := (float(BATTENS[k]) + float(BATTENS[k + 1])) * 0.5
+		if absf(v - mid) < 0.004 and u > 0.76 and u < 0.988:
+			c = batten
+	# ruban de chute et de bordure
+	if u > 0.986 or v < 0.008:
+		c = trim
+	# renforts : point d'écoute, amure, têtière (dacron superposé)
+	var clew_d := Vector2(1.0 - u, v * 0.5).length()
+	if clew_d < 0.11:
+		c = c.lerp(trim, 0.7 if clew_d < 0.07 else 0.35)
+	if u < 0.07 and v < 0.06:
+		c = c.lerp(trim, 0.8)
+	if v > 0.975:
+		c = trim
+	return c
+
+
+## Voile slalom (esprit des voiles freerace/slalom actuelles) : haut et chute en panneaux
+## bleu-vert soutenus, grand panneau blanc au milieu, fenêtre de monofilm clair en bas,
+## panneau de bordure foncé, fourreau et lattes à la couleur d'accent.
 static func _sail_texture(acc: Color) -> ImageTexture:
-	var w := 128
-	var h := 256
+	var w := 256
+	var h := 512
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var film := Color(0.84, 0.87, 0.9, 0.5)
-	var clear := Color(0.93, 0.95, 0.97, 0.1)
-	var tape := Color(0.25, 0.26, 0.28, 0.85)
-	var xply := Color(0.16, 0.17, 0.19, 0.82)
-	var white := Color(0.95, 0.95, 0.95, 0.85)
-	var dark := Color(0.06, 0.06, 0.07, 0.95)
-	var acc_a := Color(acc.r, acc.g, acc.b, 0.8)
-	var acc_t := Color(acc.r, acc.g, acc.b, 0.55)
+	var teal := Color(0.03, 0.3, 0.33, 0.92)
+	var teal_dk := Color(0.02, 0.18, 0.21, 0.94)
+	var white := Color(0.96, 0.97, 0.97, 0.86)
+	var clear := Color(0.92, 0.95, 0.97, 0.12)
+	var trim := Color(0.06, 0.08, 0.09, 0.96)
+	var bat := Color(acc.r, acc.g, acc.b, 0.97)
 	for y in h:
 		var v := 1.0 - (float(y) + 0.5) / h
 		for x in w:
 			var u := (float(x) + 0.5) / w
-			var c := film
-			# Panneau bas (bordure) à l'accent.
-			if v < 0.06 + 0.05 * u:
-				c = acc_a
-			# Bande x-ply diagonale avec quadrillage.
-			var dg := v - 0.40 + 0.22 * (u - 0.5)
-			if dg > 0.0 and dg < 0.1:
-				c = xply
-				if fposmod(u * 40.0, 1.0) < 0.12 or fposmod(v * 80.0, 1.0) < 0.12:
-					c = Color(0.3, 0.31, 0.33, 0.85)
-			elif dg > 0.1 and dg < 0.115:
-				c = acc_a
-			# Fenêtres en monofilm clair (visibilité sous le vent), bordées d'un ruban.
-			var win := _window(u, v, 0.07, 0.5, 0.085, 0.19)
-			if win == 0:
-				win = _window(u, v, 0.1, 0.45, 0.215, 0.315)
-			if win == 0 and v > 0.5:
-				win = _window(u, v, 0.12, 0.42, 0.625, 0.725)
+			var c := teal
+			# grand panneau blanc au milieu, coupe en biais
+			var lo := 0.2 + 0.08 * u
+			var hi := 0.6 - 0.12 * u
+			if v > lo and v < hi:
+				c = white.lerp(teal, smoothstep(0.7, 1.0, u) * 0.6)
+			# fenêtre de monofilm clair dans le bas, côté guindant
+			var win := _window(u, v, 0.08, 0.55, 0.07, 0.19)
 			if win == 1:
 				c = clear
 			elif win == 2:
-				c = tape
-			# Panneau blanc vers la chute, sous la latte 6.
-			if u > 0.62 and v > 0.62 and v < 0.73 + 0.06 * (u - 0.62):
-				c = white
-			# Têtière accent translucide.
-			if v > 0.86 - 0.05 * u:
-				c = acc_t
-			if v > 0.955:
-				c = acc_a
-			# Coutures entre panneaux (légèrement plus opaques).
-			if fposmod(v * 14.0 + u * 1.5, 1.0) < 0.03:
-				c = Color(c.r * 0.85, c.g * 0.85, c.b * 0.85, maxf(c.a, 0.55))
-			# Lattes (fourreaux sombres) : 7 lignes d'iso-v.
-			for b: float in BATTENS:
-				if absf(v - b) < 0.0045 and u < 0.985:
-					c = dark
-			# Renforts : chute, bordure, point d'écoute.
-			if u > 0.985 or v < 0.008:
-				c = dark
-			if u > 0.9 and v < 0.06:
-				c = Color(0.1, 0.1, 0.11, 0.9)
-			img.set_pixel(x, y, c)
+				c = trim
+			# fin liseré clair courbe sous le panneau du haut
+			if absf(v - (hi + 0.03 + 0.03 * sin(PI * u))) < 0.004 and u < 0.85:
+				c = Color(0.9, 0.95, 0.96, 0.9)
+			if v > 0.8:
+				c = c.lerp(teal_dk, clampf((v - 0.8) / 0.12, 0.0, 1.0))
+			if v < 0.07 - 0.03 * u:
+				c = teal_dk
+			img.set_pixel(x, y, _sail_details(c, u, v, bat, trim))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 
-## Texture de la voile course : panneaux rouge profond, panneau central blanc/rose,
-## grandes fenêtres claires dans la moitié basse, liseré turquoise en bordure et au point
-## d'écoute, coutures radiales depuis l'écoute, têtière sombre.
+## Voile course (esprit des voiles de course à cambers) : haut bleu violet qui vire au
+## rouge, motif d'anneaux concentriques, grand panneau blanc en bas, panneaux rouges en
+## bordure, liserés turquoise.
 static func _race_texture() -> ImageTexture:
-	var w := 128
-	var h := 256
+	var w := 256
+	var h := 512
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var red := Color(0.6, 0.035, 0.07, 0.86)
-	var red_dk := Color(0.38, 0.02, 0.05, 0.9)
-	var white := Color(0.97, 0.93, 0.94, 0.84)
-	var pink := Color(0.98, 0.62, 0.72, 0.82)
-	var clear := Color(0.93, 0.95, 0.97, 0.1)
-	var tape := Color(0.12, 0.12, 0.13, 0.88)
-	var turq := Color(RACE_TURQ.r, RACE_TURQ.g, RACE_TURQ.b, 0.92)
-	var dark := Color(0.05, 0.05, 0.06, 0.95)
+	var violet := Color(0.24, 0.12, 0.62, 0.9)
+	var red := Color(0.86, 0.16, 0.16, 0.88)
+	var white := Color(0.96, 0.96, 0.97, 0.86)
+	var navy := Color(0.06, 0.08, 0.32, 0.96)
+	var turq := Color(RACE_TURQ.r, RACE_TURQ.g, RACE_TURQ.b, 0.95)
+	var clear := Color(0.92, 0.95, 0.97, 0.12)
 	for y in h:
 		var v := 1.0 - (float(y) + 0.5) / h
 		for x in w:
 			var u := (float(x) + 0.5) / w
-			var c := red
-			# Panneau central blanc qui vire au rose vers la chute, bords en biais.
-			var mid_lo := 0.43 + 0.1 * (u - 0.5)
-			var mid_hi := 0.6 + 0.06 * (u - 0.5)
-			if v > mid_lo and v < mid_hi:
-				c = white.lerp(pink, smoothstep(0.35, 0.95, u))
-			elif absf(v - mid_lo) < 0.012 or absf(v - mid_hi) < 0.012:
-				c = red_dk
-			# Haut plus sombre et têtière noire.
-			if v > 0.8:
-				c = red.lerp(red_dk, clampf((v - 0.8) / 0.12, 0.0, 1.0))
-			if v > 0.955:
-				c = dark
-			# Grandes fenêtres claires dans la moitié basse.
-			var win := _window(u, v, 0.06, 0.56, 0.075, 0.2)
-			if win == 0:
-				win = _window(u, v, 0.08, 0.52, 0.235, 0.37)
-			if win == 1:
-				c = clear
-			elif win == 2:
-				c = tape
-			# Coutures radiales depuis le point d'écoute (u = 1, v = 0).
-			var ang := atan2(v, 1.0 - u)
-			if u < 0.97 and fposmod(ang * 9.0, 1.0) < 0.035 and c.a > 0.5:
-				c = Color(c.r * 0.8, c.g * 0.8, c.b * 0.8, c.a)
-			# Liseré turquoise en bordure et renfort turquoise au point d'écoute.
-			if v < 0.03 + 0.012 * u:
+			var c := violet.lerp(red, smoothstep(0.75, 0.38, v))
+			# anneaux concentriques autour d'un point au milieu de la voile
+			var rr := Vector2((u - 0.35) * 1.0, (v - 0.42) * 1.9).length()
+			if rr < 0.55 and v > 0.32 and fposmod(rr * 38.0, 1.0) < 0.22:
+				c = Color(c.r * 0.82, c.g * 0.78, c.b * 0.85, c.a)
+			# grand panneau blanc dans le bas
+			if v < 0.33 - 0.04 * u and v > 0.12:
+				c = white
+				if u > 0.55:
+					c = white.lerp(clear, smoothstep(0.55, 0.9, u) * 0.6)
+			# panneaux rouges en bordure (coupe en biais) et liseré turquoise
+			if v < 0.12 - 0.06 * u:
+				c = red
+			if absf(v - (0.12 - 0.06 * u)) < 0.005:
 				c = turq
-			if u > 0.84 and v < 0.035 + 0.5 * (u - 0.84):
+			# bande turquoise le long du guindant (derrière le fourreau)
+			if u < 0.035:
 				c = turq
-			# Ruban de chute sombre et renfort de point d'amure.
-			if u > 0.985 or v < 0.006:
-				c = dark
-			if u < 0.06 and v < 0.05:
-				c = dark
-			img.set_pixel(x, y, c)
+			img.set_pixel(x, y, _sail_details(c, u, v, navy, navy))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## Texture RafaleSail (d'après la photo, sans logo) : panneaux bleu-vert foncé en haut et en
+## bas, grand panneau central blanc qui fond vers le bleu-vert côté chute, fin liseré blanc
+## courbe, coutures de panneaux, ruban de chute sombre.
+static func _rafale_texture() -> ImageTexture:
+	var w := 256
+	var h := 512
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var teal := Color(RAFALE_TEAL.r, RAFALE_TEAL.g, RAFALE_TEAL.b, 0.9)
+	var teal_dk := Color(0.01, 0.1, 0.12, 0.93)
+	var white := Color(0.96, 0.97, 0.97, 0.86)
+	var dark := Color(0.04, 0.05, 0.06, 0.95)
+	var orange := Color(RAFALE_ORANGE.r, RAFALE_ORANGE.g, RAFALE_ORANGE.b, 0.92)
+	for y in h:
+		var v := 1.0 - (float(y) + 0.5) / h
+		for x in w:
+			var u := (float(x) + 0.5) / w
+			var c := teal
+			# Panneau central blanc, bords courbes, qui vire au bleu-vert vers la chute.
+			var lo := 0.3 + 0.12 * u + 0.05 * sin(PI * u)
+			var hi := 0.68 - 0.1 * u + 0.04 * sin(PI * u)
+			if v > lo and v < hi:
+				c = white.lerp(teal, smoothstep(0.55, 0.98, u) * 0.85)
+			# Liseré blanc fin et courbe sous le panneau du haut.
+			var arc := hi + 0.035 + 0.03 * sin(PI * u * 0.9)
+			if absf(v - arc) < 0.006 and u < 0.9:
+				c = white
+			# Haut plus sombre.
+			if v > 0.82:
+				c = c.lerp(teal_dk, clampf((v - 0.82) / 0.1, 0.0, 1.0))
+			# Coutures entre panneaux.
+			if fposmod(v * 12.0 - u * 0.8, 1.0) < 0.025 and c.a > 0.5:
+				c = Color(c.r * 0.82, c.g * 0.82, c.b * 0.82, c.a)
+			if u > 0.88 and v < 0.03 + 0.4 * (u - 0.88):
+				c = orange
+			img.set_pixel(x, y, _sail_details(c, u, v, orange, dark))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

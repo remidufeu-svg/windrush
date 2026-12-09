@@ -29,6 +29,7 @@ var _custom := {}                 # vent / rafales / houle réglés à la main (
 var grain_t := -1.0               # temps écoulé dans le grain en cours (-1 : pas de grain)
 var grain_len := 90.0
 var grain_k := 0.0                # 0..1 : force du grain
+var storm := 0.0                  # 0..1 : tempête forcée (grosse houle) : ciel bas, pluie, rafales
 var cur := {"kts": 18.0, "gust": 25.0, "swell": 1.1, "cover": 0.72, "dark": 0.3, "rain": 0.0}
 var wet := 0.0                    # eau sur l'objectif (pluie + gerbes)
 var _wet_burst := 0.0
@@ -105,7 +106,7 @@ func _target() -> Dictionary:
 	var base_kts: float = _custom.get("kts", L.kts) if _offset == 0 else L.kts
 	var base_gust: float = _custom.get("gust", L.gust) if _offset == 0 else L.gust
 	var base_swell: float = _custom.get("swell", L.swell) if _offset == 0 else L.swell
-	var g := grain_k
+	var g := maxf(grain_k, storm)
 	return {
 		"kts": base_kts * (1.0 + 0.35 * g),
 		"gust": minf(base_gust + 15.0 * g, 35.0),

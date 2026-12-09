@@ -37,6 +37,8 @@ const REEFS_FALLBACK := [[-330.0, -400.0, 55.0], [190.0, -470.0, 50.0], [650.0, 
 var main = null
 var active := false
 var phase := ""
+var _line_side := 0.0      # distance signée à la ligne active (> 0 : au-delà)
+var _ocs_t := 0.0          # temps passé en départ volé (rappel sonore)
 var countdown := 0.0
 var elapsed := 0.0
 var leg := 0                       # 0 = avant le départ ; k = bord k en cours (1..N)
@@ -123,6 +125,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 	var h: Vector2 = headings[n_legs - 1] if leg == n_legs else headings[0]
 	var side := (pp - line_c).dot(h)
 	var lat := (pp - line_c).dot(Vector2(-h.y, h.x))
+	_line_side = side
 	if not _have_prev or (leg == n_legs and _prev_was_start()):
 		_prev_side = side
 		_prev_lat = lat
@@ -147,12 +150,18 @@ func update(dt: float, player_pos: Vector3) -> void:
 				sound.emit("horn")
 				if side > 0.0:
 					phase = "ocs"
-					message.emit("Départ anticipé : repassez la ligne", "bad")
+					_ocs_t = 0.0
+					# rappel individuel : pavillon X et second coup de corne
+					message.emit("DÉPART VOLÉ (OCS) : repassez derrière la ligne", "bad")
+					sound.emit("horn")
 				else:
 					phase = "racing"
 					message.emit("Partez ! Franchissez la ligne", "good")
 		"ocs":
 			elapsed += dt
+			_ocs_t += dt
+			if fmod(_ocs_t, 6.0) < dt:
+				sound.emit("beep")
 			if side < 0.0:
 				phase = "racing"
 				message.emit("Départ réparé : franchissez la ligne", "info")
@@ -202,8 +211,10 @@ func hud_data() -> Dictionary:
 		"active": active,
 		"phase": phase,
 		"countdown_s": countdown,
+		"line_side": _line_side,
 		"elapsed_s": elapsed,
 		"next_mark": label,
+		"next_xz": _target_point(),
 		"next_dist": dv.length(),
 		"next_bearing_deg": brg,
 		"best_s": best_s,
@@ -575,43 +586,73 @@ func _save_best() -> void:
 
 # --- Bouées ---------------------------------------------------------------------------
 
-var _mat: StandardMaterial3D
-var _band_mat: StandardMaterial3D
-var _cyl: CylinderMesh
-var _cyl_band: CylinderMesh
-var _cone: CylinderMesh
-var _cone_band: CylinderMesh
+var _mat: ShaderMaterial
+var _band_mat: ShaderMaterial
+var _mark_mesh: ArrayMesh
+var _line_mesh: ArrayMesh
+var _handle_mat: StandardMaterial3D
+const MARK_YELLOW := Color(1.0, 0.82, 0.02)
 
 
 func _make_meshes() -> void:
 	if _mat != null:
 		return
-	_mat = StandardMaterial3D.new()
-	_mat.albedo_color = ORANGE
-	_mat.roughness = 0.38
-	_mat.metallic_specular = 0.6
-	_mat.rim_enabled = true
-	_mat.rim = 0.25
-	_band_mat = StandardMaterial3D.new()
-	_band_mat.albedo_color = Color(0.95, 0.95, 0.92)
-	_band_mat.roughness = 0.5
-	# Bouées d'empannage : grands cylindres gonflables (Ø 1,4 m, 1,9 m), bande blanche.
-	_cyl = _cyl_mesh(0.7, 0.7, 1.9, 20, _mat)
-	_cyl_band = _cyl_mesh(0.715, 0.715, 0.22, 20, _band_mat)
-	# Bouées de ligne : cônes gonflables (Ø 1,2 m à la base, 1,5 m).
-	_cone = _cyl_mesh(0.1, 0.6, 1.5, 18, _mat)
-	_cone_band = _cyl_mesh(0.43, 0.5, 0.18, 18, _band_mat)
+	# PVC gonflable jaune brillant, très peu marqué (shaders/buoy_paint.gdshader)
+	_mat = Props._paint(MARK_YELLOW, 0.16, 0.18, 5.0, 0.0)
+	_band_mat = _mat
+	_handle_mat = StandardMaterial3D.new()
+	_handle_mat.albedo_color = Color(0.82, 0.66, 0.02)
+	_handle_mat.roughness = 0.35
+	# Bouées de parcours gonflables : cube aux arêtes très arrondies, plis de soudure en haut
+	# et en bas. Empannages : 1,5 m de large, 1,6 m de haut ; ligne : 1,15 m x 1,25 m.
+	_mark_mesh = inflatable_mesh(0.75, 0.8)
+	_line_mesh = inflatable_mesh(0.58, 0.62)
 
 
-static func _cyl_mesh(top: float, bottom: float, h: float, seg: int, mat: Material) -> CylinderMesh:
-	var c := CylinderMesh.new()
-	c.top_radius = top
-	c.bottom_radius = bottom
-	c.height = h
-	c.radial_segments = seg
-	c.rings = 1
-	c.material = mat
-	return c
+## Coussin gonflable : section en carré arrondi (superellipse) et profil vertical arrondi,
+## plis radiaux près des soudures du haut et du bas, couture verticale au milieu des faces.
+## Origine au centre du volume.
+static func inflatable_mesh(half_w: float, half_h: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seg := 72
+	var rings := 30
+	var n_plan := 3.4
+	var m_prof := 4.6
+	for j in rings + 1:
+		var phi := lerpf(-PI * 0.5, PI * 0.5, float(j) / rings)
+		var cp := cos(phi)
+		var sp := sin(phi)
+		var pr := pow(absf(cp), 2.0 / m_prof)
+		var py := signf(sp) * pow(absf(sp), 2.0 / m_prof)
+		for i in seg + 1:
+			var th := TAU * float(i) / seg
+			var ct := cos(th)
+			var s_t := sin(th)
+			var rp := 1.0 / pow(pow(absf(ct), n_plan) + pow(absf(s_t), n_plan), 1.0 / n_plan)
+			var r := rp * pr
+			# plis de soudure : ondulations radiales qui s'effacent vers le milieu
+			var edge := smoothstep(0.55, 0.92, absf(py)) * (1.0 - smoothstep(0.97, 1.0, absf(py)))
+			r *= 1.0 - edge * (0.018 + 0.012 * sin(th * 31.0 + py * 3.0)) * (0.6 + 0.4 * sin(th * 9.0))
+			# couture verticale (soudure) au milieu de chaque face : léger creux
+			var face := absf(sin(th * 2.0))
+			r *= 1.0 - 0.012 * smoothstep(0.985, 1.0, 1.0 - face) * (1.0 - edge)
+			# face légèrement bombée sous la pression
+			r *= 1.0 + 0.025 * (1.0 - absf(py)) * pow(absf(sin(th * 2.0)), 0.5)
+			st.set_uv(Vector2(float(i) / seg, float(j) / rings))
+			st.add_vertex(Vector3(ct * r * half_w, py * half_h, s_t * r * half_w))
+	for j in rings:
+		for i in seg:
+			var a := j * (seg + 1) + i
+			var b := a + seg + 1
+			st.add_index(a)
+			st.add_index(a + 1)
+			st.add_index(b)
+			st.add_index(a + 1)
+			st.add_index(b + 1)
+			st.add_index(b)
+	st.generate_normals()
+	return st.commit()
 
 
 ## (Re)crée les bouées pour le parcours courant : empannages, ligne de départ, arrivée.
@@ -635,26 +676,36 @@ func _build_buoys() -> void:
 	_buoys.clear()
 	for w in want:
 		if w[1]:
-			_add_buoy(w[0], _cyl, _cyl_band, 0.95, 1.25, 0.35, w[2])
+			_add_buoy(w[0], _mark_mesh, 0.75, 0.8, 0.42, w[2])
 		else:
-			_add_buoy(w[0], _cone, _cone_band, 0.75, 0.75, 0.28, w[2])
+			_add_buoy(w[0], _line_mesh, 0.58, 0.62, 0.32, w[2])
 	_show_buoys(vis)
 
 
-func _add_buoy(n: String, body: Mesh, band_mesh: Mesh, half_h: float, band_y: float,
-		draft: float, pos: Vector2) -> void:
+func _add_buoy(n: String, body: Mesh, half_w: float, half_h: float, draft: float, pos: Vector2) -> void:
 	var root := Node3D.new()
 	root.name = n
 	root.top_level = true
 	var mi := MeshInstance3D.new()
 	mi.mesh = body
 	mi.position.y = half_h
+	mi.material_override = _mat
+	mi.set_instance_shader_parameter("y_off", half_h)
 	root.add_child(mi)
-	var bi := MeshInstance3D.new()
-	bi.mesh = band_mesh
-	bi.position.y = band_y
-	bi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(bi)
+	# poignées latérales (sangles soudées) sur deux faces opposées
+	for sd: float in [-1.0, 1.0]:
+		var h := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = half_h * 0.16
+		tm.outer_radius = half_h * 0.16 + 0.035
+		tm.rings = 14
+		tm.ring_segments = 6
+		h.mesh = tm
+		h.material_override = _handle_mat
+		h.position = Vector3(sd * half_w * 1.0, half_h * 1.05, 0.0)
+		h.rotation = Vector3(0.0, 0.0, PI * 0.5)
+		h.scale = Vector3(1.0, 1.0, 1.6)
+		root.add_child(h)
 	add_child(root)
 	_buoys.append({"node": root, "pos": pos, "draft": draft, "up": Vector3.UP,
 		"spin": randf() * TAU})

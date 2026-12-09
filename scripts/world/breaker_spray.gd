@@ -152,7 +152,7 @@ func _process(delta: float) -> void:
 			continue
 		var ph3: Vector4 = waves.phase_of(2, x3, z3, t)
 		if ph3.z > 0.25 and ph3.x > 0.6 and ph3.y < 0.0:
-			_fire(Vector3(x3, 0.0, z3), waves.dir_of(2), clampf(ph3.z * 1.5, 0.5, 1.5), waves, t)
+			_fire(Vector3(x3, 0.0, z3), waves.dir_of(2, x3, z3), clampf(ph3.z * 1.5, 0.5, 1.5), waves, t)
 			return
 
 func _fire(p: Vector3, dir: Vector2, force: float, waves, t: float) -> void:

@@ -20,6 +20,24 @@ float clouds(vec2 uv) {
 	return smoothstep(1.0 - cover, 1.0 - cover + 0.32, d);
 }
 
+// Nuages volumétriques : couche de cumulus entre 1,1 et 2,9 km (p en km), base plate,
+// sommets bourgeonnants, densité poussée par la couverture du ciel.
+const float C_BASE = 1.1;
+const float C_TOP = 2.9;
+float cdens(vec3 p) {
+	vec2 uv = p.xz * 0.075 + wind_dir * TIME * cloud_speed;
+	float base = texture(cloud_noise, uv).r * 0.6 + texture(cloud_noise, uv * 2.3 + 0.37).r * 0.3 + texture(cloud_noise, uv * 5.3 + 0.71).r * 0.1;
+	float h = clamp((p.y - C_BASE) / (C_TOP - C_BASE), 0.0, 1.0);
+	// profil : base nette, sommet arrondi qui monte où la masse est forte
+	float prof = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.25 + 0.6 * base, 1.0, h));
+	float cov = clamp(cover * 1.15 + 0.06, 0.0, 1.0);
+	float d = (base - (1.0 - cov)) * 3.2 * prof;
+	// érosion des bords par un détail fin
+	float det = texture(cloud_noise, uv * 11.0 + vec2(h * 0.7, -h * 0.4)).r;
+	d -= det * 0.35 * (1.0 - clamp(d * 2.0, 0.0, 1.0));
+	return clamp(d, 0.0, 1.0);
+}
+
 void sky() {
 	vec3 d = EYEDIR;
 	float y = d.y;
@@ -33,17 +51,39 @@ void sky() {
 		col += LIGHT0_COLOR * smoothstep(0.99965, 0.99985, sd) * 24.0 * sun_vis;
 	}
 	if (clouds_on > 0.5 && y > 0.0) {
-		vec2 uv = d.xz / (y + 0.12) * 0.22 + wind_dir * TIME * cloud_speed;
-		float c = clouds(uv);
-		// auto-ombrage : un échantillon décalé vers le soleil
-		float cs = clouds(uv + ld.xz * 0.025);
-		vec3 cc = mix(cloud_lit, cloud_shade, clamp(cs - c * 0.4, 0.0, 1.0) * 0.9);
-		// liseré lumineux face au soleil
-		cc += LIGHT0_COLOR * pow(sd, 10.0) * (1.0 - c) * 0.6 * sun_vis;
-		// bords des nuages qui s'allument devant le soleil
-		cc += LIGHT0_COLOR * pow(sd, 30.0) * smoothstep(0.2, 0.6, c) * (1.0 - smoothstep(0.6, 0.95, c)) * 1.4 * sun_vis;
-		float fade = smoothstep(0.0, 0.18, y);
-		col = mix(col, cc, c * fade * 0.95);
+		// marche dans la couche nuageuse, avec un petit tir d'ombre vers le soleil à chaque pas
+		float yy = max(y, 0.035);
+		float t0 = C_BASE / yy;
+		float t1 = min(C_TOP / yy, t0 + 14.0);
+		const int N = 22;
+		float stp = (t1 - t0) / float(N);
+		float T = 1.0;
+		vec3 L = vec3(0.0);
+		// diffusion vers l'avant (liseré d'argent face au soleil)
+		float g = 0.6;
+		float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * sd, 1.5) * 0.08;
+		float jit = fract(sin(dot(d.xz, vec2(12.9898, 78.233))) * 43758.5453);
+		for (int i = 0; i < N; i++) {
+			float t = t0 + (float(i) + jit) * stp;
+			vec3 p = d * t;
+			float dn = cdens(p);
+			if (dn > 0.004) {
+				float sh = 0.0;
+				for (int j = 1; j <= 3; j++) {
+					sh += cdens(p + ld * 0.22 * float(j));
+				}
+				float light = exp(-sh * 1.9);
+				float powder = 1.0 - exp(-dn * 6.0);
+				vec3 lum = mix(cloud_shade * 0.85, cloud_lit, light * mix(0.6, 1.0, powder));
+				lum += LIGHT0_COLOR * hg * light * sun_vis;
+				float a = 1.0 - exp(-dn * stp * 2.6);
+				L += T * a * lum;
+				T *= 1.0 - a;
+				if (T < 0.03) break;
+			}
+		}
+		float fade = smoothstep(0.0, 0.12, y);
+		col = mix(col, col * T + L, fade);
 		// voile de brume au ras de l'horizon
 		col = mix(col, horizon, (1.0 - smoothstep(0.0, 0.08 + rain * 0.25, y)) * (0.6 + rain * 0.35));
 	}

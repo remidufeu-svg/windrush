@@ -59,25 +59,82 @@ func _draw() -> void:
 	var beam := _draw_lighthouse(sz, s, hy, lx)
 	_draw_sea(sz, s, hy, lx, beam)
 
-	var cx := sz.x * 0.5
-	var f_caps := UITheme.font_caps(int(10 * s))
-	var f := UITheme.font()
-	var title_size := int(54 * s)
-	var ty := sz.y * 0.36
-	UITheme.text(self, f_caps, Vector2(cx, ty), "BREIZH WINDSURF", title_size, Color(0.95, 0.95, 0.93), 0)
-	UITheme.text(self, f_caps, Vector2(cx, ty + 34 * s), "BAIE  ·  PHARE  ·  CLUB", int(13 * s), Color(0.95, 0.95, 0.93, 0.45), 0)
+	_draw_rider(sz, s, hy)
 
-	# étape et progression
-	var by := sz.y * 0.72
-	var bw := minf(420.0 * s, sz.x * 0.6)
-	UITheme.text(self, f, Vector2(cx, by - 14 * s), step_text, int(17 * s), Color(0.95, 0.95, 0.93, 0.85), 0)
-	draw_line(Vector2(cx - bw * 0.5, by), Vector2(cx + bw * 0.5, by), Color(1, 1, 1, 0.14), maxf(1.0, 2.0 * s))
-	draw_line(Vector2(cx - bw * 0.5, by), Vector2(cx - bw * 0.5 + bw * _shown, by), Color(1, 1, 1, 0.9), maxf(1.0, 2.0 * s))
-	UITheme.text(self, f, Vector2(cx, by + 30 * s), "%d %%" % int(round(_shown * 100.0)), int(12 * s), Color(1, 1, 1, 0.45), 0)
-	UITheme.text(self, f, Vector2(cx, sz.y - 46 * s), tip, int(15 * s), Color(0.95, 0.95, 0.93, 0.6), 0)
+	var cx := sz.x * 0.5
+	var f_caps := UITheme.font_caps(int(6 * s))
+	var f := UITheme.font()
+	# titre : gras italique « chrono », entrée en glissé, souligné turquoise
+	var title_size := int(96 * s)
+	var ty := sz.y * 0.34
+	var enter := clampf(_t / 0.8, 0.0, 1.0)
+	var slide := (1.0 - ease(enter, 0.3)) * 60.0 * s
+	var tcol := Color(0.97, 0.97, 0.95, enter)
+	UITheme.text(self, UITheme.font_num(), Vector2(cx - slide, ty), "WIND CHAOS", title_size, tcol, 0)
+	var uw := 330.0 * s * ease(clampf((_t - 0.3) / 0.7, 0.0, 1.0), 0.4)
+	draw_line(Vector2(cx - uw * 0.5, ty + 16 * s), Vector2(cx + uw * 0.5, ty + 16 * s), Color(UITheme.TURQ, 0.9), maxf(2.0, 4.0 * s), true)
+	UITheme.text(self, f_caps, Vector2(cx, ty + 48 * s), "BAIE  ·  PHARE  ·  CLUB", int(16 * s), Color(0.95, 0.95, 0.93, 0.5), 0)
+
+	# étape et progression : barre épaisse, petite planche qui avance au bout du remplissage
+	var by := sz.y * 0.74
+	var bw := minf(460.0 * s, sz.x * 0.6)
+	var x0 := cx - bw * 0.5
+	var th := maxf(3.0, 5.0 * s)
+	UITheme.text(self, f, Vector2(cx, by - 18 * s), step_text, int(20 * s), Color(0.95, 0.95, 0.93, 0.85), 0)
+	draw_line(Vector2(x0, by), Vector2(x0 + bw, by), Color(1, 1, 1, 0.12), th, true)
+	var xe := x0 + bw * _shown
+	if _shown > 0.001:
+		draw_line(Vector2(x0, by), Vector2(xe, by), Color(UITheme.TURQ, 0.95), th, true)
+		var gl := 0.5 + 0.5 * sin(_t * 6.0)
+		draw_circle(Vector2(xe, by), th * (1.2 + 0.4 * gl), Color(UITheme.TURQ, 0.35), true, -1.0, true)
+	# planche + voile miniature sur la barre
+	var bs := 9.0 * s
+	draw_colored_polygon(PackedVector2Array([Vector2(xe - bs * 1.6, by - th), Vector2(xe + bs * 1.8, by - th - bs * 0.15), Vector2(xe + bs * 1.4, by - th + bs * 0.3), Vector2(xe - bs * 1.6, by - th + bs * 0.25)]), Color(0.97, 0.97, 0.95))
+	draw_colored_polygon(PackedVector2Array([Vector2(xe + bs * 0.2, by - th - bs * 0.2), Vector2(xe - bs * 0.4, by - th - bs * 3.4), Vector2(xe - bs * 1.5, by - th - bs * 0.5)]), Color(UITheme.CORAL, 0.95))
+	UITheme.text(self, UITheme.font_num(), Vector2(cx, by + 40 * s), "%d %%" % int(round(_shown * 100.0)), int(22 * s), Color(1, 1, 1, 0.6), 0)
+	UITheme.text(self, f, Vector2(cx, sz.y - 46 * s), tip, int(18 * s), Color(0.95, 0.95, 0.93, 0.65), 0)
 
 
 # --- Décor ---------------------------------------------------------------------
+
+## Silhouette de planchiste au planing qui traverse la houle (contre-jour), gerbe derrière.
+func _draw_rider(sz: Vector2, s: float, hy: float) -> void:
+	var i := 4
+	var k := float(i) / float(LAYERS - 1)
+	var base := lerpf(hy + 3.0 * s, sz.y * 0.93, pow(k, 1.45))
+	var amp := lerpf(1.2, 15.0, pow(k, 1.3)) * s
+	var wl := lerpf(140.0, 820.0, k) * s
+	var span := sz.x + 300.0 * s
+	var x := fposmod(_t * 70.0 * s, span) - 150.0 * s
+	var y := _swell_y(x, i, k, base, amp, wl)
+	var y2 := _swell_y(x + 6.0, i, k, base, amp, wl)
+	var ang := atan2(y2 - y, 6.0)
+	var sc := 1.3 * s
+	var dark := Color(0.04, 0.05, 0.06, 0.95)
+	var xf := Transform2D(ang, Vector2(x, y - 2.0 * s))
+	draw_set_transform_matrix(xf)
+	# planche
+	draw_colored_polygon(PackedVector2Array([Vector2(-22, -1) * sc, Vector2(22, -3) * sc, Vector2(26, -1) * sc, Vector2(20, 1) * sc, Vector2(-22, 1) * sc]), dark)
+	# voile : guindant courbe, chute droite, lattes claires
+	var sail := PackedVector2Array([Vector2(4, -2) * sc, Vector2(10, -64) * sc, Vector2(-6, -58) * sc, Vector2(-20, -12) * sc])
+	draw_colored_polygon(sail, Color(0.06, 0.08, 0.09, 0.92))
+	for b in 5:
+		var t := 0.15 + 0.17 * float(b)
+		var a0 := Vector2(4, -2).lerp(Vector2(10, -64), t) * sc
+		var a1 := Vector2(-20, -12).lerp(Vector2(-6, -58), t) * sc
+		draw_line(a0, a1, Color(UITheme.TURQ, 0.35), maxf(1.0, 1.0 * s), true)
+	# rider penché au vent, bras vers le wishbone
+	draw_line(Vector2(-6, -1) * sc, Vector2(-12, -14) * sc, dark, 3.2 * sc, true)
+	draw_line(Vector2(-12, -14) * sc, Vector2(-16, -30) * sc, dark, 4.0 * sc, true)
+	draw_circle(Vector2(-17, -34) * sc, 3.2 * sc, dark, true, -1.0, true)
+	draw_line(Vector2(-16, -28) * sc, Vector2(-2, -26) * sc, dark, 2.0 * sc, true)
+	draw_line(Vector2(-2, -26) * sc, Vector2(-14, -24) * sc, Color(0.1, 0.1, 0.1), 1.6 * sc, true)
+	draw_set_transform_matrix(Transform2D())
+	# gerbe : gouttes claires derrière la planche
+	for j in 14:
+		var h := _hash(float(j), floorf(_t * 12.0))
+		var d := Vector2(-(14.0 + 30.0 * h) * s, -(4.0 + 16.0 * _hash(float(j) + 4.0, floorf(_t * 12.0))) * s)
+		draw_circle(Vector2(x, y) + d.rotated(ang), (0.8 + 1.4 * h) * s, Color(0.93, 0.95, 0.95, 0.35 * (1.0 - h * 0.6)), true, -1.0, true)
 
 const SKY_TOP := Color(0.06, 0.075, 0.09)
 const SKY_HOR := Color(0.30, 0.335, 0.355)

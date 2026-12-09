@@ -2,8 +2,9 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_always, cull_back, diffuse_burley, specular_schlick_ggx;
 
 // Vagues de Gerstner (mêmes formules que scripts/world/wave_field.gd)
-uniform vec4 wave_a[12];   // dir.x, dir.z, longueur d'onde, amplitude
-uniform vec4 wave_b[12];   // cambrure, phase, famille, célérité
+uniform vec4 wave_a[16];   // dir.x, dir.z, longueur d'onde, amplitude
+uniform vec4 wave_b[16];   // cambrure, phase, famille, célérité
+uniform vec2 sea_dir = vec2(1.0, 0.0);   // sens de la mer du vent (WaveField.sea_dir)
 uniform float time_s = 0.0;
 uniform vec3 cam_center = vec3(0.0);
 
@@ -16,6 +17,11 @@ uniform float gust_amount = 0.25;
 uniform sampler2D micro_a : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D micro_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D foam_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D lace_tex : filter_linear_mipmap, repeat_enable;     // réseau de bulles
+uniform sampler2D smooth_tex : filter_linear_mipmap, repeat_enable;   // bruit doux
+uniform vec4 splashes[2];   // chutes du rider : x, z, instant, force
+uniform vec4 wake_pts[24];  // sillage : x, z, âge (s), force ; le plus récent en premier
+uniform int wake_n = 0;
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform sampler2D depth_buf : hint_depth_texture, filter_linear;
 
@@ -26,10 +32,11 @@ uniform vec3 sun_col : source_color = vec3(1.0, 0.95, 0.88);
 
 uniform vec3 deep_col : source_color = vec3(0.012, 0.045, 0.052);
 uniform vec3 mid_col : source_color = vec3(0.025, 0.085, 0.085);
-uniform vec3 shallow_col : source_color = vec3(0.1, 0.27, 0.24);
+uniform vec3 shallow_col : source_color = vec3(0.1, 0.38, 0.38);
 uniform vec3 sss_col : source_color = vec3(0.08, 0.3, 0.26);
 uniform vec3 foam_col : source_color = vec3(0.86, 0.89, 0.88);
-uniform vec3 absorb = vec3(0.55, 0.16, 0.15);
+uniform vec3 absorb = vec3(0.62, 0.14, 0.12);
+uniform vec3 inscatter : source_color = vec3(0.03, 0.2, 0.27);   // bleu de l'eau vue à travers
 
 uniform float foam_on = 1.0;
 uniform float sss_on = 1.0;
@@ -75,30 +82,130 @@ float water_depth(vec2 p) {
 	return -texture(depth_tex, uv).r;
 }
 
-float kind_mask(float kind, float depth) {
-	if (kind < 0.5) return giga > 0.0 ? smoothstep(5.0, 27.0, depth) * 0.97 + 0.03 : clamp(depth / 10.0, 0.18, 1.0);
-	if (kind < 1.5) return clamp(depth / 6.0, 0.25, 1.0);
-	return shore_on * smoothstep(0.3, 1.4, depth) * (1.0 - smoothstep(4.5, 11.0, depth));
+// côte vue par les vagues de bord : x = distance à la côte lissée, y = cap de la normale
+// vers la terre, z = présence (zone de largeur variable). Identique à Terrain.coast_at.
+vec3 coast_at(vec2 p) {
+	vec2 uv = (p - depth_rect.xy) / depth_rect.zw;
+	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(-1000.0, 1.5707963, 0.0);
+	vec4 t = texture(depth_tex, uv);
+	return vec3(t.g, t.a, t.b);
 }
 
-// Groupes de vagues : la mer n'est pas régulière, des trains plus gros passent entre des zones
-// plus calmes. Identique dans wave_field.gd (grp).
-float grp(vec2 p, float kind) {
-	if (kind < 0.5) {
-		float e = 0.5 + 0.5 * sin(0.0045 * p.x + 0.0065 * p.y - 0.05 * time_s);
-		return 0.55 + 0.9 * e;
+float kind_mask(float kind, float depth, float band) {
+	if (kind < 0.5) return giga > 0.0 ? smoothstep(5.0, 27.0, depth) * 0.97 + 0.03 : clamp(depth / 10.0, 0.18, 1.0);
+	if (kind < 1.5) return clamp(depth / 6.0, 0.25, 1.0);
+	return shore_on * smoothstep(0.3, 1.4, depth) * band * (0.6 + 0.4 * (1.0 - smoothstep(3.0, 10.0, depth)));
+}
+
+// vecteur d'onde (≈ unitaire) et phase spatiale : les vagues de bord arrivent face à la côte
+vec2 kdir(vec4 a, float kind, vec3 co) {
+	if (kind < 1.5) return a.xy;
+	return vec2(cos(co.y), sin(co.y)) * a.y + vec2(a.x, 0.0);
+}
+// hachage sans sinus et bruit de valeur lissé (identiques à wave_field.gd)
+float h2(float i, float j) {
+	vec3 p3 = fract(vec3(mod(i, 289.0), mod(j, 289.0), mod(i, 289.0)) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+float vn(float x, float y) {
+	float i = floor(x), j = floor(y);
+	float fx = x - i, fy = y - j;
+	fx = fx * fx * (3.0 - 2.0 * fx);
+	fy = fy * fy * (3.0 - 2.0 * fy);
+	return mix(mix(h2(i, j), h2(i + 1.0, j), fx), mix(h2(i, j + 1.0), h2(i + 1.0, j + 1.0), fx), fy);
+}
+// vagues de bord : enveloppe qui voyage avec la crête (épaisseur variable, crêtes qui ont
+// une fin) et avance de tronçons entiers. Identique à WaveField._shore_env.
+vec2 shore_env(vec4 a, vec4 b, vec2 p, vec3 co, float t) {
+	if (b.z < 1.5) return vec2(1.0, 0.0);
+	float seed = b.y * 13.0;
+	float travel = a.y * co.x + a.x * p.x - b.w * t;
+	float env = smoothstep(0.22, 0.7, vn(p.x / 75.0 + seed, travel / 70.0)) * 1.35;
+	float off = (vn(p.x / 140.0 + seed, 7.3 + t * 0.015) - 0.5) * 16.0;
+	return vec2(env, off);
+}
+// Sillage : deux bourrelets qui partent des rails et s'écartent en V derrière la planche,
+// un léger creux entre eux. Renvoie vec2(hauteur, écume).
+vec2 wake_at(vec2 p) {
+	if (wake_n < 2) return vec2(0.0);
+	if (length(p - wake_pts[0].xy) > 90.0) return vec2(0.0);
+	float best = 1e9;
+	float bd = 0.0, bage = 100.0, bstr = 0.0;
+	for (int i = 0; i < 23; i++) {
+		if (i + 1 >= wake_n) break;
+		vec4 a = wake_pts[i];
+		vec4 b = wake_pts[i + 1];
+		vec2 ab = b.xy - a.xy;
+		float l2 = max(dot(ab, ab), 1e-4);
+		float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
+		vec2 q = a.xy + ab * t;
+		float dd = length(p - q);
+		// devant le tableau arrière (avant le 1er point), rien
+		if (i == 0 && dot(p - a.xy, ab) < 0.0) continue;
+		if (dd < best) {
+			best = dd;
+			vec2 dir = ab / sqrt(l2);
+			bd = dir.x * (p.y - q.y) - dir.y * (p.x - q.x);
+			bage = mix(a.z, b.z, t);
+			bstr = mix(a.w, b.w, t);
+		}
 	}
-	if (kind < 1.5) {
-		float e1 = 0.5 + 0.5 * sin(0.019 * p.x + 0.011 * p.y - 0.13 * time_s);
-		float e2 = 0.5 + 0.5 * sin(-0.008 * p.x + 0.017 * p.y + 0.07 * time_s + 1.3);
-		float e3 = 0.5 + 0.5 * sin(0.041 * p.x - 0.029 * p.y - 0.21 * time_s + 4.1);
-		return 0.35 + 1.3 * e1 * e2 + 0.35 * e3;
-	}
-	return 1.0;
+	if (best > 30.0 || bstr <= 0.0) return vec2(0.0);
+	float ad = abs(bd);
+	// écartement en V (plus ouvert à grande vitesse) ; départ juste au ras des rails
+	float off = 0.3 + bage * (0.35 + 1.1 * bstr);
+	float wdt = 0.22 + bage * 0.22;
+	float x = (ad - off) / wdt;
+	float ridge = exp(-x * x);
+	// apparition douce au tableau, puis la traînée s'affaisse et s'élargit
+	float fade = smoothstep(0.0, 0.35, bage) * exp(-bage / 2.2);
+	float trough = exp(-pow(ad / max(off * 0.75, 0.2), 2.0)) * smoothstep(0.0, 0.2, bage) * exp(-bage / 1.5);
+	float h = bstr * (0.13 * ridge * fade - 0.06 * trough);
+	// écume surtout sur le flanc extérieur du bourrelet, qui se déchire en vieillissant
+	float foam = bstr * fade * exp(-pow((ad - off - wdt * 0.2) / (wdt * 0.9), 2.0)) * 1.1;
+	foam = max(foam, bstr * trough * 0.35);
+	return vec2(h, foam);
+}
+
+// houle longue du large (> 150 m) : elle s'éteint en arrivant sur les fonds de moins de ~25 m
+float deep_k(vec4 a, vec4 b, float depth) {
+	if (b.z > 0.5 || giga > 0.0 || a.z < 150.0) return 1.0;
+	return smoothstep(8.0, 30.0, depth);
+}
+float sph(vec4 a, float kind, vec2 p, vec3 co) {
+	if (kind < 1.5) return dot(a.xy, p);
+	return a.y * co.x + a.x * p.x;
 }
 
 float gust_at(vec2 p) {
 	return texture(gust_tex, (p - gust_offset) / gust_tile).r;
+}
+
+// Champ de zone (identique à WaveField.zone) : hauteur locale, biais de direction, risée.
+vec3 zone(vec2 p) {
+	float z1 = vn(p.x / 380.0 + 5.3 + time_s * 0.004, p.y / 380.0 + 1.7);
+	float z2 = vn(p.x / 520.0 + 11.1, p.y / 520.0 + 8.9 - time_s * 0.003);
+	return vec3(z1, z2, gust_at(p));
+}
+
+// Groupes de vagues (identique à WaveField.grp) : bruit lent qui voyage à la vitesse de groupe
+// de chaque composante ; la mer du vent varie selon la zone et se creuse dans les risées.
+float grp(vec2 p, vec4 a, vec4 b, vec3 zn) {
+	if (b.z > 1.5) return 1.0;
+	float along = a.x * p.x + a.y * p.y;
+	float perp = a.x * p.y - a.y * p.x;
+	float cgt = b.w * 0.5 * time_s;
+	float seed = b.y * 7.0;
+	if (b.z < 0.5) {
+		float n = vn((along - cgt) / (a.z * 7.0) + seed, perp / (a.z * 5.0) + seed * 0.37);
+		return 0.35 + 1.25 * smoothstep(0.2, 0.85, n);
+	}
+	float n1 = vn((along - cgt) / (a.z * 5.0) + seed, perp / (a.z * 3.0) + seed * 0.61);
+	float g = 0.3 + 1.35 * smoothstep(0.15, 0.85, n1);
+	float side = clamp((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0);
+	g *= (0.65 + 0.7 * zn.x) * (1.0 + 0.7 * (zn.y * 2.0 - 1.0) * side);
+	return g * (1.0 + 0.6 * gust_amount * (2.0 * zn.z - 1.0));
 }
 
 void vertex() {
@@ -106,23 +213,28 @@ void vertex() {
 	vec2 p = w.xz;
 	float dist = length(p - cam_center.xz);
 	float depth = water_depth(p);
+	vec3 co = coast_at(p);
 	vec3 disp = vec3(0.0);
 	float crest = 0.0;
-	for (int i = 0; i < 12; i++) {
+	vec3 zn = zone(p);
+	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
 		vec4 b = wave_b[i];
 		if (a.w <= 0.0) continue;
 		float k = 6.2831853 / a.z;
 		// on efface les vagues plus courtes que l'espacement des sommets au loin
 		float fade = clamp(2.0 - dist / (a.z * 9.0), 0.0, 1.0);
-		float A = a.w * kind_mask(b.z, depth) * grp(p, b.z) * fade;
-		float th = k * dot(a.xy, p) - b.w * k * time_s + b.y;
+		float A = a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, zn) * fade * deep_k(a, b, depth);
+		vec2 se = shore_env(a, b, p, co, time_s);
+		A *= se.x;
+		float th = k * (sph(a, b.z, p, co) + se.y) - b.w * k * time_s + b.y;
 		float c = cos(th);
 		float s = sin(th);
-		disp.xz += b.x * A * a.xy * c;
+		disp.xz += b.x * A * kdir(a, b.z, co) * c;
 		disp.y += A * s;
 		crest += b.x * A * k * s;
 	}
+	disp.y += wake_at(p).x;
 	VERTEX += disp;
 	base_xz = p;
 	v_depth = depth;
@@ -134,32 +246,73 @@ void vertex() {
 void fragment() {
 	vec2 p = base_xz;
 	float depth = v_depth;
+	vec3 co = coast_at(p);
 	// normale analytique au pixel
 	vec2 grad = vec2(0.0);
 	float crest = 0.0;
 	float shore_crest = 0.0;
 	float giga_white = 0.0;
-	float sw_a = 0.0, sw_s = 0.0, sw_c = 0.0;   // plus grande houle : phase au pixel (déferlantes des récifs)   // houle géante (Nazaré) : lèvre qui déferle et écume qui dévale la face
-	for (int i = 0; i < 12; i++) {
+	float sw_a = 0.0, sw_s = 0.0, sw_c = 0.0;   // plus grande houle : phase au pixel (déferlantes des récifs)
+	// écume « physique » : chaque crête qui casse laisse une traîne qui se dissout derrière elle
+	float wc_cov = 0.0;     // moutons du clapot
+	float surf_cov = 0.0;   // déferlement des vagues de bord
+	float g_pre = mix(0.5, gust_at(p), gust_on);
+	// part des crêtes du clapot qui moutonnent : rien sous ~5 m/s, beaucoup au-delà de 12 m/s
+	float cap_p = smoothstep(4.5, 14.0, wind_ms * mix(0.8, 1.25, g_pre));
+	vec3 zn = zone(p);
+	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
 		vec4 b = wave_b[i];
 		if (a.w <= 0.0) continue;
 		float k = 6.2831853 / a.z;
 		float fade = clamp(2.0 - v_dist / (a.z * 14.0), 0.0, 1.0);
-		float A = a.w * kind_mask(b.z, depth) * grp(p, b.z) * fade;
-		float th = k * dot(a.xy, p) - b.w * k * time_s + b.y;
+		float A = a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, zn) * fade * deep_k(a, b, depth);
+		vec2 se = shore_env(a, b, p, co, time_s);
+		A *= se.x;
+		float th = k * (sph(a, b.z, p, co) + se.y) - b.w * k * time_s + b.y;
 		float c = cos(th);
 		float s = sin(th);
-		grad += A * k * a.xy * c;
+		grad += A * k * kdir(a, b.z, co) * c;
 		crest += b.x * A * k * s;
 		if (b.z > 1.5) shore_crest += A * max(s, 0.0) * smoothstep(0.0, 0.7, -c);
+		// phase par rapport à la crête la plus proche : 0 = sur la crête, > 0 derrière elle,
+		// < 0 devant ; le changement de crête tombe dans le creux, où il n'y a plus d'écume
+		float rel = 1.5707963 - th + 3.1415927;
+		float crest_n = floor(rel / 6.2831853);
+		float behind = rel - crest_n * 6.2831853 - 3.1415927;
+		vec2 kd = normalize(kdir(a, b.z, co));
+		float along = dot(p, vec2(-kd.y, kd.x));
+		if (b.z > 0.5 && b.z < 1.5 && a.z > 8.0 && cap_p > 0.0) {
+			// chaque crête casse par tronçons de quelques mètres, différents à chaque crête
+			// (tronçons de 2 à 6 m : moutons, pas des lignes)
+			float segn = texture(smooth_tex, vec2(along * 0.065, behind * 0.05) + vec2(crest_n * 0.373, crest_n * 0.619 + float(i) * 0.21)).r;
+			float brk = smoothstep(1.0 - cap_p * 0.5, 1.12 - cap_p * 0.5, segn * mix(0.8, 1.12, clamp(grp(p, a, b, zn) - 0.85, 0.0, 1.0)));
+			float trail = behind > 0.0 ? exp(-behind * 1.3) : exp(behind * 6.0);
+			wc_cov = max(wc_cov, brk * trail * 0.85);
+		}
+		if (b.z > 1.5 && A > 0.01) {
+			// vague de bord : elle casse quand sa hauteur approche la profondeur (H/d ≈ 0,8)
+			float brk2 = smoothstep(0.22, 0.45, A / max(depth, 0.05));
+			float segn2 = texture(smooth_tex, vec2(along * 0.02, crest_n * 0.41 + float(i) * 0.3)).r;
+			float trail2 = behind > 0.0 ? exp(-behind * 0.6) : exp(behind * 5.0);
+			surf_cov = max(surf_cov, brk2 * trail2 * mix(0.6, 1.0, segn2));
+			// mousse résiduelle qui reste dans la zone de déferlement
+			surf_cov = max(surf_cov, brk2 * 0.3 * segn2);
+		}
 		if (b.z < 0.5 && a.w > sw_a) { sw_a = a.w; sw_s = s; sw_c = c; }
 		if (b.z < 0.5 && a.w > 4.0) {
-			float set_k = smoothstep(0.95, 1.3, grp(p, b.z));
+			float set_k = smoothstep(0.95, 1.3, grp(p, a, b, zn));
 			float lip = smoothstep(0.8, 0.97, s) * smoothstep(-0.1, 0.35, -c);
 			float soup = smoothstep(-0.35, 0.75, s) * smoothstep(0.25, 0.85, -c) * 0.85;
 			giga_white = max(giga_white, max(lip, soup) * set_k);
 		}
+	}
+	// sillage : relief et écume (pente par différences finies, seulement près de la planche)
+	vec2 wk = vec2(0.0);
+	if (wake_n >= 2 && length(p - wake_pts[0].xy) < 90.0) {
+		wk = wake_at(p);
+		float e = 0.12;
+		grad += vec2(wake_at(p + vec2(e, 0.0)).x - wk.x, wake_at(p + vec2(0.0, e)).x - wk.x) / e;
 	}
 	vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
 
@@ -167,7 +320,28 @@ void fragment() {
 	float g = gust_at(p);
 	float gust = mix(0.5, g, gust_on);
 	float wind01 = clamp(wind_ms / 14.0, 0.0, 1.6);
-	float ripple = (0.35 + 0.9 * wind01) * mix(0.55, 1.45, gust) * (1.0 + gust_amount * (gust - 0.5) * 2.0);
+	// mer calme : presque plus de rides, la surface devient un miroir qui ondule doucement
+	float ripple = (0.12 + 1.1 * wind01) * mix(0.55, 1.45, gust) * (1.0 + gust_amount * (gust - 0.5) * 2.0);
+	vec3 n_waves = n;
+
+	// traits de vent : longues bandes lisses (nappes) alignées sur le vent, sans bord net.
+	// Elles ne sont pas peintes en blanc : elles calment les rides, donc reflètent le ciel
+	// un peu autrement que l'eau autour, et se perdent dans les risées.
+	float slick = 0.0;
+	{
+		vec2 wd0 = normalize(wind_dir);
+		vec2 sp0 = vec2(dot(p, wd0), dot(p, vec2(-wd0.y, wd0.x)));
+		vec2 warp = vec2(texture(smooth_tex, p * 0.0009 + vec2(0.31, 0.17)).r,
+				texture(smooth_tex, p * 0.0011 + vec2(0.71, 0.53)).r) - 0.5;
+		float l = texture(smooth_tex, sp0 * vec2(0.0016, 0.022) + warp * vec2(0.35, 0.9) - vec2(time_s * 0.0035, 0.0)).r;
+		slick = smoothstep(0.5, 0.78, l) * (1.0 - smoothstep(0.78, 0.95, l));
+		// les traits naissent et meurent : jamais continus sur des centaines de mètres
+		slick *= smoothstep(0.38, 0.7, texture(smooth_tex, sp0 * vec2(0.0045, 0.012) + vec2(-time_s * 0.006, 0.5)).r);
+		slick *= smoothstep(2.5, 6.0, wind_ms) * mix(1.0, 0.35, smoothstep(13.0, 22.0, wind_ms));
+		// moins marqués dans les risées, où la surface est hachée
+		slick *= mix(1.0, 0.55, gust);
+	}
+	ripple *= 1.0 - 0.6 * slick;
 
 	// rides fines (capillaires) : deux couches qui défilent dans le sens du vent
 	if (micro_on > 0.5) {
@@ -195,7 +369,6 @@ void fragment() {
 		vec2 rr = rain_ripples(p, time_s, rain);
 		n = normalize(n + vec3(rr.x, 0.0, rr.y) * 0.3 * (1.0 - v_dist / 90.0));
 	}
-	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
 	// épaisseur d'eau vue à travers (profondeur écran)
 	float scene_d = texture(depth_buf, SCREEN_UV).r;
@@ -224,7 +397,12 @@ void fragment() {
 		vec3 trans = exp(-absorb * thick * 1.2);
 		// eau bretonne : claire sur le sable, vite opaque dès 3 à 4 m
 		transp = clamp(exp(-thick * 0.7), 0.0, 1.0);
-		emit += behind * trans * transp * 0.8;
+		// tout ce qu'on voit à travers l'eau vire au bleu : le rouge est absorbé d'abord, puis
+		// la diffusion noie l'image dans le bleu-vert avec l'épaisseur ; turquoise sur le sable
+		float sand = 1.0 - smoothstep(0.5, 4.0, depth);
+		vec3 tint = mix(inscatter, vec3(0.08, 0.42, 0.44), sand);
+		vec3 seen = mix(behind * trans, tint, 1.0 - exp(-thick * 0.55));
+		emit += seen * transp * 0.85;
 	}
 
 	// lumière à travers les crêtes face au soleil
@@ -237,35 +415,43 @@ void fragment() {
 		emit += sss_col * 0.05 * clamp(v_height, 0.0, 1.0);
 	}
 
-	// écume : moutons sur les crêtes au-delà d'environ 11 nœuds, rouleaux de bord, lisière du rivage
+	// écume : une seule matière, posée dans l'eau. On calcule d'abord où il y en a (couverture
+	// 0..1 : crêtes qui cassent et leur traîne, déferlement du bord, lisière, récifs, Nazaré,
+	// chutes), puis sa structure : peu d'écume = filaments et réseau de bulles, beaucoup = nappe
+	// pleine. Elle suit le mouvement de l'eau, se dissout en vieillissant et laisse voir l'eau
+	// à travers quand elle est mince.
 	float foam = 0.0;
+	float foam_cov = 0.0;
 	if (foam_on > 0.5) {
 		vec2 wd = normalize(wind_dir);
 		vec2 sp = vec2(dot(p, wd), dot(p, vec2(-wd.y, wd.x)));
-		float f1 = texture(foam_tex, sp * vec2(0.05, 0.11) - vec2(time_s * 0.03, 0.0)).r;
-		float f2 = texture(foam_tex, p * 0.21 + vec2(time_s * 0.02, time_s * 0.017)).r;
-		float fpat = f1 * 0.6 + f2 * 0.55;
-		float cap_th = mix(1.6, 0.55, smoothstep(5.5, 15.0, wind_ms * mix(0.85, 1.2, gust)));
-		// moutons : plaques d'écume pleines qui s'étirent sous le vent (pas des paillettes)
-		float fbody = texture(foam_tex, sp * vec2(0.018, 0.045) - vec2(time_s * 0.025, 0.0)).r;
-		float fsoft = fbody * 0.7 + f1 * 0.3;
-		float whitecap = smoothstep(cap_th, cap_th + 0.5, v_crest + fsoft * 0.45) * smoothstep(5.0, 8.0, wind_ms);
-		whitecap *= smoothstep(0.2, 0.55, fsoft + whitecap * 0.3);
-		// traînées d'écume dans le sens du vent par vent fort
-		float streak = smoothstep(0.72, 0.9, texture(foam_tex, sp * vec2(0.012, 0.09)).r) * smoothstep(9.0, 15.0, wind_ms) * 0.45;
-		float breaker = smoothstep(0.25, 0.7, shore_crest + fpat * 0.25) * shore_on;
-		float edge = (1.0 - smoothstep(0.0, 0.9 + 0.4 * sin(time_s * 0.8 + p.x * 0.05), thick)) * smoothstep(0.35, 0.75, fpat + 0.25);
-		float shoal = (1.0 - smoothstep(0.2, 1.6, depth)) * smoothstep(0.45, 0.8, fpat) * 0.8;
-		// fines lignes dans le sens du vent : indiquent la direction du vent sur l'eau
-		float lines = texture(foam_tex, sp * vec2(0.0022, 0.42) + vec2(-time_s * 0.006, 0.0)).r;
-		float wind_lines = smoothstep(0.66, 0.71, lines) * (1.0 - smoothstep(0.71, 0.76, lines)) * smoothstep(4.0, 13.0, wind_ms) * smoothstep(4.0, 13.0, wind_ms) * 0.18;
-		// traits coupés : chaque trait court sur 5 à 20 m puis s'arrête, en pointillés irréguliers
-		float seg = texture(foam_tex, sp * vec2(0.045, 0.21) + vec2(-time_s * 0.02, 0.37)).r;
-		wind_lines *= smoothstep(0.5, 0.6, seg);
-		wind_lines *= clamp(1.0 - v_dist / 700.0, 0.0, 1.0);
-		float giga_foam = smoothstep(0.35, 0.75, giga_white + fpat * 0.45 - 0.25);
+		// motif déformé par la pente des vagues et lentement entraîné par le vent
+		vec2 fw = (vec2(texture(smooth_tex, p * 0.004).r, texture(smooth_tex, p * 0.004 + 0.5).r) - 0.5) * 9.0;
+		vec2 fp = p + fw + grad * 1.5 - wd * time_s * 0.35;
+		float blob = texture(foam_tex, fp * 0.045).r;
+		float cells = texture(lace_tex, fp * 0.16).r;
+		float cells2 = texture(lace_tex, fp * 0.41 + 0.37).r;
+		// bords des cellules = parois de bulles
+		float web = (1.0 - smoothstep(0.0, 0.28, cells)) * 0.65 + (1.0 - smoothstep(0.0, 0.3, cells2)) * 0.35;
+		float lace = clamp(blob * 0.5 + web * 0.6, 0.0, 1.0);
+
+		// lisière du rivage : la nappe qui monte et redescend sur le sable
+		float swash = 0.9 + 0.45 * sin(time_s * 0.8 + p.x * 0.05 + p.y * 0.03);
+		float edge = (1.0 - smoothstep(0.0, swash, thick)) * 0.85;
+		float shoal = (1.0 - smoothstep(0.2, 1.3, depth)) * 0.45;
+		// pied des falaises et des rochers : le ressac écume là où le fond remonte à pic
+		float dgx = water_depth(p + vec2(2.5, 0.0)) - depth;
+		float dgz = water_depth(p + vec2(0.0, 2.5)) - depth;
+		float steep = smoothstep(0.35, 1.2, length(vec2(dgx, dgz)) / 2.5) * (1.0 - smoothstep(0.5, 9.0, depth));
+		float surge = 0.55 + 0.45 * sin(time_s * 1.1 + dot(p, vec2(0.07, 0.05)) + blob * 3.0);
+		shoal = max(shoal, steep * surge * 0.95);
+		// traînées d'écume par vent fort (force 7 et plus) : bandes étirées sous le vent
+		float st = texture(smooth_tex, sp * vec2(0.004, 0.05) + vec2(-time_s * 0.01, 0.2)).r;
+		float streak = smoothstep(0.6, 0.85, st) * smoothstep(12.0, 19.0, wind_ms) * 0.55;
+		// Nazaré : lèvre des séries et nappe qui dévale la face
+		float giga_cov = giga_white;
 		// récifs : chaque crête de houle déferle en passant sur le tombant, le plateau bouillonne
-		float reef_foam = 0.0;
+		float reef_cov = 0.0;
 		for (int r = 0; r < 4; r++) {
 			vec4 rf = reefs[r];
 			if (rf.z <= 0.0) continue;
@@ -276,21 +462,84 @@ void fragment() {
 			float lip = smoothstep(0.45, 0.95, sw_s) * smoothstep(-0.15, 0.5, -sw_c);
 			float wash = smoothstep(-0.6, 0.6, sw_s) * smoothstep(0.1, 0.9, -sw_c) * 0.7;
 			float br = ring * max(lip, wash) * sea;
-			float boil = plateau * (0.45 + 0.4 * sin(time_s * 0.7 + dr * 6.0)) * sea;
-			reef_foam = max(reef_foam, max(br, boil) * smoothstep(0.25, 0.65, fpat + 0.2));
+			float boil = plateau * (0.4 + 0.3 * sin(time_s * 0.7 + dr * 6.0)) * sea;
+			reef_cov = max(reef_cov, clamp(max(br, boil), 0.0, 1.0));
 		}
-		giga_foam = max(giga_foam, clamp(reef_foam * 1.3, 0.0, 1.0));
-		foam = clamp(max(max(max(whitecap, breaker), max(edge, shoal)), giga_foam) + streak + wind_lines, 0.0, 1.0);
+		// chutes du rider : tache d'écume qui s'ouvre puis se dissout dans la mer
+		float splash_cov = 0.0;
+		for (int k = 0; k < 2; k++) {
+			vec4 sp4 = splashes[k];
+			float age = time_s - sp4.z;
+			if (sp4.w <= 0.0 || age < 0.0 || age > 7.0) continue;
+			float rad = mix(1.2, 2.8, sp4.w) * (0.45 + 0.55 * (1.0 - exp(-age * 1.6))) + age * 0.25;
+			float r = length(p - sp4.xy) / rad;
+			float disk = 1.0 - smoothstep(0.55, 1.05, r + (blob - 0.5) * 0.5);
+			splash_cov = max(splash_cov, disk * exp(-age * 0.55) * (0.55 + 0.45 * sp4.w));
+		}
+		foam_cov = max(max(max(wc_cov, surf_cov * shore_on), max(edge, shoal)), max(max(giga_cov, reef_cov), max(splash_cov, clamp(wk.y, 0.0, 1.0))));
+		foam_cov = clamp(foam_cov + streak * (1.0 - foam_cov), 0.0, 1.0);
+		// structure : plus la couverture baisse, plus il ne reste que les parois des bulles
+		float thr = 1.0 - foam_cov;
+		foam = smoothstep(thr - 0.12, thr + 0.32, lace) * smoothstep(0.0, 0.3, foam_cov);
+		foam *= 0.45 + 0.5 * foam_cov;
+		// au loin le détail se perd : on garde la densité moyenne (pas de scintillement)
+		foam = mix(foam, foam_cov * 0.55, smoothstep(120.0, 700.0, v_dist));
 		foam *= clamp(1.0 - v_dist / 2500.0, 0.0, 1.0);
 	}
 
 	// sous la pluie et le ciel bouché, l'écume est grise, pas éclatante
-	ALBEDO = mix(water * (1.0 - transp * 0.85), foam_col * mix(1.0, 0.72, rain), foam);
+	// l'écume éteint les petites rides : sa surface ne suit plus que les vagues
+	n = normalize(mix(n, n_waves, foam * 0.75));
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+
+	// Reflets nets (rayons dans l'écran) : voile, rider, falaises, phare se reflètent dans l'eau,
+	// très nettement par mer calme, brouillés puis absents quand le vent hache la surface.
+	float calm = 1.0 - smoothstep(4.0, 12.0, wind_ms * mix(0.85, 1.2, gust));
+	vec3 ssr_col = vec3(0.0);
+	float ssr_hit = 0.0;
+	if (refr_on > 0.5 && v_dist < 600.0) {
+		vec3 vv = normalize(VERTEX);
+		vec3 rv = reflect(vv, NORMAL);
+		{
+			float stp = 0.25 + v_dist * 0.004;
+			vec3 rp = VERTEX;
+			for (int k = 0; k < 24; k++) {
+				rp += rv * stp;
+				stp *= 1.18;
+				vec4 cl = PROJECTION_MATRIX * vec4(rp, 1.0);
+				if (cl.w <= 0.0) break;
+				vec2 ruv = cl.xy / cl.w * 0.5 + 0.5;
+				if (ruv.x < 0.0 || ruv.x > 1.0 || ruv.y < 0.0 || ruv.y > 1.0) break;
+				float sd = texture(depth_buf, ruv).r;
+				vec4 sv2 = INV_PROJECTION_MATRIX * vec4(ruv * 2.0 - 1.0, sd, 1.0);
+				float scene_z = sv2.z / sv2.w;
+				float dz = scene_z - rp.z;   // > 0 : le rayon est passé derrière un objet
+				if (dz > 0.0 && dz < stp * 2.5 + 0.3 && sd < 0.9999 && sd > 0.0001) {
+					vec2 edge2 = smoothstep(vec2(0.0), vec2(0.08), ruv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - ruv);
+					ssr_col = textureLod(screen_tex, ruv, 0.0).rgb;
+					ssr_hit = edge2.x * edge2.y * (1.0 - float(k) / 24.0);
+					break;
+				}
+			}
+		}
+	}
+	float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(-normalize(VERTEX), NORMAL), 0.0, 1.0), 5.0);
+	ssr_hit *= mix(0.35, 1.0, calm) * (1.0 - foam);
+	emit += ssr_col * fres * ssr_hit * 0.9;
+	// écume mince : on voit l'eau turquoise à travers ; épaisse : blanc mat
+	vec3 fcol = foam_col * mix(1.0, 0.72, rain);
+	vec3 thin = mix(water * 1.8 + sss_col * 0.6, fcol, 0.55);
+	vec3 foam_c = mix(thin, fcol, smoothstep(0.35, 0.9, foam));
+	// les traits de vent : à peine plus clairs (reflet du ciel plus net)
+	water *= 1.0 + 0.05 * slick;
+	ALBEDO = mix(water * (1.0 - transp * 0.85), foam_c, foam * 0.88);
 	// passe transparente : le fond et la profondeur lus plus haut ne contiennent pas l'eau elle-même
 	ALPHA = 1.0;
-	EMISSION = emit * (1.0 - foam);
+	EMISSION = emit * (1.0 - foam * 0.85);
 	float base_r = mix(0.04, 0.11, gust * gust_on) + clamp(v_dist / 4000.0, 0.0, 0.08) + 0.09 * smoothstep(8.0, 18.0, wind_ms) + 0.1 * rain;
-	ROUGHNESS = mix(base_r, 0.95, foam);
-	SPECULAR = mix(0.5, 0.2, foam);
+	base_r = max(base_r - 0.035 * slick, 0.02);
+	ROUGHNESS = mix(base_r, 0.8, foam);
+	// là où un objet se reflète, il masque le ciel
+	SPECULAR = mix(0.5, 0.25, foam) * (1.0 - 0.8 * ssr_hit);
 	METALLIC = 0.0;
 }

@@ -13,6 +13,8 @@ extends Node3D
 signal notify(text: String, kind: String)
 signal sound(name: String)
 signal died(reason: String)
+signal surge(amount: float)  # coup d'accélérateur : FOV qui s'ouvre, vibration
+signal feel(amount: float)   # à-coup ressenti (voile qui se tend) : petite secousse caméra
 
 enum S { SAILING, TACK, JIBE, AIR, FALL, WATER, WATERSTART }
 
@@ -33,12 +35,14 @@ var fin_k := 1.0
 var mf := 0.5
 var plane_on := 4.7
 var sail_pow := 1.0
+var sail_weight := 1.0      # voile plus lourde (RafaleSail) : waterstart plus long, rotations en l'air plus lentes
 var _board_key := ""
 var k_plane := 2.7
 var _fin_built := -1.0
 # --- États secondaires ---
 var power := 0.0
 var power_idx := 0.0
+var sheet_max := 1.0      # surtoilé : on ne peut plus border à fond (bras, harnais), la voile tire sans faire avancer
 var spinout_t := 0.0
 var chatter := 0.0
 var pitch_v := 0.0
@@ -90,6 +94,17 @@ var on_water := true
 var pump_cd := 0.0
 var pump_anim := 0.0
 var jump_charge := 0.0
+var _jump_dir := 1.0          # la jauge monte puis redescend : il faut lâcher au bon moment
+const JUMP_SWEET := 0.84      # zone parfaite de la jauge : de JUMP_SWEET à 1
+# figures de style en l'air (faisables sans grosse hauteur) : 0..1 et temps tenu
+var _tt := 0.0                # table top (E) : planche couchée sur le côté
+var _fo1 := 0.0               # one-footer (F) : pied arrière sorti
+var _fo2 := 0.0               # no-footer (F + Espace) : les deux pieds sortis
+var _tw := 0.0                # tweak (Espace) : planche kickée sous le corps
+var _tt_time := 0.0
+var _fo1_time := 0.0
+var _fo2_time := 0.0
+var _tw_time := 0.0
 var air_back := 0.0
 var air_spin := 0.0        # hélico : rotation à plat en l'air (visuelle, la trajectoire ne change pas)
 var air_spin_rate := 0.0
@@ -116,6 +131,21 @@ var over_t := 0.0
 var under_t := 0.0
 var back_t := 0.0
 var beach_t := 0.0
+var _bob := 0.0             # tangage rapide amorti au planing (rad)
+var brake_k := 0.0          # voile mise à contre (0..1) : freine, voire fait reculer
+var _prev_gust := 1.0
+var _prev_sheet := 0.0
+var _plane_kick := 0.0      # coup d'accélération au déjaugeage
+var _slap_done := false
+var _feel_cd := 0.0
+var _gust_acc := 0.0
+var _gkick_cd := 0.0
+var _wave_ride := 0.0
+var _wave_paid := false
+var _spd_rec := 0.0
+var _spd_rec_cd := 0.0
+var _crash_t := -1.0
+var _crash_msg := ""
 var out_t := 0.0
 var fall_kind := ""
 var fall_t := 0.0
@@ -124,6 +154,11 @@ var tack_from := 0.0
 var tack_d := 0.0
 var jibe_side := 1.0
 var jibe_flipped := false
+var _jibe_armed := false
+# waterstart : équilibre de la voile au-dessus de l'eau (-1 trop bas .. +1 écrasé), puis poussée finale
+var ws_bal := 0.0
+var _air_drift := Vector2.ZERO  # en l'air : le matériel pique / tourne tout seul (x tangage, y lacet)
+var _ws_push := -1.0          # fenêtre de la poussée finale (s restantes), -1 : pas encore
 var jibe_min_plane := 1.0
 var jibe_phi := 0.0
 var win_min := 0.0
@@ -169,6 +204,7 @@ func apply_gear() -> void:
 	var top := float(bs.get("speed_mult", 1.0)) * float(ss.get("top_speed_mult", 1.0))
 	k_plane *= float(bs.get("drag_mult", 1.0)) / top
 	sail_pow = float(ss.get("power_mult", 1.0))
+	sail_weight = float(ss.get("weight_mult", 1.0))
 	var key := "%s|%s" % [Settings.fin_cm, Settings.board_model]
 	if key != _board_key:
 		if board:
@@ -177,10 +213,11 @@ func apply_gear() -> void:
 		hull.add_child(board)
 		hull.move_child(board, 0)
 		_board_key = key
+	Gear.set_mast_foot(board, mf)
 	rig.configure(area, o, Settings.sail_model)
 
 func _ws_k() -> float:
-	var dur := clampf(2.2 - (ws_pull - 160.0) / 400.0, 0.8, 2.2)
+	var dur := clampf(2.2 - (ws_pull - 160.0) / 400.0, 0.8, 2.2) * sail_weight
 	return clampf(man_t / dur, 0.0, 1.0)
 
 func mast_foot_pos() -> Vector3:
@@ -224,18 +261,19 @@ func estimate() -> Dictionary:
 	}
 
 ## Simulation 1D au travers : renvoie (vitesse finale m/s, planing, force max bordée).
-func _sim_reach(wind_ms: float) -> Vector3:
+func _sim_reach(wind_ms: float, twa_deg: float = 100.0, steps: int = 500) -> Vector3:
 	var v := 1.0
 	var pl := 0.0
 	var fmax := 0.0
-	var twa_r := deg_to_rad(100.0)
-	for i in 500:
+	var twa_r := deg_to_rad(twa_deg)
+	for i in steps:
 		# repère planche : avant = -y ; vent apparent = vent réel - vitesse planche
 		var aw := Vector2(-wind_ms * sin(twa_r), wind_ms * cos(twa_r) + v)
 		var va := aw.length()
 		var awa_r := atan2(absf(aw.x), aw.y)
-		var q := 0.5 * RHO * area * SAIL_EFF * va * va
-		var c := _coeffs(alpha_stall * 0.85)
+		var q := 0.5 * RHO * area * SAIL_EFF * va * va * sail_pow
+		# près du vent, l'incidence ne peut dépasser l'angle du vent apparent (moins le minimum d'écoute)
+		var c := _coeffs(minf(alpha_stall * 0.85, awa_r - 0.12))
 		fmax = maxf(fmax, q * c.length())
 		var cap := _capacity(true, pl, v)
 		# on choque juste assez pour rester dans la capacité du planchiste
@@ -249,6 +287,26 @@ func _sim_reach(wind_ms: float) -> Vector3:
 		elif v < plane_on - 0.8:
 			pl = maxf(pl - 0.12, 0.0)
 	return Vector3(v, pl, fmax)
+
+## Polaire des vitesses (nœuds) tous les 10° de 0 à 180° du vent réel, pour le vent moyen
+## et les réglages en cours. Recalculée un angle par image quand vent ou réglages changent.
+var _polar := PackedFloat32Array()
+var _polar_key := ""
+var _polar_i := 0
+
+func _polar_tick() -> void:
+	var key := "%.1f|%s|%s|%.2f|%.2f|%s|%s|%.1f" % [Settings.wind_kts, Settings.sail_model, Settings.board_model,
+			mf, Settings.outhaul, Settings.fin_cm, area, sail_pow]
+	if key != _polar_key:
+		_polar_key = key
+		_polar_i = 0
+		if _polar.size() != 19:
+			_polar.resize(19)
+			_polar.fill(0.0)
+	if _polar_i < 19:
+		var a := float(_polar_i) * 10.0
+		_polar[_polar_i] = 0.0 if a < 30.0 else _sim_reach(Settings.wind_ms(), a, 260).x * MS_TO_KTS
+		_polar_i += 1
 
 func _power_label(p: float) -> String:
 	if p < -0.45:
@@ -404,17 +462,39 @@ func _step(dt: float) -> void:
 		# réflexe : surchargé, le planchiste choque un peu tout seul (sauf s'il borde volontairement)
 		if force_ratio > 1.1 and (sheet_in <= 0.0 or force_ratio > 1.4):
 			sheet = maxf(sheet - (force_ratio - 1.1) * 1.2 * dt, 0.0)
+		# surtoilé : impossible de border complètement, la voile reste ouverte et tire vers le haut
+		var op := smoothstep(0.3, 1.0, power)
+		sheet_max = lerpf(1.0, 0.45, op)
+		if sheet > sheet_max:
+			sheet = move_toward(sheet, sheet_max, dt * 1.5)
 
 	# --- Voile -------------------------------------------------------------
 	sail_force = Vector3.ZERO
 	flutter = 0.0
 	if sailing and va > 0.3:
 		sail_force = _sail(app_wind, va, right)
+	# voile à contre : choquée à fond et poussée au-delà, le vent la plaque à l'envers et freine
+	# (utile en régate pour casser sa vitesse avant la ligne ou une bouée)
+	if state == S.SAILING and sheet <= 0.02 and sheet_in < -0.5:
+		brake_k = minf(brake_k + dt * 1.4, 1.0)
+	else:
+		brake_k = maxf(brake_k - dt * 3.0, 0.0)
+	if brake_k > 0.0 and va > 0.3:
+		var qb := 0.5 * RHO * area * va * va
+		var fb := minf(qb * 1.15, _capacity(hooked, in_straps, vf) * 1.1) * brake_k
+		sail_force = sail_force * (1.0 - brake_k) - fwd * fb * clampf(vf / 1.5 + 0.35, 0.0, 1.0)
+		sheet_angle = lerpf(sheet_angle, 2.3, brake_k)
+		flutter = maxf(flutter, 0.35 * brake_k)
+	if sailing and va > 0.3:
+		pass
 	elif state == S.TACK:
 		flutter = 0.8
 	else:
 		flutter = 0.3
 	var drive := sail_force.dot(fwd)
+	# surtoilé : la force part en gîte et en arrachement plutôt qu'en vitesse
+	if state == S.SAILING and power > 0.3:
+		drive *= 1.0 - 0.35 * smoothstep(0.3, 1.0, power)
 	var sidef := sail_force.dot(right)
 
 	# --- Rappel, catapulte, dévent -------------------------------------------
@@ -426,8 +506,8 @@ func _step(dt: float) -> void:
 		var mismatch := force_ratio - lean
 		# catapulte seulement si on reste bordé à fond dans une vraie surcharge
 		over_t = over_t + dt if (force_ratio > 1.75 and sheet_in > 0.0) else maxf(over_t - dt * 2.0, 0.0)
-		under_t = under_t + dt if (lean > 0.6 and mismatch < -0.75) else maxf(under_t - dt * 2.0, 0.0)
-		var backwind := signf(awa) != side and absf(awa) > 0.2 and absf(awa) < PI - 0.3 and va > 2.5
+		under_t = under_t + dt if (lean > 0.6 and mismatch < -0.75 and brake_k < 0.1) else maxf(under_t - dt * 2.0, 0.0)
+		var backwind := signf(awa) != side and absf(awa) > 0.2 and absf(awa) < PI - 0.3 and va > 2.5 and brake_k < 0.1
 		back_t = back_t + dt if backwind else maxf(back_t - dt * 2.0, 0.0)
 		if over_t > 1.2:
 			_fall("catapult", "Catapulte ! Choquez dans les rafales")
@@ -435,6 +515,25 @@ func _step(dt: float) -> void:
 			_fall("back", "Dévent ! Bordez quand le vent mollit")
 		elif back_t > 0.9:
 			_fall("back", "Voile à contre : tombé dans le lit du vent")
+
+	# --- Ressenti bordé / choqué : manette, son, caméra ------------------------
+	_feel_cd -= dt
+	if sailing:
+		var dsh := sheet - _prev_sheet
+		if dsh < -0.012 and force_ratio > 0.5 and _feel_cd <= 0.0:
+			# on choque sous charge : la voile se relâche et claque un peu
+			sound.emit("sail_flap")
+			_feel_cd = 0.6
+		elif dsh > 0.01 and force_ratio > 0.8 and _feel_cd <= 0.0:
+			# on borde dans la charge : la voile se tend d'un coup
+			feel.emit(0.25 * clampf(force_ratio, 0.0, 1.5))
+			_feel_cd = 0.5
+		if not Input.get_connected_joypads().is_empty():
+			var ld := clampf(force_ratio, 0.0, 1.5)
+			var weak := clampf(ld * 0.3 + chatter * 0.5 + planing * 0.08, 0.0, 1.0)
+			var strong := clampf((ld - 0.85) * 0.9, 0.0, 1.0) + (0.45 if spinout_t > 0.0 else 0.0) + brake_k * 0.3
+			Input.start_joy_vibration(0, weak, clampf(strong, 0.0, 1.0), 0.15)
+	_prev_sheet = sheet
 
 	# --- Endurance et harnais -------------------------------------------------
 	if hooked:
@@ -446,7 +545,7 @@ func _step(dt: float) -> void:
 			_plane_msg_cd = 4.0
 	else:
 		stamina = minf(stamina + 0.1 * dt, 1.0)
-	if Input.is_action_just_pressed("harnais") and sailing:
+	if Input.is_action_just_pressed("harnais") and sailing and state != S.AIR:
 		if hooked:
 			hooked = false
 		elif lean > 0.15:
@@ -459,7 +558,15 @@ func _step(dt: float) -> void:
 	var vl := vh.dot(right)
 	if state != S.AIR:
 		if vf > plane_on and drive > 120.0:
+			var was := planing
 			planing = minf(planing + 1.4 * dt, 1.0)
+			# déjaugeage : la planche « décolle » de sa vague d'étrave, vraie accélération
+			if was < 0.5 and planing >= 0.5 and state == S.SAILING:
+				_plane_kick = 1.0
+				sound.emit("sail_flap")
+				surge.emit(0.9)
+				feel.emit(0.5)
+				Input.start_joy_vibration(0, 0.25, 0.6, 0.25)
 		elif vf < plane_on - 0.8:
 			planing = maxf(planing - 2.5 * dt, 0.0)
 		if planing > 0.85 and _plane_msg_cd < 0.0 and state == S.SAILING and vf < plane_on + 1.5:
@@ -470,10 +577,44 @@ func _step(dt: float) -> void:
 		if state == S.FALL or state == S.WATER or state == S.WATERSTART:
 			hull_drag += 60.0 * vf
 		vf += (drive - hull_drag) / MASS * dt
-		# glisse sur la face des vagues : la pente pousse (forte en mode Nazaré)
+		if _plane_kick > 0.0:
+			vf += 1.6 * _plane_kick * dt
+			_plane_kick = maxf(_plane_kick - dt * 0.9, 0.0)
+		# rafale qui arrive : la planche bondit (surtout au planing), molle : elle cale
+		var dg := gust - _prev_gust
+		_prev_gust = gust
+		if state == S.SAILING and sheet > 0.3:
+			vf += clampf(dg, -0.05, 0.05) * (6.0 + 10.0 * planing) * clampf(sheet * 1.4, 0.0, 1.0)
+			# la rafale charge la voile : à-coup dans les bras et le champ qui s'ouvre
+			_gust_acc = maxf(_gust_acc + dg, 0.0) * exp(-dt * 1.5)
+			if _gust_acc > 0.12 and _gkick_cd <= 0.0 and planing > 0.3:
+				_gkick_cd = 3.0
+				_gust_acc = 0.0
+				surge.emit(0.5)
+				feel.emit(0.35)
+				Input.start_joy_vibration(0, 0.35, 0.2, 0.3)
+		_gkick_cd -= dt
+		# glisse sur la face des vagues : la pente pousse (forte en mode Nazaré).
+		# Asymétrique : une vague dans le dos pousse franchement, alors que face à une vague
+		# le nez relevé (scoop) et le volume avant font passer la planche par-dessus en freinant peu.
 		if on_water and (state == S.SAILING or state == S.JIBE):
 			var slope_f := _last_ws.y * fwd.x + _last_ws.z * fwd.z
-			vf -= G * slope_f * (0.12 + 0.6 * main.waves.giga) * dt
+			var wk: float = 0.12 + 0.6 * main.waves.giga
+			# descente de vague tenue au planing : ça accélère et ça se récompense
+			if slope_f < -0.05 and planing > 0.6 and state == S.SAILING:
+				_wave_ride += dt
+				if _wave_ride > 1.3 and not _wave_paid:
+					_wave_paid = true
+					surge.emit(0.7)
+					_award(120 + int(absf(slope_f) * 900.0), "SURF DE VAGUE !", "trick", true)
+			else:
+				_wave_ride = maxf(_wave_ride - dt * 2.0, 0.0)
+				if _wave_ride <= 0.0:
+					_wave_paid = false
+			if slope_f > 0.0:
+				vf -= G * slope_f * wk * lerpf(0.4, 0.22, planing) * dt
+			else:
+				vf -= G * slope_f * (wk * 1.9 + 0.1) * dt
 		vl += sidef / MASS * dt / (1.0 + 0.5 * absf(vf))
 		# l'aileron tient la dérive ; s'il décroche (trop de force latérale pour sa taille), spin-out
 		var fin_cap := 900.0 * fin_k * fin_k * clampf(absf(vf) / 7.0, 0.25, 1.6)
@@ -515,7 +656,8 @@ func _step(dt: float) -> void:
 	match state:
 		S.SAILING:
 			var rate := (0.38 + 0.075 * minf(absf(vf), 12.0)) * (1.0 + 0.15 * planing)
-			yaw_rate = lerpf(yaw_rate, steer * side * rate, 1.0 - exp(-4.0 * dt))
+			# abattée / lof plus progressifs : la planche s'engage puis tourne
+			yaw_rate = lerpf(yaw_rate, steer * side * rate, 1.0 - exp(-2.6 * dt))
 		S.JIBE:
 			var carve := maxf(steer, 0.0)
 			var rate_j := (0.55 + 0.1 * minf(absf(vf), 13.0)) * (0.6 + 0.4 * in_straps)
@@ -529,7 +671,7 @@ func _step(dt: float) -> void:
 	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf + Vector3(cos(yaw), 0, -sin(yaw)) * vl
 
 	# --- Manœuvres -----------------------------------------------------------
-	if Input.is_action_just_pressed("manoeuvre"):
+	if Input.is_action_just_pressed("manoeuvre") and state != S.AIR:
 		_maneuver_pressed()
 	match state:
 		S.TACK:
@@ -541,38 +683,36 @@ func _step(dt: float) -> void:
 			if fall_t >= 1.0 and _fly_landed:
 				state = S.WATER
 				man_t = 0.0
+				if dbg_autoup:
+					dbg_up()
 		S.WATER:
 			_water_update(dt)
 		S.WATERSTART:
-			man_t += dt
-			# plus il y a de vent, plus la voile vous sort vite de l'eau
-			var dur := clampf(2.2 - (ws_pull - 160.0) / 400.0, 0.8, 2.2)
-			if not (Input.is_action_pressed("border") or Input.is_action_pressed("saut")):
-				man_t -= dt * 1.5
-				if man_t < 0.0:
-					state = S.WATER
-					man_t = 2.0
-			vf = lerpf(vf, 1.5, dt)
-			vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
-			if man_t >= dur:
-				state = S.SAILING
-				sheet = 0.55
-				lean = 0.3
-				vf = 2.0
-				vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
-				rig_clear = 0.0
-				rider.set_fall("", 0.0)
-				notify.emit("Waterstart réussi", "good")
+			_waterstart_update(dt, t)
 
 	# --- Saut ----------------------------------------------------------------
 	if state == S.SAILING or state == S.JIBE:
 		if Input.is_action_pressed("saut"):
-			jump_charge = minf(jump_charge + dt * 1.8, 1.0)
+			# jauge qui monte puis redescend (va-et-vient) : lâcher dans la zone haute = appel parfait
+			if jump_charge <= 0.0:
+				_jump_dir = 1.0
+			jump_charge += dt * 1.25 * _jump_dir
+			if jump_charge >= 1.0:
+				jump_charge = 1.0
+				_jump_dir = -1.0
+			elif jump_charge <= 0.05 and _jump_dir < 0.0:
+				_jump_dir = 1.0
 		elif jump_charge > 0.0:
 			if vf > 3.0:
 				var face := maxf((_last_ws.y * -sin(yaw) + _last_ws.z * -cos(yaw)) * vf, 0.0)
-				vy = maxf(vy, 0.0) + 1.1 + 2.3 * jump_charge * clampf(vf / 11.0, 0.3, 1.1) + face * 0.45
+				var perfect := jump_charge >= JUMP_SWEET
+				var pw := jump_charge * (1.3 if perfect else 1.0)
+				# un saut de windsurf part surtout en hauteur : forte impulsion verticale
+				vy = maxf(vy, 0.0) + 1.6 + 3.7 * pw * clampf(vf / 10.0, 0.35, 1.1) + face * 0.6
 				_take_off()
+				if perfect:
+					notify.emit("Appel parfait !", "good")
+					sound.emit("pump")
 			jump_charge = 0.0
 	else:
 		jump_charge = 0.0
@@ -591,43 +731,91 @@ func _step(dt: float) -> void:
 		pos.y += vy * dt
 		air_time += dt
 		max_height = maxf(max_height, pos.y - water_h)
+		# en l'air la voile freine l'avancée : trajectoire plus verticale, moins de distance
+		vf *= exp(-0.45 * dt)
+		vl *= exp(-1.5 * dt)
+		vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf + Vector3(cos(yaw), 0, -sin(yaw)) * vl
+		# figures de style, tenues tant que la touche est enfoncée
+		var hold_tt := Input.is_action_pressed("manoeuvre")
+		var hold_f := Input.is_action_pressed("harnais")
+		var hold_sp := Input.is_action_pressed("saut")
+		_tt = move_toward(_tt, 1.0 if hold_tt else 0.0, dt * (3.2 if hold_tt else 2.6))
+		_fo1 = move_toward(_fo1, 1.0 if hold_f else 0.0, dt * 5.0)
+		_fo2 = move_toward(_fo2, 1.0 if (hold_f and hold_sp) else 0.0, dt * 4.0)
+		_tw = move_toward(_tw, 1.0 if (hold_sp and not hold_f) else 0.0, dt * 4.5)
+		if _tt > 0.8: _tt_time += dt
+		if _fo2 > 0.8: _fo2_time += dt
+		elif _fo1 > 0.8: _fo1_time += dt
+		if _tw > 0.8: _tw_time += dt
 		# flèche haut : on borde, le nez monte, le corps part en arrière ; tenue, la planche passe
 		# par-dessus : backflip. Flèche bas : le nez plonge, tenue : frontflip.
 		var ud := _arrow_ud()
 		var lr := _arrow_lr()
-		air_pitch_rate = lerpf(air_pitch_rate, ud * 7.0, 1.0 - exp(-4.0 * dt))
+		air_pitch_rate = lerpf(air_pitch_rate, ud * 7.0 / sqrt(sail_weight), 1.0 - exp(-4.0 * dt))
 		pitch += air_pitch_rate * dt
 		air_rot += air_pitch_rate * dt
 		air_back = lerpf(air_back, 0.35 + 0.65 * maxf(ud, 0.0), 1.0 - exp(-5.0 * dt))
 		# flèches gauche / droite : hélico, la planche tourne à plat sous la voile
-		air_spin_rate = lerpf(air_spin_rate, lr * 6.5, 1.0 - exp(-4.0 * dt))
+		air_spin_rate = lerpf(air_spin_rate, lr * 6.5 / sqrt(sail_weight), 1.0 - exp(-4.0 * dt))
 		air_spin += air_spin_rate * dt
 		# touches lâchées : la planche se recale d'elle-même vers une réception propre
 		# (tour complet le plus proche, nez à peine levé), pour que re-atterrir reste facile
+		# en vol, le matériel n'est plus stable : il pique ou cabre et tourne de lui-même
+		# (rafale dans la voile, appel de travers). Les flèches servent soit à lancer une
+		# figure, soit à rééquilibrer ; le rappel automatique ne fait plus qu'aider un peu.
+		var wob := sin(air_time * 4.3 + _air_drift.x * 3.0) * 0.35
+		pitch += (_air_drift.x + wob * absf(_air_drift.x)) * dt
+		air_spin += _air_drift.y * dt
 		if absf(ud) < 0.1:
 			var surf := atan(_last_ws.y * -sin(yaw) + _last_ws.z * -cos(yaw))
 			var tgt := surf + 0.08 + roundf((pitch - surf) / TAU) * TAU
-			pitch = lerpf(pitch, tgt, 1.0 - exp(-3.0 * dt))
+			pitch = lerpf(pitch, tgt, 1.0 - exp(-0.55 * dt))
 			air_pitch_rate = lerpf(air_pitch_rate, 0.0, 1.0 - exp(-4.0 * dt))
 		if absf(lr) < 0.1:
-			air_spin = lerpf(air_spin, roundf(air_spin / TAU) * TAU, 1.0 - exp(-3.5 * dt))
+			air_spin = lerpf(air_spin, roundf(air_spin / TAU) * TAU, 1.0 - exp(-0.6 * dt))
 			air_spin_rate = lerpf(air_spin_rate, 0.0, 1.0 - exp(-4.0 * dt))
-		roll = lerpf(roll, 0.0, 1.0 - exp(-2.0 * dt))
-		if pos.y <= ride and vy < 0.0:
+		# table top : la planche se couche sur le côté, sous la voile
+		roll = lerpf(roll, side * 1.05 * _tt, 1.0 - exp(-(5.0 if _tt > 0.01 else 2.0) * dt))
+		# voile dans l'eau pendant une figure : au-delà d'un bout de voile, elle accroche et
+		# casse le mouvement (chute) ; si seule une petite part touche, juste de l'écume
+		_sail_splash_cd -= dt
+		var wet := _sail_wet(t)
+		if wet.x > 0.18:
+			_fall("catapult", "La voile a accroché l'eau")
+		elif wet.x > 0.02 and _sail_splash_cd <= 0.0:
+			_sail_splash_cd = 0.35
+			_splash_at(Vector3(wet.y, 0.0, wet.z), clampf(wet.x * 4.0, 0.2, 0.6))
+		elif pos.y <= ride and vy < 0.0:
 			_land(ws)
 	else:
-		if pos.y < ride + 0.06:
-			vy += ((ride + 0.06 - pos.y) * 160.0 - (vy - clampf(surf_vy, -6.0, 6.0)) * 20.0) * dt
+		# planche plaquée : le poids du rider et la succion de la carène la gardent sur l'eau.
+		# Sous la surface, ressort ferme ; au-dessus, elle est rappelée vers l'eau au lieu de
+		# décoller sur chaque bosse (seul l'appel du saut, ou une très grosse rampe, la fait voler).
+		var sv := clampf(surf_vy, -3.5, 3.5)
+		if pos.y < ride + 0.04:
+			vy += ((ride + 0.04 - pos.y) * 170.0 - (vy - sv) * 22.0) * dt
+		else:
+			var above := pos.y - (ride + 0.04)
+			vy -= (above * 90.0 + maxf(vy - sv, 0.0) * 9.0) * dt
 		vy -= G * dt
 		pos.y += vy * dt
-		if pos.y > ride + 0.35 and vy > 1.5 and state == S.SAILING:
+		if pos.y > ride + 0.7 and vy > 3.0 and state == S.SAILING:
 			_take_off()
 		pos.y = maxf(pos.y, ride - 0.4)
 
 	on_water = state != S.AIR and pos.y < water_h + 0.3
 	_ground(dt)
 	_bounds(dt)
-	max_speed = maxf(max_speed, vh.length())
+	# nouveau record de vitesse de la session : on le fait sentir
+	var spd := vh.length()
+	_spd_rec_cd -= dt
+	if spd > _spd_rec + 0.5 and spd * MS_TO_KTS > 18.0 and state == S.SAILING:
+		if _spd_rec_cd <= 0.0 and _spd_rec > 0.0:
+			_spd_rec_cd = 8.0
+			notify.emit("Record de vitesse : %d nds" % int(round(spd * MS_TO_KTS)), "good")
+			surge.emit(0.6)
+		_spd_rec = spd
+	max_speed = maxf(max_speed, spd)
 
 func _sail(aw: Vector3, va: float, right: Vector3) -> Vector3:
 	# wishbone choqué jusqu'à ~100° : la voile faseille et ne tire plus
@@ -673,7 +861,7 @@ func _sail(aw: Vector3, va: float, right: Vector3) -> Vector3:
 
 func _maneuver_pressed() -> void:
 	if state == S.SAILING:
-		if absf(twa) < deg_to_rad(80.0):
+		if absf(twa) < deg_to_rad(90.0):
 			state = S.TACK
 			man_t = 0.0
 			tack_from = yaw
@@ -682,25 +870,27 @@ func _maneuver_pressed() -> void:
 			flip_from_side = side
 			hooked = false
 			notify.emit("Virement de bord", "info")
-		elif absf(twa) > deg_to_rad(100.0):
+		else:
 			state = S.JIBE
 			jibe_side = side
 			jibe_flipped = false
 			jibe_min_plane = planing
 			hooked = false
-			notify.emit("Empannage : abattez (Z), puis E pour changer la voile", "info")
-		else:
-			notify.emit("Lofez pour virer, abattez pour empanner", "info")
+			_jibe_armed = false
+			notify.emit("Empannage : abattez, la voile changera au bon moment", "info")
 	elif state == S.JIBE and not jibe_flipped:
 		if jibe_phi < win_min:
-			_fall("back", "Trop tôt : la voile vous repousse")
-		elif jibe_phi <= win_max:
+			# trop tôt : plus de chute, le changement de voile est mémorisé et part tout seul
+			_jibe_armed = true
+			notify.emit("Changement de voile prêt : continuez d'abattre", "info")
+		elif jibe_phi <= win_max + 0.35:
 			jibe_flipped = true
 			flip_from_side = side
 			side = -jibe_side
 			flip_anim = 1.0
 			var mid := (win_min + win_max) * 0.5
 			var quality := 1.0 - clampf(absf(jibe_phi - mid) / maxf(win_max - mid, 0.01), 0.0, 1.0)
+			_jibe_armed = false
 			vf *= lerpf(0.9, 0.98, quality)
 			vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
 			sound.emit("flip")
@@ -715,14 +905,18 @@ func _maneuver_pressed() -> void:
 func _water_update(dt: float) -> void:
 	man_t += dt
 	_hint_cd -= dt
-	# le planchiste dégage seul la voile, la garde de son côté (au vent de lui)
-	# et remet la planche en travers du vent : il ne reste qu'à border
-	rig_clear = clampf(rig_clear + dt / 1.2, 0.0, 1.0)
+	# 1) dégager la voile : maintenir Espace, elle sort de l'eau côté vent (plus long avec
+	#    une voile lourde) ; relâché, elle se recouche peu à peu
+	if Input.is_action_pressed("saut"):
+		rig_clear = clampf(rig_clear + dt / (1.3 * sail_weight), 0.0, 1.0)
+	elif rig_clear < 1.0:
+		rig_clear = clampf(rig_clear - dt * 0.25, 0.0, 1.0)
 	side = 1.0 if twa >= 0.0 else -1.0
 	var target := side * deg_to_rad(95.0)
 	var err := wrapf(twa - target, -PI, PI)
-	# le joueur peut encore corriger un peu (lofer / abattre)
-	yaw += clampf(err * 1.4, -1.0, 1.0) * dt * rig_clear + steer * side * 0.3 * dt
+	# 2) orienter la planche en travers du vent : c'est au joueur (lofer / abattre),
+	#    la voile ne fait qu'aider un peu une fois dégagée
+	yaw += clampf(err * 0.35, -0.3, 0.3) * dt * rig_clear + steer * side * 0.85 * dt
 	var tw := true_wind.length()
 	ws_pull = 0.5 * RHO * area * SAIL_EFF * tw * tw * 1.25
 	var ready := rig_clear >= 1.0 and absf(err) < deg_to_rad(25.0)
@@ -734,11 +928,127 @@ func _water_update(dt: float) -> void:
 		else:
 			notify.emit("Bordez (D) pour repartir", "info")
 		_hint_cd = 3.5
-	if ready and ws_pull >= 110.0 and (Input.is_action_pressed("border") or Input.is_action_pressed("saut")):
+	if ready and ws_pull >= 110.0 and Input.is_action_pressed("border"):
 		state = S.WATERSTART
 		man_t = 0.0
+		ws_bal = 0.0
+		_ws_push = -1.0
 	if man_t > 40.0:
 		died.emit("Trop longtemps à l'eau")
+
+## Waterstart (3 et 4) : bordé, la voile prend le vent et tire. Il faut tenir son équilibre
+## (lofer / abattre) pendant que les rafales et les vagues la font pencher : trop haut, elle
+## écrase le planchiste ; trop bas, elle retombe. On ne progresse que dans la zone d'équilibre.
+## En haut, fenêtre de poussée : Espace au bon moment pour monter sur la planche.
+func _waterstart_update(dt: float, t: float) -> void:
+	var dur := clampf(2.2 - (ws_pull - 160.0) / 400.0, 0.8, 2.2) * sail_weight
+	if _ws_push >= 0.0:
+		_ws_push -= dt
+		if Input.is_action_just_pressed("saut"):
+			_ws_success(_ws_push > 0.25)
+			return
+		if _ws_push < 0.0:
+			_ws_fail("Pas poussé à temps : vous retombez dans l'eau")
+		return
+	if not Input.is_action_pressed("border"):
+		man_t -= dt * 1.5
+		ws_bal = lerpf(ws_bal, 0.0, 1.0 - exp(-2.0 * dt))
+		if man_t < 0.0:
+			state = S.WATER
+			man_t = 0.0
+		return
+	# déséquilibre : rafales, houle et poids de la voile ; le joueur compense
+	var heavy := sail_weight
+	var push := (sin(t * 1.7) * 0.55 + sin(t * 3.1 + 1.3) * 0.3 + (gust - 0.5) * 1.4) * (0.55 + 0.35 * heavy)
+	push += clampf((ws_pull - 220.0) / 300.0, -0.4, 0.6)   # beaucoup de vent : la voile tire vers le haut
+	ws_bal += (push * 0.8 - steer * side * 2.0) * dt
+	ws_bal = clampf(ws_bal, -1.2, 1.2)
+	if ws_bal > 1.0:
+		_ws_fail("La voile vous a écrasé : retombé dessous")
+		return
+	if ws_bal < -1.0:
+		_ws_fail("Voile trop basse : elle retombe à l'eau")
+		return
+	var good := 1.0 - smoothstep(0.3, 0.75, absf(ws_bal))
+	man_t += dt * good
+	vf = lerpf(vf, 1.5 * _ws_k(), dt)
+	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+	if man_t >= dur:
+		_ws_push = 0.75
+		sound.emit("pump")
+
+## Choc contre un obstacle flottant (barge) : la planche s'arrête net, catapulte.
+func hit_obstacle(msg: String) -> void:
+	if state == S.FALL or state == S.WATER:
+		return
+	var sp := vh.length()
+	if sp < 2.0:
+		vf = -0.5
+		vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+		return
+	sound.emit("land")
+	_fall("catapult", msg)
+	vf = -0.8
+	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+
+# --- Outils de développement (menu debug F3) -------------------------------
+static var dbg_easy := false      # gameplay simplifié : pas de chute (sauf crash sur le sol)
+static var dbg_autoup := false    # relevé direct après une chute, sans waterstart
+
+## Part directement au planing, pieds dans les straps, crocheté.
+func dbg_plane() -> void:
+	state = S.SAILING
+	rider.set_fall("", 0.0)
+	rig_clear = 0.0
+	planing = 1.0
+	in_straps = 1.0
+	hooked = true
+	lean = 0.8
+	sheet = 0.7
+	vf = maxf(plane_on + 3.0, 9.0)
+	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+
+## Se relève immédiatement (après une chute ou dans l'eau).
+func dbg_up() -> void:
+	_fly_landed = true
+	_ws_success(false)
+
+## Téléporte le planchiste (cap conservé), arrêté et debout.
+func dbg_teleport(p: Vector3) -> void:
+	pos = Vector3(p.x, main.waves.sample(p.x, p.z, main.time_s).x, p.z)
+	_prev_surface = pos.y
+	vh = Vector3.ZERO
+	vf = 0.0
+	vy = 0.0
+	state = S.SAILING
+	rider.set_fall("", 0.0)
+	planing = 0.0
+
+func _ws_success(perfect: bool) -> void:
+	state = S.SAILING
+	sheet = 0.55
+	lean = 0.3
+	vf = 2.6 if perfect else 2.0
+	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+	rig_clear = 0.0
+	_ws_push = -1.0
+	ws_bal = 0.0
+	rider.set_fall("", 0.0)
+	if perfect:
+		_award(60, "Waterstart parfait", "good", false)
+	else:
+		notify.emit("Waterstart réussi", "good")
+
+func _ws_fail(msg: String) -> void:
+	state = S.WATER
+	man_t = 0.0
+	_ws_push = -1.0
+	ws_bal = 0.0
+	rig_clear = 0.35
+	vf *= 0.3
+	sound.emit("splash_big")
+	_splash_at(pos, 0.35)
+	notify.emit(msg, "warn")
 
 func _tack_update(dt: float) -> void:
 	man_t += dt
@@ -760,12 +1070,14 @@ func _jibe_update(dt: float) -> void:
 	jibe_phi = (PI - absf(twa)) * (-1.0 if same else 1.0)
 	var s01 := clampf(vf / 12.0, 0.0, 1.0)
 	var center := lerpf(0.14, -0.1, s01)
-	var hw := lerpf(0.42, 0.17, s01)
+	var hw := lerpf(0.6, 0.3, s01)
 	win_min = center - hw
 	win_max = center + hw
 	jibe_min_plane = minf(jibe_min_plane, planing)
 	if not jibe_flipped:
-		if jibe_phi > win_max + 0.3:
+		if _jibe_armed and jibe_phi >= win_min:
+			_maneuver_pressed()
+		elif jibe_phi > win_max + 0.7:
 			_fall("catapult", "Voile pas changée : catapulte !")
 	elif absf(twa) < deg_to_rad(128.0):
 		state = S.SAILING
@@ -863,6 +1175,8 @@ func recover() -> void:
 func _fall(kind: String, msg: String) -> void:
 	if state == S.FALL or state == S.WATER:
 		return
+	if dbg_easy and _crash_t <= 0.0:
+		return
 	if OS.get_cmdline_user_args().has("shot"):
 		print("CHUTE ", kind, " : ", msg, " force_ratio=", force_ratio, " lean=", lean, " sheet=", sheet, " vf=", vf, " twa=", rad_to_deg(twa), " awa=", rad_to_deg(awa), " side=", side, " state=", state)
 	state = S.FALL
@@ -877,18 +1191,54 @@ func _fall(kind: String, msg: String) -> void:
 	over_t = 0.0
 	under_t = 0.0
 	back_t = 0.0
-	vf *= 0.3 if kind == "catapult" else 0.45
+	# le rider part en avant et la planche aussi : elle garde de l'élan et glisse encore
+	vf *= 0.62 if kind == "catapult" else 0.7
 	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+	_slap_done = false
+	if kind == "catapult":
+		# le nez pique sous la traction du gréement, puis la planche se recabre
+		pitch_v -= 4.2 * clampf(pre_speed / 10.0, 0.3, 1.3)
+	# la planche part en vrille, d'autant plus qu'on allait vite
+	yaw_rate += (randf_range(0.6, 1.6) * (1.0 if randf() < 0.5 else -1.0)) * clampf(pre_speed / 9.0, 0.2, 1.4)
+	if main != null and main.get("camera") != null:
+		main.camera.impulse(clampf(pre_speed / 7.0, 0.5, 1.9))
 	combo = 1
 	combo_t = 0.0
 	if kind == "catapult":
 		# l'élan projette le planchiste par-dessus le wishbone : plus on va vite, plus il vole loin
 		fly_off = Vector3.ZERO
-		fly_v = Vector3(-side * 0.3, 0.0, -1.0).normalized() * pre_speed * 0.72 + Vector3(0.0, 2.2 + pre_speed * 0.18, 0.0)
+		fly_v = Vector3(-side * 0.3, 0.0, -1.0).normalized() * pre_speed * 0.8 + Vector3(0.0, 2.8 + pre_speed * 0.24, 0.0)
+		_fly_landed = false
+	elif pre_speed > 3.0:
+		# chute ordinaire : il bascule vers l'avant de la planche
+		fly_off = Vector3.ZERO
+		fly_v = Vector3(-side * 0.2, 0.0, -1.0).normalized() * pre_speed * 0.45 + Vector3(0.0, 1.4 + pre_speed * 0.06, 0.0)
 		_fly_landed = false
 	notify.emit(msg, "bad")
 	sound.emit("catapult" if kind == "catapult" else "splash_big")
-	_splash_at(pos, clampf(pre_speed / 11.0, 0.25, 1.0) * (1.0 if kind == "catapult" else 0.8))
+	_splash_at(pos, clampf(pre_speed / 9.0, 0.3, 1.0) * (1.0 if kind == "catapult" else 0.85))
+	if pre_speed > 6.0:
+		# seconde gerbe au nez qui pique
+		_splash_at(pos + Vector3(-sin(yaw), 0, -cos(yaw)) * 1.0, clampf(pre_speed / 12.0, 0.3, 0.9))
+
+var _sail_splash_cd := 0.0
+
+## Part de la voile sous la surface (0..1) et point moyen du contact : Vector3(part, x, z).
+func _sail_wet(t: float) -> Vector3:
+	if rig == null:
+		return Vector3.ZERO
+	var pts := rig.sail_points(6)
+	var n := 0
+	var sx := 0.0
+	var sz := 0.0
+	for p in pts:
+		if p.y < main.waves.height(p.x, p.z, t):
+			n += 1
+			sx += p.x
+			sz += p.z
+	if n == 0:
+		return Vector3.ZERO
+	return Vector3(float(n) / pts.size(), sx / n, sz / n)
 
 func _take_off() -> void:
 	state = S.AIR
@@ -900,6 +1250,21 @@ func _take_off() -> void:
 	air_spin = 0.0
 	air_spin_rate = 0.0
 	vy = maxf(vy, 1.0)
+	_tt = 0.0
+	_fo1 = 0.0
+	_fo2 = 0.0
+	_tw = 0.0
+	_tt_time = 0.0
+	_fo1_time = 0.0
+	_fo2_time = 0.0
+	_tw_time = 0.0
+
+func _style_reset() -> void:
+	_style_reset()
+	# instabilité du vol : plus on part vite et chargé, plus ça dérive
+	var kk := clampf(vh.length() / 10.0, 0.4, 1.3) * (0.7 + 0.3 * sail_weight)
+	_air_drift = Vector2(randf_range(0.25, 0.6) * (1.0 if randf() < 0.5 else -1.0),
+			randf_range(0.2, 0.55) * (1.0 if randf() < 0.5 else -1.0)) * kk
 
 ## Flèches haut / bas et gauche / droite, quel que soit le schéma de commandes.
 func _arrow_ud() -> float:
@@ -925,6 +1290,15 @@ func _land(ws: Vector4) -> void:
 	var spins := absf(air_spin) / TAU
 	air_spin = 0.0
 	air_spin_rate = 0.0
+	# figure de style pas rentrée à la réception : chute
+	if _tt > 0.45:
+		_style_reset()
+		_fall("catapult", "Table top pas rentrée à temps")
+		return
+	if maxf(_fo1, _fo2) > 0.5:
+		_style_reset()
+		_fall("normal", "Pieds hors des straps à la réception")
+		return
 	if absf(e) < 0.9 and absf(spin_err) < 0.9:
 		state = S.SAILING
 		var turns := absf(air_rot) / TAU
@@ -937,6 +1311,27 @@ func _land(ws: Vector4) -> void:
 		elif spins > 0.8:
 			trick = true
 			_award(500 * int(round(spins)), "HÉLICO !" if spins < 1.5 else "DOUBLE HÉLICO !", "trick", true)
+		# figures de style : moins de hauteur requise, points selon la difficulté et la tenue
+		var style: Array[String] = []
+		var spts := 0
+		if _tt_time > 0.2:
+			style.append("TABLE TOP")
+			spts += 350 + int(_tt_time * 200.0)
+		if _fo2_time > 0.15:
+			style.append("NO-FOOTER")
+			spts += 450 + int(_fo2_time * 250.0)
+		elif _fo1_time > 0.2:
+			style.append("ONE-FOOTER")
+			spts += 220 + int(_fo1_time * 150.0)
+		if _tw_time > 0.2:
+			style.append("TWEAK")
+			spts += 150 + int(_tw_time * 100.0)
+		if not style.is_empty():
+			trick = true
+			if style.size() > 1:
+				spts = int(spts * (1.0 + 0.35 * (style.size() - 1)))
+			_award(spts, " + ".join(style) + " !", "trick", true)
+		_style_reset()
 		# réception propre (à plat, dans l'axe) : la planche repart plus vite
 		if absf(e) < 0.35 and absf(spin_err) < 0.35 and (h > 0.6 or trick):
 			var gain := 1.2 + h * 0.5 + (1.5 if trick else 0.0)
@@ -955,15 +1350,21 @@ func _land(ws: Vector4) -> void:
 		pitch = surf_pitch
 		pitch_v = -clampf(impact * 0.45, 0.8, 4.5)
 		sound.emit("land")
+		# le choc se sent : la caméra rebondit selon la hauteur et la qualité de réception
+		var violence := clampf(impact / 6.0 + h * 0.15 + (0.0 if absf(e) < 0.35 else 0.4), 0.6, 2.4)
 		if main.get("camera") != null:
-			main.camera.impulse(clampf(impact / 6.0, 0.6, 1.8))
+			main.camera.impulse(violence)
+			main.camera.slam(violence)
+		Input.start_joy_vibration(0, clampf(violence * 0.4, 0.2, 1.0), clampf(violence * 0.5, 0.3, 1.0), 0.18 + 0.1 * violence)
+		if violence > 1.4:
+			sound.emit("splash_big")
 		_splash_at(pos, clampf(impact / 9.0, 0.35, 1.0))
 	else:
 		pitch = 0.0
 		_fall("catapult", "Hélico raté : retombé de travers" if absf(spin_err) >= 0.6 else "Mauvaise réception")
 
 func _splash_at(p: Vector3, force := -1.0) -> void:
-	if splash_fx and Settings.get_q("spray"):
+	if splash_fx:
 		if force < 0.0:
 			force = clampf(vh.length() / 12.0, 0.2, 1.0)
 		splash_fx.burst(p, force, water_h)
@@ -971,11 +1372,27 @@ func _splash_at(p: Vector3, force := -1.0) -> void:
 func _ground(dt: float) -> void:
 	var gh: float = main.terrain.height_fast(pos.x, pos.z)
 	var spd := vh.length()
-	# l'aileron (44 cm) touche avant la coque
-	if gh > water_h - 0.4:
+	if _crash_t >= 0.0:
+		_crash_t += dt
+		if _crash_t > 2.2:
+			_crash_t = -1.0
+			died.emit(_crash_msg)
+			return
+	# l'aileron (44 cm) touche avant la coque : lancé, il accroche le fond et tout s'arrête net
+	var fin_depth := 0.44 * fin_k
+	if gh > water_h - fin_depth:
 		var slope: float = main.terrain.slope_at(pos.x, pos.z)
-		if spd > 4.0 and (slope > 0.3 or gh > water_h + 0.3):
-			died.emit("Dans les rochers !")
+		var rocky := slope > 0.3 or gh > water_h + 0.3
+		if spd > 3.0 and (state == S.SAILING or state == S.JIBE) and _crash_t < 0.0:
+			_fall("catapult", "Aileron planté dans les rochers !" if rocky else "L'aileron a touché le sable !")
+			# la planche s'arrête presque net, le rider continue (vol de catapulte)
+			vf *= 0.12
+			vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+			pitch_v -= 4.0
+			main.camera.impulse(1.3)
+			if rocky or spd > 9.0:
+				_crash_t = 0.0
+				_crash_msg = "Dans les rochers !" if rocky else "Planté sur la plage"
 			return
 		vh *= exp(-4.0 * dt)
 		vf = vh.length()
@@ -1032,6 +1449,9 @@ func _update_visuals(dt: float) -> void:
 		sp += planing * (0.02 + 0.035 * (1.0 - mf))
 		var sr := atan(-(_last_ws.y * right.x + _last_ws.z * right.z))
 		var carve := yaw_rate * 0.32 * clampf(vf / 8.0, 0.0, 1.0)
+		if state == S.JIBE and not jibe_flipped:
+			# empannage planant « à plat » : la planche se couche franchement sur le rail intérieur
+			carve = yaw_rate * 0.55 * clampf(vf / 7.0, 0.0, 1.2)
 		if state == S.FALL or state == S.WATER:
 			carve = 0.0
 		# ressort sous-amorti : la planche rebondit sur le clapot
@@ -1062,15 +1482,25 @@ func _update_visuals(dt: float) -> void:
 		var tap := maxf(sin(ts * 19.0 * fq) + 0.6 * sin(ts * 31.0 * fq + 1.3) + 0.4 * sin(ts * 7.3 + 0.4), 0.0)
 		bounce_y = maxf(pitch - sp, 0.0) * 0.35 + chatter * 0.02 * sin(ts * 37.0) + hs * 0.035 * tap
 		_chop_p = hs * (0.022 * sin(ts * 23.0 * fq + 0.7) + 0.018 * tap)
-		roll = lerp_angle(roll, sr + carve, 1.0 - exp(-6.0 * dt))
+		# au planing la planche « sautille » : 1 à 2° de tangage rapide que les jambes amortissent,
+		# la voile et le haut du corps restent stables (le gréement compense, voir plus bas)
+		if on_water and (state == S.SAILING or state == S.JIBE):
+			var amp := deg_to_rad(0.7 + 1.1 * hs + 0.6 * chatter) * planing
+			_bob = amp * (sin(ts * 6.3 * fq + 0.3) * 0.6 + sin(ts * 10.7 * fq + 2.1) * 0.3 + sin(ts * 3.1 + 1.0) * 0.25)
+		else:
+			_bob = lerpf(_bob, 0.0, 1.0 - exp(-6.0 * dt))
+		roll = lerp_angle(roll, sr + carve, 1.0 - exp(-3.2 * dt))
 	else:
 		pitch_v = 0.0
 		chatter = 0.0
 		_chop_p = 0.0
-	hull.transform = Transform3D(Basis(Vector3.RIGHT, pitch + _chop_p) * Basis(Vector3.BACK, roll), Vector3(0, bounce_y, 0))
+	hull.transform = Transform3D(Basis(Vector3.UP, -side * 0.5 * _tw) * Basis(Vector3.RIGHT, pitch + _chop_p + _bob - 0.25 * _tw) * Basis(Vector3.BACK, roll), Vector3(0, bounce_y, 0))
 
-	var straps_target := 1.0 if (planing > 0.6 and (state == S.SAILING or state == S.JIBE or state == S.AIR)) else 0.0
-	in_straps = move_toward(in_straps, straps_target, dt * 1.6)
+	# pieds dans les footstraps dès qu'on approche du planing (vitesse qui monte), en reculant
+	# progressivement : pied avant puis pied arrière glissent vers l'arrière de la planche
+	var pre_plane := maxf(smoothstep(0.12, 0.45, planing), smoothstep(4.5, 7.0, vh.length()))
+	var straps_target := pre_plane if (state == S.SAILING or state == S.JIBE or state == S.AIR) else 0.0
+	in_straps = move_toward(in_straps, straps_target, dt * 1.2)
 
 	# côté visuel de la voile (bascule animée à l'empannage)
 	var vis_side := side
@@ -1096,18 +1526,39 @@ func _update_visuals(dt: float) -> void:
 	# vite : voile très bordée, couchée au vent et vers l'arrière
 	var tilt_target := 0.12 + 0.38 * lean + 0.14 * spd01
 	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 - steer * 0.32 - pump_anim * 0.15
+	if state == S.JIBE and not jibe_flipped:
+		# empannage à plat : voile basse, couchée vers l'avant et l'intérieur du virage
+		var jk := clampf(planing * 1.2, 0.0, 1.0) * clampf(vf / 8.0, 0.0, 1.0)
+		tilt_target = lerpf(tilt_target, -0.25, jk)
+		rake -= 0.32 * jk
 	if state == S.TACK:
 		tilt_target = 0.0
 		rake = 0.25
 	elif state == S.FALL:
 		tilt_target = -1.45
+		if fall_kind == "catapult":
+			# catapulte : le gréement bascule vers l'avant par-dessus le nez et claque à plat
+			var ck := smoothstep(0.0, 0.7, fall_t)
+			tilt_target = lerpf(0.2, -0.5, ck)
+			rake = lerpf(rake, -1.4, ck)
+			flutter = 1.0
+			if fall_t > 0.68 and not _slap_done:
+				_slap_done = true
+				sound.emit("sail_flap")
+				sound.emit("splash_big")
+				var tip := pos + Vector3(-sin(yaw), 0, -cos(yaw)) * 3.2
+				_splash_at(tip, 0.9)
 	elif state == S.WATER:
-		# voile sortie de l'eau en la tenant au-dessus de la tête
-		tilt_target = lerpf(-1.45, -0.5, rig_clear)
+		# voile sortie de l'eau et tenue bras tendus au-dessus de la tête, mât couché vers
+		# le rider (côté au vent), presque à plat au-dessus de l'eau pour prendre le vent
+		tilt_target = lerpf(-1.45, -0.98, rig_clear)
 	elif state == S.WATERSTART:
-		tilt_target = lerpf(-0.5, 0.15, smoothstep(0.0, 1.0, _ws_k()))
+		# la voile reste basse et à plat tant qu'elle tire le rider hors de l'eau, puis se
+		# redresse quand il remonte sur la planche
+		tilt_target = lerpf(-0.98, 0.15, smoothstep(0.35, 1.0, _ws_k()))
 	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-(5.0 if state != S.FALL else 3.0) * dt))
-	rig.transform = Transform3D(Basis(Vector3.BACK, -vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos())
+	# le gréement compense le petit tangage du planing : il reste stable dans l'espace
+	rig.transform = Transform3D(Basis(Vector3.RIGHT, -(_bob + _chop_p) * 0.85) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos())
 	var tw := clampf(0.3 + 0.5 * (1.0 - sheet) + 0.3 * (gust - 1.0), 0.1, 1.0)
 	# voile lattée : profil tenu, seule la chute vibre un peu
 	rig.set_state(vis_side, sa, camber, tw, flutter * 0.3, dt)
@@ -1134,6 +1585,10 @@ func _update_visuals(dt: float) -> void:
 		var puff := clampf(0.5 + 0.5 * sin(ts2 * 3.1) * sin(ts2 * 1.7 + 2.0) + 0.35 * sin(ts2 * 8.3 + 0.6), 0.0, 1.0)
 		puff = clampf(puff * 0.75 + chatter * 0.9, 0.08, 1.0)
 		spray.amount_ratio = clampf((speed - 3.0) / 10.0, 0.05, 1.0) * puff
+		if state == S.JIBE and not jibe_flipped and planing > 0.4:
+			# grosse gerbe derrière le rail dans l'empannage planant
+			spray.emitting = on_water and speed > 3.0
+			spray.amount_ratio = clampf(0.6 + absf(yaw_rate) * 0.6, 0.6, 1.0)
 		var pm0 := spray.process_material as ParticleProcessMaterial
 		pm0.initial_velocity_max = 3.5 + 4.5 * puff
 		var pm := spray.process_material as ParticleProcessMaterial
@@ -1141,7 +1596,7 @@ func _update_visuals(dt: float) -> void:
 		spray.position = Vector3(-vis_side * 0.28, 0.06, -0.15)
 	if wake:
 		wake.visible = Settings.get_q("wake")
-		wake.track(pos, right, speed, on_water and state != S.WATER, main.waves, main.time_s, dt)
+		wake.track(pos, Vector3(sin(yaw), 0, cos(yaw)), speed, on_water and state != S.WATER and state != S.AIR, dt)
 
 func _pose_rider(vis_side: float) -> void:
 	var s := vis_side
@@ -1149,20 +1604,59 @@ func _pose_rider(vis_side: float) -> void:
 	var bf: Vector3 = Gear.FOOT_BACK_SLOW.lerp(Gear.STRAP_BACK, in_straps)
 	ff.x *= s
 	bf.x *= s
-	if state == S.TACK:
-		# le planchiste passe devant le mât
-		var k := clampf(man_t / 2.6, 0.0, 1.0)
-		var mid := Gear.MAST_FOOT + Vector3(0, 0, -0.35)
-		ff = Gear.FOOT_FRONT_SLOW * Vector3(flip_from_side, 1, 1)
-		ff = ff.lerp(mid, sin(k * PI)).lerp(Gear.FOOT_FRONT_SLOW * Vector3(-flip_from_side, 1, 1), smoothstep(0.5, 1.0, k))
 	var hands := rig.hand_targets(s)
+	if state == S.TACK:
+		# le planchiste passe devant le mât : pied avant devant le mât, main avant sur le mât,
+		# puis il fait le tour par l'avant et reprend le wishbone de l'autre côté (mains croisées)
+		var k := clampf(man_t / 2.6, 0.0, 1.0)
+		var A := flip_from_side
+		var B := -A
+		var front_m := Gear.MAST_FOOT + Vector3(0.0, 0.0, -0.28)
+		var ffA := Gear.FOOT_FRONT_SLOW * Vector3(A, 1, 1)
+		var bfA := Gear.FOOT_BACK_SLOW * Vector3(A, 1, 1)
+		var ffB := Gear.FOOT_FRONT_SLOW * Vector3(B, 1, 1)
+		var bfB := Gear.FOOT_BACK_SLOW * Vector3(B, 1, 1)
+		var lift := Vector3(0.0, 0.06, 0.0)
+		# pied avant : devant le mât côté A, puis passe côté B
+		var f1 := ffA.lerp(front_m + Vector3(A * 0.1, 0, 0), smoothstep(0.08, 0.35, k))
+		f1 = f1.lerp(ffB, smoothstep(0.55, 0.82, k)) + lift * sin(clampf((k - 0.55) / 0.27, 0.0, 1.0) * PI)
+		# pied arrière : avance près du mât, enjambe devant, puis recule côté B
+		var f2 := bfA.lerp(Gear.MAST_FOOT + Vector3(A * 0.14, 0, 0.12), smoothstep(0.25, 0.48, k))
+		f2 = f2.lerp(front_m + Vector3(B * 0.12, 0, 0), smoothstep(0.45, 0.6, k))
+		f2 = f2.lerp(bfB, smoothstep(0.62, 0.92, k)) + lift * (sin(clampf((k - 0.25) / 0.35, 0.0, 1.0) * PI) + sin(clampf((k - 0.62) / 0.3, 0.0, 1.0) * PI))
+		# avant le passage (k < 0,5) le côté du rider est A : pied avant = f1 ; après, côté B
+		ff = f1
+		bf = f2
+		if k >= 0.5:
+			ff = f2 if k < 0.62 else f1
+			bf = f1 if k < 0.62 else f2
+		var hA := rig.hand_targets(A)
+		var hB := rig.hand_targets(B)
+		var hy := SailRig.BOOM_H + 0.12
+		var mg: Vector3 = rig.to_global(Vector3(0.0, hy, rig.mast_z(hy) - 0.04))
+		var mg2: Vector3 = rig.to_global(Vector3(0.0, hy - 0.22, rig.mast_z(hy - 0.22) - 0.04))
+		var fhA: Vector3 = hA.get("front", mg)
+		var bhA: Vector3 = hA.get("back", mg)
+		var fhB: Vector3 = hB.get("front", mg)
+		var bhB: Vector3 = hB.get("back", mg)
+		var h1 := fhA.lerp(mg, smoothstep(0.12, 0.35, k)).lerp(fhB, smoothstep(0.6, 0.85, k))
+		var h2 := bhA.lerp(mg2, smoothstep(0.3, 0.52, k)).lerp(bhB, smoothstep(0.66, 0.92, k))
+		hands = {"front": h1 if k < 0.5 else h2, "back": h2 if k < 0.5 else h1}
 	var hp := rig.harness_points(s)
 	var harness := []
 	for p in hp:
 		harness.append(hull.to_local(p))
 	var crouch := maxf(jump_charge, 0.0)
+	if state == S.JIBE and not jibe_flipped:
+		# rider bas, genoux fléchis, penché vers l'avant dans l'empannage
+		crouch = maxf(crouch, 0.65 * clampf(planing * 1.2, 0.0, 1.0))
 	if state == S.AIR:
 		crouch = 0.75
+		# one-footer / no-footer : pieds sortis des straps, jambes tendues sur le côté
+		if _fo1 > 0.0 or _fo2 > 0.0:
+			bf = bf.lerp(bf + Vector3(s * 0.45, 0.5, 0.25), _fo1)
+			ff = ff.lerp(ff + Vector3(s * 0.4, 0.45, -0.1), _fo2)
+			crouch = lerpf(crouch, 0.35, maxf(_fo1, _fo2))
 	rider.update_pose({
 		"side": s,
 		"front_foot": ff,
@@ -1173,6 +1667,7 @@ func _pose_rider(vis_side: float) -> void:
 		"hooked": hooked,
 		"crouch": crouch,
 		"back_lean": air_back if state == S.AIR else _hang_back,
+		"absorb": (_bob + _chop_p) * 0.85 if state == S.SAILING else 0.0,
 		"harness": harness,
 	})
 
@@ -1191,6 +1686,7 @@ func state_name() -> String:
 	return "sailing"
 
 func hud_data() -> Dictionary:
+	_polar_tick()
 	var jibe := {}
 	if state == S.JIBE:
 		jibe = {"phi": jibe_phi, "win_min": win_min, "win_max": win_max, "flipped": jibe_flipped}
@@ -1224,10 +1720,73 @@ func hud_data() -> Dictionary:
 		"pos": pos,
 		"yaw": yaw,
 		"power": power,
+		"sheet_max": sheet_max,
 		"power_label": _power_label(power),
 		"spinout": spinout_t > 0.0,
 		"chatter": chatter,
+		"prompt": _prompt(),
+		"polar": _polar,
+		"polar_ready": _polar_i >= 19,
 	}
+
+## Action à faire maintenant, pour le cercle d'aide au centre bas de l'écran.
+## {id, action (InputMap), text, fill 0..1 (maintien ou approche du bon moment), urgent}.
+func _prompt() -> Dictionary:
+	match state:
+		S.WATER:
+			var target := side * deg_to_rad(95.0)
+			var err := absf(wrapf(twa - target, -PI, PI))
+			if rig_clear < 1.0:
+				return {"id": "ws_clear", "action": "saut", "text": "Maintenir : dégager la voile", "fill": rig_clear, "urgent": false}
+			if err > deg_to_rad(25.0):
+				var sgn := wrapf(twa - target, -PI, PI)
+				return {"id": "ws_prep", "action": "abattre" if sgn * side < 0.0 else "lofer", "text": "Orientez la planche en travers du vent", "fill": clampf(1.0 - (err - 0.44) / 1.2, 0.0, 1.0), "urgent": false}
+			if ws_pull < 110.0:
+				return {"id": "ws_wait", "action": "", "text": "Attendez une risée", "fill": clampf(ws_pull / 110.0, 0.0, 1.0), "urgent": false}
+			return {"id": "ws_go", "action": "border", "text": "Maintenir : waterstart", "fill": 0.0, "urgent": true}
+		S.WATERSTART:
+			if _ws_push >= 0.0:
+				return {"id": "ws_push", "action": "saut", "text": "POUSSEZ : montez sur la planche !", "fill": 1.0, "urgent": true}
+			if absf(ws_bal) > 0.45:
+				return {"id": "ws_bal", "action": "lofer" if ws_bal * side > 0.0 else "abattre", "text": "Équilibre : la voile " + ("écrase" if ws_bal > 0.0 else "retombe"), "fill": _ws_k(), "urgent": absf(ws_bal) > 0.75}
+			return {"id": "ws_go", "action": "border", "text": "Tenez l'équilibre, bordé", "fill": _ws_k(), "urgent": false}
+		S.JIBE:
+			if jibe_flipped:
+				return {"id": "jibe_out", "action": "abattre", "text": "Sortez de l'empannage", "fill": 1.0, "urgent": false}
+			if jibe_phi >= win_min and jibe_phi <= win_max:
+				return {"id": "jibe_now", "action": "manoeuvre", "text": "MAINTENANT : changez la voile", "fill": 1.0, "urgent": true}
+			var k := clampf((jibe_phi - (win_min - 1.2)) / 1.2, 0.0, 1.0)
+			return {"id": "jibe_carve", "action": "abattre", "text": "Abattez, préparez-vous", "fill": k, "urgent": false}
+		S.SAILING, S.JIBE when jump_charge > 0.0:
+			var sweet := jump_charge >= JUMP_SWEET
+			return {"id": "jump", "action": "saut", "text": "LÂCHEZ !" if sweet else "Appel du saut...", "fill": jump_charge, "urgent": sweet, "sweet": JUMP_SWEET}
+		S.AIR when vy < 0.0:
+			# descente : indique comment se rééquilibrer pour une réception propre
+			var fwd2 := Vector3(-sin(yaw), 0, -cos(yaw))
+			var e2 := wrapf(pitch - atan(_last_ws.y * fwd2.x + _last_ws.z * fwd2.z), -PI, PI)
+			var se := wrapf(air_spin, -PI, PI)
+			var classic := Settings.controls == "classique"
+			if absf(e2) > 0.35 and absf(air_rot) < 1.0:
+				var up_a := "abattre" if classic else "border"
+				var dn_a := "lofer" if classic else "deborder"
+				return {"id": "air_pitch", "action": up_a if e2 < 0.0 else dn_a, "text": "Rééquilibrez : " + ("nez trop bas" if e2 < 0.0 else "nez trop haut"), "fill": clampf(1.0 - absf(e2) / 0.9, 0.0, 1.0), "urgent": absf(e2) > 0.65}
+			if absf(se) > 0.35:
+				var l_a := "deborder" if classic else "gauche"
+				var r_a := "border" if classic else "droite"
+				return {"id": "air_spin", "action": r_a if se > 0.0 else l_a, "text": "Rééquilibrez : remettez la planche dans l'axe", "fill": clampf(1.0 - absf(se) / 0.9, 0.0, 1.0), "urgent": absf(se) > 0.65}
+			return {}
+		S.SAILING:
+			if spinout_t > 0.0:
+				return {"id": "spinout", "action": "deborder", "text": "Spin-out : choquez", "fill": clampf(spinout_t / 1.4, 0.0, 1.0), "urgent": true}
+			if over_t > 0.25:
+				return {"id": "catapult", "action": "deborder", "text": "Choquez, catapulte !", "fill": clampf(over_t / 1.2, 0.0, 1.0), "urgent": true}
+			if under_t > 0.15:
+				return {"id": "under", "action": "border", "text": "Bordez !", "fill": clampf(under_t / 0.6, 0.0, 1.0), "urgent": true}
+			if not hooked and lean > 0.35 and (stamina < 0.6 or force_ratio > 0.7):
+				return {"id": "hook", "action": "harnais", "text": "Crochetez le harnais", "fill": 1.0 - stamina, "urgent": stamina < 0.25}
+			if planing < 0.5 and vf > plane_on - 1.3 and vf < plane_on + 0.3 and stamina > 0.1:
+				return {"id": "pump", "action": "pomper", "text": "Pompez pour déjauger", "fill": clampf((vf - plane_on + 1.3) / 1.6, 0.0, 1.0), "urgent": false}
+	return {}
 
 func sfx_data() -> Dictionary:
 	return {

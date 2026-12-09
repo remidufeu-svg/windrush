@@ -5,9 +5,12 @@ extends RefCounted
 ## Trois familles :
 ##  0 = houle du large (vient du nord-ouest, s'amortit sur les petits fonds) ;
 ##  1 = mer du vent ou clapot (suit le vent, croît avec le carré du vent) ;
-##  2 = vagues de bord (grossissent sur les petits fonds puis déferlent sur la plage).
+##  2 = vagues de bord : réfractées, leurs crêtes suivent le trait de côte (lissé) et elles
+##      arrivent face à la terre ; la zone où elles existent a une largeur qui varie le long
+##      du littoral (Terrain.surf_width), elles grossissent sur les petits fonds puis déferlent.
+##      Pour elles dir.x = obliquité des crêtes par rapport à la côte, dir.z ≈ 1.
 
-const MAX_WAVES := 12
+const MAX_WAVES := 16
 const G := 9.81
 
 var a_list := PackedVector4Array()   # dir.x, dir.z, longueur d'onde, amplitude
@@ -15,6 +18,8 @@ var b_list := PackedVector4Array()   # cambrure Q, phase, famille, célérité
 var terrain: Terrain
 var shore_on := true
 var giga := 0.0   # mode Nazaré : 0 = normal, 1 = houle géante en séries
+var wind: Wind    # risées (mêmes plaques que gust_tex du shader) : elles creusent le clapot
+var sea_dir := Vector2(1.0, 0.0)   # sens de la mer du vent (uniforme sea_dir du shader)
 
 func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	a_list.clear()
@@ -25,24 +30,51 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	# par paliers (pas en continu, sinon toute la mer glisserait) : houle de tempête très longue
 	var lm := 1.0 if swell_m < 1.8 else (1.7 if swell_m < 3.2 else 2.6)
 	if giga > 0.0:
-		# Nazaré : houle très longue (≈ 18 s), séries de vagues de 15 à 25 m creux-crête,
-		# fronts raides (cambrure forte) ; les groupes de la famille 0 font les séries.
-		_add(swell_dir, 250.0, 7.8 * giga, 2.3, 0.0, 0)
-		_add(swell_dir.rotated(0.08), 175.0, 2.6 * giga, 1.4, 1.1, 0)
-		_add(swell_dir.rotated(-0.2), 60.0, 0.5 + 0.25 * sw, 0.5, 2.1, 0)
+		# Grosse houle de tempête (inspirée de Nazaré, en plus crédible) : houle longue
+		# (≈ 16 s), séries de 8 à 12 m creux-crête, face lisse et raide, dos long et doux ;
+		# les groupes de la famille 0 font les séries, la mer du vent hachée par-dessus.
+		_add(swell_dir, 230.0, 4.4 * giga, 1.9, 0.0, 0)
+		_add(swell_dir.rotated(0.07), 160.0, 1.5 * giga, 1.2, 1.1, 0)
+		_add(swell_dir.rotated(-0.18), 95.0, 0.55 * giga, 0.8, 2.6, 0)
+		_add(swell_dir.rotated(-0.2), 52.0, 0.4 + 0.25 * sw, 0.55, 2.1, 0)
 	else:
 		_add(swell_dir, 110.0 * lm, 0.34 * sw * (1.0 + (lm - 1.0) * 0.5), 0.3, 0.0, 0)
 		_add(swell_dir.rotated(0.16), 72.0 * lm, 0.22 * sw, 0.38, 1.3, 0)
 		_add(swell_dir.rotated(-0.22), 46.0 * sqrt(lm), 0.13 * sw, 0.45, 2.1, 0)
-	# Mer du vent : Hs ≈ 0,0055 V² m en fetch limité (V en m/s) ; amplitude ≈ Hs / 2.
-	var chop := 0.0029 * wind_ms * wind_ms
-	var dirs := [0.0, 0.32, -0.38, 0.62, -0.12, 0.2]
-	var lens := [19.0, 12.5, 8.7, 6.1, 4.3, 3.1]
-	var amps := [0.33, 0.24, 0.17, 0.12, 0.08, 0.06]
-	var qs := [0.55, 0.55, 0.5, 0.45, 0.4, 0.35]
-	var phases := [0.4, 2.7, 5.1, 1.9, 3.6, 0.9]
-	for i in dirs.size():
-		_add(wind_to.rotated(dirs[i]), lens[i], amps[i] * chop, qs[i], phases[i], 1)
+		# houle de fond, très longue (≈ 13 à 16 s) et douce, seulement au large
+		_add(swell_dir.rotated(0.05), 260.0 * sqrt(lm), 0.16 + 0.22 * sw, 0.12, 0.7, 0)
+	# Mer du vent : 10 composantes tirées d'un spectre JONSWAP (fetch ~20 km), fréquences non
+	# multiples entre elles, directions étalées sur ±40° autour du vent (plus large pour les
+	# courtes). Hs ≈ 0,0039 V² (V en m/s), réparti selon le spectre.
+	sea_dir = wind_to.normalized()
+	var U := maxf(wind_ms, 1.0)
+	var wp := 22.0 * pow(G * G / (U * 20000.0), 1.0 / 3.0)
+	var hs := 0.00386 * U * U
+	var ratios := [0.82, 0.97, 1.09, 1.23, 1.41, 1.63, 1.9, 2.24, 2.67, 3.2]
+	var dirs := [0.0, -0.17, 0.23, -0.4, 0.47, -0.6, 0.68, -0.3, 0.11, -0.69]
+	var amps: Array = []
+	var sum2 := 0.0
+	for i in ratios.size():
+		var w: float = wp * ratios[i]
+		var lo: float = wp * (ratios[i - 1] if i > 0 else ratios[0] * 0.88)
+		var hi: float = wp * (ratios[i + 1] if i < ratios.size() - 1 else ratios[i] * 1.18)
+		var dw := (hi - lo) * 0.5
+		var sig := 0.07 if w <= wp else 0.09
+		var r := exp(-pow(w - wp, 2.0) / (2.0 * sig * sig * wp * wp))
+		var S := pow(w, -5.0) * exp(-1.25 * pow(wp / w, 4.0)) * pow(3.3, r)
+		amps.append(sqrt(S * dw))
+		sum2 += S * dw
+	var norm := sqrt(hs * hs / 8.0 / maxf(sum2, 1e-9))
+	# cambrure : la somme Q·k·A reste sous ~0,85 même au cœur des groupes (×2,5)
+	var qka := 0.0
+	for i in ratios.size():
+		var w2: float = wp * ratios[i]
+		qka += 0.55 * (w2 * w2 / G) * amps[i] * norm
+	var qs := minf(1.0, 0.85 / maxf(qka * 2.5, 1e-6))
+	for i in ratios.size():
+		var w3: float = wp * ratios[i]
+		var L := TAU * G / (w3 * w3)
+		_add(wind_to.rotated(dirs[i]), L, amps[i] * norm, 0.55 * qs, fposmod(float(i) * 2.39996 + 0.4, TAU), 1)
 	var shore_amp := 0.3 + 0.5 * swell_m
 	_add(Vector2(0.04, 1.0).normalized(), 32.0, 0.55 * shore_amp, 0.8, 0.5, 2)
 	_add(Vector2(-0.1, 1.0).normalized(), 21.0, 0.3 * shore_amp, 0.75, 2.4, 2)
@@ -57,7 +89,8 @@ func _add(d: Vector2, L: float, A: float, Q: float, ph: float, kind: int) -> voi
 	b_list.append(Vector4(Q, ph, float(kind), c))
 
 ## Atténuation selon la profondeur, identique au shader.
-func kind_mask(kind: float, depth: float) -> float:
+## band : présence des vagues de bord (zone le long de la côte, largeur variable).
+func kind_mask(kind: float, depth: float, band: float = 1.0) -> float:
 	if kind < 0.5:
 		if giga > 0.0:
 			# houle géante : il faut du fond ; elle s'éteint avant que le creux ne touche le sol
@@ -67,24 +100,96 @@ func kind_mask(kind: float, depth: float) -> float:
 		return clampf(depth / 6.0, 0.25, 1.0)
 	if not shore_on:
 		return 0.0
-	return smoothstep(0.3, 1.4, depth) * (1.0 - smoothstep(4.5, 11.0, depth))
+	return smoothstep(0.3, 1.4, depth) * band * (0.6 + 0.4 * (1.0 - smoothstep(3.0, 10.0, depth)))
 
-## Groupes de vagues (identique au shader de la mer).
-func grp(p: Vector2, kind: float, t: float) -> float:
-	if kind < 0.5:
-		return 0.55 + 0.9 * (0.5 + 0.5 * sin(0.0045 * p.x + 0.0065 * p.y - 0.05 * t))
-	if kind < 1.5:
-		var e1 := 0.5 + 0.5 * sin(0.019 * p.x + 0.011 * p.y - 0.13 * t)
-		var e2 := 0.5 + 0.5 * sin(-0.008 * p.x + 0.017 * p.y + 0.07 * t + 1.3)
-		var e3 := 0.5 + 0.5 * sin(0.041 * p.x - 0.029 * p.y - 0.21 * t + 4.1)
-		return 0.35 + 1.3 * e1 * e2 + 0.35 * e3
-	return 1.0
+## Champ de zone, calculé une fois par point (identique au shader) :
+## x = hauteur locale, y = biais de direction (gauche/droite du vent), z = risée 0..1.
+func zone(p: Vector2, t: float) -> Vector3:
+	var z1 := _vn(p.x / 380.0 + 5.3 + t * 0.004, p.y / 380.0 + 1.7)
+	var z2 := _vn(p.x / 520.0 + 11.1, p.y / 520.0 + 8.9 - t * 0.003)
+	var g := wind.gust01(p.x, p.y) if wind else 0.5
+	return Vector3(z1, z2, g)
+
+## Groupes de vagues (identique au shader) : chaque composante est modulée par un bruit lent
+## qui voyage à sa vitesse de groupe (séries de grosses vagues puis accalmies) ; la mer du
+## vent varie en plus selon la zone (hauteur, direction dominante) et se creuse dans les risées.
+func grp(p: Vector2, a: Vector4, b: Vector4, t: float, zn: Vector3) -> float:
+	if b.z > 1.5:
+		return 1.0
+	var along := a.x * p.x + a.y * p.y
+	var perp := a.x * p.y - a.y * p.x
+	var cgt := b.w * 0.5 * t
+	var seed := b.y * 7.0
+	if b.z < 0.5:
+		var n := _vn((along - cgt) / (a.z * 7.0) + seed, perp / (a.z * 5.0) + seed * 0.37)
+		return 0.35 + 1.25 * smoothstep(0.2, 0.85, n)
+	var n1 := _vn((along - cgt) / (a.z * 5.0) + seed, perp / (a.z * 3.0) + seed * 0.61)
+	var g := 0.3 + 1.35 * smoothstep(0.15, 0.85, n1)
+	var side := clampf((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0)
+	g *= (0.65 + 0.7 * zn.x) * (1.0 + 0.7 * (zn.y * 2.0 - 1.0) * side)
+	var gust_amt := Settings.gust_pct / 100.0 if Settings else 0.25
+	return g * (1.0 + 0.6 * gust_amt * (2.0 * zn.z - 1.0))
 
 func _depth(x: float, z: float) -> float:
 	return terrain.depth_at(x, z) if terrain else 30.0
 
+## Vector3(distance à la côte, cap de la normale vers la terre, présence) ; cf. Terrain.coast_at.
+func _coast(x: float, z: float) -> Vector3:
+	return terrain.coast_at(x, z) if terrain else Vector3(-1000.0, PI * 0.5, 0.0)
+
+## Vecteur d'onde unitaire (≈) de la vague i au point p : constant pour la houle et le clapot,
+## orienté vers la côte pour les vagues de bord.
+func _kdir(a: Vector4, kind: float, co: Vector3) -> Vector2:
+	if kind < 1.5:
+		return Vector2(a.x, a.y)
+	return Vector2(cos(co.y), sin(co.y)) * a.y + Vector2(a.x, 0.0)
+
+## Houle longue du large (> 150 m) : s'éteint sur les fonds de moins de ~25 m (identique au shader).
+func _deep_k(a: Vector4, b: Vector4, depth: float) -> float:
+	if b.z > 0.5 or giga > 0.0 or a.z < 150.0:
+		return 1.0
+	return smoothstep(8.0, 30.0, depth)
+
+## Hachage sans sinus (identique au shader) : 0..1.
+func _h2(i: float, j: float) -> float:
+	var p3 := Vector3(fposmod(i, 289.0), fposmod(j, 289.0), fposmod(i, 289.0)) * 0.1031
+	p3 = Vector3(p3.x - floorf(p3.x), p3.y - floorf(p3.y), p3.z - floorf(p3.z))
+	var d := p3.dot(Vector3(p3.y, p3.z, p3.x) + Vector3(33.33, 33.33, 33.33))
+	p3 += Vector3(d, d, d)
+	var r := (p3.x + p3.y) * p3.z
+	return r - floorf(r)
+
+## Bruit de valeur lissé (identique au shader).
+func _vn(x: float, y: float) -> float:
+	var i := floorf(x)
+	var j := floorf(y)
+	var fx := x - i
+	var fy := y - j
+	fx = fx * fx * (3.0 - 2.0 * fx)
+	fy = fy * fy * (3.0 - 2.0 * fy)
+	return lerpf(lerpf(_h2(i, j), _h2(i + 1.0, j), fx), lerpf(_h2(i, j + 1.0), _h2(i + 1.0, j + 1.0), fx), fy)
+
+## Vagues de bord : chaque crête a sa vie. Vector2(enveloppe d'amplitude, avance en m).
+## L'enveloppe voyage avec la vague : une crête est plus ou moins épaisse le long de sa
+## longueur et s'éteint par endroits (elle a une fin) ; l'avance décale des tronçons entiers
+## de crête, qui arrivent plus tôt ou plus tard.
+func _shore_env(a: Vector4, b: Vector4, p: Vector2, co: Vector3, t: float) -> Vector2:
+	var seed := b.y * 13.0
+	var travel := a.y * co.x + a.x * p.x - b.w * t
+	var env := smoothstep(0.22, 0.7, _vn(p.x / 75.0 + seed, travel / 70.0)) * 1.35
+	var off := (_vn(p.x / 140.0 + seed, 7.3 + t * 0.015) - 0.5) * 16.0
+	return Vector2(env, off)
+
+## Phase spatiale (m) : position le long du sens de propagation.
+func _ph(a: Vector4, kind: float, p: Vector2, co: Vector3) -> float:
+	if kind < 1.5:
+		return a.x * p.x + a.y * p.y
+	return a.y * co.x + a.x * p.x
+
 func _disp(p: Vector2, t: float) -> Vector2:
 	var depth := _depth(p.x, p.y)
+	var co := _coast(p.x, p.y)
+	var zn := zone(p, t)
 	var d := Vector2.ZERO
 	for i in MAX_WAVES:
 		var a := a_list[i]
@@ -92,10 +197,11 @@ func _disp(p: Vector2, t: float) -> Vector2:
 			continue
 		var b := b_list[i]
 		var k := TAU / a.z
-		var A := a.w * kind_mask(b.z, depth) * grp(p, b.z, t)
-		var th := k * (a.x * p.x + a.y * p.y) - b.w * k * t + b.y
+		var se := _shore_env(a, b, p, co, t) if b.z > 1.5 else Vector2(1.0, 0.0)
+		var A := a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, t, zn) * se.x * _deep_k(a, b, depth)
+		var th := k * (_ph(a, b.z, p, co) + se.y) - b.w * k * t + b.y
 		var c := cos(th) * b.x * A
-		d += Vector2(a.x * c, a.y * c)
+		d += _kdir(a, b.z, co) * c
 	return d
 
 ## Vector4(hauteur, dh/dx, dh/dz, crête 0..1)
@@ -103,6 +209,8 @@ func sample(x: float, z: float, t: float) -> Vector4:
 	var p := Vector2(x, z)
 	p -= _disp(p, t)
 	var depth := _depth(p.x, p.y)
+	var co := _coast(p.x, p.y)
+	var zn := zone(p, t)
 	var h := 0.0
 	var gx := 0.0
 	var gz := 0.0
@@ -113,13 +221,15 @@ func sample(x: float, z: float, t: float) -> Vector4:
 			continue
 		var b := b_list[i]
 		var k := TAU / a.z
-		var A := a.w * kind_mask(b.z, depth) * grp(p, b.z, t)
-		var th := k * (a.x * p.x + a.y * p.y) - b.w * k * t + b.y
+		var se := _shore_env(a, b, p, co, t) if b.z > 1.5 else Vector2(1.0, 0.0)
+		var A := a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, t, zn) * se.x * _deep_k(a, b, depth)
+		var th := k * (_ph(a, b.z, p, co) + se.y) - b.w * k * t + b.y
 		var s := sin(th)
 		var c := cos(th)
+		var kd := _kdir(a, b.z, co)
 		h += A * s
-		gx += A * k * a.x * c
-		gz += A * k * a.y * c
+		gx += A * k * kd.x * c
+		gz += A * k * kd.y * c
 		crest += b.x * A * k * s
 	return Vector4(h, gx, gz, crest)
 
@@ -141,19 +251,27 @@ func phase_of(kind: int, x: float, z: float, t: float) -> Vector4:
 	var a := a_list[best]
 	var b2 := b_list[best]
 	var p := Vector2(x, z)
+	var co := _coast(x, z)
 	var k := TAU / a.z
-	var th := k * (a.x * p.x + a.y * p.y) - b2.w * k * t + b2.y
-	var g := grp(p, b2.z, t)
-	return Vector4(sin(th), cos(th), a.w * kind_mask(b2.z, _depth(x, z)) * g, g)
+	var se := _shore_env(a, b2, p, co, t) if b2.z > 1.5 else Vector2(1.0, 0.0)
+	var th := k * (_ph(a, b2.z, p, co) + se.y) - b2.w * k * t + b2.y
+	var g := grp(p, a, b2, t, zone(p, t)) * se.x
+	var dp := _depth(x, z)
+	return Vector4(sin(th), cos(th), a.w * kind_mask(b2.z, dp, co.z) * g * _deep_k(a, b2, dp), g)
 
-## Sens de déplacement de la plus grande vague d'une famille.
-func dir_of(kind: int) -> Vector2:
+## Sens de déplacement de la plus grande vague d'une famille. Pour les vagues de bord,
+## donner le point (x, z) : elles arrivent face à la côte, leur sens dépend de l'endroit.
+func dir_of(kind: int, x: float = 0.0, z: float = 0.0) -> Vector2:
 	var ba := 0.0
 	var d := Vector2(0, 1)
+	var best := -1
 	for i in MAX_WAVES:
 		if int(b_list[i].z + 0.5) == kind and a_list[i].w > ba:
 			ba = a_list[i].w
+			best = i
 			d = Vector2(a_list[i].x, a_list[i].y)
+	if kind == 2 and best >= 0:
+		d = _kdir(a_list[best], 2.0, _coast(x, z)).normalized()
 	return d
 
 func depth(x: float, z: float) -> float:

@@ -23,33 +23,51 @@ const BASE_H := 1080.0
 
 static var _font: Font = null
 static var _bold: Font = null
+static var _num: Font = null
+const FONT_DIR := "res://assets/fonts/"
 static var _caps: Dictionary = {}
 
 # --- Polices ----------------------------------------------------------------
 
-## Police de base : Bahnschrift, repli Segoe UI.
+## Police « sport » embarquée : Barlow Condensed (licence OFL, assets/fonts). Repli sur une
+## police système si le fichier manque.
+static func _sport(file: String, sys_names: Array, weight: int) -> Font:
+	var path := FONT_DIR + file
+	var ff: FontFile = null
+	if ResourceLoader.exists(path):
+		ff = load(path) as FontFile
+	if ff == null and FileAccess.file_exists(path):
+		ff = FontFile.new()
+		if ff.load_dynamic_font(path) != OK:
+			ff = null
+	if ff != null:
+		ff.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		ff.hinting = TextServer.HINTING_LIGHT
+		ff.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+		return ff
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray(sys_names)
+	f.font_weight = weight
+	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	return f
+
+## Police de base.
 static func font() -> Font:
 	if _font == null:
-		var f := SystemFont.new()
-		f.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Arial"])
-		f.font_weight = 400
-		f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-		f.hinting = TextServer.HINTING_LIGHT
-		f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
-		_font = f
+		_font = _sport("BarlowCondensed-Medium.ttf", ["Bahnschrift", "Segoe UI", "Arial"], 500)
 	return _font
 
-## Graisse forte pour les gros chiffres et les titres.
+## Graisse forte pour les titres et valeurs.
 static func font_bold() -> Font:
 	if _bold == null:
-		var f := SystemFont.new()
-		f.font_names = PackedStringArray(["Bahnschrift SemiBold", "Bahnschrift", "Segoe UI Semibold", "Segoe UI", "Arial"])
-		f.font_weight = 600
-		f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-		f.hinting = TextServer.HINTING_LIGHT
-		f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
-		_bold = f
+		_bold = _sport("BarlowCondensed-SemiBold.ttf", ["Bahnschrift SemiBold", "Segoe UI Semibold", "Arial"], 600)
 	return _bold
+
+## Gros chiffres (vitesse, score) : gras italique, style chrono.
+static func font_num() -> Font:
+	if _num == null:
+		_num = _sport("BarlowCondensed-BoldItalic.ttf", ["Bahnschrift SemiBold", "Segoe UI Semibold", "Arial"], 700)
+	return _num
 
 ## Police des petits libellés en capitales espacées. spacing en pixels.
 static func font_caps(spacing: int = 2) -> Font:

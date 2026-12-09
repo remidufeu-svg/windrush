@@ -25,6 +25,8 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 	mat.set_shader_parameter("micro_a", _normal_noise(1, 0.02, 256))
 	mat.set_shader_parameter("micro_b", _normal_noise(2, 0.05, 256))
 	mat.set_shader_parameter("foam_tex", _foam_noise())
+	mat.set_shader_parameter("lace_tex", _lace_noise())
+	mat.set_shader_parameter("smooth_tex", _smooth_noise())
 	# récifs : la houle y déferle (écume calculée dans le shader)
 	var rf := PackedVector4Array()
 	for reef: Vector4 in Terrain.REEFS:
@@ -69,6 +71,61 @@ func _foam_noise() -> NoiseTexture2D:
 	t.normalize = true
 	t.noise = n
 	return t
+
+## Réseau de bulles fin : cellules dont les bords forment la dentelle de l'écume.
+func _lace_noise() -> NoiseTexture2D:
+	var n := FastNoiseLite.new()
+	n.seed = 31
+	n.noise_type = FastNoiseLite.TYPE_CELLULAR
+	n.frequency = 0.07
+	n.cellular_distance_function = FastNoiseLite.DISTANCE_EUCLIDEAN
+	n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+	n.cellular_jitter = 1.0
+	n.fractal_type = FastNoiseLite.FRACTAL_NONE
+	var t := NoiseTexture2D.new()
+	t.width = 256
+	t.height = 256
+	t.seamless = true
+	t.generate_mipmaps = true
+	t.normalize = true
+	t.noise = n
+	return t
+
+## Bruit doux (sans cellules) : déformation des motifs et traits de vent.
+func _smooth_noise() -> NoiseTexture2D:
+	var n := FastNoiseLite.new()
+	n.seed = 77
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.frequency = 0.012
+	n.fractal_octaves = 4
+	n.fractal_gain = 0.5
+	var t := NoiseTexture2D.new()
+	t.width = 256
+	t.height = 256
+	t.seamless = true
+	t.generate_mipmaps = true
+	t.normalize = true
+	t.noise = n
+	return t
+
+## Chute du rider : l'écume apparaît dans la mer elle-même (pas de gerbe en particules).
+var _splashes := PackedVector4Array([Vector4(0, 0, -100, 0), Vector4(0, 0, -100, 0)])
+var _splash_i := 0
+var _t := 0.0
+
+func add_splash(x: float, z: float, force: float) -> void:
+	_splashes[_splash_i] = Vector4(x, z, _t, clampf(force, 0.0, 1.0))
+	_splash_i = (_splash_i + 1) % _splashes.size()
+	mat.set_shader_parameter("splashes", _splashes)
+
+## Sillage de la planche : points de la trace (x, z, âge, force), le plus récent en premier.
+func set_wake(pts: PackedVector4Array) -> void:
+	var a := pts.duplicate()
+	var n := a.size()
+	while a.size() < 24:
+		a.append(Vector4(0, 0, 100, 0))
+	mat.set_shader_parameter("wake_pts", a)
+	mat.set_shader_parameter("wake_n", n)
 
 func build_mesh(detail: int) -> void:
 	detail = clampi(detail, 0, 2)
@@ -116,6 +173,7 @@ func build_mesh(detail: int) -> void:
 func update_waves() -> void:
 	mat.set_shader_parameter("wave_a", waves.a_list)
 	mat.set_shader_parameter("wave_b", waves.b_list)
+	mat.set_shader_parameter("sea_dir", waves.sea_dir)
 	mat.set_shader_parameter("giga", waves.giga)
 	mat.set_shader_parameter("wind_dir", Settings.wind_to_dir())
 	mat.set_shader_parameter("wind_ms", Settings.wind_ms())
@@ -132,6 +190,7 @@ func apply_settings() -> void:
 
 func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 	global_position = Vector3(snappedf(cam_pos.x, 2.0), 0.0, snappedf(cam_pos.z, 2.0))
+	_t = t
 	mat.set_shader_parameter("time_s", t)
 	mat.set_shader_parameter("cam_center", cam_pos)
 	mat.set_shader_parameter("gust_offset", wind.offset())

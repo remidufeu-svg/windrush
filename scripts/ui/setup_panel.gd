@@ -10,7 +10,7 @@ signal back
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
 const BOARD_LABELS := {"slalom": "Planche de base", "rocket": "BABou rocket"}
-const SAIL_LABELS := {"slalom": "Voile de base", "race": "Voile course"}
+const SAIL_LABELS := {"slalom": "Voile de base", "race": "Voile course", "rafale": "RafaleSail"}
 
 var _s := 1.0
 var _built_h := -1.0
@@ -193,7 +193,7 @@ func _build() -> void:
 	left.add_child(_gap(10))
 
 	_section(left, "Voile", "sail_model")
-	_rig_btns = _model_picker(left, "sail_model", UITheme.class_const("SailRig", "SAIL_MODELS", ["slalom", "race"]), SAIL_LABELS, "sail")
+	_rig_btns = _model_picker(left, "sail_model", UITheme.class_const("SailRig", "SAIL_MODELS", ["slalom", "race", "rafale"]), SAIL_LABELS, "sail")
 	_hints["sail_model"] = _hint()
 	left.add_child(_hints["sail_model"])
 	left.add_child(_gap(10))

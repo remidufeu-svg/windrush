@@ -172,24 +172,27 @@ func _button(text: String, cb: Callable, variation: String = "BigButton") -> But
 	return b
 
 func _make_main() -> Control:
+	# Menu en trois temps : on navigue (l'action principale d'abord), on prépare sa session,
+	# puis les réglages du jeu. Une seule action mise en avant : partir naviguer.
 	var v := _left_column(_p(520))
 	v.add_child(_label("PLANCHE À VOILE · BRETAGNE", "AccentLabel"))
-	var t1 := _label("BREIZH", "TitleLabel")
-	var t2 := _label("WINDSURF", "TitleLabel")
+	var t1 := _label("WIND", "TitleLabel")
+	var t2 := _label("CHAOS", "TitleLabel")
 	t2.add_theme_color_override("font_color", UITheme.TURQ)
 	v.add_child(t1)
 	v.add_child(t2)
 	v.add_child(_rule(90, UITheme.CORAL))
-	v.add_child(_label("Glissez dans la baie, du ponton au phare.", "DimLabel"))
-	v.add_child(_spacer(18))
+	v.add_child(_spacer(14))
+	v.add_child(_label("NAVIGUER", "CapsLabel"))
 	v.add_child(_button("Mode libre", _emit.bind("start_free"), "AccentButton"))
-	if _main_has("start_nazare"):
-		v.add_child(_button("Nazaré · Giga houle", _start_nazare, "AccentButton"))
-		var nh := _label("Houle géante en séries : surfez la face, évitez la lèvre.", "DimLabel")
-		v.add_child(nh)
 	v.add_child(_button("Régate", _emit.bind("start_race")))
+	if _main_has("start_nazare"):
+		v.add_child(_button("Nazaré · Giga houle", _start_nazare))
+	v.add_child(_spacer(10))
+	v.add_child(_label("PRÉPARER", "CapsLabel"))
 	v.add_child(_button("Matériel", _emit.bind("open_setup")))
 	v.add_child(_button("Prévisions", _emit.bind("open_forecast")))
+	v.add_child(_spacer(10))
 	v.add_child(_button("Réglages", _open_settings))
 	v.add_child(_button("Quitter", _quit))
 	return v
@@ -322,49 +325,48 @@ func _make_weather(v: VBoxContainer) -> void:
 	v.add_child(ex)
 
 func _make_controls() -> Control:
-	var pc := PanelContainer.new()
-	pc.anchor_left = 1.0
-	pc.anchor_right = 1.0
-	pc.anchor_top = 0.5
-	pc.anchor_bottom = 0.5
-	pc.offset_right = -_p(80)
-	pc.offset_left = -_p(80) - _p(470)
-	pc.offset_top = -_p(330)
-	pc.offset_bottom = _p(330)
-	pc.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	pc.grow_vertical = Control.GROW_DIRECTION_BOTH
-	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var m := MarginContainer.new()
-	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		m.add_theme_constant_override(side, roundi(_p(14)))
-	pc.add_child(m)
+	# Commandes : texte blanc, sans fond ni touches encadrées, aligné sur le bord droit.
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", roundi(_p(10)))
-	m.add_child(v)
-	v.add_child(_label("COMMANDES", "CapsLabel"))
-	var g := GridContainer.new()
-	g.columns = 2
-	g.add_theme_constant_override("v_separation", roundi(_p(7)))
-	g.add_theme_constant_override("h_separation", roundi(_p(14)))
-	v.add_child(g)
+	v.anchor_left = 1.0
+	v.anchor_right = 1.0
+	v.anchor_top = 0.5
+	v.anchor_bottom = 0.5
+	v.offset_right = -_p(80)
+	v.offset_left = -_p(80) - _p(520)
+	v.offset_top = -_p(330)
+	v.offset_bottom = _p(330)
+	v.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	v.grow_vertical = Control.GROW_DIRECTION_BOTH
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_constant_override("separation", roundi(_p(8)))
+	var title := _label("COMMANDES", "CapsLabel")
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	title.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
+	v.add_child(title)
 	for c in _controls_list():
-		var cap := PanelContainer.new()
-		cap.theme_type_variation = "KeyCap"
-		cap.size_flags_horizontal = Control.SIZE_SHRINK_END
-		cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		var kl := _label(str(c[0]), "KeyLabel")
-		kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		kl.custom_minimum_size = Vector2(_p(22), 0)
-		cap.add_child(kl)
-		g.add_child(cap)
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_END
+		row.add_theme_constant_override("separation", roundi(_p(14)))
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var dl := _label(str(c[1]))
 		dl.add_theme_font_size_override("font_size", UITheme.px(16, _s))
-		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		dl.custom_minimum_size = Vector2(_p(330), 0)
-		g.add_child(dl)
+		dl.add_theme_color_override("font_color", Color(1, 1, 1, 0.88))
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(dl)
+		var kl := _label(str(c[0]), "KeyLabel")
+		kl.add_theme_color_override("font_color", Color.WHITE)
+		kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		kl.custom_minimum_size = Vector2(_p(70), 0)
+		row.add_child(kl)
+		v.add_child(row)
 	v.add_child(_spacer(4))
-	v.add_child(_label("Manette : stick gauche, gâchettes pour border et choquer.", "DimLabel"))
-	return pc
+	var pad := _label("Manette : stick gauche, gâchettes pour border et choquer.")
+	pad.add_theme_font_size_override("font_size", UITheme.px(14, _s))
+	pad.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
+	pad.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	v.add_child(pad)
+	return v
 
 func _on_setting_changed(key: String) -> void:
 	# Le schéma de commandes change les touches affichées : on reconstruit.

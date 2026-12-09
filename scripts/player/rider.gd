@@ -17,7 +17,7 @@ const SHOULDER_HALF := 0.19
 const UPPER_ARM := 0.30
 const FOREARM := 0.27
 const HAND := 0.085         # poignet -> centre de la prise
-const HOOK_LOCAL := Vector3(0.0, 0.125, -0.2)   # crochet dans le repère du torse
+const HOOK_LOCAL := Vector3(0.0, 0.135, -0.205)   # crochet dans le repère du torse
 const HEAD_CENTER := Vector3(0.0, 0.19, -0.01)  # centre de la tête dans le repère du cou
 const EMPTY := []
 
@@ -55,12 +55,13 @@ var _hip_out := 0.0
 var _hooked := false
 var _crouch := 0.0
 var _back := 0.0  # saut : buste penché vers l'arrière de la planche (0..1)
+var _absorb := 0.0  # tangage de la planche (rad) que la jambe arrière amortit
 var _ha := Vector3.ZERO
 var _hb := Vector3.ZERO
 var _fall_kind := ""
 var _fall_t := 0.0
 # Mèches de cheveux animées (ressort piloté par le vent apparent).
-const HAIR_N := 46
+const HAIR_N := 92
 const HAIR_SHELL := Vector3(0.083, 0.127, 0.109)
 var _hair_mi: MeshInstance3D
 var _hair_mesh: ImmediateMesh
@@ -111,7 +112,7 @@ func _init() -> void:
 	# Bout de harnais accroché : deux brins (cylindre unité étiré).
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	G.loft(st, [Vector4(0.0, 0.0055, 0.0055, 0.0), Vector4(1.0, 0.0055, 0.0055, 0.0)], 5,
+	G.loft(st, [Vector4(0.0, 0.011, 0.011, 0.0), Vector4(1.0, 0.011, 0.011, 0.0)], 8,
 			Transform3D.IDENTITY, func(_y: float, _a: float) -> Color: return Color(0.1, 0.1, 0.11),
 			Callable(), false)
 	st.generate_normals()
@@ -142,7 +143,7 @@ func _part(n: String, mesh: Mesh, mat: Material) -> MeshInstance3D:
 
 
 # ---------------------------------------------------------------------------
-# Cheveux : ~28 mèches de 3 segments (rubans), ressort amorti vers la pose « peignée en arrière »,
+# Cheveux : ~90 mèches mi-longues de 3 segments (rubans), ressort amorti vers la pose « peignée en arrière »,
 # soufflées par le vent apparent (Windsurfer.app_wind) ou, à défaut, par la vitesse de la tête.
 # ---------------------------------------------------------------------------
 
@@ -180,7 +181,7 @@ func _build_hair() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	var tries := 0
-	while _strands.size() < HAIR_N and tries < 2000:
+	while _strands.size() < HAIR_N and tries < 8000:
 		tries += 1
 		var a := rng.randf() * TAU
 		var yn := rng.randf_range(-0.1, 0.97) if rng.randf() < 0.3 else rng.randf_range(0.3, 0.97)
@@ -196,7 +197,8 @@ func _build_hair() -> void:
 		if front > 0.55:   # mèches avant : relevées vers l'arrière, un peu en vrac
 			g = Vector3(signf(p.x + 0.001) * 0.35 + rng.randf_range(-0.3, 0.3), 0.3, 1.0)
 		var dir := (g - n * g.dot(n)).normalized()
-		var L := rng.randf_range(0.05, 0.085) * (0.75 if front > 0.55 else 1.0)
+		# cheveux mi-longs : 10 à 17 cm derrière, mèches avant plus courtes
+		var L := rng.randf_range(0.10, 0.17) * (0.6 if front > 0.55 else 1.0)
 		var rest := PackedVector3Array([root])
 		var cur := root
 		for i in 3:
@@ -206,7 +208,7 @@ func _build_hair() -> void:
 			dir = (nx - cur).normalized()
 			cur = nx
 			rest.append(cur)
-		_strands.append({"rest": rest, "n": n, "len": L / 3.0, "w": rng.randf_range(0.013, 0.02),
+		_strands.append({"rest": rest, "n": n, "len": L / 3.0, "w": rng.randf_range(0.015, 0.024),
 				"d": Vector3.ZERO, "v": Vector3.ZERO, "ph": rng.randf() * TAU,
 				"tone": rng.randf_range(-0.03, 0.03)})
 	_draw_hair(0.0)
@@ -317,6 +319,7 @@ func update_pose(p: Dictionary) -> void:
 	_hooked = bool(p.get("hooked", _hooked))
 	_crouch = clampf(float(p.get("crouch", _crouch)), 0.0, 1.0)
 	_back = clampf(float(p.get("back_lean", 0.0)), 0.0, 1.0)
+	_absorb = clampf(float(p.get("absorb", 0.0)), -0.1, 0.1)
 	var h: Array = p.get("harness", EMPTY)
 	if h.size() >= 2:
 		_ha = h[0]
@@ -367,8 +370,10 @@ func _solve() -> void:
 	latn.y = 0.0
 	latn = latn.normalized() if latn.length_squared() > 1e-6 else Vector3(0.0, 0.0, -1.0)
 	var mid := (af0 + ab0) * 0.5
-	# Hors planing : debout au-dessus de la planche, genoux souples.
-	var p_up := mid + Vector3(s * 0.08, 0.83 - 0.22 * _crouch, 0.0)
+	# Hors planing : debout, bassin vers le pied arrière, jambe avant tendue, jambe arrière fléchie.
+	var p_up := ab0.lerp(af0, 0.4) + Vector3(s * 0.1, 0.8 - 0.22 * _crouch, 0.0)
+	var dfu := p_up + latn * HIP_HALF - af0
+	p_up = af0 + dfu.normalized() * ((THIGH + SHIN) * 0.97) - latn * HIP_HALF
 	# Planing : assis dans le harnais, bassin bas, au vent et vers le pied arrière ;
 	# la jambe avant est tendue (95 %) et pousse sur le strap, la jambe arrière reste fléchie.
 	var p_pl := ab0 + Vector3(s * (0.2 + 0.25 * P), 0.5 - 0.1 * _crouch, -0.1)
@@ -377,6 +382,11 @@ func _solve() -> void:
 	var pelvis := p_up.lerp(p_pl, smoothstep(0.0, 0.8, P))
 	var lean := lerpf(0.06, 0.62, P) - 0.3 * _crouch
 	var tup := Vector3(s * sin(lean), cos(lean), 0.0)
+	if kind == "" and absf(_absorb) > 0.0:
+		# la planche tangue sous le rider : le haut du corps reste stable dans le monde,
+		# c'est la jambe arrière qui plie et se détend pour encaisser le clapot
+		pelvis += Vector3(0.0, pelvis.z * _absorb, -pelvis.y * _absorb)
+		tup = Basis(Vector3.RIGHT, -_absorb) * tup
 	if _back > 0.0:
 		# en l'air, on borde : le buste part en arrière, le bassin recule et descend
 		tup = (tup + Vector3(0.0, 0.0, 0.75 * _back)).normalized()
@@ -490,14 +500,18 @@ func _solve() -> void:
 	var fwd := tup.cross(lat_s).normalized()
 	if fwd.dot(hmid - sc) < 0.0:
 		fwd = -fwd
+	if kind == "":
+		# buste et hanches tournés vers l'avant de la planche, pas seulement vers la voile
+		fwd = (fwd + Vector3(0.0, 0.0, -0.55)).normalized()
 	_place(_torso_mi, pelvis, sc, fwd)
 	var pup := (up + tup).normalized()
-	var pf := fwd + Vector3(-s, 0.0, 0.0)
+	var pf := fwd + Vector3(-s * 0.55, 0.0, -0.45)
 	_place(_pelvis_mi, pelvis, pelvis + pup, pf)
 
 	# Tête : plus droite que le torse, regarde vers l'avant de la planche.
 	var hup := (tup + up * 1.2).normalized()
-	var look := Vector3(0.0, 0.0, -1.0) + fwd * 0.2
+	# regard dans le sens de la marche, à peine tourné vers la voile
+	var look := Vector3(-s * 0.12, -0.05, -1.0)
 	if kind == "water":
 		look = Vector3(-s * 0.6, 0.0, -0.5)
 	var neck := sc + tup * 0.015
@@ -672,11 +686,23 @@ func _mesh_torso() -> ArrayMesh:
 	G.loft(st, belt, 14, Transform3D.IDENTITY, bcol, brsc, false)
 	# Barre d'écarteur et crochet.
 	var steel := func(_i: int, _a: float) -> Color: return C_STEEL
-	var bar := PackedVector3Array([Vector3(-0.13, 0.12, -0.105), Vector3(-0.06, 0.12, -0.128),
-			Vector3(0.06, 0.12, -0.128), Vector3(0.13, 0.12, -0.105)])
+	# barre plaquée sur le ventre : ses extrémités touchent la ceinture
+	var bar := PackedVector3Array([Vector3(-0.135, 0.12, -0.072), Vector3(-0.07, 0.12, -0.118),
+			Vector3(0.07, 0.12, -0.118), Vector3(0.135, 0.12, -0.072)])
 	var br := PackedVector2Array([Vector2(0.011, 0.011), Vector2(0.012, 0.012), Vector2(0.012, 0.012),
 			Vector2(0.011, 0.011)])
 	G.sweep(st, bar, br, Vector3.UP, 8, Transform3D.IDENTITY, steel, true)
+	# sangles d'écarteur : de chaque bout de barre, elles repartent sur la ceinture vers le dos
+	var web := func(_i: int, _a: float) -> Color: return C_HARNESS_EDGE
+	for sx: float in [-1.0, 1.0]:
+		var sp := PackedVector3Array([Vector3(sx * 0.135, 0.12, -0.072), Vector3(sx * 0.158, 0.12, -0.03),
+				Vector3(sx * 0.165, 0.125, 0.02)])
+		G.sweep(st, sp, PackedVector2Array([Vector2(0.006, 0.02), Vector2(0.006, 0.02), Vector2(0.006, 0.02)]),
+				Vector3.UP, 6, Transform3D.IDENTITY, web, true)
+	# plaque de crochet (rembourrée) au centre de la barre, contre le ventre
+	var plate := PackedVector3Array([Vector3(-0.045, 0.12, -0.121), Vector3(0.045, 0.12, -0.121)])
+	G.sweep(st, plate, PackedVector2Array([Vector2(0.008, 0.032), Vector2(0.008, 0.032)]),
+			Vector3.FORWARD, 6, Transform3D.IDENTITY, func(_i: int, _a: float) -> Color: return C_HARNESS, true)
 	var hook := PackedVector3Array([Vector3(0.0, 0.115, -0.128), Vector3(0.0, 0.1, -0.165),
 			Vector3(0.0, 0.112, -0.2), Vector3(0.0, 0.14, -0.21), Vector3(0.0, 0.165, -0.2)])
 	var hr := PackedVector2Array([Vector2(0.01, 0.01), Vector2(0.009, 0.009), Vector2(0.009, 0.009),

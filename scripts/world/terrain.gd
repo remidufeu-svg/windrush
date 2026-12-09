@@ -45,11 +45,22 @@ const REEF_HEADS := [
 	Vector4(178.0, -482.0, 15.0, 2.1),
 	Vector4(208.0, -453.0, 12.0, 1.3),
 ]
-## Bouées de danger isolé (x, z), sur le plateau de chaque récif, à l'écart des têtes de roche.
+## Balisage IALA des récifs : Vector3(x, z, type) ; type 0 danger isolé (posé sur le récif),
+## 1 cardinale nord, 2 est, 3 sud, 4 ouest (chacune du côté des eaux saines). Nord = -Z, est = +X.
+const BEACONS := [
+	Vector3(-318.0, -432.0, 0.0),
+	Vector3(193.0, -518.0, 1.0),
+	Vector3(190.0, -420.0, 3.0),
+	Vector3(602.0, -1019.0, 4.0),
+	Vector3(716.0, -1010.0, 2.0),
+]
+## Positions des balises (x, z), pour la mini-carte.
 const REEF_BUOYS := [
 	Vector2(-318.0, -432.0),
-	Vector2(164.0, -446.0),
-	Vector2(628.0, -1000.0),
+	Vector2(193.0, -518.0),
+	Vector2(190.0, -420.0),
+	Vector2(602.0, -1019.0),
+	Vector2(716.0, -1010.0),
 ]
 
 ## Paroi rocheuse 3D posée devant la falaise du relief (qui est reculée dessous).
@@ -98,6 +109,61 @@ func shore_z(x: float) -> float:
 	var cut := noise.get_noise_1d(x * 0.7 + 300.0) * 22.0 + noise2.get_noise_1d(x * 0.25 + 90.0) * 16.0 \
 		+ noise3.get_noise_1d(x * 1.6 + 500.0) * 9.0
 	return lerpf(0.0, e, cap) + far + cut * cap
+
+## Trait de côte lissé (sans les criques) : les vagues de bord se réfractent et suivent
+## la forme générale de la baie, pas chaque petite découpe des rochers.
+func shore_smooth_z(x: float) -> float:
+	var ax := absf(x)
+	var cap := smoothstep(250.0, 640.0, ax)
+	var e := -360.0 if x > 0.0 else -290.0
+	var far := smoothstep(1000.0, 1650.0, ax) * -560.0
+	# légère ondulation à grande échelle, pour que les crêtes ne soient jamais des droites
+	var wob := noise.get_noise_1d(x * 0.12 + 1800.0) * 14.0
+	return lerpf(0.0, e, cap) + far + wob
+
+## Largeur de la zone de vagues de bord (m depuis la côte) : varie le long du littoral,
+## de ~150 m (pointes, fonds qui tombent vite) à ~800 m (bancs de sable qui portent loin).
+func surf_width(x: float, z: float) -> float:
+	var n := noise3.get_noise_1d(x * 0.09 + 2600.0) * 0.6 + noise.get_noise_1d(x * 0.35 + 410.0) * 0.4
+	var w := lerpf(150.0, 800.0, smoothstep(-0.4, 0.45, n))
+	# devant la plage, le banc de sable porte toujours les vagues assez loin
+	w = maxf(w, lerpf(420.0, 0.0, smoothstep(200.0, 420.0, absf(x))))
+	# bord du large irrégulier, pas une ligne régulière
+	w += noise2.get_noise_2d(x * 0.25 + 70.0, z * 0.25) * 75.0
+	return maxf(w, 120.0)
+
+## Côte vue par les vagues de bord, au point (x, z) :
+## Vector3(distance signée à la côte lissée (< 0 en mer), cap de la normale vers la terre (rad), présence 0..1).
+func coast_raw(x: float, z: float) -> Vector3:
+	var s := shore_smooth_z(x)
+	var ds := (shore_smooth_z(x + 2.0) - shore_smooth_z(x - 2.0)) * 0.25
+	var nl := sqrt(1.0 + ds * ds)
+	var dist := (z - s) / nl
+	var ang := atan2(1.0, -ds)
+	var w := surf_width(x, z)
+	var band := 1.0 - smoothstep(w * 0.55, w, -dist)
+	return Vector3(dist, ang, band)
+
+## Même chose, lu dans l'image précalculée (identique au shader de la mer).
+func coast_at(x: float, z: float) -> Vector3:
+	if depth_img == null:
+		return coast_raw(x, z)
+	var u := (x - X0) / (X1 - X0) * float(DEPTH_W - 1)
+	var v := (z - Z0) / (Z1 - Z0) * float(DEPTH_H - 1)
+	if u < 0.0 or v < 0.0 or u > DEPTH_W - 1 or v > DEPTH_H - 1:
+		return Vector3(-1000.0, PI * 0.5, 0.0)
+	var i := int(u)
+	var j := int(v)
+	var fu := u - i
+	var fv := v - j
+	var i1 := mini(i + 1, DEPTH_W - 1)
+	var j1 := mini(j + 1, DEPTH_H - 1)
+	var a := depth_img.get_pixel(i, j)
+	var b := depth_img.get_pixel(i1, j)
+	var c := depth_img.get_pixel(i, j1)
+	var e := depth_img.get_pixel(i1, j1)
+	var m := a.lerp(b, fu).lerp(c.lerp(e, fu), fv)
+	return Vector3(m.g, m.a, m.b)
 
 ## Ravines étroites (~12 m) qui entaillent la falaise tous les 100 à 180 m : 1 au fond.
 func gully(x: float) -> float:
@@ -197,12 +263,15 @@ func build() -> void:
 	_build_cliffs()
 
 func _build_depth() -> void:
-	depth_img = Image.create(DEPTH_W, DEPTH_H, false, Image.FORMAT_RF)
+	# r = hauteur du fond, g = distance à la côte lissée, b = présence des vagues de bord,
+	# a = cap de la normale à la côte (vers la terre)
+	depth_img = Image.create(DEPTH_W, DEPTH_H, false, Image.FORMAT_RGBAF)
 	for j in DEPTH_H:
 		var z := lerpf(Z0, Z1, float(j) / float(DEPTH_H - 1))
 		for i in DEPTH_W:
 			var x := lerpf(X0, X1, float(i) / float(DEPTH_W - 1))
-			depth_img.set_pixel(i, j, Color(height(x, z), 0, 0))
+			var co := coast_raw(x, z)
+			depth_img.set_pixel(i, j, Color(height(x, z), co.x, co.z, co.y))
 	depth_tex = ImageTexture.create_from_image(depth_img)
 
 func _build_map() -> void:

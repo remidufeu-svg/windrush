@@ -25,7 +25,7 @@ const LABELS := {
 	"grain": "Grain de film",
 	"chromatic": "Aberration chromatique",
 	"speed_lines": "Lignes de vitesse",
-	"spray": "Embruns",
+	"spray": "Gerbes de la planche",
 	"wake": "Sillage",
 	"camera_shake": "Tremblement de caméra",
 	"rider": "Planchiste",
@@ -174,6 +174,7 @@ func _build() -> void:
 	list.add_theme_constant_override("separation", roundi(_p(2)))
 	_scroll.add_child(list)
 
+	_add_dev(list)
 	var q: Dictionary = UITheme.qget_all()
 	var done := {}
 	for grp in GROUPS:
@@ -195,6 +196,71 @@ func _build() -> void:
 		_add_group(list, "Autres")
 		for k in rest:
 			_add_row(list, k, q[k])
+
+## Outils de développement : gameplay simplifié, départ et relevé directs, téléportations.
+func _add_dev(list: VBoxContainer) -> void:
+	_add_group(list, "Développement")
+	for opt in [["Gameplay simplifié (pas de chute)", "dbg_easy"], ["Relevé direct après une chute", "dbg_autoup"]]:
+		var cb := CheckButton.new()
+		cb.text = opt[0]
+		cb.button_pressed = Windsurfer.dbg_easy if opt[1] == "dbg_easy" else Windsurfer.dbg_autoup
+		var key: String = opt[1]
+		cb.toggled.connect(func(on: bool) -> void:
+			if key == "dbg_easy":
+				Windsurfer.dbg_easy = on
+			else:
+				Windsurfer.dbg_autoup = on)
+		list.add_child(cb)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", roundi(_p(6)))
+	row.add_theme_constant_override("v_separation", roundi(_p(6)))
+	list.add_child(row)
+	var acts: Array = [
+		["Partir au planing", func() -> void: _player_call("dbg_plane")],
+		["Se relever", func() -> void: _player_call("dbg_up")],
+		["TP départ libre", func() -> void: _tp("free")],
+		["TP vagues de bord", func() -> void: _tp("surf")],
+		["TP départ régate", func() -> void: _tp("race")],
+		["TP large (houle)", func() -> void: _tp("off")],
+		["TP 150 m devant", func() -> void: _tp("ahead")],
+	]
+	for a2 in acts:
+		var b := Button.new()
+		b.text = a2[0]
+		b.pressed.connect(a2[1])
+		row.add_child(b)
+
+func _main() -> Node:
+	return get_tree().current_scene if is_inside_tree() else null
+
+func _player_call(fn: String) -> void:
+	var m := _main()
+	if m == null or m.get("player") == null:
+		return
+	m.player.call(fn)
+
+func _tp(where: String) -> void:
+	var m := _main()
+	if m == null or m.get("player") == null:
+		return
+	var pl = m.player
+	var p: Vector3 = pl.pos
+	match where:
+		"free":
+			p = (m.free_spawn() as Dictionary).get("pos", p)
+		"surf":
+			var x := 0.0
+			p = Vector3(x, 0.0, m.terrain.shore_smooth_z(x) - 140.0)
+		"race":
+			var sc: Vector2 = m.race.start_c
+			p = Vector3(sc.x, 0.0, sc.y + 60.0)
+		"off":
+			p = Vector3(-80.0, 0.0, -1080.0)
+		"ahead":
+			p += Vector3(-sin(pl.yaw), 0.0, -cos(pl.yaw)) * 150.0
+	pl.dbg_teleport(p)
+	if m.get("camera") != null:
+		m.camera.reset()
 
 func _add_group(list: VBoxContainer, name: String) -> void:
 	if list.get_child_count() > 0:
