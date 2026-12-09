@@ -1,0 +1,583 @@
+extends Node3D
+## Point d'entrée : construit le monde, branche les modules (voir docs/CONTRAT.md) et fait
+## tourner la boucle de jeu (menu, mode libre, régate).
+
+var terrain: Terrain
+var weather: Weather
+var _wipe := 0.0
+var waves: WaveField
+var wind: Wind
+var time_s := 0.0
+var map_texture: ImageTexture
+var map_rect: Rect2
+var camera: CameraRig
+var player: Windsurfer
+var race: Race
+var sfx: Sfx
+var props: Props
+var reefs: Array = Terrain.REEFS   # Vector4(x, z, rayon, profondeur du plateau)
+var ocean: Ocean
+var breakers: BreakerSpray
+var sky: SkyEnv
+var hud: Hud
+var menu: GameMenu
+var forecast: ForecastPanel
+var debug_menu: DebugMenu
+var stage: SetupStage
+var setup_panel: SetupPanel
+var _setup_from := "menu"   # menu ou pause
+var _focus := ""
+var post: ColorRect
+var post_mat: ShaderMaterial
+
+var mode := "menu"       # menu, free, race, setup
+var nazare := false      # mode libre avec houle géante (Nazaré)
+var hour := 14.0         # horloge de la journée de navigation (9 h → 19 h, 1 h de jeu = 6 min réelles)
+var paused := false
+var built := false
+var _fade := 0.0
+var _respawn_t := -1.0
+var _forecast_from_menu := false
+
+func _ready() -> void:
+	var load_layer := CanvasLayer.new()
+	load_layer.layer = 10
+	add_child(load_layer)
+	_loading = LoadingScreen.new()
+	load_layer.add_child(_loading)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await _build()
+	_loading.finish()
+	_loading.finished_free(load_layer)
+	built = true
+	menu.show_main()
+	if OS.get_cmdline_user_args().has("shot"):
+		_shot_mode = true
+		if OS.get_cmdline_user_args().has("nazare"):
+			start_nazare()
+		else:
+			start_free()
+		if OS.get_cmdline_user_args().has("reef"):
+			# test : départ face au récif R2
+			player.respawn({"pos": Vector3(190.0, 0.0, -365.0), "yaw": 0.0})
+
+# --- Mode capture (tests) : godot --path . -- shot ---------------------------
+var _shot_mode := false
+var _shot_t := 0.0
+var _shot_i := 0
+var _fps_acc := 0.0
+var _fps_n := 0
+
+func _shot_tick(delta: float) -> void:
+	_shot_t += delta
+	if _shot_t > 2.0:
+		_fps_acc += Engine.get_frames_per_second()
+		_fps_n += 1
+	# pilote automatique simple : borde jusqu'à ~80 % de la capacité, crochète le harnais
+	var fr := player.force_ratio
+	Input.action_release("border")
+	Input.action_release("deborder")
+	if fr < 0.75:
+		Input.action_press("border", 0.7)
+	elif fr > 0.9:
+		Input.action_press("deborder", 0.7)
+	if not player.hooked and player.lean > 0.2:
+		player.hooked = true
+	# chute forcée juste avant la 2e capture pour voir la gerbe
+	if _shot_t > 8.55 and _shot_t - delta <= 8.55:
+		player._fall("catapult", "Test de chute")
+	var times := [4.0, 9.0, 14.0]
+	if _shot_i < times.size() and _shot_t >= times[_shot_i]:
+		if _shot_i == 1:
+			camera.mode = 2
+		if _shot_i == 2:
+			camera.mode = 0
+			paused = false
+		var img := get_viewport().get_texture().get_image()
+		var dir := ProjectSettings.globalize_path("res://shots")
+		DirAccess.make_dir_recursive_absolute(dir)
+		img.save_png(dir.path_join("shot_%d.png" % _shot_i))
+		print("SHOT ", _shot_i, " speed_kts=", player.vh.length() * 1.9438, " state=", player.state_name(), " planing=", player.planing, " fps=", Engine.get_frames_per_second())
+		_shot_i += 1
+	if _shot_t > 15.0:
+		print("FPS moyen : ", _fps_acc / maxf(_fps_n, 1.0))
+		get_tree().quit()
+
+var _loading: LoadingScreen
+
+## Avance l'écran de chargement et laisse une image s'afficher.
+func _step(k: float, text: String) -> void:
+	if _loading:
+		_loading.set_step(k, text)
+	await get_tree().process_frame
+
+func _build() -> void:
+	await _step(0.05, "Ciel de traîne et lumière")
+	sky = SkyEnv.new()
+	add_child(sky)
+	sky.build()
+
+	await _step(0.15, "Relief de la côte, falaises et rochers")
+	terrain = Terrain.new()
+	add_child(terrain)
+	terrain.build()
+	map_texture = terrain.map_tex
+	map_rect = terrain.depth_rect()
+
+	await _step(0.45, "Vent et risées")
+	wind = Wind.new()
+	wind.terrain = terrain
+	waves = WaveField.new()
+	waves.terrain = terrain
+	waves.shore_on = Settings.get_q("shore_waves")
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+
+	await _step(0.55, "Houle, clapot et écume")
+	ocean = Ocean.new()
+	add_child(ocean)
+	ocean.setup(waves, terrain, wind)
+	breakers = BreakerSpray.new()
+	add_child(breakers)
+	breakers.setup(self)
+
+	await _step(0.68, "Phare, club et blocs de granit")
+	props = Props.new()
+	add_child(props)
+	props.build(terrain)
+
+	stage = SetupStage.new()
+	add_child(stage)
+	stage.setup(self)
+
+	await _step(0.8, "Planche, voile et planchiste")
+	player = Windsurfer.new()
+	add_child(player)
+	player.setup(self)
+	player.notify.connect(_on_notify)
+	player.sound.connect(_on_sound)
+	player.died.connect(_on_died)
+
+	camera = CameraRig.new()
+	camera.player = player
+	camera.waves = waves
+	camera.main = self
+	add_child(camera)
+	camera.current = true
+
+	weather = Weather.new()
+	add_child(weather)
+	weather.setup(self)
+	# test : -- shot meteo=7 force un niveau de météo, sans l'enregistrer
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("meteo="):
+			weather.set_level(int(a.substr(6)))
+			weather.splash_wet(0.8)
+		if a == "pro":
+			Settings.board_model = "rocket"
+			Settings.sail_model = "race"
+			player.apply_gear()
+
+	await _step(0.9, "Bouées de régate et sons")
+	race = Race.new()
+	add_child(race)
+	race.setup(self)
+	race.message.connect(_on_notify)
+	race.sound.connect(_on_sound)
+
+	sfx = Sfx.new()
+	add_child(sfx)
+	sfx.setup(self)
+
+	# post-traitement (entre la 3D et l'interface)
+	var post_layer := CanvasLayer.new()
+	post_layer.layer = 0
+	add_child(post_layer)
+	post = ColorRect.new()
+	post.set_anchors_preset(Control.PRESET_FULL_RECT)
+	post.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	post_mat = ShaderMaterial.new()
+	post_mat.shader = load("res://shaders/post.gdshader")
+	post.material = post_mat
+	post_layer.add_child(post)
+
+	await _step(0.97, "Instruments")
+	var hud_layer := CanvasLayer.new()
+	hud_layer.layer = 1
+	add_child(hud_layer)
+	hud = Hud.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_layer.add_child(hud)
+	hud.set_map(map_texture, map_rect)
+	hud.visible = false
+
+	var ui_layer := CanvasLayer.new()
+	ui_layer.layer = 2
+	add_child(ui_layer)
+	forecast = ForecastPanel.new()
+	forecast.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(forecast)
+	forecast.set_map(map_texture, map_rect)
+	forecast.set_wind_sampler(func(x: float, z: float) -> Vector2: return wind.at(x, z))
+	forecast.apply_conditions.connect(_on_apply_conditions)
+	forecast.closed.connect(_on_forecast_closed)
+	forecast.visible = false
+	menu = GameMenu.new()
+	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(menu)
+	menu.start_free.connect(start_free)
+	menu.start_race.connect(start_race)
+	menu.open_forecast.connect(_open_forecast)
+	menu.resume.connect(_resume)
+	menu.restart.connect(_restart)
+	menu.quit_to_menu.connect(to_menu)
+	menu.open_setup.connect(_open_setup)
+	setup_panel = SetupPanel.new()
+	setup_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(setup_panel)
+	setup_panel.set_estimator(func() -> Dictionary: return player.estimate())
+	setup_panel.focus_part.connect(func(p: String) -> void: _focus = p)
+	setup_panel.done.connect(_setup_done)
+	setup_panel.back.connect(_setup_back)
+	debug_menu = DebugMenu.new()
+	debug_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(debug_menu)
+	debug_menu.visible = false
+
+	Settings.changed.connect(_on_setting_changed)
+	_apply_quality()
+	player.respawn(free_spawn())
+	player.visible = false
+
+# --- Modes ------------------------------------------------------------------
+
+func free_spawn() -> Dictionary:
+	var d := Settings.wind_to_dir()
+	var p1 := Vector2(-d.y, d.x)
+	var p := p1 if p1.y < 0.0 else -p1
+	# un peu abattu pour partir au planing
+	p = (p + d * 0.35).normalized()
+	var spawn := Vector3(-96.0, 0.0, -95.0)
+	if nazare:
+		# au large, par 30 m de fond : la houle géante creuse sans découvrir le sol
+		spawn = Vector3(-80.0, 0.0, -1080.0)
+	return {"pos": spawn, "yaw": atan2(-p.x, -p.y)}
+
+func start_free() -> void:
+	_set_nazare(false)
+	race.stop()
+	mode = "free"
+	_enter_game()
+	player.respawn(free_spawn())
+	camera.reset()
+	hud.notify("Mode libre : profitez du plan d'eau", "info")
+
+## Mode Nazaré : mode libre sur une houle géante qui arrive en séries.
+func start_nazare() -> void:
+	race.stop()
+	mode = "free"
+	_enter_game()
+	_set_nazare(true)
+	player.respawn(free_spawn())
+	camera.reset()
+	hud.notify("Nazaré : séries géantes toutes les 2 min, surfez la face", "info")
+
+func _set_nazare(on: bool) -> void:
+	nazare = on
+	waves.giga = 1.0 if on else 0.0
+	if on and weather:
+		weather.set_level(4)
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if ocean:
+		ocean.update_waves()
+
+func start_race() -> void:
+	_set_nazare(false)
+	mode = "race"
+	_enter_game()
+	race.start()
+	player.respawn(race.get_spawn())
+	camera.reset()
+
+func _enter_game() -> void:
+	paused = false
+	menu.hide_all()
+	forecast.visible = false
+	hud.visible = true
+	player.visible = true
+	player.score = 0
+	player.max_speed = 0.0
+
+func to_menu() -> void:
+	race.stop()
+	mode = "menu"
+	paused = false
+	hud.visible = false
+	player.visible = false
+	menu.show_main()
+
+# --- Réglage du matériel ------------------------------------------------------
+
+var _setup_prev_mode := "menu"
+
+func _open_setup() -> void:
+	_setup_from = "pause" if (paused and mode != "menu") else "menu"
+	_setup_prev_mode = mode
+	mode = "setup"
+	menu.hide_all()
+	hud.visible = false
+	player.visible = false
+	_focus = ""
+	stage.rebuild()
+	stage.visible = true
+	camera.h_offset = 0.0
+	setup_panel.open()
+
+func _close_setup() -> void:
+	setup_panel.visible = false
+	stage.visible = false
+	camera.h_offset = 0.0
+	camera.orbit = Vector2.ZERO
+
+func _setup_done() -> void:
+	_close_setup()
+	if _setup_from == "pause":
+		mode = _setup_prev_mode
+		_enter_game()
+		player.respawn(race.get_spawn() if mode == "race" else free_spawn())
+		camera.reset()
+	else:
+		start_free()
+
+func _setup_back() -> void:
+	_close_setup()
+	if _setup_from == "pause":
+		mode = _setup_prev_mode
+		player.visible = true
+		hud.visible = true
+		menu.show_pause()
+	else:
+		mode = "menu"
+		menu.show_main()
+
+func _resume() -> void:
+	paused = false
+	menu.hide_all()
+
+func _restart() -> void:
+	paused = false
+	menu.hide_all()
+	if mode == "race":
+		start_race()
+	elif nazare:
+		start_nazare()
+	else:
+		start_free()
+
+func _open_forecast() -> void:
+	_forecast_from_menu = mode == "menu" or paused
+	menu.hide_all()
+	forecast.open()
+
+func _on_forecast_closed() -> void:
+	forecast.visible = false
+	if mode == "menu":
+		menu.show_main()
+	elif paused:
+		menu.show_pause()
+
+func _on_apply_conditions(kts: float, from_deg: float, gust_pct: float, swell: float) -> void:
+	Settings.set_value("wind_kts", kts)
+	Settings.set_value("wind_from_deg", from_deg)
+	Settings.set_value("gust_pct", gust_pct)
+	Settings.set_value("swell_m", swell)
+	hud.notify("Conditions : %d nds du %s" % [int(round(kts)), _compass(from_deg)], "info")
+
+func _compass(deg: float) -> String:
+	var names := ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"]
+	return names[int(round(fposmod(deg, 360.0) / 22.5)) % 16]
+
+# --- Événements ---------------------------------------------------------------
+
+func _on_notify(text: String, kind: String) -> void:
+	if hud:
+		hud.notify(text, kind)
+
+func _on_sound(name: String) -> void:
+	if sfx:
+		sfx.play(name)
+	if name == "land":
+		camera.impulse(0.7)
+		if weather and camera.mode == 3:
+			weather.splash_wet(0.5)
+	elif name == "catapult" or name == "splash_big":
+		camera.impulse(1.0)
+		if weather:
+			weather.splash_wet(0.9)
+
+func _on_died(reason: String) -> void:
+	if _respawn_t >= 0.0:
+		return
+	hud.notify(reason + " : retour à l'eau", "bad")
+	sfx.play("splash_big")
+	camera.impulse(1.2)
+	_respawn_t = 0.0
+
+func _on_setting_changed(key: String) -> void:
+	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "sail_model"]:
+		player.apply_gear()
+		stage.rebuild()
+		return
+	if key == "meteo":
+		weather.set_level(int(Settings.meteo))
+		hud.notify("Météo : " + weather.label(), "info")
+	if key in ["wind_kts", "gust_pct", "swell_m"]:
+		weather.adopt_manual()
+	if key in ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "shore_waves"]:
+		waves.shore_on = Settings.get_q("shore_waves")
+		waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+		ocean.update_waves()
+	_apply_quality()
+
+func _apply_quality() -> void:
+	ocean.apply_settings()
+	sky.apply_settings()
+	props.visible = Settings.get_q("props")
+	if breakers:
+		breakers.visible = Settings.get_q("spray")
+	terrain.material.set_shader_parameter("caustics_on", 1.0 if Settings.get_q("ocean_caustics") else 0.0)
+	var keys := ["grading", "vignette", "grain", "chromatic", "speed_lines"]
+	var any := false
+	for k in keys:
+		any = any or Settings.get_q(k)
+	post.visible = true
+	post_mat.set_shader_parameter("grading_on", 1.0 if Settings.get_q("grading") else 0.0)
+	post_mat.set_shader_parameter("vignette_on", 1.0 if Settings.get_q("vignette") else 0.0)
+	post_mat.set_shader_parameter("grain_on", 1.0 if Settings.get_q("grain") else 0.0)
+	post_mat.set_shader_parameter("ca_on", 1.0 if Settings.get_q("chromatic") else 0.0)
+	post_mat.set_shader_parameter("lines_on", 1.0 if Settings.get_q("speed_lines") else 0.0)
+	post_mat.set_shader_parameter("rays_on", 1.0 if Settings.get_q("sun_rays") else 0.0)
+	var vp := get_viewport()
+	var rs: float = Settings.get_q("render_scale")
+	vp.scaling_3d_scale = rs
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if Settings.get_q("fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
+	vp.use_taa = Settings.get_q("taa")
+	var fs: bool = Settings.get_q("fullscreen")
+	var wm := DisplayServer.window_get_mode()
+	var is_fs := wm == DisplayServer.WINDOW_MODE_FULLSCREEN or wm == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+	if fs != is_fs and not _shot_mode and DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fs else DisplayServer.WINDOW_MODE_WINDOWED)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if Settings.get_q("vsync") else DisplayServer.VSYNC_DISABLED)
+
+# --- Boucle -----------------------------------------------------------------
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not built:
+		return
+	if e is InputEventKey and e.pressed and not e.echo and (e.physical_keycode == KEY_F11 or (e.physical_keycode == KEY_ENTER and e.alt_pressed)):
+		Settings.set_value("fullscreen", not Settings.get_q("fullscreen"))
+		return
+	if mode == "setup":
+		if e.is_action_pressed("pause"):
+			_setup_back()
+		elif e.is_action_pressed("debug"):
+			debug_menu.toggle()
+		return
+	if e.is_action_pressed("debug"):
+		debug_menu.toggle()
+	elif e.is_action_pressed("pause") and mode != "menu":
+		if forecast.visible:
+			_on_forecast_closed()
+		elif paused:
+			_resume()
+		else:
+			paused = true
+			menu.show_pause()
+	elif mode != "menu" and not paused:
+		if e.is_action_pressed("carte"):
+			paused = true
+			_open_forecast()
+		elif e.is_action_pressed("recommencer"):
+			player.respawn(race.get_spawn() if mode == "race" else free_spawn())
+			camera.reset()
+		elif e.is_action_pressed("vue"):
+			camera.cycle()
+
+func _process(delta: float) -> void:
+	if not built:
+		return
+	var dt := minf(delta, 0.05)
+	if _shot_mode:
+		_shot_tick(delta)
+	if not paused:
+		time_s += dt
+		wind.t = time_s
+	if mode == "menu":
+		camera.menu_orbit(dt)
+	elif mode == "setup":
+		stage.tick(dt)
+		var f := stage.focus(_focus)
+		camera.focus_orbit(f, dt)
+		# la moitié droite est prise par le panneau : on décale la vue vers la gauche
+		camera.h_offset = lerpf(camera.h_offset, float(f.get("dist", 8.0)) * 0.33, 1.0 - exp(-3.0 * dt))
+	else:
+		if not paused:
+			player.tick(dt)
+			if mode == "race":
+				race.update(dt, player.pos)
+		camera.follow(dt)
+	if _respawn_t >= 0.0:
+		_respawn_t += delta
+		_fade = clampf(_respawn_t / 0.5, 0.0, 1.0) if _respawn_t < 0.7 else clampf(1.0 - (_respawn_t - 0.7) / 0.5, 0.0, 1.0)
+		if _respawn_t >= 0.7 and _respawn_t - delta < 0.7:
+			# fondu au noir puis retour en position de waterstart, pas au départ
+			player.recover()
+			camera.reset()
+		if _respawn_t > 1.2:
+			_respawn_t = -1.0
+			_fade = 0.0
+	var sun := sky.sun_dir()
+	ocean.tick(camera.global_position, time_s, -sun)
+	terrain.material.set_shader_parameter("time_s", time_s)
+	terrain.material.set_shader_parameter("sun_dir", -sun)
+	props.update_flag(Settings.wind_to_dir(), Settings.wind_ms())
+	var s01 := clampf((player.vh.length() - 6.0) / 9.0, 0.0, 1.0) if (mode == "free" or mode == "race") else 0.0
+	post_mat.set_shader_parameter("speed01", s01 * player.planing)
+	post_mat.set_shader_parameter("flash", _fade)
+	if not paused:
+		weather.tick(dt, camera)
+		if mode == "free" or mode == "race":
+			hour += dt / 360.0
+			if hour >= 19.0:
+				hour = 9.0
+	var vps := get_viewport().get_visible_rect().size
+	post_mat.set_shader_parameter("aspect", vps.x / maxf(vps.y, 1.0))
+	_wipe += dt * player.vh.length() * 0.004
+	post_mat.set_shader_parameter("wipe", _wipe)
+	post_mat.set_shader_parameter("wet", weather.wet if Settings.get_q("weather_fx") and mode != "setup" else 0.0)
+	var sun_pos := camera.global_position - sun * 2000.0
+	var sv := 0.0
+	if not camera.is_position_behind(sun_pos):
+		var su := camera.unproject_position(sun_pos) / vps
+		post_mat.set_shader_parameter("sun_uv", su)
+		# visible si à l'écran ou juste en dehors, et si le ciel n'est pas bouché
+		var inside := 1.0 - smoothstep(0.0, 0.35, maxf(maxf(-su.x, su.x - 1.0), maxf(-su.y, su.y - 1.0)))
+		sv = inside * clampf(1.0 - sky.dark * 1.4, 0.0, 1.0)
+	post_mat.set_shader_parameter("sun_vis", sv)
+	if mode == "free" or mode == "race":
+		var d := player.hud_data()
+		d["race"] = race.hud_data() if mode == "race" else {}
+		d["marks"] = race.mark_positions() if mode == "race" else []
+		d["fps"] = Engine.get_frames_per_second()
+		d["meteo"] = weather.label()
+		d["meteo_level"] = weather._lvl()
+		hud.update_data(d)
+	var sd := player.sfx_data()
+	sd["cam_pos"] = camera.global_position
+	if mode == "menu" or mode == "setup" or paused:
+		sd["speed_ms"] = 0.0
+		sd["flutter"] = 0.0
+		sd["on_water"] = false
+	sfx.update(sd)

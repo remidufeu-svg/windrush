@@ -1,0 +1,538 @@
+class_name SetupPanel
+extends Control
+## Réglage du matériel : voile, bordure, aileron, pied de mât.
+## Occupe la moitié droite de l'écran ; la moitié gauche reste libre pour la vue 3D en gros plan.
+
+signal focus_part(name: String)
+signal done
+signal back
+
+const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
+const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
+const BOARD_LABELS := {"slalom": "Planche de base", "rocket": "BABou rocket"}
+const SAIL_LABELS := {"slalom": "Voile de base", "race": "Voile course"}
+
+var _s := 1.0
+var _built_h := -1.0
+var _estimator: Callable
+var _est: Dictionary = {}
+
+var _sail_btns: Array = []
+var _fin_btns: Array = []
+var _board_btns: Dictionary = {}  # modèle -> Button
+var _rig_btns: Dictionary = {}    # modèle -> Button
+var _outhaul: HSlider
+var _mast: HSlider
+var _hints: Dictionary = {}       # part -> Label
+var _values: Dictionary = {}      # part -> Label
+var _wind_label: Label
+var _power: _PowerGauge
+var _stats: Dictionary = {}       # clé -> Label ou _Meter
+var _refresh_queued := false
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	visible = false
+	resized.connect(_on_resized)
+	visibility_changed.connect(func() -> void:
+		if visible:
+			_sync()
+			_refresh())
+	var st := UITheme.settings()
+	if st != null and st.has_signal("changed"):
+		st.connect("changed", _on_setting_changed)
+	_build()
+
+# --- API (contrat) -------------------------------------------------------
+
+## c.call() -> {plane_min_kts, top_speed_kts, control, power, power_label, upwind, early_planing}
+func set_estimator(c: Callable) -> void:
+	_estimator = c
+	_refresh()
+
+## Ouvre l'écran (raccourci : visible = true fait la même chose).
+func open() -> void:
+	visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+# --- Construction -----------------------------------------------------------
+
+func _on_resized() -> void:
+	if absf(size.y - _built_h) > 1.0 and is_inside_tree():
+		_build()
+		_sync()
+		_refresh()
+
+func _p(v: float) -> float:
+	return v * _s
+
+func _label(text: String, variation: String = "") -> Label:
+	var l := Label.new()
+	l.text = text
+	if variation != "":
+		l.theme_type_variation = variation
+	return l
+
+func _hint() -> Label:
+	var l := _label("", "DimLabel")
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", UITheme.px(15, _s))
+	l.custom_minimum_size = Vector2(_p(200), 0)
+	return l
+
+func _section(v: VBoxContainer, title: String, part: String) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	var l := _label(title.to_upper(), "CapsLabel")
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(l)
+	var val := _label("", "ValueLabel")
+	h.add_child(val)
+	_values[part] = val
+	v.add_child(h)
+	return h
+
+func _segmented(v: VBoxContainer, values: Array, fmt: Callable, part: String) -> Array:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", roundi(_p(6)))
+	var grp := ButtonGroup.new()
+	var out: Array = []
+	for x in values:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = grp
+		b.text = fmt.call(x)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, _p(42))
+		b.pressed.connect(_on_choice.bind(part, float(x)))
+		h.add_child(b)
+		out.append(b)
+	v.add_child(h)
+	return out
+
+func _slider(v: VBoxContainer, left: String, right: String, part: String) -> HSlider:
+	var sl := HSlider.new()
+	sl.min_value = 0.0
+	sl.max_value = 1.0
+	sl.step = 0.05
+	sl.custom_minimum_size = Vector2(0, _p(24))
+	sl.value_changed.connect(_on_slide.bind(part))
+	sl.drag_started.connect(func() -> void: focus_part.emit(part))
+	v.add_child(sl)
+	var h := HBoxContainer.new()
+	var l := _label(left.to_upper(), "CapsLabel")
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(l)
+	h.add_child(_label(right.to_upper(), "CapsLabel"))
+	v.add_child(h)
+	return sl
+
+func _build() -> void:
+	for c in get_children():
+		c.queue_free()
+	_sail_btns.clear()
+	_fin_btns.clear()
+	_hints.clear()
+	_values.clear()
+	_stats.clear()
+	_s = UITheme.ui_scale(self)
+	_built_h = size.y
+	theme = UITheme.make(_s)
+
+	var pc := PanelContainer.new()
+	pc.theme_type_variation = "DeepPanel"
+	pc.mouse_filter = Control.MOUSE_FILTER_STOP
+	pc.anchor_left = 0.5
+	pc.anchor_right = 1.0
+	pc.anchor_top = 0.0
+	pc.anchor_bottom = 1.0
+	pc.offset_left = _p(24)
+	pc.offset_right = -_p(32)
+	pc.offset_top = _p(32)
+	pc.offset_bottom = -_p(32)
+	add_child(pc)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pc.add_child(scroll)
+	var m := MarginContainer.new()
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		m.add_theme_constant_override(side, roundi(_p(14)))
+	scroll.add_child(m)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", roundi(_p(8)))
+	m.add_child(v)
+
+	v.add_child(_label("PRÉPARATION", "AccentLabel"))
+	v.add_child(_label("MATÉRIEL", "HeaderLabel"))
+	_wind_label = _label("", "DimLabel")
+	v.add_child(_wind_label)
+	v.add_child(HSeparator.new())
+
+	# Réglages (colonne gauche) et estimations (colonne droite)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", roundi(_p(28)))
+	v.add_child(cols)
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.size_flags_stretch_ratio = 1.5
+	left.add_theme_constant_override("separation", roundi(_p(8)))
+	cols.add_child(left)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", roundi(_p(8)))
+	cols.add_child(right)
+
+	_section(left, "Planche", "board_model")
+	_board_btns = _model_picker(left, "board_model", UITheme.class_const("Gear", "BOARD_MODELS", ["slalom", "rocket"]), BOARD_LABELS, "board")
+	_hints["board_model"] = _hint()
+	left.add_child(_hints["board_model"])
+	left.add_child(_gap(10))
+
+	_section(left, "Voile", "sail_model")
+	_rig_btns = _model_picker(left, "sail_model", UITheme.class_const("SailRig", "SAIL_MODELS", ["slalom", "race"]), SAIL_LABELS, "sail")
+	_hints["sail_model"] = _hint()
+	left.add_child(_hints["sail_model"])
+	left.add_child(_gap(10))
+
+	_section(left, "Taille de voile", "sail")
+	_sail_btns = _segmented(left, SAIL_SIZES, func(x: float) -> String: return UITheme.fr(x) + " m²", "sail")
+	_hints["sail"] = _hint()
+	left.add_child(_hints["sail"])
+	left.add_child(_gap(10))
+
+	_section(left, "Bordure", "outhaul")
+	_outhaul = _slider(left, "Molle", "Dure", "outhaul")
+	_hints["outhaul"] = _hint()
+	left.add_child(_hints["outhaul"])
+	left.add_child(_gap(10))
+
+	_section(left, "Aileron", "fin")
+	_fin_btns = _segmented(left, FIN_SIZES, func(x: float) -> String: return "%d cm" % roundi(x), "fin")
+	_hints["fin"] = _hint()
+	left.add_child(_hints["fin"])
+	left.add_child(_gap(10))
+
+	_section(left, "Pied de mât", "mastfoot")
+	_mast = _slider(left, "Arrière", "Avant", "mastfoot")
+	_hints["mastfoot"] = _hint()
+	left.add_child(_hints["mastfoot"])
+
+	right.add_child(_label("ESTIMATIONS", "CapsLabel"))
+	_power = _PowerGauge.new()
+	_power.s = _s
+	_power.custom_minimum_size = Vector2(0, _p(78))
+	right.add_child(_power)
+	right.add_child(_gap(4))
+	_stat_number(right, "plane_min_kts", "Vent mini pour planer")
+	_stat_number(right, "top_speed_kts", "Vitesse max")
+	right.add_child(_gap(4))
+	_stat_meter(right, "early_planing", "Déjauge")
+	_stat_meter(right, "upwind", "Remontée au vent")
+	_stat_meter(right, "control", "Contrôle")
+
+	v.add_child(HSeparator.new())
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", roundi(_p(12)))
+	v.add_child(foot)
+	var go := Button.new()
+	go.text = "Naviguer"
+	go.theme_type_variation = "AccentButton"
+	go.custom_minimum_size = Vector2(_p(220), _p(52))
+	go.pressed.connect(func() -> void: done.emit())
+	foot.add_child(go)
+	var bk := Button.new()
+	bk.text = "Retour"
+	bk.theme_type_variation = "BigButton"
+	bk.custom_minimum_size = Vector2(_p(160), _p(52))
+	bk.pressed.connect(func() -> void: back.emit())
+	foot.add_child(bk)
+
+## Deux boutons ou plus pour choisir un modèle (planche ou voile).
+func _model_picker(v: VBoxContainer, key: String, models: Array, labels: Dictionary, part: String) -> Dictionary:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", roundi(_p(6)))
+	var grp := ButtonGroup.new()
+	var out := {}
+	for mdl in models:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = grp
+		b.text = str(labels.get(mdl, str(mdl).capitalize()))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, _p(42))
+		b.pressed.connect(func() -> void:
+			focus_part.emit(part)
+			if str(UITheme.sget(key, "")) != str(mdl):
+				UITheme.sset(key, str(mdl))
+			_update_texts()
+			_queue_refresh())
+		h.add_child(b)
+		out[str(mdl)] = b
+	v.add_child(h)
+	return out
+
+func _gap(h: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(0, _p(h))
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+func _stat_number(v: VBoxContainer, key: String, title: String) -> void:
+	var h := HBoxContainer.new()
+	var l := _label(title)
+	l.add_theme_font_size_override("font_size", UITheme.px(15, _s))
+	l.add_theme_color_override("font_color", UITheme.TEXT_DIM)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(l)
+	var val := _label("—", "ValueLabel")
+	val.add_theme_font_size_override("font_size", UITheme.px(22, _s))
+	h.add_child(val)
+	v.add_child(h)
+	_stats[key] = val
+
+func _stat_meter(v: VBoxContainer, key: String, title: String) -> void:
+	var l := _label(title.to_upper(), "CapsLabel")
+	v.add_child(l)
+	var mt := _Meter.new()
+	mt.s = _s
+	mt.custom_minimum_size = Vector2(0, _p(10))
+	v.add_child(mt)
+	_stats[key] = mt
+
+# --- Synchronisation ----------------------------------------------------------
+
+func _sync() -> void:
+	if _outhaul == null:
+		return
+	var sail := float(UITheme.sget("sail_m2", 7.8))
+	var fin := float(UITheme.sget("fin_cm", 44.0))
+	var bm := str(UITheme.sget("board_model", "slalom"))
+	for k in _board_btns:
+		(_board_btns[k] as Button).set_pressed_no_signal(k == bm)
+	var sm := str(UITheme.sget("sail_model", "slalom"))
+	for k in _rig_btns:
+		(_rig_btns[k] as Button).set_pressed_no_signal(k == sm)
+	for i in _sail_btns.size():
+		(_sail_btns[i] as Button).set_pressed_no_signal(absf(SAIL_SIZES[i] - sail) < 0.05)
+	for i in _fin_btns.size():
+		(_fin_btns[i] as Button).set_pressed_no_signal(absf(FIN_SIZES[i] - fin) < 0.5)
+	_outhaul.set_value_no_signal(float(UITheme.sget("outhaul", 0.5)))
+	_mast.set_value_no_signal(float(UITheme.sget("mast_foot", 0.5)))
+	_update_texts()
+
+func _on_setting_changed(key: String) -> void:
+	if not visible:
+		return
+	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "wind_kts", "wind_from_deg", "gust_pct", "board_model", "sail_model"]:
+		_sync()
+		_queue_refresh()
+
+func _on_choice(part: String, x: float) -> void:
+	focus_part.emit(part)
+	UITheme.sset("sail_m2" if part == "sail" else "fin_cm", x)
+	_update_texts()
+	_queue_refresh()
+
+func _on_slide(x: float, part: String) -> void:
+	focus_part.emit(part)
+	UITheme.sset("outhaul" if part == "outhaul" else "mast_foot", x)
+	_update_texts()
+	_queue_refresh()
+
+func _queue_refresh() -> void:
+	# main reconstruit le matériel sur Settings.changed : on lit l'estimation juste après.
+	if not _refresh_queued:
+		_refresh_queued = true
+		call_deferred("_refresh")
+
+func _refresh() -> void:
+	_refresh_queued = false
+	_est = {}
+	if _estimator.is_valid():
+		var r = _estimator.call()
+		if r is Dictionary:
+			_est = r
+	_update_texts()
+	if _power == null:
+		return
+	_power.value = float(_est.get("power", 0.0))
+	_power.label = str(_est.get("power_label", ""))
+	_power.has_value = _est.has("power")
+	_power.queue_redraw()
+	var pm: Label = _stats.get("plane_min_kts")
+	if pm != null:
+		pm.text = ("%d nds" % roundi(float(_est.plane_min_kts))) if _est.has("plane_min_kts") else "—"
+	var ts: Label = _stats.get("top_speed_kts")
+	if ts != null:
+		ts.text = ("%d nds" % roundi(float(_est.top_speed_kts))) if _est.has("top_speed_kts") else "—"
+	for k in ["early_planing", "upwind", "control"]:
+		var mt: _Meter = _stats.get(k)
+		if mt != null:
+			mt.value = clampf(float(_est.get(k, 0.0)), 0.0, 1.0)
+			mt.queue_redraw()
+
+# --- Textes d'explication -------------------------------------------------------
+
+func _update_texts() -> void:
+	if _wind_label == null:
+		return
+	var w := float(UITheme.sget("wind_kts", 18.0))
+	var dir := float(UITheme.sget("wind_from_deg", 250.0))
+	var g := float(UITheme.sget("gust_pct", 25.0))
+	_wind_label.text = "Vent actuel : %d nds de %s, rafales à %d nds." % [roundi(w), UITheme.cardinal(dir), roundi(w * (1.0 + g / 100.0))]
+
+	var sail := float(UITheme.sget("sail_m2", 7.8))
+	var oh := float(UITheme.sget("outhaul", 0.5))
+	var fin := float(UITheme.sget("fin_cm", 44.0))
+	var mf := float(UITheme.sget("mast_foot", 0.5))
+	_set_value("sail", UITheme.fr(sail) + " m²")
+	_set_value("outhaul", "%d %%" % roundi(oh * 100.0))
+	_set_value("fin", "%d cm" % roundi(fin))
+	_set_value("mastfoot", "%d %%" % roundi(mf * 100.0))
+
+	# Modèles : fiches lues dans Gear.board_specs / SailRig.sail_specs
+	var bm := str(UITheme.sget("board_model", "slalom"))
+	var bs = UITheme.static_call("Gear", "board_specs", [bm], {})
+	if bs is Dictionary and not bs.is_empty():
+		_set_value("board_model", "%d L" % roundi(float(bs.get("volume_l", 0.0))))
+		var pros: Array = []
+		if float(bs.get("plane_on_mult", 1.0)) < 0.99:
+			pros.append("déjauge plus tôt")
+		if float(bs.get("speed_mult", 1.0)) > 1.01:
+			pros.append("plus rapide")
+		if float(bs.get("drag_mult", 1.0)) < 0.99:
+			pros.append("moins de traînée")
+		var dims := "%d × %d cm" % [int(bs.get("length_cm", 0)), int(bs.get("width_cm", 0))]
+		if pros.is_empty():
+			_set_hint("board_model", "Planche de base, saine et polyvalente. %s." % dims)
+		else:
+			_set_hint("board_model", "Planche de course : %s. %s." % [", ".join(pros), dims])
+	else:
+		_set_value("board_model", "")
+		_set_hint("board_model", "")
+	var sm := str(UITheme.sget("sail_model", "slalom"))
+	var ss = UITheme.static_call("SailRig", "sail_specs", [sm], {})
+	if ss is Dictionary and not ss.is_empty():
+		var spw := float(ss.get("power_mult", 1.0))
+		_set_value("sail_model", ("+%d %% puissance" % roundi((spw - 1.0) * 100.0)) if spw > 1.005 else "")
+		var sp: Array = []
+		if spw > 1.005:
+			sp.append("plus de puissance")
+		if float(ss.get("top_speed_mult", 1.0)) > 1.005:
+			sp.append("plus de vitesse")
+		if float(ss.get("flutter_mult", 1.0)) < 0.95:
+			sp.append("plus rigide, faseye moins")
+		if sp.is_empty():
+			_set_hint("sail_model", "Voile de base : tolérante et facile à régler.")
+		else:
+			_set_hint("sail_model", "Voile de course : %s." % ", ".join(sp))
+	else:
+		_set_value("sail_model", "")
+		_set_hint("sail_model", "")
+
+	var sail_t: String
+	if sail <= 6.0:
+		sail_t = "Petite voile : maniable et facile à tenir dans la brise, mais il faut du vent pour planer."
+	elif sail <= 7.0:
+		sail_t = "Voile polyvalente : bon compromis entre puissance et contrôle."
+	elif sail <= 8.0:
+		sail_t = "Grande voile : déjauge tôt dans le petit temps, plus physique quand ça rentre."
+	else:
+		sail_t = "Très grande voile : plane dans peu de vent, mais lourde à tenir dans les rafales."
+	var pw := float(_est.get("power", 0.0))
+	if _est.has("power"):
+		if pw > 0.45:
+			sail_t += " Ici, vous êtes sur-toilé : prenez plus petit."
+		elif pw < -0.45:
+			sail_t += " Ici, vous êtes sous-toilé : prenez plus grand."
+	_set_hint("sail", sail_t)
+
+	if oh < 0.35:
+		_set_hint("outhaul", "Bordure molle : plus de puissance pour déjauger, moins de vitesse de pointe.")
+	elif oh > 0.65:
+		_set_hint("outhaul", "Bordure dure : voile plate, rapide et contrôlable, mais moins de reprise.")
+	else:
+		_set_hint("outhaul", "Bordure moyenne : creux équilibré, bon réglage pour commencer.")
+
+	if fin >= 46.0:
+		_set_hint("fin", "Grand aileron : déjauge plus tôt et remonte mieux, mais décroche moins vite au large et soulève la planche dans le clapot.")
+	elif fin >= 42.0:
+		_set_hint("fin", "Aileron moyen-grand : bonne remontée, appuis fermes. À réduire si la planche s'envole.")
+	elif fin >= 38.0:
+		_set_hint("fin", "Aileron moyen : planche plus libre et vive, un peu moins de cap au près.")
+	else:
+		_set_hint("fin", "Petit aileron : contrôle dans la brise et le clapot, mais spin-out plus fréquent et moins de remontée.")
+
+	if mf > 0.65:
+		_set_hint("mastfoot", "Pied de mât en avant : planche collée, contrôle dans le sur-toilé.")
+	elif mf < 0.35:
+		_set_hint("mastfoot", "Pied de mât en arrière : nez libre et planche qui décolle, idéal dans le petit temps.")
+	else:
+		_set_hint("mastfoot", "Pied de mât au milieu : compromis entre vitesse et contrôle.")
+
+func _set_hint(part: String, t: String) -> void:
+	var l: Label = _hints.get(part)
+	if l != null:
+		l.text = t
+
+func _set_value(part: String, t: String) -> void:
+	var l: Label = _values.get(part)
+	if l != null:
+		l.text = t
+
+func _input(e: InputEvent) -> void:
+	if not visible:
+		return
+	if e.is_action_pressed("ui_cancel") and not e.is_echo():
+		back.emit()
+		get_viewport().set_input_as_handled()
+
+# --- Petits widgets dessinés -----------------------------------------------------
+
+class _Meter extends Control:
+	var value := 0.0
+	var s := 1.0
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		draw_rect(r, UITheme.NIGHT_SOFT)
+		var col := UITheme.TURQ
+		draw_rect(Rect2(r.position, Vector2(r.size.x * value, r.size.y)), col)
+		for k in range(1, 5):
+			var x := r.size.x * k / 5.0
+			draw_line(Vector2(x, 0), Vector2(x, r.size.y), Color(0, 0, 0, 0.4), 1.0)
+
+class _PowerGauge extends Control:
+	var value := 0.0
+	var label := ""
+	var has_value := false
+	var s := 1.0
+
+	func _draw() -> void:
+		var w := size.x
+		var y := 34.0 * s
+		var h := 12.0 * s
+		var third := w / 3.0
+		draw_rect(Rect2(Vector2(0, y), Vector2(third, h)), Color(0.35, 0.55, 0.85, 0.45))
+		draw_rect(Rect2(Vector2(third, y), Vector2(third, h)), Color(UITheme.TURQ, 0.55))
+		draw_rect(Rect2(Vector2(third * 2.0, y), Vector2(third, h)), Color(UITheme.CORAL, 0.55))
+		var caps := UITheme.font_caps(UITheme.px(2, s))
+		var fs := UITheme.px(10, s)
+		UITheme.text(self, caps, Vector2(third * 0.5, y + h + 16.0 * s), "SOUS-TOILÉ", fs, UITheme.TEXT_DIM, 0)
+		UITheme.text(self, caps, Vector2(third * 1.5, y + h + 16.0 * s), "BIEN TOILÉ", fs, UITheme.TEXT_DIM, 0)
+		UITheme.text(self, caps, Vector2(third * 2.5, y + h + 16.0 * s), "SUR-TOILÉ", fs, UITheme.TEXT_DIM, 0)
+		if not has_value:
+			UITheme.text(self, UITheme.font(), Vector2(0, 22.0 * s), "Estimation indisponible.", UITheme.px(15, s), UITheme.TEXT_FAINT)
+			return
+		var x := w * (0.5 + 0.5 * clampf(value, -1.0, 1.0))
+		draw_rect(Rect2(Vector2(x - 2.5 * s, y - 6.0 * s), Vector2(5.0 * s, h + 12.0 * s)), UITheme.TEXT)
+		var col := UITheme.TURQ
+		if value > 0.33:
+			col = UITheme.CORAL
+		elif value < -0.33:
+			col = Color(0.55, 0.72, 0.95)
+		UITheme.text(self, UITheme.font_bold(), Vector2(0, 22.0 * s), label, UITheme.px(22, s), col)

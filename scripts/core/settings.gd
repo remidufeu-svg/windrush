@@ -1,0 +1,201 @@
+extends Node
+## Réglages globaux (autoload « Settings ») : vent, houle, qualité graphique, commandes.
+## Tout réglage graphique est désactivable depuis le menu debug (F3).
+
+signal changed(key: String)
+
+const KTS := 0.514444
+const CFG_PATH := "user://reglages.cfg"
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "board_model", "sail_model"]
+## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
+const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
+const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
+
+## Matériel
+var sail_m2 := 7.8
+## Bordure : 0 = molle (voile creuse, puissante), 1 = dure (voile plate, rapide, contrôlable).
+var outhaul := 0.5
+var fin_cm := 44.0
+## Pied de mât dans le rail : 0 = tout en arrière (libre, déjauge tôt, nez qui lève), 1 = tout en avant (collé, contrôle).
+var mast_foot := 0.5
+## Modèles : planche "slalom" (de base) ou "rocket" (BABou rocket, pro) ;
+## voile "slalom" (de base) ou "race" (voile course, pro).
+var board_model := "slalom"
+var sail_model := "slalom"
+
+## Vent moyen en nœuds.
+var wind_kts := 18.0
+## Direction météo d'où vient le vent, en degrés (0 = nord, 90 = est, 270 = ouest).
+var wind_from_deg := 250.0
+## Amplitude des rafales en % du vent moyen.
+var gust_pct := 25.0
+## Hauteur de houle du large en mètres.
+var swell_m := 1.0
+var mouse_sens := 0.2
+## Schéma de commandes : "fleches" (haut/bas = border/choquer, gauche/droite = tourner)
+## ou "classique" (haut/bas = abattre/lofer, gauche/droite = choquer/border).
+var controls := "fleches"
+## Météo : niveau 0 (pétole) à 8 (tempête), voir Weather.LEVELS. 4 = brise.
+var meteo := 4
+## Météo évolutive : le temps dérive d'un cran et des grains passent.
+var meteo_auto := true
+
+## Qualité / debug : chaque clé se coupe à la volée.
+var q := {
+	"ocean_detail": 2,          # 0 bas, 1 moyen, 2 haut (densité du maillage de la mer)
+	"ocean_foam": true,         # écume des crêtes, du rivage et des moutons
+	"ocean_sss": true,          # lumière à travers les vagues
+	"ocean_micro": true,        # rides fines (normales de détail)
+	"ocean_refraction": true,   # transparence et réfraction près du bord
+	"ocean_caustics": true,     # caustiques sur le fond
+	"gust_patches": true,       # risées visibles sur l'eau
+	"shore_waves": true,        # vagues de bord qui déferlent
+	"clouds": true,
+	"fog": true,
+	"volumetric_fog": false,
+	"shadows": true,
+	"ssao": false,
+	"glow": true,
+	"grading": true,            # étalonnage couleur
+	"vignette": true,
+	"grain": true,
+	"chromatic": true,
+	"speed_lines": true,
+	"spray": true,
+	"wake": true,
+	"camera_shake": true,
+	"rider": true,
+	"props": true,
+	"fxaa": true,
+	"taa": false,
+	"render_scale": 1.0,
+	"vsync": true,
+	"fullscreen": true,
+	"show_fps": true,
+	"weather_fx": true,        # pluie, embruns arrachés, gouttes sur l'objectif
+	"sun_rays": true,          # rayons de soleil
+}
+
+func _ready() -> void:
+	load_cfg()
+	_setup_inputs()
+
+func wind_ms() -> float:
+	return wind_kts * KTS
+
+## Direction (x, z) VERS laquelle souffle le vent. Nord = -Z, Est = +X.
+func wind_to_dir() -> Vector2:
+	var b := deg_to_rad(wind_from_deg + 180.0)
+	return Vector2(sin(b), -cos(b))
+
+## Direction (x, z) D'OÙ vient le vent.
+func wind_from_dir() -> Vector2:
+	return -wind_to_dir()
+
+func set_value(key: String, v) -> void:
+	if q.has(key):
+		q[key] = v
+	else:
+		set(key, v)
+	if key == "controls":
+		_setup_inputs()
+	changed.emit(key)
+	save_cfg()
+
+func get_q(key: String):
+	return q.get(key)
+
+func save_cfg() -> void:
+	var c := ConfigFile.new()
+	for k in GAME_KEYS:
+		c.set_value("jeu", k, get(k))
+	for k in q:
+		c.set_value("graphismes", k, q[k])
+	c.save(CFG_PATH)
+
+func load_cfg() -> void:
+	var c := ConfigFile.new()
+	if c.load(CFG_PATH) != OK:
+		return
+	for k in GAME_KEYS:
+		if c.has_section_key("jeu", k):
+			set(k, c.get_value("jeu", k))
+	for k in q.keys():
+		if c.has_section_key("graphismes", k):
+			q[k] = c.get_value("graphismes", k)
+
+# --- Commandes -------------------------------------------------------------
+# Touches physiques : Z/Q/S/D sur AZERTY = W/A/S/D sur QWERTY.
+
+const STEER_ACTIONS := ["abattre", "lofer", "border", "deborder", "gauche", "droite"]
+
+func _setup_inputs() -> void:
+	for a in STEER_ACTIONS:
+		_ensure(a)
+		InputMap.action_erase_events(a)
+	if controls == "classique":
+		_phys("abattre", [KEY_W, KEY_UP])
+		_phys("lofer", [KEY_S, KEY_DOWN])
+		_phys("border", [KEY_D, KEY_RIGHT])
+		_phys("deborder", [KEY_A, KEY_LEFT])
+		_joy_axis("abattre", JOY_AXIS_LEFT_Y, -1.0)
+		_joy_axis("lofer", JOY_AXIS_LEFT_Y, 1.0)
+	else:
+		# flèches : haut = border, bas = choquer, gauche/droite = tourner la planche
+		_phys("border", [KEY_W, KEY_UP])
+		_phys("deborder", [KEY_S, KEY_DOWN])
+		_phys("gauche", [KEY_A, KEY_LEFT])
+		_phys("droite", [KEY_D, KEY_RIGHT])
+		_joy_axis("gauche", JOY_AXIS_LEFT_X, -1.0)
+		_joy_axis("droite", JOY_AXIS_LEFT_X, 1.0)
+	_joy_axis("border", JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	_joy_axis("deborder", JOY_AXIS_TRIGGER_LEFT, 1.0)
+	if InputMap.has_action("saut") and not InputMap.action_get_events("saut").is_empty():
+		return
+	_phys("saut", [KEY_SPACE])
+	_phys("manoeuvre", [KEY_E])
+	_phys("pomper", [KEY_SHIFT])
+	_phys("harnais", [KEY_F])
+	_phys("pause", [KEY_ESCAPE])
+	_phys("debug", [KEY_F3])
+	_logical("carte", [KEY_M, KEY_TAB])
+	_logical("recommencer", [KEY_R])
+	_logical("vue", [KEY_C])
+	_joy_btn("saut", JOY_BUTTON_A)
+	_joy_btn("manoeuvre", JOY_BUTTON_X)
+	_joy_btn("pomper", JOY_BUTTON_B)
+	_joy_btn("harnais", JOY_BUTTON_Y)
+	_joy_btn("pause", JOY_BUTTON_START)
+	_joy_btn("carte", JOY_BUTTON_BACK)
+	_joy_btn("vue", JOY_BUTTON_RIGHT_SHOULDER)
+
+func _ensure(action: String) -> void:
+	if not InputMap.has_action(action):
+		InputMap.add_action(action, 0.2)
+
+func _phys(action: String, keys: Array) -> void:
+	_ensure(action)
+	for k in keys:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		InputMap.action_add_event(action, e)
+
+func _logical(action: String, keys: Array) -> void:
+	_ensure(action)
+	for k in keys:
+		var e := InputEventKey.new()
+		e.keycode = k
+		InputMap.action_add_event(action, e)
+
+func _joy_axis(action: String, axis: int, dir: float) -> void:
+	_ensure(action)
+	var e := InputEventJoypadMotion.new()
+	e.axis = axis
+	e.axis_value = dir
+	InputMap.action_add_event(action, e)
+
+func _joy_btn(action: String, btn: int) -> void:
+	_ensure(action)
+	var e := InputEventJoypadButton.new()
+	e.button_index = btn
+	InputMap.action_add_event(action, e)

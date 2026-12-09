@@ -1,0 +1,539 @@
+class_name GameMenu
+extends Control
+## Écran titre, menu pause et réglages. Les réglages passent par Settings.set_value.
+
+signal start_free
+signal start_race
+signal open_forecast
+signal resume
+signal restart
+signal quit_to_menu
+signal open_setup
+
+enum Page { NONE, MAIN, PAUSE, SETTINGS }
+
+## Liste des commandes affichée à droite, selon le schéma choisi et la disposition du clavier.
+func _controls_list() -> Array:
+	var k := func(a: String, fallback: String) -> String:
+		var l := UITheme.key_label(a)
+		return l if l != "" else fallback
+	var out: Array = []
+	if UITheme.controls_scheme() == "classique":
+		out.append([k.call("abattre", "Z") + " / ↑", "Abattre"])
+		out.append([k.call("lofer", "S") + " / ↓", "Lofer"])
+		out.append([k.call("border", "D") + " / →", "Border"])
+		out.append([k.call("deborder", "Q") + " / ←", "Choquer"])
+	else:
+		out.append([k.call("border", "Z") + " / ↑", "Border"])
+		out.append([k.call("deborder", "S") + " / ↓", "Choquer"])
+		out.append([k.call("gauche", "Q") + " / ←", "Tourner à gauche"])
+		out.append([k.call("droite", "D") + " / →", "Tourner à droite"])
+	out.append([k.call("saut", "Espace"), "Sauter. Maintenez pour charger."])
+	out.append([k.call("manoeuvre", "E"), "Virement ou empannage."])
+	out.append([k.call("manoeuvre", "E"), "Au bon moment : changez la voile de bord."])
+	out.append([k.call("pomper", "Maj"), "Pomper"])
+	out.append([k.call("harnais", "F"), "Harnais"])
+	out.append([k.call("vue", "C"), "Changer de vue"])
+	out.append([k.call("carte", "M"), "Carte"])
+	out.append([k.call("recommencer", "R"), "Recommencer"])
+	out.append([k.call("debug", "F3"), "Menu debug"])
+	out.append([k.call("pause", "Échap"), "Pause"])
+	return out
+
+const SCHEMES := [
+	["fleches", "Flèches", "Haut et bas : border et choquer. Gauche et droite : tourner la planche."],
+	["classique", "Classique", "Haut et bas : abattre et lofer. Gauche et droite : choquer et border."],
+]
+
+# [clé, libellé, min, max, pas]
+const SLIDERS := [
+	["wind_kts", "Vent moyen", 6.0, 40.0, 1.0],
+	["wind_from_deg", "Direction du vent", 0.0, 359.0, 1.0],
+	["gust_pct", "Rafales", 0.0, 60.0, 1.0],
+	["swell_m", "Houle", 0.0, 3.0, 0.1],
+	["mouse_sens", "Sensibilité de la souris", 0.05, 1.0, 0.01],
+]
+
+var _page: int = Page.NONE
+var _back_page: int = Page.MAIN
+var _s := 1.0
+var _built_h := -1.0
+
+var _main_box: Control
+var _pause_box: Control
+var _settings_box: Control
+var _controls_box: Control
+var _sliders: Dictionary = {}       # clé -> HSlider
+var _values: Dictionary = {}        # clé -> Label
+var _chip: ColorRect
+var _dragging: Dictionary = {}
+var _meteo_ob: OptionButton
+var _meteo_auto: CheckButton
+var _fps_cb: CheckButton
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	visible = false
+	resized.connect(_on_resized)
+	var st := UITheme.settings()
+	if st != null and st.has_signal("changed"):
+		st.connect("changed", _on_setting_changed)
+	_build()
+
+# --- API (contrat) -------------------------------------------------------
+
+func show_main() -> void:
+	_show(Page.MAIN)
+
+func show_pause() -> void:
+	_show(Page.PAUSE)
+
+func hide_all() -> void:
+	_page = Page.NONE
+	visible = false
+
+func is_open() -> bool:
+	return visible
+
+# --- Construction -----------------------------------------------------------
+
+func _on_resized() -> void:
+	if absf(size.y - _built_h) > 1.0 and is_inside_tree():
+		_build()
+		_apply_page()
+
+func _build() -> void:
+	for c in get_children():
+		c.queue_free()
+	_sliders.clear()
+	_values.clear()
+	_s = UITheme.ui_scale(self)
+	_built_h = size.y
+	theme = UITheme.make(_s)
+
+	_main_box = _make_main()
+	_pause_box = _make_pause()
+	_settings_box = _make_settings()
+	_controls_box = _make_controls()
+	for b in [_main_box, _pause_box, _settings_box, _controls_box]:
+		add_child(b)
+		b.visible = false
+	queue_redraw()
+
+func _p(v: float) -> float:
+	return v * _s
+
+func _left_column(width: float) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.anchor_left = 0.0
+	v.anchor_right = 0.0
+	v.anchor_top = 0.5
+	v.anchor_bottom = 0.5
+	v.offset_left = _p(110)
+	v.offset_right = _p(110) + width
+	v.grow_vertical = Control.GROW_DIRECTION_BOTH
+	v.offset_top = -_p(300)
+	v.offset_bottom = _p(300)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", roundi(_p(12)))
+	return v
+
+func _label(text: String, variation: String = "") -> Label:
+	var l := Label.new()
+	l.text = text
+	if variation != "":
+		l.theme_type_variation = variation
+	return l
+
+func _spacer(h: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(0, _p(h))
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+func _rule(w: float, color: Color) -> ColorRect:
+	var r := ColorRect.new()
+	r.color = color
+	r.custom_minimum_size = Vector2(_p(w), maxf(1.0, _p(2)))
+	r.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return r
+
+func _button(text: String, cb: Callable, variation: String = "BigButton") -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = variation
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(_p(340), _p(54))
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.pressed.connect(cb)
+	return b
+
+func _make_main() -> Control:
+	var v := _left_column(_p(520))
+	v.add_child(_label("PLANCHE À VOILE · BRETAGNE", "AccentLabel"))
+	var t1 := _label("BREIZH", "TitleLabel")
+	var t2 := _label("WINDSURF", "TitleLabel")
+	t2.add_theme_color_override("font_color", UITheme.TURQ)
+	v.add_child(t1)
+	v.add_child(t2)
+	v.add_child(_rule(90, UITheme.CORAL))
+	v.add_child(_label("Glissez dans la baie, du ponton au phare.", "DimLabel"))
+	v.add_child(_spacer(18))
+	v.add_child(_button("Mode libre", _emit.bind("start_free"), "AccentButton"))
+	if _main_has("start_nazare"):
+		v.add_child(_button("Nazaré · Giga houle", _start_nazare, "AccentButton"))
+		var nh := _label("Houle géante en séries : surfez la face, évitez la lèvre.", "DimLabel")
+		v.add_child(nh)
+	v.add_child(_button("Régate", _emit.bind("start_race")))
+	v.add_child(_button("Matériel", _emit.bind("open_setup")))
+	v.add_child(_button("Prévisions", _emit.bind("open_forecast")))
+	v.add_child(_button("Réglages", _open_settings))
+	v.add_child(_button("Quitter", _quit))
+	return v
+
+func _make_pause() -> Control:
+	var v := _left_column(_p(520))
+	v.add_child(_label("SESSION EN COURS", "AccentLabel"))
+	v.add_child(_label("PAUSE", "TitleLabel"))
+	v.add_child(_rule(90, UITheme.CORAL))
+	v.add_child(_spacer(18))
+	v.add_child(_button("Reprendre", _emit.bind("resume"), "AccentButton"))
+	v.add_child(_button("Recommencer", _restart))
+	v.add_child(_button("Matériel", _emit.bind("open_setup")))
+	v.add_child(_button("Réglages", _open_settings))
+	v.add_child(_button("Menu principal", _emit.bind("quit_to_menu")))
+	return v
+
+func _make_settings() -> Control:
+	var pc := PanelContainer.new()
+	pc.theme_type_variation = "DeepPanel"
+	pc.anchor_top = 0.0
+	pc.anchor_bottom = 1.0
+	pc.offset_left = _p(110)
+	pc.offset_right = _p(110) + _p(580)
+	pc.offset_top = _p(48)
+	pc.offset_bottom = -_p(48)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pc.add_child(scroll)
+	var m := MarginContainer.new()
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		m.add_theme_constant_override(side, roundi(_p(18)))
+	scroll.add_child(m)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", roundi(_p(8)))
+	m.add_child(v)
+	v.add_child(_label("CONDITIONS ET COMMANDES", "AccentLabel"))
+	v.add_child(_label("RÉGLAGES", "HeaderLabel"))
+	v.add_child(_spacer(6))
+	_make_weather(v)
+	v.add_child(_spacer(6))
+	v.add_child(_label("VENT ET MER EN DÉTAIL", "CapsLabel"))
+	for sd in SLIDERS:
+		var key: String = sd[0]
+		var head := HBoxContainer.new()
+		var lab := _label(str(sd[1]).to_upper(), "CapsLabel")
+		lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(lab)
+		if key == "wind_kts":
+			_chip = ColorRect.new()
+			_chip.custom_minimum_size = Vector2(_p(14), _p(14))
+			_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			head.add_child(_chip)
+		var val := _label("", "ValueLabel")
+		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		val.custom_minimum_size = Vector2(_p(110), 0)
+		head.add_child(val)
+		v.add_child(head)
+		var sl := HSlider.new()
+		sl.min_value = sd[2]
+		sl.max_value = sd[3]
+		sl.step = sd[4]
+		sl.custom_minimum_size = Vector2(0, _p(24))
+		sl.focus_mode = Control.FOCUS_ALL
+		sl.value_changed.connect(_on_slider.bind(key))
+		sl.drag_started.connect(func() -> void: _dragging[key] = true)
+		sl.drag_ended.connect(_on_drag_end.bind(key))
+		v.add_child(sl)
+		v.add_child(_spacer(4))
+		_sliders[key] = sl
+		_values[key] = val
+	v.add_child(_label("Le vent et la houle s'appliquent à la prochaine session.", "DimLabel"))
+	v.add_child(_spacer(6))
+	v.add_child(_label("COMMANDES", "CapsLabel"))
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", roundi(_p(8)))
+	var grp := ButtonGroup.new()
+	var cur := UITheme.controls_scheme()
+	var desc := _label("", "DimLabel")
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for sc in SCHEMES:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = grp
+		b.text = sc[1]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, _p(40))
+		b.set_pressed_no_signal(cur == sc[0])
+		if cur == sc[0]:
+			desc.text = sc[2]
+		b.pressed.connect(func() -> void:
+			if UITheme.controls_scheme() != sc[0]:
+				UITheme.sset("controls", sc[0]))
+		sh.add_child(b)
+	v.add_child(sh)
+	v.add_child(desc)
+	v.add_child(_spacer(6))
+	v.add_child(_label("IMAGE", "CapsLabel"))
+	_fps_cb = CheckButton.new()
+	_fps_cb.text = "Afficher les FPS"
+	_fps_cb.button_pressed = bool(UITheme.qget("show_fps", true))
+	_fps_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("show_fps", on))
+	v.add_child(_fps_cb)
+	v.add_child(_spacer(6))
+	var back := _button("Retour", _close_settings)
+	v.add_child(back)
+	return pc
+
+## Section météo : niveau de 0 à 8 et option « évolutive ».
+func _make_weather(v: VBoxContainer) -> void:
+	var levels := UITheme.weather_levels()
+	if levels.is_empty():
+		return
+	v.add_child(_label("MÉTÉO", "CapsLabel"))
+	_meteo_ob = OptionButton.new()
+	for i in levels.size():
+		_meteo_ob.add_item(UITheme.weather_line(levels[i]), i)
+	_meteo_ob.custom_minimum_size = Vector2(0, _p(40))
+	_meteo_ob.select(clampi(int(UITheme.sget("meteo", 4)), 0, levels.size() - 1))
+	_meteo_ob.item_selected.connect(func(i: int) -> void: UITheme.sset("meteo", i))
+	v.add_child(_meteo_ob)
+	_meteo_auto = CheckButton.new()
+	_meteo_auto.text = "Évolutive"
+	_meteo_auto.button_pressed = bool(UITheme.sget("meteo_auto", true))
+	_meteo_auto.toggled.connect(func(on: bool) -> void: UITheme.sset("meteo_auto", on))
+	v.add_child(_meteo_auto)
+	var ex := _label("Le temps varie d'un cran autour de votre choix et des grains passent.", "DimLabel")
+	ex.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(ex)
+
+func _make_controls() -> Control:
+	var pc := PanelContainer.new()
+	pc.anchor_left = 1.0
+	pc.anchor_right = 1.0
+	pc.anchor_top = 0.5
+	pc.anchor_bottom = 0.5
+	pc.offset_right = -_p(80)
+	pc.offset_left = -_p(80) - _p(470)
+	pc.offset_top = -_p(330)
+	pc.offset_bottom = _p(330)
+	pc.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	pc.grow_vertical = Control.GROW_DIRECTION_BOTH
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var m := MarginContainer.new()
+	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		m.add_theme_constant_override(side, roundi(_p(14)))
+	pc.add_child(m)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", roundi(_p(10)))
+	m.add_child(v)
+	v.add_child(_label("COMMANDES", "CapsLabel"))
+	var g := GridContainer.new()
+	g.columns = 2
+	g.add_theme_constant_override("v_separation", roundi(_p(7)))
+	g.add_theme_constant_override("h_separation", roundi(_p(14)))
+	v.add_child(g)
+	for c in _controls_list():
+		var cap := PanelContainer.new()
+		cap.theme_type_variation = "KeyCap"
+		cap.size_flags_horizontal = Control.SIZE_SHRINK_END
+		cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var kl := _label(str(c[0]), "KeyLabel")
+		kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		kl.custom_minimum_size = Vector2(_p(22), 0)
+		cap.add_child(kl)
+		g.add_child(cap)
+		var dl := _label(str(c[1]))
+		dl.add_theme_font_size_override("font_size", UITheme.px(16, _s))
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.custom_minimum_size = Vector2(_p(330), 0)
+		g.add_child(dl)
+	v.add_child(_spacer(4))
+	v.add_child(_label("Manette : stick gauche, gâchettes pour border et choquer.", "DimLabel"))
+	return pc
+
+func _on_setting_changed(key: String) -> void:
+	# Le schéma de commandes change les touches affichées : on reconstruit.
+	if key == "controls" and is_inside_tree():
+		_build()
+		_apply_page()
+		return
+	if not visible or _page != Page.SETTINGS:
+		return
+	# La météo change le vent, les rafales et la houle : on resynchronise l'affichage.
+	if key in ["meteo", "meteo_auto", "show_fps"] or _sliders.has(key):
+		_sync_sliders()
+
+# --- Pages -------------------------------------------------------------------
+
+func _show(p: int) -> void:
+	_page = p
+	if p != Page.SETTINGS:
+		_back_page = p
+	visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_apply_page()
+
+func _apply_page() -> void:
+	if _main_box == null:
+		return
+	_main_box.visible = _page == Page.MAIN
+	_pause_box.visible = _page == Page.PAUSE
+	_settings_box.visible = _page == Page.SETTINGS
+	_controls_box.visible = _page != Page.NONE
+	queue_redraw()
+	var first: Control = null
+	match _page:
+		Page.MAIN:
+			first = _first_button(_main_box)
+		Page.PAUSE:
+			first = _first_button(_pause_box)
+		Page.SETTINGS:
+			_sync_sliders()
+			first = _sliders.get("wind_kts")
+	if first != null:
+		first.call_deferred("grab_focus")
+
+func _first_button(box: Control) -> Control:
+	for c in box.get_children():
+		if c is Button:
+			return c
+	return null
+
+func _open_settings() -> void:
+	_show(Page.SETTINGS)
+
+func _close_settings() -> void:
+	_show(_back_page)
+
+func _emit(sig: String) -> void:
+	# Les prévisions et le lancement de session prennent la main : le menu s'efface.
+	if sig in ["start_free", "start_race", "resume", "restart", "open_forecast", "open_setup"]:
+		hide_all()
+	emit_signal(sig)
+
+## Nœud principal (main.gd), trouvé en remontant les parents : on n'en dépend pas en dur.
+func _main() -> Node:
+	var n := get_parent()
+	while n != null:
+		if n.has_method("start_nazare") or n.has_method("start_free"):
+			return n
+		n = n.get_parent()
+	return null
+
+func _main_has(method: String) -> bool:
+	var m := _main()
+	return m != null and m.has_method(method)
+
+## Mode Nazaré : lancé directement sur main (pas de signal dans le contrat).
+func _start_nazare() -> void:
+	var m := _main()
+	if m == null or not m.has_method("start_nazare"):
+		return
+	hide_all()
+	if "paused" in m:
+		m.set("paused", false)
+	m.call("start_nazare")
+
+## Recommencer : relance la houle géante si la session en cours est en mode Nazaré.
+func _restart() -> void:
+	var m := _main()
+	if m != null and m.get("nazare") == true and m.has_method("start_nazare"):
+		_start_nazare()
+	else:
+		_emit("restart")
+
+func _quit() -> void:
+	get_tree().quit()
+
+func _input(e: InputEvent) -> void:
+	if not visible:
+		return
+	var esc := e.is_action_pressed("ui_cancel") or (InputMap.has_action("pause") and e.is_action_pressed("pause"))
+	if not esc or e.is_echo():
+		return
+	if _page == Page.SETTINGS:
+		_close_settings()
+		get_viewport().set_input_as_handled()
+	elif _page == Page.PAUSE:
+		_emit("resume")
+		get_viewport().set_input_as_handled()
+
+# --- Curseurs ----------------------------------------------------------------
+
+func _sync_sliders() -> void:
+	if _meteo_ob != null and is_instance_valid(_meteo_ob):
+		_meteo_ob.select(clampi(int(UITheme.sget("meteo", 4)), 0, _meteo_ob.item_count - 1))
+	if _meteo_auto != null and is_instance_valid(_meteo_auto):
+		_meteo_auto.set_pressed_no_signal(bool(UITheme.sget("meteo_auto", true)))
+	if _fps_cb != null and is_instance_valid(_fps_cb):
+		_fps_cb.set_pressed_no_signal(bool(UITheme.qget("show_fps", true)))
+	for key in _sliders:
+		var sl: HSlider = _sliders[key]
+		sl.set_value_no_signal(float(UITheme.sget(key, sl.min_value)))
+		_update_value_label(key, sl.value)
+
+func _on_slider(v: float, key: String) -> void:
+	_update_value_label(key, v)
+	if not _dragging.get(key, false):
+		UITheme.sset(key, v)
+
+func _on_drag_end(changed: bool, key: String) -> void:
+	_dragging[key] = false
+	if changed:
+		UITheme.sset(key, (_sliders[key] as HSlider).value)
+
+func _update_value_label(key: String, v: float) -> void:
+	var l: Label = _values.get(key)
+	if l == null:
+		return
+	match key:
+		"wind_kts":
+			l.text = "%d nds" % roundi(v)
+			if _chip != null:
+				_chip.color = UITheme.wind_color(v)
+		"wind_from_deg":
+			l.text = "%d° %s" % [roundi(v), UITheme.cardinal(v)]
+		"gust_pct":
+			l.text = "%d %%" % roundi(v)
+		"swell_m":
+			l.text = UITheme.fr(v) + " m"
+		"mouse_sens":
+			l.text = UITheme.fr(v, 2)
+
+# --- Fond --------------------------------------------------------------------
+
+func _draw() -> void:
+	var vp := size
+	if _page == Page.MAIN or (_page == Page.SETTINGS and _back_page == Page.MAIN):
+		# Dégradé bleu nuit depuis la gauche : le monde reste visible à droite.
+		var deep := Color(0.02, 0.045, 0.085, 0.94)
+		var clear := Color(0.02, 0.045, 0.085, 0.25)
+		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(vp.x, 0), vp, Vector2(0, vp.y)]),
+			PackedColorArray([deep, clear, clear, deep]))
+		# Houle stylisée : filets fins en bas d'écran
+		for k in 5:
+			var y := vp.y - _p(40) - k * _p(16)
+			var pts := PackedVector2Array()
+			var n := 48
+			for i in n + 1:
+				var x := vp.x * i / n
+				pts.append(Vector2(x, y + sin(x / _p(90) + k * 1.3) * _p(4)))
+			draw_polyline(pts, Color(UITheme.TURQ, 0.05 + 0.025 * k), maxf(1.0, _p(1.2)), true)
+		draw_rect(Rect2(Vector2(0, vp.y - _p(3)), Vector2(vp.x, _p(3))), Color(UITheme.CORAL, 0.7))
+	elif _page != Page.NONE:
+		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.01, 0.025, 0.05, 0.6))

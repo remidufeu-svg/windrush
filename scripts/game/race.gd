@@ -1,0 +1,686 @@
+class_name Race
+extends Node3D
+## Régate en SLALOM : tous les bords au portant ou au travers (TWA 100° à 135°), jamais plus
+## près que 90° du vent. Départ au travers, bouées d'empannage qui descendent sous le vent en
+## zigzag, ligne d'arrivée. Le parcours est posé selon le vent actuel au lancement, dans la
+## baie, loin des falaises et à plus de 80 m des récifs.
+##
+## Phases : "prep" (compte à rebours 45 s), "ocs" (départ anticipé), "racing", "finished".
+## `best_s` vaut 0 tant qu'aucun temps n'est enregistré pour ce parcours.
+##
+## Champs HUD ajoutés au contrat : `legs` (nombre de bords), `splits` (temps cumulés à chaque
+## bouée franchie), `leg_times` (durée de chaque bord fini), `leg_best` (record perso de chaque
+## bord, 0 si aucun), `points` (bonus d'empannages propres).
+
+signal message(text: String, kind: String)
+signal sound(name: String)
+
+const PREP_S := 45.0
+const LINE_HALF := 45.0           # lignes de départ et d'arrivée de 90 m
+const GYBE_RADIUS := 50.0         # zone d'empannage autour d'une bouée
+const MIN_DEPTH := 4.0
+const REEF_CLEAR := 80.0          # distance mini bouée / récif
+const PREFER := Vector2(0.0, -560.0)   # centre souhaité du parcours
+const BAY_MIN := Vector2(-430.0, -1150.0)
+const BAY_MAX := Vector2(430.0, -140.0)
+const RECORDS := "user://records.cfg"
+const BEEPS := [10.0, 5.0, 4.0, 3.0, 2.0, 1.0]
+const ORANGE := Color(1.0, 0.4, 0.04)
+const YELLOW_LINE := Color(1.0, 0.55, 0.1)
+## Bords : angle au vent réel (TWA, degrés) et longueur de base (m). Le côté alterne à
+## chaque empannage. Le premier bord est le départ au travers.
+const LEGS := [[100.0, 260.0], [130.0, 230.0], [135.0, 230.0], [125.0, 210.0]]
+const SCALES := [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+## Récifs de secours si main ne les expose pas : [x, z, rayon].
+const REEFS_FALLBACK := [[-330.0, -400.0, 55.0], [190.0, -470.0, 50.0], [650.0, -1020.0, 60.0]]
+
+var main = null
+var active := false
+var phase := ""
+var countdown := 0.0
+var elapsed := 0.0
+var leg := 0                       # 0 = avant le départ ; k = bord k en cours (1..N)
+var best_s := 0.0
+var points := 0
+var splits: Array = []             # temps cumulés aux bouées franchies
+var leg_times: Array = []
+var leg_best: Array = []
+
+var start_c := Vector2(0.0, -500.0)    # centre de la ligne de départ
+var finish_c := Vector2(0.0, -700.0)   # centre de la ligne d'arrivée
+var gybe_marks: Array = []             # Vector2 des bouées d'empannage
+var headings: Array = []               # Vector2 : cap de chaque bord
+var leg_lens: Array = []
+var course_len := 0.0
+var _t := Vector2(1.0, 0.0)            # direction vers où souffle le vent
+var _placed := false
+
+var _buoys: Array = []                 # [{node, pos: Vector2, draft, up: Vector3, spin}]
+var _prev_side := 0.0
+var _prev_lat := 0.0
+var _have_prev := false
+var _last_pp := Vector2.ZERO
+var _speed := 0.0
+var _warned_line := false
+# Suivi d'empannage.
+var _in_zone := false
+var _sweep := 0.0
+var _prev_ang := 0.0
+var _downwind_seen := false
+var _wrong_warned := false
+var _entry_speed := 0.0
+var _min_speed := 0.0
+var _min_dist := 0.0
+
+
+# --- API --------------------------------------------------------------------
+
+func setup(m) -> void:
+	main = m
+	_build_buoys()
+	_show_buoys(false)
+
+
+func start() -> void:
+	_place_course()
+	_load_best()
+	active = true
+	phase = "prep"
+	countdown = PREP_S
+	elapsed = 0.0
+	leg = 0
+	points = 0
+	splits = []
+	leg_times = []
+	_have_prev = false
+	_speed = 0.0
+	_reset_gybe()
+	_warned_line = false
+	_show_buoys(true)
+	_update_buoys(0.0, true)
+	sound.emit("horn")
+	message.emit("Slalom : départ dans 45 s. Restez derrière la ligne.", "info")
+
+
+func stop() -> void:
+	active = false
+	phase = ""
+	_show_buoys(false)
+
+
+func update(dt: float, player_pos: Vector3) -> void:
+	if not active:
+		return
+	_update_buoys(dt, false)
+	var pp := Vector2(player_pos.x, player_pos.z)
+	if _have_prev and dt > 0.0:
+		_speed = lerpf(_speed, (pp - _last_pp).length() / dt, clampf(dt * 3.0, 0.0, 1.0))
+	_last_pp = pp
+
+	# Ligne active : départ (bord 0) ou arrivée (dernier bord).
+	var n_legs := headings.size()
+	var line_c := finish_c if leg == n_legs else start_c
+	var h: Vector2 = headings[n_legs - 1] if leg == n_legs else headings[0]
+	var side := (pp - line_c).dot(h)
+	var lat := (pp - line_c).dot(Vector2(-h.y, h.x))
+	if not _have_prev or (leg == n_legs and _prev_was_start()):
+		_prev_side = side
+		_prev_lat = lat
+
+	match phase:
+		"prep":
+			var before := countdown
+			countdown -= dt
+			for th in BEEPS:
+				if before > th and countdown <= th:
+					sound.emit("beep")
+			if before > 30.0 and countdown <= 30.0:
+				message.emit("30 secondes", "info")
+			if before > 10.0 and countdown <= 10.0:
+				message.emit("10 secondes : lancez-vous au travers", "warn")
+			if countdown <= 5.0 and side > 0.0 and not _warned_line:
+				_warned_line = true
+				message.emit("Attention : vous êtes au-delà de la ligne", "warn")
+			if countdown <= 0.0:
+				elapsed = -countdown
+				countdown = 0.0
+				sound.emit("horn")
+				if side > 0.0:
+					phase = "ocs"
+					message.emit("Départ anticipé : repassez la ligne", "bad")
+				else:
+					phase = "racing"
+					message.emit("Partez ! Franchissez la ligne", "good")
+		"ocs":
+			elapsed += dt
+			if side < 0.0:
+				phase = "racing"
+				message.emit("Départ réparé : franchissez la ligne", "info")
+		"racing":
+			elapsed += dt
+			if leg == 0:
+				if _crossed(side, lat):
+					leg = 1
+					splits.append(elapsed)
+					message.emit("Départ ! Cap sur la bouée 1", "good")
+			elif leg < n_legs:
+				_track_gybe(pp)
+			elif _crossed(side, lat):
+				_finish()
+		"finished":
+			pass
+
+	_prev_side = side
+	_prev_lat = lat
+	_have_prev = true
+	_prev_line_is_start = leg != n_legs
+
+
+func get_spawn() -> Dictionary:
+	if not _placed:
+		_place_course()
+	var h: Vector2 = headings[0]
+	var s := start_c - h * 60.0
+	return {"pos": Vector3(s.x, 0.0, s.y), "yaw": atan2(-h.x, -h.y)}
+
+
+func hud_data() -> Dictionary:
+	var target := _target_point()
+	var dv := target - _last_pp
+	var brg := fposmod(rad_to_deg(atan2(dv.x, -dv.y)), 360.0)
+	var n_legs := headings.size()
+	var label := "Ligne de départ"
+	if phase == "ocs":
+		label = "Ligne de départ (repassez derrière)"
+	elif phase == "finished":
+		label = "Arrivée"
+	elif phase == "racing" and leg >= 1 and leg < n_legs:
+		label = "Bouée %d (empannez)" % leg
+	elif phase == "racing" and leg == n_legs:
+		label = "Ligne d'arrivée"
+	return {
+		"active": active,
+		"phase": phase,
+		"countdown_s": countdown,
+		"elapsed_s": elapsed,
+		"next_mark": label,
+		"next_dist": dv.length(),
+		"next_bearing_deg": brg,
+		"best_s": best_s,
+		"leg": leg,
+		"legs": n_legs,
+		"splits": splits.duplicate(),
+		"leg_times": leg_times.duplicate(),
+		"leg_best": leg_best.duplicate(),
+		"points": points,
+	}
+
+
+## Positions des bouées : bouées d'empannage 1..N-1, puis ligne de départ (2), puis
+## ligne d'arrivée (2).
+func mark_positions() -> Array:
+	var out: Array = []
+	for b in _buoys:
+		var n: Node3D = b.node
+		if n.is_inside_tree():
+			out.append(n.global_position)
+		else:
+			out.append(Vector3(b.pos.x, 0.0, b.pos.y))
+	return out
+
+
+# --- Parcours -----------------------------------------------------------------
+
+func _settings():
+	var ml := Engine.get_main_loop() as SceneTree
+	return ml.root.get_node_or_null("Settings") if ml != null else null
+
+
+static func _heading(t: Vector2, twa_deg: float, s: float) -> Vector2:
+	var p := Vector2(-t.y, t.x)
+	var a := deg_to_rad(twa_deg)
+	# Cap = direction d'où vient le vent tournée de TWA, d'un côté ou de l'autre.
+	return (-t * cos(a) + p * s * sin(a)).normalized()
+
+
+func _place_course() -> void:
+	var st = _settings()
+	if st != null:
+		_t = st.wind_to_dir().normalized()
+	var reefs := _reefs()
+	var cands: Array = []
+	for ix in range(-400, 401, 40):
+		for iz in range(-1100, -199, 40):
+			cands.append(Vector2(ix, iz))
+	var found := false
+	for sc in SCALES:
+		for s0 in [1.0, -1.0]:
+			var hs: Array = []
+			var ls: Array = []
+			var side: float = s0
+			for lg in LEGS:
+				hs.append(_heading(_t, lg[0], side))
+				ls.append(lg[1] * sc)
+				side = -side
+			# Décalage des points du parcours par rapport au départ.
+			var offs: Array = [Vector2.ZERO]
+			var acc := Vector2.ZERO
+			for k in hs.size():
+				acc += hs[k] * ls[k]
+				offs.append(acc)
+			var centroid := Vector2.ZERO
+			for o in offs:
+				centroid += o
+			centroid /= offs.size()
+			var sorted := cands.duplicate()
+			sorted.sort_custom(func(a, b):
+				return (a + centroid).distance_squared_to(PREFER) < (b + centroid).distance_squared_to(PREFER))
+			for s in sorted:
+				if _course_ok(s, hs, offs, reefs):
+					_apply_course(s, hs, ls, offs)
+					found = true
+					break
+			if found:
+				break
+		if found:
+			break
+	if not found:
+		var hs: Array = []
+		var ls: Array = []
+		var offs: Array = [Vector2.ZERO]
+		var side := 1.0
+		for lg in LEGS:
+			hs.append(_heading(_t, lg[0], side))
+			ls.append(lg[1] * 0.5)
+			offs.append(offs[-1] + hs[-1] * ls[-1])
+			side = -side
+		_apply_course(Vector2(0.0, -600.0), hs, ls, offs)
+		push_warning("Race : aucun parcours de slalom sûr trouvé, placement par défaut")
+	_placed = true
+
+
+func _apply_course(s: Vector2, hs: Array, ls: Array, offs: Array) -> void:
+	start_c = s
+	headings = hs
+	leg_lens = ls
+	course_len = 0.0
+	for l in ls:
+		course_len += l
+	gybe_marks = []
+	for k in range(1, offs.size() - 1):
+		gybe_marks.append(s + offs[k])
+	finish_c = s + offs[-1]
+	_build_buoys()
+
+
+func _depth(v: Vector2) -> float:
+	if main == null:
+		return 100.0
+	var t = main.get("terrain")
+	if t == null:
+		return 100.0
+	return t.depth_at(v.x, v.y)
+
+
+## Récifs : main.reefs si présent (Vector2/Vector3 ou {pos|center, radius}), sinon la liste
+## de secours. Renvoie des Vector3(x, z, rayon).
+func _reefs() -> Array:
+	var out: Array = []
+	var src = main.get("reefs") if main != null else null
+	if src == null:
+		var t = main.get("terrain") if main != null else null
+		if t != null:
+			src = t.get("reefs")
+			# Constante de classe Terrain.REEFS : Vector4(x, z, rayon, profondeur du plateau).
+			if src == null and t.get_script() != null:
+				src = t.get_script().get_script_constant_map().get("REEFS")
+	if not (src is Array):
+		src = REEFS_FALLBACK
+	for r in src:
+		if r is Vector4:
+			out.append(Vector3(r.x, r.y, r.z))
+		elif r is Vector3:
+			out.append(Vector3(r.x, r.z, 25.0))
+		elif r is Vector2:
+			out.append(Vector3(r.x, r.y, 25.0))
+		elif r is Array and r.size() >= 2:
+			out.append(Vector3(r[0], r[1], r[2] if r.size() > 2 else 25.0))
+		elif r is Dictionary:
+			var p = r.get("pos", r.get("center", Vector3.ZERO))
+			var rad: float = r.get("radius", 25.0)
+			if p is Vector3:
+				out.append(Vector3(p.x, p.z, rad))
+			elif p is Vector2:
+				out.append(Vector3(p.x, p.y, rad))
+	return out
+
+
+func _in_bay(v: Vector2) -> bool:
+	return v.x >= BAY_MIN.x and v.x <= BAY_MAX.x and v.y >= BAY_MIN.y and v.y <= BAY_MAX.y
+
+
+func _clear_of_reefs(v: Vector2, reefs: Array, clear: float) -> bool:
+	for r in reefs:
+		if v.distance_to(Vector2(r.x, r.y)) < clear + r.z:
+			return false
+	return true
+
+
+func _course_ok(s: Vector2, hs: Array, offs: Array, reefs: Array) -> bool:
+	# Bouées (empannage et lignes) : dans la baie, eau profonde autour, loin des récifs.
+	var marks: Array = []
+	for k in range(1, offs.size() - 1):
+		marks.append(s + offs[k])
+	var h0: Vector2 = hs[0]
+	var hl: Vector2 = hs[-1]
+	var f: Vector2 = s + offs[-1]
+	var line_pts := [s + Vector2(-h0.y, h0.x) * LINE_HALF, s - Vector2(-h0.y, h0.x) * LINE_HALF,
+		f + Vector2(-hl.y, hl.x) * LINE_HALF, f - Vector2(-hl.y, hl.x) * LINE_HALF]
+	for m in marks + line_pts:
+		if not _in_bay(m) or not _clear_of_reefs(m, reefs, REEF_CLEAR):
+			return false
+	for m in marks:
+		for c in [m, m + Vector2(40, 0), m - Vector2(40, 0), m + Vector2(0, 40), m - Vector2(0, 40)]:
+			if _depth(c) <= MIN_DEPTH:
+				return false
+	for m in line_pts:
+		if _depth(m) <= MIN_DEPTH:
+			return false
+	# Bords : eau profonde sur la route et à 30 m de part et d'autre, pas de récif à < 40 m.
+	for k in hs.size():
+		var a: Vector2 = s + offs[k]
+		var b: Vector2 = s + offs[k + 1]
+		var h: Vector2 = hs[k]
+		var p := Vector2(-h.y, h.x) * 30.0
+		var steps := maxi(2, int(a.distance_to(b) / 25.0))
+		for i in range(0, steps + 1):
+			var c := a.lerp(b, float(i) / steps)
+			if _depth(c) <= MIN_DEPTH or _depth(c + p) <= MIN_DEPTH or _depth(c - p) <= MIN_DEPTH:
+				return false
+			if not _clear_of_reefs(c, reefs, 40.0):
+				return false
+	# Mise à l'eau derrière la ligne de départ.
+	return _depth(s - h0 * 60.0) > 2.0
+
+
+func _target_point() -> Vector2:
+	if phase == "racing" and leg >= 1 and leg <= gybe_marks.size():
+		return gybe_marks[leg - 1]
+	if phase == "racing" and leg == headings.size():
+		return finish_c
+	if phase == "finished":
+		return finish_c
+	return start_c
+
+
+# --- Franchissements et empannages ---------------------------------------------------
+
+var _prev_line_is_start := true
+
+func _prev_was_start() -> bool:
+	return _prev_line_is_start
+
+
+## Vrai si la planche vient de franchir la ligne active dans le sens du bord, entre ses bouées.
+func _crossed(side: float, lat: float) -> bool:
+	if not _have_prev:
+		return false
+	if not (_prev_side < 0.0 and side >= 0.0):
+		return false
+	var t := _prev_side / (_prev_side - side) if absf(_prev_side - side) > 1e-6 else 0.0
+	return absf(lerpf(_prev_lat, lat, t)) <= LINE_HALF + 3.0
+
+
+func _reset_gybe() -> void:
+	_in_zone = false
+	_sweep = 0.0
+	_downwind_seen = false
+	_wrong_warned = false
+	_min_speed = 999.0
+	_min_dist = 999.0
+
+
+## Empannage autour de la bouée du bord en cours : la planche tourne autour de la bouée
+## dans le sens de l'empannage (par le vent arrière), balayage d'au moins 90°.
+func _track_gybe(pp: Vector2) -> void:
+	var k := leg - 1
+	var m: Vector2 = gybe_marks[k]
+	var rel := pp - m
+	var dist := rel.length()
+	if dist > GYBE_RADIUS:
+		if _in_zone:
+			_reset_gybe()
+		return
+	var ang := atan2(rel.y, rel.x)
+	if not _in_zone:
+		_reset_gybe()
+		_in_zone = true
+		_prev_ang = ang
+		_entry_speed = _speed
+		return
+	_sweep += wrapf(ang - _prev_ang, -PI, PI)
+	_prev_ang = ang
+	_min_speed = minf(_min_speed, _speed)
+	_min_dist = minf(_min_dist, dist)
+	if rel.dot(_t) > 0.0:
+		_downwind_seen = true
+	# Sens attendu : celui qui fait passer le cap de ce bord au suivant par le vent arrière.
+	var h_in: Vector2 = headings[k]
+	var sense := signf(h_in.x * _t.y - h_in.y * _t.x)
+	var sw := _sweep * sense
+	if sw >= deg_to_rad(90.0) and _downwind_seen:
+		_mark_done(k)
+	elif sw <= -deg_to_rad(90.0) and not _wrong_warned:
+		_wrong_warned = true
+		message.emit("Mauvais sens : empannez autour de la bouée", "warn")
+
+
+func _mark_done(k: int) -> void:
+	splits.append(elapsed)
+	var lt: float = splits[-1] - splits[-2]
+	leg_times.append(lt)
+	var txt := "Bouée %d : %s · bord %s" % [k + 1, _fmt(elapsed), _fmt(lt)]
+	var kind := "good"
+	if k < leg_best.size() and (leg_best[k] <= 0.0 or lt < leg_best[k]):
+		if leg_best[k] > 0.0:
+			txt += " (record perso, %s s)" % _fmt_delta(lt - leg_best[k])
+		else:
+			txt += " (record perso)"
+		leg_best[k] = lt
+		_save_best()
+	elif k < leg_best.size():
+		txt += " (%s s)" % _fmt_delta(lt - leg_best[k])
+	message.emit(txt, kind)
+	sound.emit("beep")
+	# Empannage propre : vitesse gardée, pas d'arrêt, serré à la bouée.
+	var keep := _speed / maxf(_entry_speed, 0.1)
+	if _entry_speed > 5.0 and _min_speed > 3.5 and keep > 0.7:
+		var bonus := 100
+		if keep > 0.85:
+			bonus += 50
+		if _min_dist < 20.0:
+			bonus += 50
+		points += bonus
+		message.emit("+%d empannage propre" % bonus, "trick")
+	leg += 1
+	_reset_gybe()
+	if leg == headings.size():
+		message.emit("Dernier bord : cap sur l'arrivée", "info")
+	else:
+		message.emit("Cap sur la bouée %d" % leg, "info")
+
+
+func _finish() -> void:
+	phase = "finished"
+	splits.append(elapsed)
+	leg_times.append(splits[-1] - splits[-2])
+	var k := leg_times.size() - 1
+	if k < leg_best.size() and (leg_best[k] <= 0.0 or leg_times[k] < leg_best[k]):
+		leg_best[k] = leg_times[k]
+	sound.emit("horn")
+	var txt := "Arrivée ! Temps : %s" % _fmt(elapsed)
+	if points > 0:
+		txt += " · %d points" % points
+	if best_s <= 0.0 or elapsed < best_s:
+		var had := best_s > 0.0
+		best_s = elapsed
+		message.emit(txt, "good")
+		message.emit("Nouveau record !" if had else "Premier temps enregistré", "trick")
+	else:
+		message.emit(txt + " (record : %s)" % _fmt(best_s), "good")
+	_save_best()
+
+
+static func _fmt(t: float) -> String:
+	var m := int(t / 60.0)
+	var s := t - m * 60.0
+	return ("%d:%04.1f" % [m, s]).replace(".", ",")
+
+
+static func _fmt_delta(d: float) -> String:
+	return ("%+.1f" % d).replace(".", ",")
+
+
+## Clé de record : les temps ne se comparent que sur un parcours de même longueur.
+func _course_key() -> String:
+	return "slalom_%d" % int(round(course_len / 10.0) * 10.0)
+
+
+func _load_best() -> void:
+	best_s = 0.0
+	leg_best = []
+	for i in headings.size():
+		leg_best.append(0.0)
+	var c := ConfigFile.new()
+	if c.load(RECORDS) != OK:
+		return
+	var sec := _course_key()
+	best_s = float(c.get_value(sec, "best_s", 0.0))
+	for i in headings.size():
+		leg_best[i] = float(c.get_value(sec, "leg%d" % (i + 1), 0.0))
+
+
+func _save_best() -> void:
+	var c := ConfigFile.new()
+	c.load(RECORDS)
+	var sec := _course_key()
+	if best_s > 0.0:
+		c.set_value(sec, "best_s", best_s)
+	for i in leg_best.size():
+		if leg_best[i] > 0.0:
+			c.set_value(sec, "leg%d" % (i + 1), leg_best[i])
+	c.set_value(sec, "date", Time.get_datetime_string_from_system())
+	c.save(RECORDS)
+
+
+# --- Bouées ---------------------------------------------------------------------------
+
+var _mat: StandardMaterial3D
+var _band_mat: StandardMaterial3D
+var _cyl: CylinderMesh
+var _cyl_band: CylinderMesh
+var _cone: CylinderMesh
+var _cone_band: CylinderMesh
+
+
+func _make_meshes() -> void:
+	if _mat != null:
+		return
+	_mat = StandardMaterial3D.new()
+	_mat.albedo_color = ORANGE
+	_mat.roughness = 0.38
+	_mat.metallic_specular = 0.6
+	_mat.rim_enabled = true
+	_mat.rim = 0.25
+	_band_mat = StandardMaterial3D.new()
+	_band_mat.albedo_color = Color(0.95, 0.95, 0.92)
+	_band_mat.roughness = 0.5
+	# Bouées d'empannage : grands cylindres gonflables (Ø 1,4 m, 1,9 m), bande blanche.
+	_cyl = _cyl_mesh(0.7, 0.7, 1.9, 20, _mat)
+	_cyl_band = _cyl_mesh(0.715, 0.715, 0.22, 20, _band_mat)
+	# Bouées de ligne : cônes gonflables (Ø 1,2 m à la base, 1,5 m).
+	_cone = _cyl_mesh(0.1, 0.6, 1.5, 18, _mat)
+	_cone_band = _cyl_mesh(0.43, 0.5, 0.18, 18, _band_mat)
+
+
+static func _cyl_mesh(top: float, bottom: float, h: float, seg: int, mat: Material) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = top
+	c.bottom_radius = bottom
+	c.height = h
+	c.radial_segments = seg
+	c.rings = 1
+	c.material = mat
+	return c
+
+
+## (Re)crée les bouées pour le parcours courant : empannages, ligne de départ, arrivée.
+func _build_buoys() -> void:
+	_make_meshes()
+	var want: Array = []   # [nom, cylindre?, pos]
+	for k in gybe_marks.size():
+		want.append(["Empannage%d" % (k + 1), true, gybe_marks[k]])
+	if not headings.is_empty():
+		var h0: Vector2 = headings[0]
+		var hl: Vector2 = headings[-1]
+		var p0 := Vector2(-h0.y, h0.x) * LINE_HALF
+		var pl := Vector2(-hl.y, hl.x) * LINE_HALF
+		want.append(["DepartA", false, start_c - p0])
+		want.append(["DepartB", false, start_c + p0])
+		want.append(["ArriveeA", false, finish_c - pl])
+		want.append(["ArriveeB", false, finish_c + pl])
+	var vis := active
+	for b in _buoys:
+		b.node.queue_free()
+	_buoys.clear()
+	for w in want:
+		if w[1]:
+			_add_buoy(w[0], _cyl, _cyl_band, 0.95, 1.25, 0.35, w[2])
+		else:
+			_add_buoy(w[0], _cone, _cone_band, 0.75, 0.75, 0.28, w[2])
+	_show_buoys(vis)
+
+
+func _add_buoy(n: String, body: Mesh, band_mesh: Mesh, half_h: float, band_y: float,
+		draft: float, pos: Vector2) -> void:
+	var root := Node3D.new()
+	root.name = n
+	root.top_level = true
+	var mi := MeshInstance3D.new()
+	mi.mesh = body
+	mi.position.y = half_h
+	root.add_child(mi)
+	var bi := MeshInstance3D.new()
+	bi.mesh = band_mesh
+	bi.position.y = band_y
+	bi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(bi)
+	add_child(root)
+	_buoys.append({"node": root, "pos": pos, "draft": draft, "up": Vector3.UP,
+		"spin": randf() * TAU})
+
+
+func _show_buoys(v: bool) -> void:
+	for b in _buoys:
+		b.node.visible = v
+
+
+## Les bouées suivent la surface et s'inclinent selon la pente, avec un peu d'inertie.
+func _update_buoys(dt: float, snap: bool) -> void:
+	var waves = main.get("waves") if main != null else null
+	var t: float = main.get("time_s") if main != null and main.get("time_s") != null else 0.0
+	var k := 1.0 if snap else clampf(dt * 4.0, 0.0, 1.0)
+	for b in _buoys:
+		var n: Node3D = b.node
+		var h := 0.0
+		var up := Vector3.UP
+		if waves != null:
+			var s: Vector4 = waves.sample(b.pos.x, b.pos.y, t)
+			h = s.x
+			up = Vector3(-s.y, 1.0, -s.z).normalized()
+		var cur: Vector3 = b.up
+		cur = cur.lerp(up, k).normalized()
+		b.up = cur
+		var q := Quaternion(Vector3.UP, cur)
+		var bs := Basis(q) * Basis(Vector3.UP, b.spin)
+		n.transform = Transform3D(bs, Vector3(b.pos.x, h - b.draft, b.pos.y))

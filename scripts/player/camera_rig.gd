@@ -1,0 +1,190 @@
+class_name CameraRig
+extends Camera3D
+## Caméra à la troisième personne : derrière et au vent du planchiste, recul et champ de vision
+## qui augmentent avec la vitesse, tremblement au planing et à la réception, orbite à la souris.
+
+var player: Windsurfer
+var waves: WaveField
+var main: Node
+var mode := 0           # 0 poursuite, 1 large, 2 côté, 3 embarquée
+var orbit := Vector2.ZERO
+var _yaw_s := 0.0
+var _pos := Vector3.ZERO
+var _shake_t := 0.0
+var _impulse := 0.0
+var _dip := 0.0
+var _dip_v := 0.0
+var streaks: GPUParticles3D
+var menu_t := 0.0
+var shake_noise := FastNoiseLite.new()
+
+func _ready() -> void:
+	near = 0.08
+	far = 6000.0
+	fov = 68.0
+	shake_noise.frequency = 1.6
+	_build_streaks()
+
+## Traits d'air et d'embrun qui filent vers la caméra quand on va vite (sensation de vitesse).
+func _build_streaks() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# deux rubans croisés le long de z : visibles quel que soit l'endroit de l'écran
+	for k in 2:
+		var a := Vector3(0.006, 0, 0) if k == 0 else Vector3(0, 0.006, 0)
+		var v := [-a + Vector3(0, 0, -0.45), a + Vector3(0, 0, -0.45), a + Vector3(0, 0, 0.45), -a + Vector3(0, 0, 0.45)]
+		var uv := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			st.set_uv(uv[i])
+			st.add_vertex(v[i])
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color(0.92, 0.95, 0.97, 0.28)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0))
+	g.set_color(1, Color(1, 1, 1, 0))
+	g.add_point(0.5, Color(1, 1, 1, 1))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill_from = Vector2(0, 0)
+	gt.fill_to = Vector2(0, 1)
+	gt.width = 4
+	gt.height = 32
+	m.albedo_texture = gt
+	var mesh := st.commit()
+	mesh.surface_set_material(0, m)
+	streaks = GPUParticles3D.new()
+	streaks.amount = 70
+	streaks.lifetime = 0.45
+	streaks.local_coords = true
+	streaks.draw_pass_1 = mesh
+	streaks.visibility_aabb = AABB(Vector3(-10, -6, -20), Vector3(20, 12, 24))
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(5.0, 2.6, 3.0)
+	pm.direction = Vector3(0, 0, 1)
+	pm.spread = 2.0
+	pm.initial_velocity_min = 26.0
+	pm.initial_velocity_max = 40.0
+	pm.gravity = Vector3.ZERO
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 0))
+	fade.set_color(1, Color(1, 1, 1, 0))
+	fade.add_point(0.3, Color(1, 1, 1, 1))
+	var ft := GradientTexture1D.new()
+	ft.gradient = fade
+	pm.color_ramp = ft
+	streaks.process_material = pm
+	streaks.position = Vector3(0, -0.4, -12.0)
+	streaks.emitting = false
+	add_child(streaks)
+
+func impulse(a: float) -> void:
+	_impulse = maxf(_impulse, a)
+	# la caméra encaisse : elle plonge puis remonte
+	_dip_v -= a * 2.2
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion and (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
+		orbit.x -= e.relative.x * Settings.mouse_sens * 0.01
+		orbit.y = clampf(orbit.y - e.relative.y * Settings.mouse_sens * 0.01, -0.5, 0.9)
+
+func cycle() -> void:
+	mode = (mode + 1) % 4
+
+func reset() -> void:
+	_yaw_s = player.yaw
+	_pos = player.global_position + Vector3(sin(player.yaw), 0.4, cos(player.yaw)) * 8.0 + Vector3(0, 2.5, 0)
+	orbit = Vector2.ZERO
+
+func menu_orbit(dt: float) -> void:
+	menu_t += dt * 0.025
+	var c := Vector3(60.0, 0.0, -380.0)
+	var p := c + Vector3(cos(menu_t) * 420.0, 70.0, sin(menu_t) * 300.0)
+	global_position = p
+	look_at(Vector3(120.0, 4.0, -300.0), Vector3.UP)
+	fov = 60.0
+
+## Gros plan qui tourne lentement autour d'une pièce du matériel (scène de réglage).
+var _focus_t := Vector3.ZERO
+var _focus_d := 8.0
+var _focus_yaw := 0.6
+func focus_orbit(f: Dictionary, dt: float) -> void:
+	var tgt: Vector3 = f.get("target", Vector3.ZERO)
+	var dist: float = f.get("dist", 8.0)
+	var pitch: float = f.get("pitch", 0.15)
+	if _focus_t == Vector3.ZERO:
+		_focus_t = tgt
+		_focus_d = dist
+	var k := 1.0 - exp(-3.0 * dt)
+	_focus_t = _focus_t.lerp(tgt, k)
+	_focus_d = lerpf(_focus_d, dist, k)
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		_focus_yaw += dt * 0.12
+	var yaw := _focus_yaw + orbit.x
+	var el := clampf(pitch + orbit.y * 0.8, -0.3, 1.2)
+	var off := Vector3(sin(yaw) * cos(el), sin(el), cos(yaw) * cos(el)) * _focus_d
+	var p := _focus_t + off
+	p.y = maxf(p.y, _focus_t.y - 0.6)
+	global_position = p
+	look_at(_focus_t, Vector3.UP)
+	fov = lerpf(fov, 50.0, k)
+
+func follow(dt: float) -> void:
+	if player == null:
+		return
+	var speed := player.vh.length()
+	var s01 := clampf(speed / 14.0, 0.0, 1.0)
+	var heading := player.yaw
+	if speed > 1.0:
+		var vel_yaw := atan2(-player.vh.x, -player.vh.z)
+		heading = lerp_angle(player.yaw, vel_yaw, 0.5)
+	_yaw_s = lerp_angle(_yaw_s, heading, 1.0 - exp(-2.2 * dt))
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		orbit = orbit.lerp(Vector2.ZERO, 1.0 - exp(-0.8 * dt))
+	var yaw := _yaw_s + orbit.x
+	var back := Vector3(sin(yaw), 0, cos(yaw))
+	var side_dir := Vector3(cos(yaw), 0, -sin(yaw))
+	var target := player.global_position + Vector3(0, 1.6, 0)
+	var desired: Vector3
+	match mode:
+		0:
+			var dist := 4.4 + s01 * 1.4
+			# légèrement au vent pour voir la voile de trois quarts
+			desired = target + back * dist + side_dir * player.side * 1.1 + Vector3(0, 0.9 + orbit.y * 4.0 + s01 * 0.2, 0)
+		1:
+			desired = target + back * 16.0 + Vector3(0, 7.0 + orbit.y * 10.0, 0)
+		2:
+			desired = target + side_dir * player.side * 9.0 + back * 2.0 + Vector3(0, 1.2 + orbit.y * 5.0, 0)
+		_:
+			desired = (player.rider.head_global() + Vector3(0, 0.1, 0) if player.rider.visible else target + Vector3(0, 0.3, 0)) - side_dir * 0.45
+	if mode == 3:
+		_pos = desired
+	else:
+		_pos = _pos.lerp(desired, 1.0 - exp(-(6.0 if mode != 1 else 3.0) * dt))
+	var wh := waves.sample(_pos.x, _pos.z, main.time_s).x
+	_pos.y = maxf(_pos.y, wh + 0.7)
+	var shake := Vector3.ZERO
+	if Settings.get_q("camera_shake"):
+		_shake_t += dt
+		var amp := player.planing * s01 * 0.035 + _impulse * 0.25
+		shake = Vector3(shake_noise.get_noise_2d(_shake_t * 40.0, 0.0), shake_noise.get_noise_2d(0.0, _shake_t * 40.0), 0.0) * amp
+	_impulse = maxf(_impulse - dt * 2.5, 0.0)
+	# ressort de la plongée à la réception
+	_dip_v += (-_dip * 90.0 - _dip_v * 11.0) * dt
+	_dip += _dip_v * dt
+	global_position = _pos + shake + Vector3(0, _dip, 0)
+	if streaks:
+		var fast := player.planing * smoothstep(0.35, 1.0, s01)
+		streaks.emitting = Settings.get_q("speed_lines") and fast > 0.05 and player.on_water
+		streaks.amount_ratio = clampf(fast, 0.05, 1.0)
+	var look := target + Vector3(-sin(player.yaw), 0, -cos(player.yaw)) * (3.0 + s01 * 4.0)
+	if mode == 3:
+		look = target - side_dir * 0.45 + Vector3(-sin(player.yaw), -0.1, -cos(player.yaw)) * 10.0
+	look_at(look, Vector3.UP)
+	# champ de vision qui s'ouvre fort au planing : c'est lui qui donne la vitesse
+	var fov_t := 62.0 + s01 * 12.0 + player.planing * s01 * 16.0 + (8.0 if mode == 3 else 0.0)
+	fov = lerpf(fov, fov_t, 1.0 - exp(-2.5 * dt))
