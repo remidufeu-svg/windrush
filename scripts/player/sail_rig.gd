@@ -16,7 +16,9 @@ const REF_AREA := 7.8
 const REF_LUFF := 4.88
 const REF_BOOM := 2.12
 const REF_MAST := 4.60
-const COLS := 13
+const COLS := 14
+## Position des colonnes le long de la corde : resserrées au point d'écoute pour une encoche nette.
+const COL_U := [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.858, 0.87, 0.955, 0.967, 1.0]
 const ROWS := 29
 const BATTENS := [0.1, 0.26, 0.42, 0.57, 0.71, 0.85]
 const SHORT_FROM := 4          # lattes du haut (index >= 4) : ne vont pas jusqu'au mât
@@ -131,6 +133,7 @@ func _init() -> void:
 		_brand_lbl.append(lb)
 		var sz := lb.duplicate() as Label3D
 		sz.name = "Size%d" % i
+		sz.visible = false   # la taille est écrite en petit au point d'écoute (texture)
 		_turn.add_child(sz)
 		_size_lbl.append(sz)
 	_make_materials()
@@ -148,14 +151,17 @@ func configure(area: float, outhaul_tension: float, sail_model: String = "slalom
 	model = sail_model if SAIL_MODELS.has(sail_model) else "slalom"
 	_rafale = model == "rafale"
 	_race = model == "race" or _rafale
-	_clew_gap = 0.08 if _rafale else (0.15 if _race else 0.05)
+	# le bout du wishbone s'arrête dans l'encoche du point d'écoute
+	_clew_gap = 0.04 if _rafale else (0.05 if _race else 0.03)
 	_k = sqrt(area_m2 / REF_AREA)
 	_head_y = TACK_Y + REF_LUFF * _k * (1.04 if model == "race" else 1.0)
 	_mast_top_y = _head_y
 	_mast_base_y = _head_y - REF_MAST * _k
 	_boom_len = REF_BOOM * _k
 	_spars.mesh = _build_spars()
-	if was_model != model:
+	var st := "%.1f" % area_m2
+	if was_model != model or st != size_text:
+		size_text = st
 		set_accent(accent)
 		_color_battens()
 	_rebuild()
@@ -311,8 +317,8 @@ func _alloc_buffers() -> void:
 	_suv2.resize(COLS * ROWS)
 	for r in ROWS:
 		for c in COLS:
-			_suv[r * COLS + c] = Vector2(float(c) / (COLS - 1), 1.0 - float(r) / (ROWS - 1))
-			_suv2[r * COLS + c] = Vector2(float(c) / (COLS - 1) * 12.0, float(r) / (ROWS - 1) * 25.0)
+			_suv[r * COLS + c] = Vector2(float(COL_U[c]), 1.0 - float(r) / (ROWS - 1))
+			_suv2[r * COLS + c] = Vector2(float(COL_U[c]) * 12.0, float(r) / (ROWS - 1) * 25.0)
 	for r in ROWS - 1:
 		for c in COLS - 1:
 			var a := r * COLS + c
@@ -465,7 +471,7 @@ func _rebuild() -> void:
 			w_panel = sin(PI * (v - b_lo) / (1.0 - b_lo)) * 0.6
 		var block := a_block * sin(tt * 2.3 + v * 5.0)
 		for c in COLS:
-			var u := float(c) / (COLS - 1)
+			var u: float = COL_U[c]
 			# Carreau de Coons sur le contour.
 			var fu := _bez3(tack, f1, f2, clew, u)
 			var tu := head_l.lerp(head_r, u)
@@ -473,9 +479,17 @@ func _rebuild() -> void:
 				- (tack * ((1.0 - u) * (1.0 - v)) + clew * (u * (1.0 - v)) + head_l * ((1.0 - u) * v) + head_r * (u * v))
 			# retrait au point d'écoute : petit décrochement rentrant sous le bout du wishbone,
 			# puis la bordure repart en diagonale vers le pied de mât
-			var ret := smoothstep(0.8, 0.92, u) * (1.0 - smoothstep(0.965, 1.0, u)) * exp(-v / 0.03)
-			if ret > 0.0:
-				p += Vector3(0.0, 0.13 * _k, -0.13 * _k) * ret
+			# encoche angulaire et nette : seule la bordure (rangée 0) entre les deux colonnes
+			# serrées remonte d'un bloc, d'où des flancs verticaux à coins vifs
+			if r == 0 and u > 0.865 and u < 0.96:
+				p += Vector3(0.0, 0.11 * _k, 0.0)
+			# lattes droites : hors bordure et têtière, chaque rangée est une ligne droite
+			# entre guindant et chute (vue de côté)
+			var ws := smoothstep(0.03, 0.08, v) * (1.0 - smoothstep(0.9, 0.97, v))
+			if ws > 0.0:
+				var pl := lp.lerp(rp, u)
+				p.y = lerpf(p.y, pl.y, ws)
+				p.z = lerpf(p.z, pl.z, ws)
 			var prof := pow(u, 0.5) * (1.0 - u) / 0.385 if _rafale else pow(u, 0.75) * (1.0 - u) / 0.3027
 			var dz := p.z - lp.z
 			var x := belly * (depth * prof + dz * sb)
@@ -933,7 +947,12 @@ static func _brand_logo(a: float, b: float) -> bool:
 
 ## Marquage : SHOTSAIL en bas de voile (dans le monofilm), logo dans le panneau haut.
 ## u croît du guindant vers la chute : on écrit à rebours pour que le mot se lise côté vue.
+static var size_text := "7.8"   # taille écrite en petit au point d'écoute (texture)
+
 static func _brand(c: Color, u: float, v: float, ink: Color, logo: Color) -> Color:
+	if v > 0.03 and v < 0.052 and u > 0.7 and u < 0.8:
+		if G.block_text(size_text, 1.0 - (u - 0.7) / 0.1, (v - 0.03) / 0.022):
+			return Color(1, 1, 1, 0.98)
 	if v > 0.115 and v < 0.17 and u > 0.18 and u < 0.78:
 		if _brand_text(1.0 - (u - 0.18) / 0.6, (v - 0.115) / 0.055):
 			return ink
@@ -955,7 +974,7 @@ static func _sail_details(c: Color, u: float, v: float, batten: Color, trim: Col
 	for bi in BATTENS.size():
 		var b: float = BATTENS[bi]
 		var d := absf(v - b)
-		if bi >= SHORT_FROM and u < float(SHORT_C) / (COLS - 1) - 0.02:
+		if bi >= SHORT_FROM and u < float(COL_U[SHORT_C]) - 0.02:
 			continue
 		if d < 0.0095 and u < 1.0:
 			c = batten if d < 0.0075 else batten.darkened(0.3)

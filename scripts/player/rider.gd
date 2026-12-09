@@ -113,8 +113,8 @@ func _init() -> void:
 	# Bout de harnais accroché : deux brins (cylindre unité étiré).
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	G.loft(st, [Vector4(0.0, 0.011, 0.011, 0.0), Vector4(1.0, 0.011, 0.011, 0.0)], 8,
-			Transform3D.IDENTITY, func(_y: float, _a: float) -> Color: return Color(0.1, 0.1, 0.11),
+	G.loft(st, [Vector4(0.0, 0.0135, 0.0135, 0.0), Vector4(1.0, 0.0135, 0.0135, 0.0)], 8,
+			Transform3D.IDENTITY, func(_y: float, _a: float) -> Color: return Color(0.13, 0.13, 0.14),
 			Callable(), false)
 	st.generate_normals()
 	var line_mesh := st.commit()

@@ -96,6 +96,8 @@ func _scene_full(sail: String, board_model: String, rider_on := true, show_sail 
 		r.transform = Transform3D(Basis.IDENTITY, mf)
 		r.set_state(1.0, 0.0, 0.6, 0.3, 0.0, 0.0)
 		return
+	r.set_hooked(true)
+	r.set_state(1.0, 0.35, 0.6, 0.3, 0.5, 0.0)
 	var rd := Rider.new()
 	hull.add_child(rd)
 	var hands := r.hand_targets(1.0)

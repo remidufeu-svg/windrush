@@ -1045,7 +1045,8 @@ const GLYPHS := {
 ## Vrai si (a, b) dans [0,1]² tombe sur un pixel plein du texte (a le long du texte, b = 1 en
 ## haut des lettres), en italique.
 const DECAL_FILES := {"SHOTSAIL": "shotsail", "STARSHIPS": "starships", "SLALOM": "slalom",
-		"BABOU": "babou", "100L 238X75": "spec_slalom", "100L 234X78": "spec_rocket"}
+		"BABOU": "babou", "100L 238X75": "spec_slalom", "100L 234X78": "spec_rocket",
+		"5.8": "size_58", "6.8": "size_68", "7.8": "size_78", "8.4": "size_84"}
 static var _decal_img := {}
 
 

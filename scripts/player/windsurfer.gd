@@ -1569,6 +1569,9 @@ func _update_visuals(dt: float) -> void:
 	# voile lattée : profil tenu, seule la chute vibre un peu
 	# haut de chute sans latte : gigote selon le vent apparent
 	rig.head_flick = clampf(app_wind.length() / 14.0, 0.0, 1.6)
+	# crocheté : la boucle du bras au vent est tendue en V vers le crochet (dessinée par le
+	# rider) ; décroché : elle pend arrondie
+	rig.set_hooked(hooked and (state == S.SAILING or state == S.JIBE))
 	rig.set_state(vis_side, sa, camber, tw, flutter * 0.3, dt)
 
 	rider.visible = Settings.get_q("rider")
