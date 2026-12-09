@@ -8,7 +8,7 @@ extends Node3D
 
 const G := preload("res://scripts/player/gear.gd")
 
-const EXT_Y0 := 0.03          # bas de la rallonge (au-dessus du cardan)
+const EXT_Y0 := 0.07          # bas de la rallonge (au-dessus du cardan)
 const TACK_Y := 0.10          # point d'amure : la voile descend jusqu'au pont
 const BOOM_H := 1.30          # hauteur du wishbone sur le mât (identique pour toutes les tailles)
 ## Référence Warp 7,8 m² ; les autres tailles suivent la racine de la surface.
@@ -18,16 +18,19 @@ const REF_BOOM := 2.12
 const REF_MAST := 4.60
 const COLS := 13
 const ROWS := 29
-const BATTENS := [0.11, 0.3, 0.49, 0.67, 0.84]
-const SHORT_FROM := 3          # lattes du haut (index >= 3) : ne vont pas jusqu'au mât
+const BATTENS := [0.1, 0.26, 0.42, 0.57, 0.71, 0.85]
+const SHORT_FROM := 4          # lattes du haut (index >= 4) : ne vont pas jusqu'au mât
 const SHORT_C := 2             # colonne où elles commencent
 const HAND_S_FRONT := 0.14    # position des mains le long du wishbone (0 = tête, 1 = arrière)
 const HAND_S_BACK := 0.42
 const HARNESS_S0 := 0.27      # attaches du bout de harnais (sangles autour du tube)
 const HARNESS_S1 := 0.315
 const SLEEVE_P := 8           # points par section du fourreau
-const LINE_P := 13            # points par bout de harnais
-const LINE_S := 6             # côtés de la section du bout
+const LINE_P := 23            # points par bout de harnais (boucle en goutte)
+const LINE_S := 8             # côtés de la section du bout
+const CORD_P := 12            # cordelette de réglage qui pend, avec son nœud
+const CORD_S := 4
+const LINE_PER := LINE_P * LINE_S + CORD_P * CORD_S
 const BATTEN_P := 4           # points par section de latte (voile course)
 const BATTEN_R := COLS + 2    # sections par latte : came, fourreau, puis une par colonne
 ## Modèles : "slalom" (voile de base) et "race" (« Voile course » : haute et étroite,
@@ -80,6 +83,7 @@ var _ki := PackedInt32Array()
 var _lv := PackedVector3Array()
 var _ln := PackedVector3Array()
 var _li := PackedInt32Array()
+var _lc := PackedColorArray()
 var _bv := PackedVector3Array()
 var _bn := PackedVector3Array()
 var _bc := PackedColorArray()
@@ -87,6 +91,7 @@ var _bi := PackedInt32Array()
 var _mat_batten: StandardMaterial3D
 var _arr := []
 var _brand_lbl: Array[Label3D] = []
+var _size_lbl: Array[Label3D] = []   # taille de la voile en blanc, bas du fourreau
 var _suv2 := PackedVector2Array()
 ## Agitation du haut de chute sans latte (0 = vent nul, ~1 = vent apparent 14 m/s).
 var head_flick := 0.4
@@ -124,6 +129,10 @@ func _init() -> void:
 		lb.modulate = Color(1, 1, 1)
 		_turn.add_child(lb)
 		_brand_lbl.append(lb)
+		var sz := lb.duplicate() as Label3D
+		sz.name = "Size%d" % i
+		_turn.add_child(sz)
+		_size_lbl.append(sz)
 	_make_materials()
 	_alloc_buffers()
 	_rebuild()
@@ -156,12 +165,12 @@ func configure(area: float, outhaul_tension: float, sail_model: String = "slalom
 ## power_mult : puissance à surface égale ; flutter_mult : faseyement ; top_speed_mult : vitesse de pointe.
 static func sail_specs(sail_model: String) -> Dictionary:
 	if sail_model == "rafale":
-		return {"model": "rafale", "name": "RafaleSail", "pro": true, "battens": 7, "cams": 3,
+		return {"model": "rafale", "name": "RafaleSail", "pro": true, "battens": 6, "cams": 3,
 				"power_mult": 1.08, "top_speed_mult": 1.02, "flutter_mult": 0.25, "weight_mult": 1.25}
 	if sail_model == "race":
-		return {"model": "race", "name": "Voile course", "pro": true, "battens": 7, "cams": 4,
+		return {"model": "race", "name": "Voile course", "pro": true, "battens": 6, "cams": 4,
 				"power_mult": 1.06, "top_speed_mult": 1.03, "flutter_mult": 0.5, "weight_mult": 1.0}
-	return {"model": "slalom", "name": "Voile slalom", "pro": false, "battens": 7, "cams": 4,
+	return {"model": "slalom", "name": "Voile slalom", "pro": false, "battens": 6, "cams": 4,
 			"power_mult": 1.0, "top_speed_mult": 1.0, "flutter_mult": 1.0, "weight_mult": 1.0}
 
 
@@ -315,10 +324,21 @@ func _alloc_buffers() -> void:
 	_kv.resize(kr * SLEEVE_P)
 	_kn.resize(kr * SLEEVE_P)
 	_tube_indices(_ki, kr, SLEEVE_P, 0)
-	_lv.resize(2 * LINE_P * LINE_S)
-	_ln.resize(2 * LINE_P * LINE_S)
-	_tube_indices(_li, LINE_P, LINE_S, 0)
-	_tube_indices(_li, LINE_P, LINE_S, LINE_P * LINE_S)
+	_lv.resize(2 * LINE_PER)
+	_ln.resize(2 * LINE_PER)
+	_lc.resize(2 * LINE_PER)
+	for li in 2:
+		var b0 := li * LINE_PER
+		_tube_indices(_li, LINE_P, LINE_S, b0)
+		_tube_indices(_li, CORD_P, CORD_S, b0 + LINE_P * LINE_S)
+		# couleurs : gaine carbone aux deux bouts, tube souple, cordelette noire
+		for k in LINE_P:
+			var tk := float(k) / (LINE_P - 1)
+			var sleeve := tk < 0.12 or tk > 0.88
+			for j in LINE_S:
+				_lc[b0 + k * LINE_S + j] = Color(0.05, 0.05, 0.055) if sleeve else Color(0.13, 0.13, 0.14)
+		for k in CORD_P * CORD_S:
+			_lc[b0 + LINE_P * LINE_S + k] = Color(0.02, 0.02, 0.022)
 	# Lattes de la voile course : 7 tubes, couleurs fixes (came sombre, fourreau turquoise,
 	# embout de chute sombre).
 	var nb := BATTENS.size()
@@ -391,8 +411,9 @@ func _rebuild() -> void:
 	var head_r := Vector3(0.0, _head_y - 0.14 * _k, maxf(mast_z(_head_y) + head_w * _k, clew.z - 0.48 * _k))
 	var l1 := clew.lerp(head_r, 0.33) + Vector3(0.0, 0.0, 0.045 * _k)
 	var l2 := clew.lerp(head_r, 0.67) + Vector3(0.0, 0.0, 0.045 * _k)
-	var f1 := tack.lerp(clew, 0.33) + Vector3(0.0, -0.1, 0.0)
-	var f2 := tack.lerp(clew, 0.7) + Vector3(0.0, -0.06, 0.0)
+	# bordure abaissée : elle plonge sous le point d'écoute puis file plus à plat vers le pied de mât
+	var f1 := tack.lerp(clew, 0.33) + Vector3(0.0, -0.17 * _k, 0.0)
+	var f2 := tack.lerp(clew, 0.7) + Vector3(0.0, -0.3 * _k, 0.0)
 
 	# Bordure molle : creux profond et chute qui ferme ; dure : voile plate, chute qui ouvre.
 	# Faseyement : les lattes tiennent le profil (chaque latte reste une courbe rigide qui ne
@@ -407,6 +428,10 @@ func _rebuild() -> void:
 	if _rafale:
 		depth_frac *= 1.12
 	var twist_max := (0.04 + 0.42 * _twist + lerpf(-0.05, 0.12, outhaul) + 0.1 * fl) * (0.7 if _rafale else 1.0)
+	# vent apparent fort (vitesse) : le bas reste bordé, le haut s'ouvre et s'efface sous le vent ;
+	# beaucoup plus marqué sans cambers (profil libre) qu'avec (profil figé)
+	var gust_open := smoothstep(0.55, 1.4, head_flick)
+	twist_max += gust_open * (0.16 if _race else 0.42)
 	var tt := _clock * TAU
 	var a_block := 0.025 * fl * _k     # déplacement d'ensemble d'une latte
 	var a_panel := 0.035 * fl          # frémissement entre lattes
@@ -419,7 +444,7 @@ func _rebuild() -> void:
 		var ytop := lerpf(head_l.y, head_r.y, 0.5)
 		var row_y := (lp.y + rp.y) * 0.5
 		var hb := clampf((row_y - BOOM_H) / (ytop - BOOM_H), 0.0, 1.0)
-		var beta := twist_max * pow(hb, 1.3) + 0.02 * _twist
+		var beta := twist_max * pow(hb, 1.3 + 0.5 * gust_open) + 0.02 * _twist * (1.0 - gust_open)
 		var sb := sin(beta)
 		var cb := cos(beta)
 		var chord := lp.distance_to(rp)
@@ -448,9 +473,9 @@ func _rebuild() -> void:
 				- (tack * ((1.0 - u) * (1.0 - v)) + clew * (u * (1.0 - v)) + head_l * ((1.0 - u) * v) + head_r * (u * v))
 			# retrait au point d'écoute : petit décrochement rentrant sous le bout du wishbone,
 			# puis la bordure repart en diagonale vers le pied de mât
-			var ret := smoothstep(0.84, 0.93, u) * (1.0 - smoothstep(0.965, 1.0, u)) * exp(-v / 0.025)
+			var ret := smoothstep(0.8, 0.92, u) * (1.0 - smoothstep(0.965, 1.0, u)) * exp(-v / 0.03)
 			if ret > 0.0:
-				p += Vector3(0.0, 0.07 * _k, -0.09 * _k) * ret
+				p += Vector3(0.0, 0.13 * _k, -0.13 * _k) * ret
 			var prof := pow(u, 0.5) * (1.0 - u) / 0.385 if _rafale else pow(u, 0.75) * (1.0 - u) / 0.3027
 			var dz := p.z - lp.z
 			var x := belly * (depth * prof + dz * sb)
@@ -521,30 +546,48 @@ func _rebuild() -> void:
 		var a := boom_point(HARNESS_S0, sg)
 		var b := boom_point(HARNESS_S1, sg)
 		var hidden := _hooked and sg == _side
-		# boucle en U épaisse : deux brins qui tombent droit puis un arrondi en bas
+		# boucle en goutte : attaches proches en haut, s'élargit et s'arrondit largement en bas
 		var tan := (b - a).normalized()
 		var hw := a.distance_to(b) * 0.5
-		var ls := 0.27
 		var mid := (a + b) * 0.5
-		var pts := PackedVector3Array([a, a + down * (ls * 0.5), a + down * ls])
-		for k in 7:
-			var th := PI * float(k + 1) / 8.0
-			pts.append(mid + down * ls + tan * (-cos(th) * hw) + down * (sin(th) * hw * 1.3))
-		pts.append_array(PackedVector3Array([b + down * ls, b + down * (ls * 0.5), b]))
-		var base_i := li * LINE_P * LINE_S
+		var L := 0.34
+		var W := 0.13
+		var side := tan.cross(down).normalized()
+		var pts := PackedVector3Array()
+		for k in LINE_P:
+			var t := TAU * float(k) / (LINE_P - 1)
+			var lat := -W * sin(t) * sin(t * 0.5) - hw * cos(t * 0.5)
+			var dep := L * (1.0 - cos(t)) * 0.5
+			# brins un peu souples : légère courbure hors du plan
+			pts.append(mid + tan * lat + down * dep + side * (0.012 * sin(t * 0.5)))
+		var base_i := li * LINE_PER
 		for k in LINE_P:
 			var q := pts[k]
 			if hidden:
 				q = a
 			var tk := (pts[mini(k + 1, LINE_P - 1)] - pts[maxi(k - 1, 0)]).normalized()
-			var n1 := tk.cross(tan.cross(down)).normalized()
+			var n1 := tk.cross(side).normalized()
 			if n1.length_squared() < 0.5:
 				n1 = tan
 			var n2 := tk.cross(n1).normalized()
-			var rr := 0.0 if hidden else 0.0145
+			var f := float(k) / (LINE_P - 1)
+			var rr := 0.0 if hidden else (0.0175 if (f < 0.12 or f > 0.88) else 0.0135)
 			for j in LINE_S:
 				var ang := TAU * j / float(LINE_S)
 				_lv[base_i + k * LINE_S + j] = q + (n1 * cos(ang) + n2 * sin(ang)) * rr
+		# cordelette de réglage : part du haut de la gaine arrière, pend le long du brin, nœud au bout
+		var c0 := pts[LINE_P - 3] + side * 0.02
+		var cb := base_i + LINE_P * LINE_S
+		for k in CORD_P:
+			var f := float(k) / (CORD_P - 1)
+			var q := c0 + down * (0.2 * f) + tan * (0.02 * f)
+			if hidden:
+				q = a
+			var knot := k >= CORD_P - 2
+			var rr := 0.0 if hidden else (0.0075 if knot else 0.003)
+			for j in CORD_S:
+				var ang := TAU * j / float(CORD_S)
+				_lv[cb + k * CORD_S + j] = q + (tan * cos(ang) + side * sin(ang)) * rr
 	_accum_normals(_lv, _li, _ln)
 
 	_mesh.clear_surfaces()
@@ -562,8 +605,10 @@ func _rebuild() -> void:
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arr)
 	_arr[Mesh.ARRAY_VERTEX] = _lv
 	_arr[Mesh.ARRAY_NORMAL] = _ln
+	_arr[Mesh.ARRAY_COLOR] = _lc
 	_arr[Mesh.ARRAY_INDEX] = _li
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arr)
+	_arr[Mesh.ARRAY_COLOR] = null
 	if true:
 		_build_battens(belly)
 		_arr[Mesh.ARRAY_VERTEX] = _bv
@@ -685,13 +730,30 @@ func _place_brand(belly: float) -> void:
 		var lb := _brand_lbl[i]
 		lb.transform = Transform3D(Basis(dir, up, nrm), Vector3(sg * (h * kp + 0.004), y, mz + c * 0.36))
 		lb.font_size = 64
-		lb.pixel_size = 0.0036 * _k
+		lb.pixel_size = 0.0026 * _k
+	# taille (ex. 7.8) en grand, blanc, en bas du fourreau sous le wishbone
+	var s2 := 0.15
+	var y2 := lerpf(TACK_Y, _head_y, s2)
+	var dir2 := Vector3(0.0, -0.1, -(mast_z(y2 + 0.05) - mast_z(y2 - 0.05))).normalized()
+	var h2 := maxf(_sleeve_half(y2, s2), _sleeve_half(y2 - 0.25 * _k, s2 - 0.05))
+	var c2 := _sleeve_chord(s2)
+	for i in _size_lbl.size():
+		var sg := 1.0 if i == 0 else -1.0
+		var kp := 1.0 + 0.22 * belly * (1.1 - s2) * sg
+		var nrm := Vector3(sg, 0.0, 0.0)
+		var lb := _size_lbl[i]
+		lb.text = ("%.1f" % area_m2)
+		lb.transform = Transform3D(Basis(dir2, nrm.cross(dir2), nrm), Vector3(sg * (h2 * kp + 0.004), y2, mast_z(y2) + c2 * 0.36))
+		lb.font_size = 64
+		lb.pixel_size = 0.0045 * _k
 
 
 ## Paramètre du guindant pour la rangée v : au-dessus du wishbone, la rangée part du mât à
 ## peine plus bas que la chute (lattes presque horizontales, qui montent un peu vers la chute).
 func _luff_v(v: float, leech_y: float) -> float:
-	var s_match := clampf((leech_y - 0.07 * _k - TACK_Y) / (_head_y - TACK_Y), 0.0, 1.0)
+	# les lattes du haut montent de plus en plus vers la chute (bout côté mât plus bas)
+	var rise := 0.42 * _k * smoothstep(0.45, 0.9, v)
+	var s_match := clampf((leech_y - 0.07 * _k - rise - TACK_Y) / (_head_y - TACK_Y), 0.0, 1.0)
 	var w := smoothstep(0.0, 0.22, v) * (1.0 - smoothstep(0.9, 1.0, v))
 	return lerpf(v, maxf(s_match, v), w)
 
@@ -709,7 +771,7 @@ func _luff_point(v: float, belly: float) -> Vector3:
 func _build_spars() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var carbon := Color(0.04, 0.04, 0.045)
+	var carbon := Color(0.04, 0.04, 0.045, 0.0)   # alpha 0 : zone carbone tissé (shader)
 	var grip := Color(0.13, 0.13, 0.14)
 	var alu := Color(0.62, 0.64, 0.67)
 	var plastic := Color(0.07, 0.07, 0.075)
@@ -801,13 +863,8 @@ func _build_spars() -> ArrayMesh:
 
 	st.generate_normals()
 	st.index()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.35
-	mat.metallic_specular = 0.6
-	# grain de sergé carbone sur mât et wishbone
-	G.add_micro_tri(mat, "carbon", 1.1, 22.0, 0.1)
-	st.set_material(mat)
+	# carbone tissé verni sur mât, rallonge et bras de wishbone ; le reste garde sa couleur
+	st.set_material(G.carbon_material(34.0, false))
 	return st.commit()
 
 
@@ -821,6 +878,10 @@ func _make_materials() -> void:
 	_mat_sail.roughness = 0.32
 	_mat_sail.metallic_specular = 0.65
 	_mat_sail.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# réfraction : ce qu'on voit à travers la toile (fenêtre, monofilm) est flou et
+	# légèrement déformé par la trame ; une seule copie d'écran, coût faible
+	_mat_sail.refraction_enabled = true
+	_mat_sail.refraction_scale = 0.015
 	# trame fine du monofilm / dacron (UV2 en ~20 cm)
 	G.add_micro_uv2(_mat_sail, "weave", 1.2)
 
@@ -834,7 +895,8 @@ func _make_materials() -> void:
 	G.add_micro_tri(_mat_sleeve, "weave", 1.6, 14.0, 0.15)
 
 	_mat_line = StandardMaterial3D.new()
-	_mat_line.albedo_color = Color(0.1, 0.1, 0.11)
+	_mat_line.albedo_color = Color(1, 1, 1)
+	_mat_line.vertex_color_use_as_albedo = true
 	_mat_line.roughness = 0.8
 	_mat_line.cull_mode = BaseMaterial3D.CULL_DISABLED
 	G.add_micro_tri(_mat_line, "weave", 2.5, 60.0, 0.1)
@@ -955,6 +1017,7 @@ static func _sail_texture(acc: Color) -> ImageTexture:
 				c = c.lerp(teal_dk, clampf((v - 0.8) / 0.12, 0.0, 1.0))
 			if v < 0.07 - 0.03 * u:
 				c = teal_dk
+			c = _fps_window(c, u, v)
 			img.set_pixel(x, y, _brand(_sail_details(c, u, v, bat, trim), u, v, Color(0.03, 0.2, 0.23, 0.95), Color(1, 1, 1, 0.97)))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
@@ -995,6 +1058,7 @@ static func _race_texture() -> ImageTexture:
 			# bande turquoise le long du guindant (derrière le fourreau)
 			if u < 0.035:
 				c = turq
+			c = _fps_window(c, u, v)
 			img.set_pixel(x, y, _brand(_sail_details(c, u, v, navy, navy), u, v, navy, Color(1, 1, 1, 0.97)))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
@@ -1034,12 +1098,24 @@ static func _rafale_texture() -> ImageTexture:
 				c = Color(c.r * 0.82, c.g * 0.82, c.b * 0.82, c.a)
 			if u > 0.88 and v < 0.03 + 0.4 * (u - 0.88):
 				c = orange
+			c = _fps_window(c, u, v)
 			img.set_pixel(x, y, _brand(_sail_details(c, u, v, orange, dark), u, v, dark, Color(1, 1, 1, 0.97)))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 
 ## 0 hors fenêtre, 1 dedans, 2 sur le ruban de bord. Bords inclinés comme les coupes de panneaux.
+## Fenêtre de monofilm clair près du mât, à hauteur des yeux (sous et au niveau du
+## wishbone) : on voit à travers en vue FPS (flou et déformation via la réfraction).
+static func _fps_window(c: Color, u: float, v: float) -> Color:
+	var k := _window(u, v, 0.06, 0.36, 0.035, 0.105)
+	if k == 1:
+		return Color(0.9, 0.94, 0.96, 0.1)
+	if k == 2:
+		return Color(0.12, 0.14, 0.15, 0.95)
+	return c
+
+
 static func _window(u: float, v: float, u0: float, u1: float, v0: float, v1: float) -> int:
 	var lo := v0 + 0.04 * (u - u0)
 	var hi := v1 + 0.03 * (u - u0)

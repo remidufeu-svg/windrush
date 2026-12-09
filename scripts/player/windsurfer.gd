@@ -123,6 +123,7 @@ var _safe_t := 0.0
 var _sa_vis := 0.8
 var _chop_p := 0.0         # tangage visuel du clapot à grande vitesse
 var _hang_back := 0.0       # planchiste couché en arrière avec la vitesse
+var _speed_hang := 0.0   # 0..1 : rappel sévère avec la vitesse et le vent apparent
 var air_time := 0.0
 var air_rot := 0.0
 var air_start_y := 0.0
@@ -1510,6 +1511,10 @@ func _update_visuals(dt: float) -> void:
 	_sa_vis = lerpf(_sa_vis, sa_t, 1.0 - exp(-3.0 * dt))
 	var hb_t := spd01 * 0.65 if (state == S.SAILING or state == S.JIBE) else 0.0
 	_hang_back = lerpf(_hang_back, hb_t, 1.0 - exp(-2.5 * dt))
+	var sh_t := 0.0
+	if state == S.SAILING and hooked:
+		sh_t = maxf(spd01, smoothstep(9.0, 16.0, app_wind.length()) * planing)
+	_speed_hang = lerpf(_speed_hang, sh_t, 1.0 - exp(-2.0 * dt))
 	var sa := _sa_vis
 	if flip_anim > 0.0:
 		var k := 1.0 - flip_anim
@@ -1524,8 +1529,9 @@ func _update_visuals(dt: float) -> void:
 	_vis_side = vis_side
 
 	# vite : voile très bordée, couchée au vent et vers l'arrière
-	var tilt_target := 0.12 + 0.38 * lean + 0.14 * spd01
-	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 - steer * 0.32 - pump_anim * 0.15
+	# vite : gréement nettement couché au vent et vers l'avant, rider en contrepoids
+	var tilt_target := 0.12 + 0.38 * lean + 0.14 * spd01 + 0.16 * _speed_hang
+	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 + 0.1 * _speed_hang - steer * 0.32 - pump_anim * 0.15
 	if state == S.JIBE and not jibe_flipped:
 		# empannage à plat : voile basse, couchée vers l'avant et l'intérieur du virage
 		var jk := clampf(planing * 1.2, 0.0, 1.0) * clampf(vf / 8.0, 0.0, 1.0)
@@ -1666,6 +1672,7 @@ func _pose_rider(vis_side: float) -> void:
 		"front_hand": hull.to_local(hands.get("front", Vector3.ZERO)),
 		"back_hand": hull.to_local(hands.get("back", Vector3.ZERO)),
 		"hip_out": clampf(lean, 0.0, 1.0),
+		"hang": _speed_hang,
 		"hooked": hooked,
 		"crouch": crouch,
 		"back_lean": air_back if state == S.AIR else _hang_back,

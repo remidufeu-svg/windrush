@@ -52,6 +52,7 @@ var _bf := G.FOOT_BACK_SLOW
 var _fh := Vector3(-0.3, 1.45, 0.1)
 var _bh := Vector3(-0.3, 1.5, 0.6)
 var _hip_out := 0.0
+var _hang := 0.0   # rappel sévère à grande vitesse
 var _hooked := false
 var _crouch := 0.0
 var _back := 0.0  # saut : buste penché vers l'arrière de la planche (0..1)
@@ -316,6 +317,7 @@ func update_pose(p: Dictionary) -> void:
 	_fh = p.get("front_hand", _fh)
 	_bh = p.get("back_hand", _bh)
 	_hip_out = clampf(float(p.get("hip_out", _hip_out)), 0.0, 1.0)
+	_hang = clampf(float(p.get("hang", 0.0)), 0.0, 1.0)
 	_hooked = bool(p.get("hooked", _hooked))
 	_crouch = clampf(float(p.get("crouch", _crouch)), 0.0, 1.0)
 	_back = clampf(float(p.get("back_lean", 0.0)), 0.0, 1.0)
@@ -376,11 +378,12 @@ func _solve() -> void:
 	p_up = af0 + dfu.normalized() * ((THIGH + SHIN) * 0.97) - latn * HIP_HALF
 	# Planing : assis dans le harnais, bassin bas, au vent et vers le pied arrière ;
 	# la jambe avant est tendue (95 %) et pousse sur le strap, la jambe arrière reste fléchie.
-	var p_pl := ab0 + Vector3(s * (0.2 + 0.25 * P), 0.5 - 0.1 * _crouch, -0.1)
+	# à grande vitesse : bassin bas et loin au vent, hors de la planche
+	var p_pl := ab0 + Vector3(s * (0.2 + 0.25 * P + 0.16 * _hang), 0.5 - 0.1 * _crouch + 0.04 * _hang, -0.1)
 	var dfr := p_pl + latn * HIP_HALF - af0
 	p_pl = af0 + dfr.normalized() * ((THIGH + SHIN) * 0.95) - latn * HIP_HALF
 	var pelvis := p_up.lerp(p_pl, smoothstep(0.0, 0.8, P))
-	var lean := lerpf(0.06, 0.62, P) - 0.3 * _crouch
+	var lean := lerpf(0.06, 0.62, P) - 0.3 * _crouch + 0.22 * _hang * P
 	var tup := Vector3(s * sin(lean), cos(lean), 0.0)
 	if kind == "" and absf(_absorb) > 0.0:
 		# la planche tangue sous le rider : le haut du corps reste stable dans le monde,

@@ -15,17 +15,17 @@ const TAIL_HALF_W := 0.135
 const FIN_DEPTH := 0.44
 
 ## Pied de mât (dessus du pont, axe du cardan), à 1,30 m du tableau arrière.
-const MAST_FOOT := Vector3(0.0, 0.115, -0.135)
+const MAST_FOOT := Vector3(0.0, 0.141, -0.135)
 ## Rail de pied de mât (course de 24 cm) : MAST_FOOT est au milieu.
-const MAST_TRACK_BACK := Vector3(0.0, 0.115, -0.015)
-const MAST_TRACK_FRONT := Vector3(0.0, 0.115, -0.255)
+const MAST_TRACK_BACK := Vector3(0.0, 0.141, -0.015)
+const MAST_TRACK_FRONT := Vector3(0.0, 0.141, -0.255)
 ## Centre des straps tribord, à la surface du pad (bâbord : x opposé).
 ## Avant à 80 cm du tableau, arrière à 30 cm, collé au rail.
-const STRAP_FRONT := Vector3(0.19, 0.115, 0.34)
-const STRAP_BACK := Vector3(0.095, 0.078, 0.86)
+const STRAP_FRONT := Vector3(0.19, 0.141, 0.34)
+const STRAP_BACK := Vector3(0.095, 0.101, 0.86)
 ## Appuis hors straps (allure lente, tribord) : pied avant juste derrière le pied de mât.
-const FOOT_FRONT_SLOW := Vector3(0.07, 0.12, 0.04)
-const FOOT_BACK_SLOW := Vector3(0.06, 0.108, 0.58)
+const FOOT_FRONT_SLOW := Vector3(0.07, 0.146, 0.04)
+const FOOT_BACK_SLOW := Vector3(0.06, 0.131, 0.58)
 
 ## Pad EVA (paramètre t de 0 au nez à 1 au tableau, u = |x| / demi-largeur).
 const PAD_T0 := 0.50
@@ -128,7 +128,8 @@ static func bottom_t(t: float) -> float:
 static func thick_t(t: float) -> float:
 	# planche plus courte et plus large : un peu plus fine pour garder ~100 L
 	# planche plus longue : un peu plus fine pour rester vers 100 L
-	return 0.022 + 0.066 * smoothstep(0.0, 0.4, t) - 0.032 * smoothstep(0.64, 1.0, t)
+	# épaissie (aspect réel d'une 100 L : 11 cm sous les pieds avant, rails bien visibles)
+	return 0.03 + 0.084 * smoothstep(0.0, 0.4, t) - 0.036 * smoothstep(0.64, 1.0, t)
 
 
 ## Hauteur du pont (sans pad) en un point du plan de la planche.
@@ -204,12 +205,7 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	var st_fin := SurfaceTool.new()
 	st_fin.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_build_fin(st_fin, fin_cm)
-	var fin_mat := StandardMaterial3D.new()
-	fin_mat.albedo_color = Color(0.045, 0.045, 0.05)
-	fin_mat.roughness = 0.22
-	fin_mat.metallic_specular = 0.6
-	add_micro_tri(fin_mat, "carbon", 2.0, 18.0, 0.1)
-	_commit(st_fin, mesh, fin_mat)
+	_commit(st_fin, mesh, carbon_material(26.0, true))
 
 	var st_hw := SurfaceTool.new()
 	st_hw.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -533,13 +529,25 @@ static func _build_mast_foot(st: SurfaceTool) -> void:
 	var grey := Color(0.5, 0.52, 0.55)
 	var xf := Transform3D()
 	st.set_smooth_group(0)
-	grey = Color(0.1, 0.1, 0.11)
-	loft(st, [Vector4(-0.004, 0.032, 0.032, 0.0), Vector4(0.008, 0.032, 0.032, 0.0),
-			Vector4(0.013, 0.026, 0.026, 0.0)], 16, xf, func(_y: float, _a: float) -> Color: return grey,
+	var plate := Color(0.09, 0.09, 0.1)
+	var rubber := Color(0.03, 0.03, 0.033)
+	var alu := Color(0.6, 0.62, 0.66)
+	# platine ronde (9 cm) vissée dans le rail, bord chanfreiné
+	loft(st, [Vector4(-0.003, 0.045, 0.045, 0.0), Vector4(0.006, 0.045, 0.045, 0.0),
+			Vector4(0.011, 0.041, 0.041, 0.0), Vector4(0.0125, 0.034, 0.034, 0.0)], 28, xf,
+			func(y: float, _a: float) -> Color: return plate if y < 0.0115 else Color(0.14, 0.14, 0.15),
 			Callable(), true)
-	loft(st, [Vector4(0.014, 0.02, 0.02, 0.0), Vector4(0.025, 0.025, 0.025, 0.0),
-			Vector4(0.04, 0.022, 0.022, 0.0), Vector4(0.05, 0.016, 0.016, 0.0)], 12, xf,
-			func(_y: float, _a: float) -> Color: return black, Callable(), true)
+	# tendon caoutchouc en cône court, nervuré
+	var rings := []
+	for i in 9:
+		var y := 0.012 + 0.046 * float(i) / 8.0
+		var r := lerpf(0.028, 0.0165, float(i) / 8.0) * (1.0 + (0.06 if i % 2 == 1 else 0.0))
+		rings.append(Vector4(y, r, r, 0.0))
+	loft(st, rings, 18, xf, func(_y: float, _a: float) -> Color: return rubber, Callable(), true)
+	# tête alu où s'emboîte la rallonge
+	loft(st, [Vector4(0.056, 0.018, 0.018, 0.0), Vector4(0.072, 0.018, 0.018, 0.0),
+			Vector4(0.076, 0.015, 0.015, 0.0)], 16, xf,
+			func(_y: float, _a: float) -> Color: return alu, Callable(), true)
 
 
 static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
@@ -576,25 +584,90 @@ static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Colo
 	var x := (span - n * span.dot(n)).normalized()
 	var z := x.cross(n)
 	var xf := Transform3D(Basis(x, n, z), Vector3(center.x, deck_y(center.x, center.z) + PAD_H - 0.002, center.z))
-	var path := PackedVector3Array()
-	var radii := PackedVector2Array()
-	var m := 16
-	for i in m + 1:
-		var th := PI * float(i) / m
-		path.append(Vector3(-0.07 * cos(th), 0.004 + 0.07 * pow(sin(th), 0.8), 0.0))
-		radii.append(Vector2(0.0055, 0.036))
-	var acc := accent
-	# strap plat et large, rayé (bandes claires et liseré d'accent sur les bords)
-	var col := func(_i: int, a: float) -> Color:
-		if cos(a) < -0.3:
-			return Color(0.2, 0.2, 0.22)
+	st.set_smooth_group(0)
+	var neo := Color(0.045, 0.045, 0.05)
+	var velcro := Color(0.028, 0.028, 0.032)
+	var seam := Color(0.26, 0.26, 0.28)
+	# Sangle large (5,6 cm) : embouts plats vissés sur le pad, arche basse où passe le pied,
+	# rembourrage néoprène bombé, bande velcro cousue par-dessus, patch de marque au sommet.
+	var body := func(u: float) -> Array:   # [y, demi-largeur, épaisseur dessus, dessous]
+		var au := absf(u)
+		var pad := smoothstep(0.075, 0.045, au)
+		return [_strap_h(u), 0.028 - 0.002 * (1.0 - pad), 0.004 + 0.012 * pad, 0.0025]
+	_strap_layer(st, xf, -0.105, 0.105, 30, body, func(_u: float, _a: float) -> Color: return neo)
+	var vel := func(u: float) -> Array:
+		var b: Array = body.call(u)
+		return [float(b[0]) + float(b[2]) - 0.0015, 0.019, 0.0028, 0.001]
+	_strap_layer(st, xf, -0.098, 0.112, 30, vel, func(_u: float, a: float) -> Color:
 		var sa := absf(sin(a))
-		if sa > 0.86:
-			return acc
-		if sa > 0.35 and sa < 0.55:
-			return Color(0.85, 0.86, 0.88)
-		return Color(0.04, 0.04, 0.045)
-	sweep(st, path, radii, Vector3(0.0, 0.0, 1.0), 10, xf, col, true)
+		return seam if sa > 0.78 and sa < 0.9 and cos(a) > 0.0 else velcro)
+	var pat := func(u: float) -> Array:
+		var b: Array = vel.call(u)
+		return [float(b[0]) + float(b[2]) - 0.001, 0.0125, 0.0022, 0.0008]
+	var acc := accent
+	_strap_layer(st, xf, -0.03, 0.03, 8, pat, func(u: float, a: float) -> Color:
+		if absf(sin(a)) > 0.8 or absf(u) > 0.026:
+			return Color(0.9, 0.9, 0.92)
+		# chevrons stylisés de la marque (inventée) en relief clair sur fond d'accent
+		var k := fposmod((u + absf(sin(a)) * 0.012) * 90.0, 1.0)
+		return Color(0.92, 0.92, 0.94) if k < 0.35 else acc)
+	st.set_smooth_group(-1)
+
+
+## Hauteur de l'arche du strap (repère local, x le long de la sangle).
+static func _strap_h(u: float) -> float:
+	var a := 0.072
+	if absf(u) >= a:
+		return 0.0
+	return 0.058 * pow(1.0 - pow(u / a, 2.0), 0.55)
+
+
+## Couche de strap : tube aplati (superellipse) suivant l'arche de x0 à x1.
+## prof.call(u) -> [y, demi-largeur, épaisseur au-dessus, au-dessous] ; col.call(u, angle).
+static func _strap_layer(st: SurfaceTool, xf: Transform3D, x0: float, x1: float, m: int,
+		prof: Callable, col: Callable) -> void:
+	var segs := 16
+	var us := PackedFloat32Array()
+	for i in m + 1:
+		# stations resserrées là où l'arche se plie (près de |u| = 0,072)
+		var t := float(i) / m
+		us.append(lerpf(x0, x1, t))
+	var cs: Array[Vector3] = []
+	for u in us:
+		var pr: Array = prof.call(u)
+		cs.append(Vector3(u, float(pr[0]), 0.0))
+	var rings: Array[PackedVector3Array] = []
+	for i in us.size():
+		var pr: Array = prof.call(us[i])
+		var t3: Vector3 = (cs[mini(i + 1, us.size() - 1)] - cs[maxi(i - 1, 0)]).normalized()
+		var nn := Vector3(-t3.y, t3.x, 0.0)
+		var ring := PackedVector3Array()
+		ring.resize(segs + 1)
+		for j in segs + 1:
+			var a := TAU * float(j % segs) / float(segs)
+			var ca := cos(a)
+			var sa := sin(a)
+			var ey := signf(ca) * pow(absf(ca), 0.55) * (float(pr[2]) if ca > 0.0 else float(pr[3]))
+			var ez := signf(sa) * pow(absf(sa), 0.35) * float(pr[1])
+			ring[j] = xf * (cs[i] + nn * ey + Vector3(0.0, 0.0, ez))
+		rings.append(ring)
+	for i in rings.size() - 1:
+		var ra := rings[i]
+		var rb := rings[i + 1]
+		var um := (us[i] + us[i + 1]) * 0.5
+		for j in segs:
+			st.set_color(col.call(um, TAU * (float(j) + 0.5) / float(segs)))
+			_tri(st, rb[j + 1], ra[j], rb[j])
+			_tri(st, rb[j + 1], ra[j + 1], ra[j])
+	var c0: Vector3 = xf * cs[0]
+	var c1: Vector3 = xf * cs[cs.size() - 1]
+	var r0 := rings[0]
+	var r1 := rings[rings.size() - 1]
+	for j in segs:
+		st.set_color(col.call(us[0], TAU * (float(j) + 0.5) / float(segs)))
+		_tri(st, c0, r0[j], r0[j + 1])
+		st.set_color(col.call(us[us.size() - 1], TAU * (float(j) + 0.5) / float(segs)))
+		_tri(st, c1, r1[j + 1], r1[j])
 
 
 
@@ -1152,3 +1225,36 @@ static func add_micro_tri(m: StandardMaterial3D, kind: String, strength: float, 
 	m.uv1_world_triplanar = false
 	m.uv1_scale = Vector3(scale, scale, scale)
 	m.texture_repeat = true
+
+# ---------------------------------------------------------------------------
+# Carbone tissé (Fabric004, ambientCG, CC0) : assets/textures/carbon
+# ---------------------------------------------------------------------------
+
+static var _carbon_cache := {}
+
+static func _carbon_texture(name: String) -> Texture2D:
+	if _carbon_cache.has(name):
+		return _carbon_cache[name]
+	var path := "res://assets/textures/carbon/carbon_%s.jpg" % name
+	var t: Texture2D = null
+	if ResourceLoader.exists(path):
+		t = load(path)
+	if t == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			t = ImageTexture.create_from_image(img)
+	_carbon_cache[name] = t
+	return t
+
+## Matériau carbone verni, triplanaire. force : tout le maillage en carbone ; sinon seuls
+## les sommets à alpha < 0,5 le sont. scale : répétitions de la trame par mètre.
+static func carbon_material(scale: float, force: bool) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/carbon.gdshader")
+	m.set_shader_parameter("tex_color", _carbon_texture("color"))
+	m.set_shader_parameter("tex_normal", _carbon_texture("normalgl"))
+	m.set_shader_parameter("tex_rough", _carbon_texture("roughness"))
+	m.set_shader_parameter("uv_scale", scale)
+	m.set_shader_parameter("force_carbon", 1.0 if force else 0.0)
+	return m

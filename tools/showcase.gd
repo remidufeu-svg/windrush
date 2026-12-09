@@ -77,6 +77,7 @@ func _rig(model: String, parent: Node3D, at: Vector3, sheet: float, flutter: flo
 	var r := SailRig.new()
 	parent.add_child(r)
 	r.configure(7.8, 0.6, model)
+	r.head_flick = 1.3   # vent apparent fort : haut de voile qui vrille
 	r.transform = Transform3D(Basis(Vector3.BACK, -0.22) * Basis(Vector3.RIGHT, 0.12), at)
 	r.set_state(1.0, sheet, 0.6, 0.3, flutter, 0.0)
 	r.set_state(1.0, sheet, 0.6, 0.3, flutter, 0.15)
@@ -101,7 +102,7 @@ func _scene_full(sail: String, board_model: String, rider_on := true, show_sail 
 	var hp := r.harness_points(1.0)
 	rd.update_pose({"side": 1.0, "front_foot": Gear.STRAP_FRONT, "back_foot": Gear.STRAP_BACK,
 		"front_hand": hull.to_local(hands["front"]), "back_hand": hull.to_local(hands["back"]),
-		"hip_out": 0.8, "hooked": true, "crouch": 0.0, "back_lean": 0.0,
+		"hip_out": 0.9, "hang": 0.9, "hooked": true, "crouch": 0.0, "back_lean": 0.0,
 		"harness": [hull.to_local(hp[0]), hull.to_local(hp[1])]})
 
 func _scene_sails() -> void:
