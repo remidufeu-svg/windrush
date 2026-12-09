@@ -532,21 +532,21 @@ static func _build_mast_foot(st: SurfaceTool) -> void:
 	var plate := Color(0.09, 0.09, 0.1)
 	var rubber := Color(0.03, 0.03, 0.033)
 	var alu := Color(0.6, 0.62, 0.66)
-	# platine ronde (9 cm) vissée dans le rail, bord chanfreiné
-	loft(st, [Vector4(-0.003, 0.045, 0.045, 0.0), Vector4(0.006, 0.045, 0.045, 0.0),
-			Vector4(0.011, 0.041, 0.041, 0.0), Vector4(0.0125, 0.034, 0.034, 0.0)], 28, xf,
-			func(y: float, _a: float) -> Color: return plate if y < 0.0115 else Color(0.14, 0.14, 0.15),
+	# platine ronde large et fine (13 cm, 6 mm) vissée dans le rail, bord chanfreiné
+	loft(st, [Vector4(-0.003, 0.065, 0.065, 0.0), Vector4(0.003, 0.065, 0.065, 0.0),
+			Vector4(0.0055, 0.061, 0.061, 0.0), Vector4(0.0065, 0.054, 0.054, 0.0)], 36, xf,
+			func(y: float, _a: float) -> Color: return plate if y < 0.006 else Color(0.14, 0.14, 0.15),
 			Callable(), true)
 	# tendon caoutchouc en cône court, nervuré
 	var rings := []
 	for i in 9:
-		var y := 0.012 + 0.046 * float(i) / 8.0
+		var y := 0.006 + 0.048 * float(i) / 8.0
 		var r := lerpf(0.028, 0.0165, float(i) / 8.0) * (1.0 + (0.06 if i % 2 == 1 else 0.0))
 		rings.append(Vector4(y, r, r, 0.0))
 	loft(st, rings, 18, xf, func(_y: float, _a: float) -> Color: return rubber, Callable(), true)
 	# tête alu où s'emboîte la rallonge
-	loft(st, [Vector4(0.056, 0.018, 0.018, 0.0), Vector4(0.072, 0.018, 0.018, 0.0),
-			Vector4(0.076, 0.015, 0.015, 0.0)], 16, xf,
+	loft(st, [Vector4(0.052, 0.018, 0.018, 0.0), Vector4(0.068, 0.018, 0.018, 0.0),
+			Vector4(0.072, 0.015, 0.015, 0.0)], 16, xf,
 			func(_y: float, _a: float) -> Color: return alu, Callable(), true)
 
 
@@ -877,6 +877,23 @@ const ROCKET_NAME := "BABOU STARSHIPS"
 ## Pont de la « BABOU STARSHIPS » : nez lie-de-vin, bande diagonale bleu-violet au milieu,
 ## carbone à l'arrière, petit hexagone au nez et nom peint le long des deux rails avant.
 static func _rocket_deck_material() -> StandardMaterial3D:
+	var m := _rocket_deck_material_proc()
+	# pont peint fourni par remi (même mise en page UV que la texture générée)
+	var path := "res://assets/textures/custom/planche_starships_pont.jpg"
+	var t: Texture2D = null
+	if ResourceLoader.exists(path):
+		t = load(path)
+	if t == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			t = ImageTexture.create_from_image(img)
+	if t != null:
+		m.albedo_texture = t
+	return m
+
+
+static func _rocket_deck_material_proc() -> StandardMaterial3D:
 	# Nez turquoise, bandes bleues diagonales superposées sur l'arrière, filets clairs,
 	# lettrage STARSHIPS le long du rail, hexagones rouge et bleu au nez.
 	var w := 256

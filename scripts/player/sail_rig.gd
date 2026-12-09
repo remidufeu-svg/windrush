@@ -18,7 +18,10 @@ const REF_BOOM := 2.12
 const REF_MAST := 4.60
 const COLS := 14
 ## Position des colonnes le long de la corde : resserrées au point d'écoute pour une encoche nette.
-const COL_U := [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.858, 0.87, 0.955, 0.967, 1.0]
+const COL_U := [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.78, 0.86, 0.885, 0.93, 0.965, 1.0]
+## Coins de la bordure : bas de l'encoche (FOOT_U2) et haut de l'encoche (FOOT_U1).
+const FOOT_U2 := 0.86
+const FOOT_U1 := 0.93
 const ROWS := 29
 const BATTENS := [0.1, 0.26, 0.42, 0.57, 0.71, 0.85]
 const SHORT_FROM := 4          # lattes du haut (index >= 4) : ne vont pas jusqu'au mât
@@ -190,7 +193,7 @@ func set_accent(c: Color) -> void:
 		_mat_sail.albedo_texture = _race_texture()
 		_mat_sleeve.albedo_color = Color(0.06, 0.08, 0.32, 0.96)
 	else:
-		_mat_sail.albedo_texture = _sail_texture(accent)
+		_mat_sail.albedo_texture = _slalom_texture(accent)
 		_mat_sleeve.albedo_color = Color(accent.r, accent.g, accent.b, 0.96)
 	_color_battens()
 
@@ -437,7 +440,7 @@ func _rebuild() -> void:
 	# vent apparent fort (vitesse) : le bas reste bordé, le haut s'ouvre et s'efface sous le vent ;
 	# beaucoup plus marqué sans cambers (profil libre) qu'avec (profil figé)
 	var gust_open := smoothstep(0.55, 1.4, head_flick)
-	twist_max += gust_open * (0.16 if _race else 0.42)
+	twist_max += gust_open * (0.12 if _race else 0.22)
 	var tt := _clock * TAU
 	var a_block := 0.025 * fl * _k     # déplacement d'ensemble d'une latte
 	var a_panel := 0.035 * fl          # frémissement entre lattes
@@ -473,16 +476,12 @@ func _rebuild() -> void:
 		for c in COLS:
 			var u: float = COL_U[c]
 			# Carreau de Coons sur le contour.
-			var fu := _bez3(tack, f1, f2, clew, u)
+			var fu := _foot(u, tack, clew)
 			var tu := head_l.lerp(head_r, u)
 			var p := fu * (1.0 - v) + tu * v + lp * (1.0 - u) + rp * u \
 				- (tack * ((1.0 - u) * (1.0 - v)) + clew * (u * (1.0 - v)) + head_l * ((1.0 - u) * v) + head_r * (u * v))
 			# retrait au point d'écoute : petit décrochement rentrant sous le bout du wishbone,
 			# puis la bordure repart en diagonale vers le pied de mât
-			# encoche angulaire et nette : seule la bordure (rangée 0) entre les deux colonnes
-			# serrées remonte d'un bloc, d'où des flancs verticaux à coins vifs
-			if r == 0 and u > 0.865 and u < 0.96:
-				p += Vector3(0.0, 0.11 * _k, 0.0)
 			# lattes droites : hors bordure et têtière, chaque rangée est une ligne droite
 			# entre guindant et chute (vue de côté)
 			var ws := smoothstep(0.03, 0.08, v) * (1.0 - smoothstep(0.9, 0.97, v))
@@ -513,7 +512,8 @@ func _rebuild() -> void:
 			# peu en mouvement (plus fort avec le vent apparent)
 			var hf := smoothstep(BATTENS[BATTENS.size() - 1], 0.97, v) * smoothstep(0.35, 0.95, u)
 			if hf > 0.0:
-				var ah := (0.012 + 0.05 * head_flick) * _k
+				# léger flottement de la chute haute, sans tordre la têtière
+				var ah := (0.006 + 0.014 * head_flick) * _k * (1.0 - smoothstep(0.93, 1.0, v))
 				x += ah * hf * (sin(tt * 8.5 + u * 7.0 + v * 21.0) + 0.5 * sin(tt * 14.0 + u * 13.0))
 				zf -= 0.25 * ah * hf * absf(sin(tt * 8.5 + u * 5.0))
 			_sv[r * COLS + c] = Vector3(x, p.y, lp.z + dz * cb + zf)
@@ -772,6 +772,19 @@ func _luff_v(v: float, leech_y: float) -> float:
 	return lerpf(v, maxf(s_match, v), w)
 
 
+## Bordure en ligne brisée (tracé de remi) : amure -> bas de l'encoche en diagonale droite,
+## flanc d'encoche presque vertical (0,6 m), puis court palier le long du wishbone jusqu'au
+## point d'écoute.
+func _foot(u: float, tack: Vector3, clew: Vector3) -> Vector3:
+	var p1 := clew + Vector3(0.0, -0.02 * _k, -0.1 * _boom_len)
+	var p2 := p1 + Vector3(0.0, -0.62 * _k, -0.07 * _k)
+	if u <= FOOT_U2:
+		return tack.lerp(p2, u / FOOT_U2)
+	if u <= FOOT_U1:
+		return p2.lerp(p1, (u - FOOT_U2) / (FOOT_U1 - FOOT_U2))
+	return p1.lerp(clew, (u - FOOT_U1) / (1.0 - FOOT_U1))
+
+
 func _luff_point(v: float, belly: float) -> Vector3:
 	var y := lerpf(TACK_Y, _head_y, v)
 	var s := v
@@ -884,7 +897,7 @@ func _build_spars() -> ArrayMesh:
 
 func _make_materials() -> void:
 	_mat_sail = StandardMaterial3D.new()
-	_mat_sail.albedo_texture = _sail_texture(accent)
+	_mat_sail.albedo_texture = _slalom_texture(accent)
 	_mat_sail.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_sail.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mat_sail.backlight_enabled = true
@@ -1001,6 +1014,25 @@ static func _sail_details(c: Color, u: float, v: float, batten: Color, trim: Col
 ## Voile slalom (esprit des voiles freerace/slalom actuelles) : haut et chute en panneaux
 ## bleu-vert soutenus, grand panneau blanc au milieu, fenêtre de monofilm clair en bas,
 ## panneau de bordure foncé, fourreau et lattes à la couleur d'accent.
+## Voile slalom : texture peinte fournie par remi (assets/textures/custom/voile_slalom.png,
+## même mise en page UV que la texture générée, transparence reprise de celle-ci).
+## Elle porte « 7.8 » : pour une autre taille on garde la texture générée.
+static func _slalom_texture(acc: Color) -> Texture2D:
+	var path := "res://assets/textures/custom/voile_slalom.png"
+	if size_text == "7.8":
+		var t: Texture2D = null
+		if ResourceLoader.exists(path):
+			t = load(path)
+		if t == null:
+			var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+			if img != null and not img.is_empty():
+				img.generate_mipmaps()
+				t = ImageTexture.create_from_image(img)
+		if t != null:
+			return t
+	return _sail_texture(acc)
+
+
 static func _sail_texture(acc: Color) -> ImageTexture:
 	var w := 512
 	var h := 1024
