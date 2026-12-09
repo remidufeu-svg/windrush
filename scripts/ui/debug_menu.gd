@@ -30,6 +30,7 @@ const LABELS := {
 	"camera_shake": "Tremblement de caméra",
 	"rider": "Planchiste",
 	"props": "Éléments du décor",
+	"msaa": "Anticrénelage MSAA",
 	"fxaa": "Anticrénelage FXAA",
 	"taa": "Anticrénelage TAA",
 	"render_scale": "Échelle de rendu",
@@ -43,7 +44,7 @@ const LABELS := {
 const GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves"]],
 	["Ciel et lumière", ["clouds", "fog", "volumetric_fog", "shadows", "ssao", "glow"]],
-	["Image", ["grading", "vignette", "grain", "chromatic", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
+	["Image", ["grading", "vignette", "grain", "chromatic", "msaa", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
 	["Effets et scène", ["speed_lines", "spray", "wake", "camera_shake", "rider", "props", "weather_fx", "sun_rays"]],
 ]
 
@@ -273,16 +274,16 @@ func _add_group(list: VBoxContainer, name: String) -> void:
 
 func _add_row(list: VBoxContainer, key: String, value: Variant) -> void:
 	var text: String = LABELS.get(key, key.capitalize())
-	if key == "ocean_detail":
+	if key == "ocean_detail" or key == "msaa":
 		var h := HBoxContainer.new()
 		var l := _label(text)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.add_theme_font_size_override("font_size", UITheme.px(16, _s))
 		h.add_child(l)
 		var ob := OptionButton.new()
-		ob.add_item("Bas", 0)
-		ob.add_item("Moyen", 1)
-		ob.add_item("Haut", 2)
+		var names := ["Non", "2x", "4x"] if key == "msaa" else ["Bas", "Moyen", "Haut"]
+		for i in 3:
+			ob.add_item(names[i], i)
 		ob.custom_minimum_size = Vector2(_p(120), 0)
 		ob.select(clampi(int(value), 0, 2))
 		ob.item_selected.connect(func(i: int) -> void: UITheme.sset(key, i))

@@ -466,6 +466,11 @@ func _apply_quality() -> void:
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if Settings.get_q("fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.use_taa = Settings.get_q("taa")
+	var ms := int(Settings.get_q("msaa"))
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][clampi(ms, 0, 2)]
+	# FXAA seul suffit quand le rendu est sous-échantillonné ; le MSAA y coûte sans rien apporter
+	if rs < 0.99:
+		vp.msaa_3d = Viewport.MSAA_DISABLED
 	var fs: bool = Settings.get_q("fullscreen")
 	var wm := DisplayServer.window_get_mode()
 	var is_fs := wm == DisplayServer.WINDOW_MODE_FULLSCREEN or wm == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN

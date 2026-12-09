@@ -66,6 +66,7 @@ var q := {
 	"camera_shake": true,
 	"rider": true,
 	"props": true,
+	"msaa": 1,                  # 0 off, 1 2x, 2 4x : lisse les arêtes (mât, wishbone, rails, bouts)
 	"fxaa": true,
 	"taa": false,
 	"render_scale": 1.0,

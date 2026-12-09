@@ -10,11 +10,11 @@ const G := preload("res://scripts/player/gear.gd")
 
 const EXT_Y0 := 0.03          # bas de la rallonge (au-dessus du cardan)
 const TACK_Y := 0.10          # point d'amure : la voile descend jusqu'au pont
-const BOOM_H := 1.12          # hauteur du wishbone sur le mât (identique pour toutes les tailles)
+const BOOM_H := 1.30          # hauteur du wishbone sur le mât (identique pour toutes les tailles)
 ## Référence Warp 7,8 m² ; les autres tailles suivent la racine de la surface.
 const REF_AREA := 7.8
 const REF_LUFF := 4.88
-const REF_BOOM := 2.34
+const REF_BOOM := 2.12
 const REF_MAST := 4.60
 const COLS := 13
 const ROWS := 29

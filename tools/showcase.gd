@@ -40,7 +40,7 @@ func _ready() -> void:
 		["asset_8_voile_profil", _scene_one_sail, Vector3(7.2, 2.6, 1.4), Vector3(0, 2.6, 1.1), 50.0],
 		["asset_9_carenes", _scene_boards_bottom, Vector3(0.0, 5.6, -0.1), Vector3(0, 0, -0.11), 42.0],
 		["asset_10_bouts_harnais", _scene_full.bind("slalom", "slalom", false, true), Vector3(1.6, 0.55, 1.9), Vector3(0.1, 0.9, 0.5), 40.0],
-		["asset_5_rider_cheveux_straps", _scene_full.bind("race", "rocket"), Vector3(1.9, 1.7, 1.6), Vector3(0.1, 1.15, 0.35), 45.0],
+		["asset_5_rider_cheveux_straps", _scene_full.bind("race", "rocket"), Vector3(2.3, 1.75, 2.0), Vector3(0.1, 1.05, 0.35), 48.0],
 	]
 	_next()
 
