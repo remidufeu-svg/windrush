@@ -18,8 +18,8 @@ const MAST_TRACK_BACK := Vector3(0.0, 0.115, -0.015)
 const MAST_TRACK_FRONT := Vector3(0.0, 0.115, -0.255)
 ## Centre des straps tribord, à la surface du pad (bâbord : x opposé).
 ## Avant à 80 cm du tableau, arrière à 30 cm, collé au rail.
-const STRAP_FRONT := Vector3(0.15, 0.115, 0.36)
-const STRAP_BACK := Vector3(0.185, 0.078, 0.84)
+const STRAP_FRONT := Vector3(0.19, 0.115, 0.34)
+const STRAP_BACK := Vector3(0.095, 0.078, 0.86)
 ## Appuis hors straps (allure lente, tribord) : pied avant juste derrière le pied de mât.
 const FOOT_FRONT_SLOW := Vector3(0.07, 0.12, 0.04)
 const FOOT_BACK_SLOW := Vector3(0.06, 0.108, 0.58)
@@ -29,19 +29,24 @@ const PAD_T0 := 0.50
 const PAD_T1 := 0.975
 const PAD_U := 0.80
 const PAD_H := 0.011
+const WING := 0.022     # décrochement de contour de la poupe
+const WING_T := 0.875   # position (fraction de longueur) des wings / cut-outs
 
 ## Demi-profil de la coque (u = x / demi-largeur, v = hauteur / épaisseur),
 ## du milieu du pont jusqu'au milieu de la carène en passant par le rail.
+## Section de coque : pont bombé qui tombe en courbe vers un rail rond (pas d'arête),
+## rail plein et arrondi jusqu'à la carène.
 const HULL_PROF := [
-	Vector2(0.0, 1.0), Vector2(0.2, 0.992), Vector2(0.4, 0.968), Vector2(0.58, 0.933),
-	Vector2(0.72, 0.896), Vector2(0.82, 0.866), Vector2(0.91, 0.80), Vector2(0.97, 0.68),
-	Vector2(1.0, 0.45), Vector2(0.99, 0.22), Vector2(0.965, 0.07), Vector2(0.9, 0.0),
-	Vector2(0.65, 0.0), Vector2(0.35, 0.0), Vector2(0.0, 0.0),
+	Vector2(0.0, 1.0), Vector2(0.2, 0.995), Vector2(0.4, 0.975), Vector2(0.58, 0.945),
+	Vector2(0.72, 0.905), Vector2(0.82, 0.86), Vector2(0.89, 0.80), Vector2(0.94, 0.72),
+	Vector2(0.975, 0.62), Vector2(0.995, 0.5), Vector2(1.0, 0.4), Vector2(0.993, 0.29),
+	Vector2(0.97, 0.18), Vector2(0.935, 0.09), Vector2(0.88, 0.03), Vector2(0.8, 0.004),
+	Vector2(0.6, 0.0), Vector2(0.3, 0.0), Vector2(0.0, 0.0),
 ]
-const DECK_K := 8   # quads 0..7 : pont + haut du rail (carbone)
-const EDGE_K := 10  # arête vive de la carène
+const DECK_K := 11  # quads 0..10 : pont + rail jusque sous son point le plus large
+const EDGE_K := 99  # plus d'arête vive : tout est lissé
 
-## Modèles de planche : "slalom" (231 × 64 cm, ~100 L) et "rocket" (« BABou rocket »,
+## Modèles de planche : "slalom" (231 × 64 cm, ~100 L) et "rocket" (« BABOU STARSHIPS »,
 ## 226 × 66 cm, ~100 L, nez arrondi, arrière carré à pans coupés, déjauge plus tôt).
 const BOARD_MODELS := ["slalom", "rocket"]
 const ROCKET_LENGTH := 2.12
@@ -62,7 +67,7 @@ static var _hl := HALF_L
 ## drag_mult : traînée planante ; volume_l : flottabilité.
 static func board_specs(model: String) -> Dictionary:
 	if model == "rocket":
-		return {"model": "rocket", "name": "BABou rocket", "pro": true, "length_cm": 212,
+		return {"model": "rocket", "name": "BABOU STARSHIPS", "pro": true, "length_cm": 212,
 				"width_cm": 78, "volume_l": 100.0, "plane_on_mult": 0.86, "speed_mult": 1.05,
 				"drag_mult": 0.93}
 	return {"model": "slalom", "name": "Slalom 100", "pro": false, "length_cm": 216,
@@ -90,13 +95,18 @@ static func station_t(z: float) -> float:
 static func half_width_t(t: float) -> float:
 	var hw := ROCKET_HALF_W if _rocket else HALF_W
 	var tw := ROCKET_TAIL_HALF_W if _rocket else TAIL_HALF_W
-	var tm := 0.33  # point le plus large à 1/3 depuis le nez
+	var tm := 0.45
 	var w: float
 	if t < tm:
-		# exposant faible : nez émoussé et arrondi, avant large
-		w = hw * pow(sin(t / tm * PI * 0.5), 0.55 if _rocket else 0.6)
+		# nez large et franchement arrondi (super-ellipse)
+		var q := 1.0 - t / tm
+		w = hw * pow(maxf(0.0, 1.0 - pow(q, 2.3)), 1.0 / 2.3)
 	else:
-		w = lerpf(hw, tw, pow((t - tm) / (1.0 - tm), 1.7))
+		# rails presque parallèles au milieu, puis la poupe se resserre derrière les straps
+		var f := clampf((t - 0.58) / 0.42, 0.0, 1.0)
+		w = lerpf(hw, tw + WING, pow(f, 1.5))
+		# décrochements (wings) sur les côtés de la poupe
+		w -= WING * smoothstep(WING_T - 0.006, WING_T + 0.006, t)
 	# pans coupés aux coins de la poupe
 	if t > 0.982:
 		w = minf(w, tw - (t - 0.982) / 0.018 * 0.04)
@@ -153,21 +163,21 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	# Pads EVA découpés en pans coupés : deux pads avant séparés (un par strap avant),
 	# un pad arrière d'une seule pièce qui épouse la poupe. Texture en losanges.
 	var front_col := PAD_FRONT_ROCKET if _rocket else PAD_FRONT_SLALOM
-	var back_col := PAD_BACK_ROCKET if _rocket else PAD_FRONT_SLALOM
+	var back_col := PAD_BACK_ROCKET
 	var st_pad := SurfaceTool.new()
 	st_pad.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_edge := SurfaceTool.new()
 	st_edge.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for sgn: float in [1.0, -1.0]:
 		var fp := PackedVector2Array()
-		for q: Vector2 in [Vector2(0.035, 0.17), Vector2(0.16, 0.085), Vector2(0.285, 0.15),
-				Vector2(0.285, 0.47), Vector2(0.19, 0.56), Vector2(0.035, 0.5)]:
+		for q: Vector2 in [Vector2(0.075, 0.16), Vector2(0.2, 0.1), Vector2(0.295, 0.16),
+				Vector2(0.285, 0.44), Vector2(0.2, 0.53), Vector2(0.085, 0.47)]:
 			fp.append(Vector2(q.x * sgn, q.y))
 		# bourrelet d'appui côté rail (talon) et cale de voûte plantaire au centre
 		var sg := sgn
 		var bump := func(q: Vector2) -> float:
-			var rail := smoothstep(0.21, 0.27, q.x * sg) * smoothstep(0.17, 0.26, q.y) * (1.0 - smoothstep(0.42, 0.5, q.y))
-			var arch := exp(-pow((q.x * sg - 0.13) / 0.05, 2.0) - pow((q.y - 0.33) / 0.07, 2.0))
+			var rail := smoothstep(0.24, 0.285, q.x * sg) * smoothstep(0.17, 0.26, q.y) * (1.0 - smoothstep(0.38, 0.46, q.y))
+			var arch := exp(-pow((q.x * sg - 0.16) / 0.05, 2.0) - pow((q.y - 0.31) / 0.07, 2.0))
 			return 0.009 * rail + 0.006 * arch
 		_build_pad_poly(st_pad, fp, st_edge, front_col, bump)
 	_commit(st_pad, mesh, _pad_material(front_col))
@@ -176,12 +186,14 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	# kick de poupe : bourrelet relevé sur l'arrière du pad arrière
 	var kick := func(q: Vector2) -> float:
 		return 0.016 * smoothstep(0.95, 1.01, q.y) + 0.005 * smoothstep(0.17, 0.23, absf(q.x)) * smoothstep(0.66, 0.74, q.y) * (1.0 - smoothstep(0.86, 0.95, q.y))
-	_build_pad_poly(st_pad2, PackedVector2Array([Vector2(-0.215, 0.665), Vector2(-0.08, 0.62),
-			Vector2(0.08, 0.62), Vector2(0.215, 0.665), Vector2(0.24, 0.76), Vector2(0.155, 0.985),
-			Vector2(0.085, 1.035), Vector2(-0.085, 1.035), Vector2(-0.155, 0.985), Vector2(-0.24, 0.76)]),
+	# pad arrière d'une pièce, bord avant en V
+	_build_pad_poly(st_pad2, PackedVector2Array([Vector2(-0.2, 0.655), Vector2(-0.07, 0.625),
+			Vector2(0.0, 0.69), Vector2(0.07, 0.625), Vector2(0.2, 0.655), Vector2(0.215, 0.76),
+			Vector2(0.135, 0.975), Vector2(0.075, 1.03), Vector2(-0.075, 1.03), Vector2(-0.135, 0.975),
+			Vector2(-0.215, 0.76)]),
 			st_edge, back_col, kick)
 	_commit(st_pad2, mesh, _pad_material(back_col))
-	_commit(st_edge, mesh, _pad_edge_material())
+	_commit(st_edge, mesh, _pad_edge_material(front_col))
 
 	var st_fin := SurfaceTool.new()
 	st_fin.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -190,6 +202,7 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	fin_mat.albedo_color = Color(0.045, 0.045, 0.05)
 	fin_mat.roughness = 0.22
 	fin_mat.metallic_specular = 0.6
+	add_micro_tri(fin_mat, "carbon", 2.0, 18.0, 0.1)
 	_commit(st_fin, mesh, fin_mat)
 
 	var st_hw := SurfaceTool.new()
@@ -198,6 +211,7 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	var hw_mat := StandardMaterial3D.new()
 	hw_mat.vertex_color_use_as_albedo = true
 	hw_mat.roughness = 0.6
+	add_micro_tri(hw_mat, "grain", 3.0, 30.0, 0.2)
 	_commit(st_hw, mesh, hw_mat)
 
 	var mi := MeshInstance3D.new()
@@ -266,8 +280,13 @@ static func _build_hull(st_deck: SurfaceTool, st_bot: SurfaceTool) -> void:
 		var th := thick_t(t)
 		var z := -_hl + t * _len
 		var ring := PackedVector3Array()
+		# cut-outs : marche creusée dans la carène, côté rail, derrière les wings
+		var cut := 0.014 * smoothstep(WING_T - 0.01, WING_T + 0.004, t)
 		for pv: Vector2 in HULL_PROF:
-			ring.append(Vector3(pv.x * w, b + pv.y * th, z))
+			var lift := 0.0
+			if pv.y < 0.1 and pv.x >= 0.7:
+				lift = cut * smoothstep(0.62, 0.72, pv.x)
+			ring.append(Vector3(pv.x * w, b + pv.y * th + lift, z))
 		rings.append(ring)
 
 	for i in ts.size() - 1:
@@ -280,9 +299,7 @@ static func _build_hull(st_deck: SurfaceTool, st_bot: SurfaceTool) -> void:
 		var rb := rings[i + 1]
 		for k in np - 1:
 			var st := st_deck if k < DECK_K else st_bot
-			if step:
-				st.set_smooth_group(-1)
-			elif k >= EDGE_K:
+			if k >= EDGE_K:
 				st.set_smooth_group(1)
 			else:
 				st.set_smooth_group(0)
@@ -510,8 +527,9 @@ static func _build_mast_foot(st: SurfaceTool) -> void:
 	var grey := Color(0.5, 0.52, 0.55)
 	var xf := Transform3D()
 	st.set_smooth_group(0)
-	loft(st, [Vector4(-0.004, 0.044, 0.044, 0.0), Vector4(0.01, 0.044, 0.044, 0.0),
-			Vector4(0.016, 0.034, 0.034, 0.0)], 16, xf, func(_y: float, _a: float) -> Color: return grey,
+	grey = Color(0.1, 0.1, 0.11)
+	loft(st, [Vector4(-0.004, 0.032, 0.032, 0.0), Vector4(0.008, 0.032, 0.032, 0.0),
+			Vector4(0.013, 0.026, 0.026, 0.0)], 16, xf, func(_y: float, _a: float) -> Color: return grey,
 			Callable(), true)
 	loft(st, [Vector4(0.014, 0.02, 0.02, 0.0), Vector4(0.025, 0.025, 0.025, 0.0),
 			Vector4(0.04, 0.022, 0.022, 0.0), Vector4(0.05, 0.016, 0.016, 0.0)], 12, xf,
@@ -527,10 +545,10 @@ static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
 	var y0 := deck_y(0.0, -0.16) + 0.0015
 	var z_f := MAST_TRACK_FRONT.z - 0.03
 	var z_b := MAST_TRACK_BACK.z + 0.03
-	var p00 := Vector3(-0.017, y0, z_f)
-	var p01 := Vector3(0.017, y0, z_f)
-	var p10 := Vector3(-0.017, y0, z_b)
-	var p11 := Vector3(0.017, y0, z_b)
+	var p00 := Vector3(-0.011, y0, z_f)
+	var p01 := Vector3(0.011, y0, z_f)
+	var p10 := Vector3(-0.011, y0, z_b)
+	var p11 := Vector3(0.011, y0, z_b)
 	st.add_vertex(p00); st.add_vertex(p01); st.add_vertex(p11)
 	st.add_vertex(p00); st.add_vertex(p11); st.add_vertex(p10)
 
@@ -543,36 +561,8 @@ static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
 		_strap(st, fpos, Vector3(0.62 * sgn, 0.0, -0.78), accent)
 		var bpos := _mx(STRAP_BACK, sgn)
 		_strap(st, bpos, Vector3(-0.22 * sgn, 0.0, 1.0), accent)
-		# rangées d'inserts libres (réglage des straps) devant et derrière chaque vis
-		_insert_row(st, fpos, Vector3(0.62 * sgn, 0.0, -0.78), 0.07)
-		_insert_row(st, bpos, Vector3(-0.22 * sgn, 0.0, 1.0), 0.07)
-
-	if _rocket:
-		# Position de strap centrale arrière : deux paires d'inserts libres dans l'axe.
-		for z: float in [0.80, 0.93]:
-			for sx: float in [-0.075, 0.075]:
-				var p := Vector3(sx, deck_y(sx, z), z)
-				var xi := Transform3D(Basis(), p)
-				loft(st, [Vector4(-0.002, 0.011, 0.011, 0.0), Vector4(0.0025, 0.009, 0.009, 0.0)],
-						10, xi, func(_y: float, _a: float) -> Color: return grey, Callable(), true)
 
 
-## Inserts libres : 2 positions de plus à chaque bout de strap (bague inox, trou noir).
-static func _insert_row(st: SurfaceTool, center: Vector3, span: Vector3, half: float) -> void:
-	var n := deck_normal(center.x, center.z)
-	var x := (span - n * span.dot(n)).normalized()
-	var along := x.cross(n)
-	var grey := Color(0.62, 0.63, 0.66)
-	var black := Color(0.02, 0.02, 0.02)
-	for sx: float in [-half, half]:
-		for dz: float in [-0.035, 0.035]:
-			var c := center + x * sx + along * dz
-			var p := Vector3(c.x, deck_y(c.x, c.z) + PAD_H - 0.001, c.z)
-			var xi := Transform3D(Basis(x, n, along), p)
-			loft(st, [Vector4(-0.002, 0.0105, 0.0105, 0.0), Vector4(0.0015, 0.0095, 0.0095, 0.0)],
-					12, xi, func(_y: float, _a: float) -> Color: return grey, Callable(), true)
-			loft(st, [Vector4(0.0012, 0.0045, 0.0045, 0.0), Vector4(0.0018, 0.0045, 0.0045, 0.0)],
-					8, xi, func(_y: float, _a: float) -> Color: return black, Callable(), true)
 
 
 static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Color) -> void:
@@ -586,30 +576,20 @@ static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Colo
 	for i in m + 1:
 		var th := PI * float(i) / m
 		path.append(Vector3(-0.07 * cos(th), 0.004 + 0.07 * pow(sin(th), 0.8), 0.0))
-		radii.append(Vector2(0.008, 0.027))
+		radii.append(Vector2(0.0055, 0.036))
 	var acc := accent
+	# strap plat et large, rayé (bandes claires et liseré d'accent sur les bords)
 	var col := func(_i: int, a: float) -> Color:
 		if cos(a) < -0.3:
-			return Color(0.22, 0.22, 0.24)
-		if absf(sin(a)) > 0.82:
+			return Color(0.2, 0.2, 0.22)
+		var sa := absf(sin(a))
+		if sa > 0.86:
 			return acc
+		if sa > 0.35 and sa < 0.55:
+			return Color(0.85, 0.86, 0.88)
 		return Color(0.04, 0.04, 0.045)
 	sweep(st, path, radii, Vector3(0.0, 0.0, 1.0), 10, xf, col, true)
-	# Vis d'ancrage.
-	var grey := Color(0.55, 0.56, 0.58)
-	for sx: float in [-0.07, 0.07]:
-		var xs := Transform3D(xf.basis, xf * Vector3(sx, 0.0, 0.0))
-		loft(st, [Vector4(-0.002, 0.016, 0.016, 0.0), Vector4(0.006, 0.014, 0.014, 0.0)], 10, xs,
-				func(_y: float, _a: float) -> Color: return grey, Callable(), true)
-		# tête de vis bombée + empreinte cruciforme
-		loft(st, [Vector4(0.006, 0.009, 0.009, 0.0), Vector4(0.0085, 0.007, 0.007, 0.0),
-				Vector4(0.0095, 0.004, 0.004, 0.0)], 12, xs,
-				func(_y: float, _a: float) -> Color: return Color(0.75, 0.76, 0.78), Callable(), true)
-		for ang: float in [0.0, PI * 0.5]:
-			var bx := Basis(xf.basis.y, ang) * xf.basis
-			var xc := Transform3D(bx, xs * Vector3(0.0, 0.0097, 0.0))
-			loft(st, [Vector4(0.0, 0.0055, 0.0011, 0.0), Vector4(0.0006, 0.0055, 0.0011, 0.0)], 4, xc,
-					func(_y: float, _a: float) -> Color: return Color(0.05, 0.05, 0.05), Callable(), true)
+
 
 
 # ---------------------------------------------------------------------------
@@ -760,7 +740,7 @@ static func carbon_texture() -> ImageTexture:
 static func _deck_material(accent: Color) -> StandardMaterial3D:
 	# Grands aplats diagonaux : nez rouge brique, bande prune en travers, arrière bleu nuit,
 	# un coin rouge qui revient sur la poupe. Pas de logo.
-	var w := 128
+	var w := 256
 	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var red := Color(0.5, 0.13, 0.13)
@@ -783,16 +763,14 @@ static func _deck_material(accent: Color) -> StandardMaterial3D:
 			var d2 := t - 0.2 * sx
 			if d2 > 0.86 and t > 0.7:
 				c = red.darkened(0.15)
+			c = _deck_decals(c, sx, t, "SLALOM", Color(0.95, 0.93, 0.9), accent.lightened(0.15), Color(0.85, 0.3, 0.2), "100L 216X75")
 			if a > 0.93:
 				c = c.darkened(0.3)
 			img.set_pixel(x, y, c)
 	img.generate_mipmaps()
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.detail_enabled = false
-	m.detail_albedo = carbon_texture()
-	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-	m.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
+	add_micro_uv2(m, "peel", 0.45)
 	m.roughness = 0.28
 	m.metallic_specular = 0.55
 	m.clearcoat_enabled = true
@@ -814,44 +792,47 @@ const _GLYPHS := {
 	"t": [".1...", ".1...", "1111.", ".1...", ".1...", ".1..1", "..11."],
 }
 const ROCKET_TURQ := Color(0.38, 0.86, 0.84)
-const ROCKET_NAME := "BABou rocket"
+const ROCKET_NAME := "BABOU STARSHIPS"
 
 
-## Pont de la « BABou rocket » : nez lie-de-vin, bande diagonale bleu-violet au milieu,
+## Pont de la « BABOU STARSHIPS » : nez lie-de-vin, bande diagonale bleu-violet au milieu,
 ## carbone à l'arrière, petit hexagone au nez et nom peint le long des deux rails avant.
 static func _rocket_deck_material() -> StandardMaterial3D:
-	# Nez turquoise clair, grand aplat bleu en diagonale sur l'arrière, filet clair. Pas de nom.
-	var w := 128
+	# Nez turquoise, bandes bleues diagonales superposées sur l'arrière, filets clairs,
+	# lettrage STARSHIPS le long du rail, hexagones rouge et bleu au nez.
+	var w := 256
 	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var turq := Color(0.42, 0.8, 0.72)
-	var blue := Color(0.1, 0.38, 0.62)
-	var deep := Color(0.08, 0.27, 0.52)
+	var turq := Color(0.36, 0.8, 0.76)
+	var blue := Color(0.16, 0.45, 0.78)
+	var deep := Color(0.1, 0.3, 0.62)
+	var red := Color(0.86, 0.24, 0.2)
 	for y in h:
 		var t := (float(y) + 0.5) / h
 		for x in w:
 			var sx := (float(x) + 0.5) / w * 2.0 - 1.0
 			var a := absf(sx)
-			var d := t - 0.2 * sx
-			var c := turq.lerp(turq.lightened(0.15), clampf(1.0 - t * 2.0, 0.0, 1.0) * 0.4)
+			var d := t + 0.3 * sx
+			var c := turq.lerp(turq.lightened(0.12), clampf(1.0 - t * 2.0, 0.0, 1.0) * 0.4)
 			if d > 0.42:
-				c = blue.lerp(deep, clampf((d - 0.42) * 1.6, 0.0, 1.0))
-			if d > 0.414 and d < 0.42:
-				c = Color(0.92, 0.97, 0.97)
+				c = blue
+			if d > 0.55 and d < 0.7:
+				c = deep
+			if d > 0.82:
+				c = deep.darkened(0.12)
+			if absf(d - 0.42) < 0.004 or absf(d - 0.7) < 0.003:
+				c = Color(0.9, 0.97, 0.97)
 			# pointe turquoise qui remonte vers le rail de mât
-			if absf(sx) < 0.06 and t > 0.38 and t < 0.48:
+			if absf(sx) < 0.05 and t > 0.4 and t < 0.47:
 				c = turq
+			c = _deck_decals(c, sx, t, "STARSHIPS", Color(0.78, 0.95, 0.95), red, blue, "100L 212X78")
 			if a > 0.93:
 				c = c.darkened(0.25)
 			img.set_pixel(x, y, c)
 	img.generate_mipmaps()
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
-	m.detail_enabled = false
-	m.detail_albedo = carbon_texture()
-	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-	m.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
-	m.texture_repeat = false
+	add_micro_uv2(m, "peel", 0.45)
 	m.roughness = 0.26
 	m.metallic_specular = 0.55
 	m.clearcoat_enabled = true
@@ -860,15 +841,46 @@ static func _rocket_deck_material() -> StandardMaterial3D:
 	return m
 
 
+## Carène : teinte unie, grand lettrage dans l'axe, hexagones vers le nez, cut-outs rouges
+## de chaque côté de la poupe (creusés dans la coque, voir _build_hull).
 static func _bottom_material() -> StandardMaterial3D:
+	var w := 256
+	var h := 1024
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var base := Color(0.36, 0.8, 0.76) if _rocket else Color(0.2, 0.2, 0.32)
+	var ink := Color(0.16, 0.45, 0.78) if _rocket else Color(0.85, 0.86, 0.9)
+	var red := Color(0.86, 0.2, 0.17)
+	var L := ROCKET_LENGTH if _rocket else LENGTH
+	for y in h:
+		var t := (float(y) + 0.5) / h
+		for x in w:
+			var sx := (float(x) + 0.5) / w * 2.0 - 1.0
+			var a := absf(sx)
+			var c := base
+			# lettrage dans l'axe, lu de la poupe vers le nez
+			if a < 0.3 and t > 0.22 and t < 0.6:
+				if block_text("BABOU", 1.0 - (t - 0.22) / 0.38, (sx + 0.3) / 0.6):
+					c = ink
+			var p := Vector2(sx * half_width_t(t), t * L)
+			if _hex_line(p, Vector2(-0.12, 0.3), 0.055, 0.004) or _hex_line(p, Vector2(-0.12, 0.41), 0.055, 0.004):
+				c = ink
+			# cut-outs (côté rail, derrière les wings)
+			if t > WING_T - 0.004 and a > 0.68:
+				c = red
+			if a > 0.96:
+				c = c.darkened(0.15)
+			img.set_pixel(x, y, c)
+	img.generate_mipmaps()
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.86, 0.87, 0.88)
-	m.roughness = 0.3
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.roughness = 0.34
+	m.metallic_specular = 0.5
+	add_micro_uv2(m, "peel", 0.4)
 	return m
 
 
-const PAD_FRONT_SLALOM := Color(0.3, 0.62, 0.64)
-const PAD_FRONT_ROCKET := Color(0.12, 0.5, 0.52)
+const PAD_FRONT_SLALOM := Color(0.2, 0.23, 0.34)
+const PAD_FRONT_ROCKET := Color(0.12, 0.4, 0.44)
 const PAD_BACK_ROCKET := Color(0.78, 0.2, 0.2)
 
 ## Pad EVA à losanges (texture répétée, UV en mètres x 5,5) : losanges bombés à rainures
@@ -915,10 +927,196 @@ static func _pad_material(col: Color) -> StandardMaterial3D:
 
 
 ## Chant et chanfrein des pads : EVA brut, plus sombre, mat.
-static func _pad_edge_material() -> StandardMaterial3D:
+static func _pad_edge_material(col: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.07, 0.075, 0.08)
+	m.albedo_color = col.darkened(0.3)
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.roughness = 0.97
 	m.metallic_specular = 0.15
 	return m
+
+
+# ---------------------------------------------------------------------------
+# Lettrage des décos (police bloc 5 x 7, marques inventées)
+# ---------------------------------------------------------------------------
+const GLYPHS := {
+	"S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+	"H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+	"O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+	"T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+	"A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+	"I": ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+	"L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+	"B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+	"U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+	"R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+	"P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+	"M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+	"X": ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
+	"0": ["01110", "10011", "10101", "10101", "10101", "11001", "01110"],
+	"1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+	"2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
+	"5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+	"6": ["00110", "01000", "10000", "11110", "10001", "10001", "01110"],
+	"7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+	" ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+}
+
+
+## Vrai si (a, b) dans [0,1]² tombe sur un pixel plein du texte (a le long du texte, b = 1 en
+## haut des lettres), en italique.
+static func block_text(text: String, a: float, b: float) -> bool:
+	var n := text.length()
+	var cols := n * 6 - 1
+	a += (b - 0.5) * 0.06
+	if a < 0.0 or a >= 1.0 or b < 0.0 or b >= 1.0:
+		return false
+	var cx := int(a * cols)
+	var gi := cx / 6
+	var gx := cx % 6
+	if gx == 5:
+		return false
+	var gy := clampi(int((1.0 - b) * 7.0), 0, 6)
+	var g: Array = GLYPHS.get(text[gi], GLYPHS[" "])
+	return String(g[gy])[gx] == "1"
+
+
+## Contour d'hexagone (centre c, rayon r, épaisseur e), coordonnées en mètres.
+static func _hex_line(p: Vector2, c: Vector2, r: float, e: float) -> bool:
+	var q := (p - c).abs()
+	var d := maxf(q.x * 0.866 + q.y * 0.5, q.y) - r
+	return absf(d) < e
+
+
+static func _hex_fill(p: Vector2, c: Vector2, r: float) -> bool:
+	var q := (p - c).abs()
+	return maxf(q.x * 0.866 + q.y * 0.5, q.y) < r
+
+
+## Décos communes au pont : motif d'hexagones au nez, lettrage le long du rail tribord,
+## marquages techniques, filet le long du rail. sx = -1..1 (largeur), t = 0 nez .. 1 poupe.
+static func _deck_decals(c: Color, sx: float, t: float, name: String, ink: Color, hexa: Color, hexb: Color, spec: String) -> Color:
+	var hw := ROCKET_HALF_W if _rocket else HALF_W
+	var L := ROCKET_LENGTH if _rocket else LENGTH
+	var p := Vector2(sx * half_width_t(t), t * L)
+	# motif du nez : trois hexagones (un plein, deux en contour), côté bâbord
+	var hc := Vector2(-0.11, 0.3)
+	if _hex_fill(p, hc + Vector2(-0.07, 0.0), 0.06):
+		c = hexb
+	if _hex_line(p, hc, 0.06, 0.005) or _hex_line(p, hc + Vector2(0.035, 0.104), 0.06, 0.005):
+		c = hexa
+	if _hex_fill(p, hc + Vector2(0.035, 0.104), 0.035):
+		c = hexa
+	# grand lettrage le long du rail tribord, lu de la poupe vers le nez
+	if sx > 0.46 and sx < 0.8 and t > 0.17 and t < 0.52:
+		if block_text(name, 1.0 - (t - 0.17) / 0.35, (0.8 - sx) / 0.34):
+			c = ink
+	# marquages techniques (volume, dimensions) devant le pad arrière, côté tribord
+	if sx > 0.18 and sx < 0.62 and t > 0.775 and t < 0.795:
+		if block_text(spec, (sx - 0.18) / 0.44, 1.0 - (t - 0.775) / 0.02):
+			c = ink
+	# marque BABOU en travers, à bâbord du rail de mât
+	if sx > -0.62 and sx < -0.14 and t > 0.5 and t < 0.525:
+		if block_text("BABOU", (sx + 0.62) / 0.48, 1.0 - (t - 0.5) / 0.025):
+			c = ink
+	# filet le long du rail
+	var a := absf(sx)
+	if a > 0.86 and a < 0.875:
+		c = hexa
+	return c
+
+# ---------------------------------------------------------------------------
+# Micro-relief PBR (normal maps et rugosité très légères, procédurales)
+# ---------------------------------------------------------------------------
+static var _micro_cache := {}
+static var _white_tex: ImageTexture
+
+
+## kind : "peel" (peau d'orange du vernis), "weave" (trame monofilm / dacron),
+## "carbon" (sergé de carbone), "grain" (grain fin : caoutchouc, néoprène, plastique).
+static func micro_height(kind: String) -> Image:
+	var n := 128
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var fn := FastNoiseLite.new()
+	fn.seed = kind.hash() & 0xffff
+	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	fn.frequency = 0.09 if kind == "peel" else 0.25
+	for y in n:
+		for x in n:
+			var h := 0.5
+			# bruit périodique (tuile sans couture) : mélange de 4 échantillons décalés
+			var fx := float(x) / n
+			var fy := float(y) / n
+			var nz := fn.get_noise_2d(x, y) * (1.0 - fx) * (1.0 - fy) + fn.get_noise_2d(x - n, y) * fx * (1.0 - fy) \
+					+ fn.get_noise_2d(x, y - n) * (1.0 - fx) * fy + fn.get_noise_2d(x - n, y - n) * fx * fy
+			match kind:
+				"peel":
+					h = 0.5 + 0.5 * nz
+				"weave":
+					var wx := absf(sin(PI * x / 4.0))
+					var wy := absf(sin(PI * y / 4.0))
+					var chk := 1.0 if (int(x / 4) + int(y / 4)) % 2 == 0 else -1.0
+					h = 0.5 + 0.22 * (wx - wy) * chk + 0.12 * nz
+				"carbon":
+					var tw := fposmod(float(x + y) / 8.0, 1.0)
+					var dir := (int(x / 8) + int(y / 8)) % 2
+					h = 0.5 + 0.3 * (sin(TAU * tw) if dir == 0 else cos(TAU * tw)) + 0.08 * nz
+				_:
+					h = 0.5 + 0.45 * nz
+			h = clampf(h, 0.0, 1.0)
+			img.set_pixel(x, y, Color(h, h, h))
+	return img
+
+
+static func micro_normal(kind: String, strength: float) -> ImageTexture:
+	var key := "%s_%.2f" % [kind, strength]
+	if _micro_cache.has(key):
+		return _micro_cache[key]
+	var img := micro_height(kind)
+	img.bump_map_to_normal_map(strength)
+	img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	_micro_cache[key] = t
+	return t
+
+
+static func micro_rough(kind: String, base: float, amp: float) -> ImageTexture:
+	var key := "r_%s_%.2f_%.2f" % [kind, base, amp]
+	if _micro_cache.has(key):
+		return _micro_cache[key]
+	var img := micro_height(kind)
+	for y in img.get_height():
+		for x in img.get_width():
+			var v := clampf(base + (img.get_pixel(x, y).r - 0.5) * amp, 0.0, 1.0)
+			img.set_pixel(x, y, Color(v, v, v))
+	img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	_micro_cache[key] = t
+	return t
+
+
+## Micro-relief en couche de détail sur l'UV2 (garde l'albedo de l'UV1 intact).
+static func add_micro_uv2(m: StandardMaterial3D, kind: String, strength: float) -> void:
+	if _white_tex == null:
+		var w := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+		w.fill(Color(1, 1, 1))
+		_white_tex = ImageTexture.create_from_image(w)
+	m.detail_enabled = true
+	m.detail_uv_layer = BaseMaterial3D.DETAIL_UV_2
+	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	m.detail_albedo = _white_tex
+	m.detail_normal = micro_normal(kind, strength)
+	m.texture_repeat = true
+
+
+## Micro-relief triplanaire (matériaux sans texture d'albedo : couleur unie ou de sommet).
+static func add_micro_tri(m: StandardMaterial3D, kind: String, strength: float, scale: float, rough_amp: float = 0.12) -> void:
+	m.normal_enabled = true
+	m.normal_texture = micro_normal(kind, strength)
+	m.normal_scale = 0.6
+	m.roughness_texture = micro_rough(kind, m.roughness, rough_amp)
+	m.roughness = 1.0
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = false
+	m.uv1_scale = Vector3(scale, scale, scale)
+	m.texture_repeat = true

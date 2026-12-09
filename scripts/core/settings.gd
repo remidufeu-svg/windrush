@@ -18,7 +18,7 @@ var outhaul := 0.5
 var fin_cm := 44.0
 ## Pied de mât dans le rail : 0 = tout en arrière (libre, déjauge tôt, nez qui lève), 1 = tout en avant (collé, contrôle).
 var mast_foot := 0.5
-## Modèles : planche "slalom" (de base) ou "rocket" (BABou rocket, pro) ;
+## Modèles : planche "slalom" (de base) ou "rocket" (BABOU STARSHIPS, pro) ;
 ## voile "slalom" (de base) ou "race" (voile course, pro).
 var board_model := "slalom"
 var sail_model := "slalom"

@@ -14,7 +14,7 @@ const BOOM_H := 1.12          # hauteur du wishbone sur le mât (identique pour 
 ## Référence Warp 7,8 m² ; les autres tailles suivent la racine de la surface.
 const REF_AREA := 7.8
 const REF_LUFF := 4.88
-const REF_BOOM := 2.16
+const REF_BOOM := 2.34
 const REF_MAST := 4.60
 const COLS := 13
 const ROWS := 29
@@ -83,6 +83,10 @@ var _bc := PackedColorArray()
 var _bi := PackedInt32Array()
 var _mat_batten: StandardMaterial3D
 var _arr := []
+var _brand_lbl: Array[Label3D] = []
+var _suv2 := PackedVector2Array()
+## Agitation du haut de chute sans latte (0 = vent nul, ~1 = vent apparent 14 m/s).
+var head_flick := 0.4
 var _hands := {"front": Vector3.ZERO, "back": Vector3.ZERO}
 var _harness := [Vector3.ZERO, Vector3.ZERO]
 
@@ -101,6 +105,22 @@ func _init() -> void:
 	_sail_mi.name = "Sail"
 	_sail_mi.mesh = _mesh
 	_turn.add_child(_sail_mi)
+	# marque SHOTSAIL imprimée le long du fourreau, des deux côtés
+	var font := UITheme._sport("BarlowCondensed-BoldItalic.ttf", ["Bahnschrift", "Arial"], 700)
+	for i in 2:
+		var lb := Label3D.new()
+		lb.name = "Brand%d" % i
+		lb.text = "SHOTSAIL"
+		lb.font = font
+		lb.font_size = 64
+		lb.pixel_size = 0.0042
+		lb.outline_size = 0
+		lb.shaded = true
+		lb.double_sided = false
+		lb.alpha_cut = Label3D.ALPHA_CUT_DISCARD
+		lb.modulate = Color(1, 1, 1)
+		_turn.add_child(lb)
+		_brand_lbl.append(lb)
 	_make_materials()
 	_alloc_buffers()
 	_rebuild()
@@ -170,7 +190,8 @@ func set_state(side: float, sheet_angle: float, camber: float, twist: float, flu
 		_belly = -_side
 	else:
 		_rot = lerpf(_rot, target, 1.0 - exp(-dt * 14.0))
-		_belly = move_toward(_belly, -_side, dt * 2.5)
+		# voiles à cambers : profil figé, il bascule d'un coup au changement d'amure
+		_belly = move_toward(_belly, -_side, dt * (12.0 if _race else 2.5))
 		_clock += dt
 	_turn.transform = Transform3D(Basis(Vector3.UP, _rot), Vector3.ZERO)
 	_camber = clampf(camber, 0.0, 1.0)
@@ -206,10 +227,10 @@ func _to_global_turn(p: Vector3) -> Vector3:
 # ---------------------------------------------------------------------------
 
 ## Cintre du mât : mât prébendé par la tension de guindant, le haut part nettement
-## vers l'arrière (~1 m en tête sur une 7,8 m²), courbe forte et régulière.
+## vers l'arrière (~1 m en tête sur une 7,8 m²), cintre concentré dans le haut.
 func mast_z(y: float) -> float:
 	var s := clampf(y / _mast_top_y, 0.0, 1.0)
-	return 1.0 * _k * pow(s, 1.75)
+	return 1.05 * _k * pow(s, 2.9)
 
 
 func mast_r(y: float) -> float:
@@ -255,10 +276,11 @@ func _sleeve_half(y: float, s: float) -> float:
 	return mast_r(y) + lerpf(0.022, 0.014, s) + 0.026 * bulge
 
 
-## Découpe en creux dans la bordure (relevée en arrondi), à ~22 % depuis le pied de mât.
+## Petite découpe en creux dans la bordure, aux 2/3 depuis le pied de mât (bas de voile seulement).
 func _foot_notch(u: float) -> float:
-	var d := (u - 0.22) / 0.075
-	return 0.13 * _k * exp(-pow(absf(d), 2.6))
+	var deep := 0.17 if _rafale else (0.14 if _race else 0.09)
+	var d := (u - 0.67) / (0.075 if _race else 0.06)
+	return deep * _k * exp(-pow(absf(d), 2.6))
 
 
 static func _bez3(a: Vector3, b: Vector3, c: Vector3, d: Vector3, t: float) -> Vector3:
@@ -274,9 +296,11 @@ func _alloc_buffers() -> void:
 	_sv.resize(COLS * ROWS)
 	_sn.resize(COLS * ROWS)
 	_suv.resize(COLS * ROWS)
+	_suv2.resize(COLS * ROWS)
 	for r in ROWS:
 		for c in COLS:
 			_suv[r * COLS + c] = Vector2(float(c) / (COLS - 1), 1.0 - float(r) / (ROWS - 1))
+			_suv2[r * COLS + c] = Vector2(float(c) / (COLS - 1) * 12.0, float(r) / (ROWS - 1) * 25.0)
 	for r in ROWS - 1:
 		for c in COLS - 1:
 			var a := r * COLS + c
@@ -360,7 +384,8 @@ func _rebuild() -> void:
 	# Voiles modernes (slalom / course) : têtière large coupée à plat, chute droite et
 	# tendue (à peine un rond), bordure découpée qui plonge vers le pied de mât.
 	var head_w := 0.58 if not _race else (0.68 if not _rafale else 0.8)
-	var head_r := Vector3(0.0, _head_y - 0.14 * _k, mast_z(_head_y) + head_w * _k)
+	# chute presque verticale : la têtière revient au-dessus du point d'écoute (voile large en haut)
+	var head_r := Vector3(0.0, _head_y - 0.14 * _k, maxf(mast_z(_head_y) + head_w * _k, clew.z - 0.48 * _k))
 	var l1 := clew.lerp(head_r, 0.33) + Vector3(0.0, 0.0, 0.045 * _k)
 	var l2 := clew.lerp(head_r, 0.67) + Vector3(0.0, 0.0, 0.045 * _k)
 	var f1 := tack.lerp(clew, 0.33) + Vector3(0.0, -0.1, 0.0)
@@ -372,7 +397,10 @@ func _rebuild() -> void:
 	# seules la chute et la bordure claquent vraiment. Le creux se perd en partie.
 	# RafaleSail : 3 cambers, rigide ; seul le haut de la chute (coin haut arrière) faseye.
 	var fl := _flutter * (0.5 if model == "race" else 1.0)
-	var depth_frac := (0.035 + 0.1 * _camber) * lerpf(1.3, 0.72, outhaul) * (1.0 - (0.15 if _rafale else 0.45) * fl)
+	var depth_frac := (0.035 + 0.1 * _camber) * lerpf(1.3, 0.72, outhaul) * (1.0 - (0.0 if _race else 0.45) * fl)
+	if _race:
+		# cambers : creux et position du creux tenus, quel que soit le réglage
+		depth_frac = (0.075 + 0.035 * _camber) * (1.0 - 0.1 * fl)
 	if _rafale:
 		depth_frac *= 1.12
 	var twist_max := (0.04 + 0.42 * _twist + lerpf(-0.05, 0.12, outhaul) + 0.1 * fl) * (0.7 if _rafale else 1.0)
@@ -383,8 +411,8 @@ func _rebuild() -> void:
 
 	for r in ROWS:
 		var v := float(r) / (ROWS - 1)
-		var lp := _luff_point(v, belly)
 		var rp := _bez3(clew, l1, l2, head_r, v)
+		var lp := _luff_point(_luff_v(v, rp.y), belly)
 		var ytop := lerpf(head_l.y, head_r.y, 0.5)
 		var row_y := (lp.y + rp.y) * 0.5
 		var hb := clampf((row_y - BOOM_H) / (ytop - BOOM_H), 0.0, 1.0)
@@ -412,11 +440,11 @@ func _rebuild() -> void:
 			var u := float(c) / (COLS - 1)
 			# Carreau de Coons sur le contour.
 			var fu := _bez3(tack, f1, f2, clew, u)
-			# encoche de bordure entre le pied de mât et le point d'écoute
-			fu.y += _foot_notch(u)
 			var tu := head_l.lerp(head_r, u)
 			var p := fu * (1.0 - v) + tu * v + lp * (1.0 - u) + rp * u \
 				- (tack * ((1.0 - u) * (1.0 - v)) + clew * (u * (1.0 - v)) + head_l * ((1.0 - u) * v) + head_r * (u * v))
+			# encoche : seulement la bordure, s'efface dès la première rangée
+			p.y += _foot_notch(u) * exp(-v / 0.02)
 			var prof := pow(u, 0.5) * (1.0 - u) / 0.385 if _rafale else pow(u, 0.75) * (1.0 - u) / 0.3027
 			var dz := p.z - lp.z
 			var x := belly * (depth * prof + dz * sb)
@@ -436,6 +464,13 @@ func _rebuild() -> void:
 				var slap := sin(tt * 9.0 + v * 17.0 + u * 4.0) + 0.4 * sin(tt * 13.5 + v * 29.0)
 				x += a_leech * free * slap
 				zf = -0.15 * a_leech * lk * absf(slap)
+			# haut de chute au-dessus de la dernière latte : jamais tenu, il faseye toujours un
+			# peu en mouvement (plus fort avec le vent apparent)
+			var hf := smoothstep(BATTENS[BATTENS.size() - 1], 0.97, v) * smoothstep(0.35, 0.95, u)
+			if hf > 0.0:
+				var ah := (0.012 + 0.05 * head_flick) * _k
+				x += ah * hf * (sin(tt * 8.5 + u * 7.0 + v * 21.0) + 0.5 * sin(tt * 14.0 + u * 13.0))
+				zf -= 0.25 * ah * hf * absf(sin(tt * 8.5 + u * 5.0))
 			_sv[r * COLS + c] = Vector3(x, p.y, lp.z + dz * cb + zf)
 	_accum_normals(_sv, _si, _sn)
 
@@ -469,6 +504,7 @@ func _rebuild() -> void:
 		_kv[base + 6] = Vector3(-h * km, y, mz + c * 0.12)
 		_kv[base + 7] = Vector3(-h * 0.8 * km, y, mz + c * 0.55)
 	_accum_normals(_kv, _ki, _kn)
+	_place_brand(belly)
 
 	# Bouts de harnais : boucles pendantes (gravité dans le repère tournant).
 	var down := Vector3.DOWN
@@ -502,9 +538,11 @@ func _rebuild() -> void:
 	_arr[Mesh.ARRAY_VERTEX] = _sv
 	_arr[Mesh.ARRAY_NORMAL] = _sn
 	_arr[Mesh.ARRAY_TEX_UV] = _suv
+	_arr[Mesh.ARRAY_TEX_UV2] = _suv2
 	_arr[Mesh.ARRAY_INDEX] = _si
 	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arr)
 	_arr[Mesh.ARRAY_TEX_UV] = null
+	_arr[Mesh.ARRAY_TEX_UV2] = null
 	_arr[Mesh.ARRAY_VERTEX] = _kv
 	_arr[Mesh.ARRAY_NORMAL] = _kn
 	_arr[Mesh.ARRAY_INDEX] = _ki
@@ -562,10 +600,10 @@ func _build_battens(belly: float) -> void:
 		var r0 := mini(int(rf), ROWS - 2)
 		var f := rf - r0
 		var base := b * BATTEN_R * BATTEN_P
-		var y := lerpf(TACK_Y, _head_y, bv)
+		var first := _sv[r0 * COLS].lerp(_sv[(r0 + 1) * COLS], f)
+		var y := first.y
 		var mz := mast_z(y)
 		var mr := mast_r(y)
-		var first := _sv[r0 * COLS].lerp(_sv[(r0 + 1) * COLS], f)
 		var rr := 0.0105 if bv < 0.8 else 0.008
 		for r in BATTEN_R:
 			var p: Vector3
@@ -610,6 +648,34 @@ func _build_battens(belly: float) -> void:
 
 
 ## Bord d'attaque de la membrane = bord de fuite du fourreau.
+## Lettrage du fourreau : à plat sur chaque flanc, lu de la tête vers le pied, centré vers
+## le milieu du guindant (là où le mât est presque droit).
+func _place_brand(belly: float) -> void:
+	var s := 0.5
+	var y := lerpf(TACK_Y, _head_y, s)
+	var mz := mast_z(y)
+	var dir := Vector3(0.0, -0.1, -(mast_z(y + 0.05) - mast_z(y - 0.05))).normalized()
+	var h := _sleeve_half(y, s)
+	var c := _sleeve_chord(s)
+	for i in _brand_lbl.size():
+		var sg := 1.0 if i == 0 else -1.0
+		var kp := 1.0 + 0.22 * belly * (1.0 - s) * sg
+		var nrm := Vector3(sg, 0.0, 0.0)
+		var up := nrm.cross(dir)
+		var lb := _brand_lbl[i]
+		lb.transform = Transform3D(Basis(dir, up, nrm), Vector3(sg * (h * kp + 0.004), y, mz + c * 0.36))
+		lb.font_size = 64
+		lb.pixel_size = 0.0042 * _k
+
+
+## Paramètre du guindant pour la rangée v : au-dessus du wishbone, la rangée part du mât à
+## peine plus bas que la chute (lattes presque horizontales, qui montent un peu vers la chute).
+func _luff_v(v: float, leech_y: float) -> float:
+	var s_match := clampf((leech_y - 0.07 * _k - TACK_Y) / (_head_y - TACK_Y), 0.0, 1.0)
+	var w := smoothstep(0.0, 0.22, v) * (1.0 - smoothstep(0.9, 1.0, v))
+	return lerpf(v, maxf(s_match, v), w)
+
+
 func _luff_point(v: float, belly: float) -> Vector3:
 	var y := lerpf(TACK_Y, _head_y, v)
 	var s := v
@@ -707,6 +773,8 @@ func _build_spars() -> ArrayMesh:
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.35
 	mat.metallic_specular = 0.6
+	# grain de sergé carbone sur mât et wishbone
+	G.add_micro_tri(mat, "carbon", 1.1, 22.0, 0.1)
 	st.set_material(mat)
 	return st.commit()
 
@@ -721,6 +789,8 @@ func _make_materials() -> void:
 	_mat_sail.roughness = 0.32
 	_mat_sail.metallic_specular = 0.65
 	_mat_sail.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# trame fine du monofilm / dacron (UV2 en ~20 cm)
+	G.add_micro_uv2(_mat_sail, "weave", 1.2)
 
 	_mat_sleeve = StandardMaterial3D.new()
 	_mat_sleeve.albedo_color = Color(accent.r * 0.55, accent.g * 0.55, accent.b * 0.55, 0.92)
@@ -728,38 +798,81 @@ func _make_materials() -> void:
 	_mat_sleeve.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mat_sleeve.backlight_enabled = true
 	_mat_sleeve.backlight = Color(0.5, 0.45, 0.4)
-	_mat_sleeve.roughness = 0.4
+	_mat_sleeve.roughness = 0.45
+	G.add_micro_tri(_mat_sleeve, "weave", 1.6, 14.0, 0.15)
 
 	_mat_line = StandardMaterial3D.new()
 	_mat_line.albedo_color = Color(0.1, 0.1, 0.11)
 	_mat_line.roughness = 0.8
 	_mat_line.cull_mode = BaseMaterial3D.CULL_DISABLED
+	G.add_micro_tri(_mat_line, "weave", 2.5, 60.0, 0.1)
 
 	_mat_batten = StandardMaterial3D.new()
 	_mat_batten.vertex_color_use_as_albedo = true
 	_mat_batten.roughness = 0.45
 	_mat_batten.metallic_specular = 0.5
+	G.add_micro_tri(_mat_batten, "weave", 1.4, 20.0, 0.12)
 
 
 ## Détails communs à toutes les voiles (u = 0 guindant, 1 chute ; v = 0 bordure, 1 têtière) :
 ## fourreaux des grandes lattes, lattes intermédiaires courtes côté chute, ruban de chute,
 ## renforts d'écoute, d'amure et de têtière, coutures fines.
+const BRAND := "SHOTSAIL"
+
+
+static func _brand_text(a: float, b: float) -> bool:
+	return G.block_text(BRAND, a, b)
+
+
+## Logo géométrique inventé : deux chevrons emboîtés qui pointent vers le guindant (vent),
+## barrés d'une lame en biais.
+static func _brand_logo(a: float, b: float) -> bool:
+	if a < 0.0 or a > 1.0 or b < 0.0 or b > 1.0:
+		return false
+	var y := absf(b - 0.5) * 2.0
+	var x := 1.0 - a
+	var ch1 := x > y * 0.55 and x < y * 0.55 + 0.26
+	var ch2 := x > y * 0.55 + 0.42 and x < y * 0.55 + 0.62 and y < 0.8
+	var blade := absf((b - 0.5) - (x - 0.5) * 0.9) < 0.05 and x > 0.15 and x < 0.95
+	return (ch1 or ch2) and not blade
+
+
+## Marquage : SHOTSAIL en bas de voile (dans le monofilm), logo dans le panneau haut.
+## u croît du guindant vers la chute : on écrit à rebours pour que le mot se lise côté vue.
+static func _brand(c: Color, u: float, v: float, ink: Color, logo: Color) -> Color:
+	if v > 0.115 and v < 0.17 and u > 0.18 and u < 0.78:
+		if _brand_text(1.0 - (u - 0.18) / 0.6, (v - 0.115) / 0.055):
+			return ink
+	if v > 0.74 and v < 0.84 and u > 0.22 and u < 0.58:
+		if _brand_logo(1.0 - (u - 0.22) / 0.36, (v - 0.74) / 0.1):
+			return logo
+	return c
+
+
 static func _sail_details(c: Color, u: float, v: float, batten: Color, trim: Color) -> Color:
 	# coutures horizontales fines entre panneaux (légèrement plus opaques)
 	if fposmod(v * 22.0 - u * 1.2, 1.0) < 0.018 and c.a > 0.2:
 		c = Color(c.r * 0.88, c.g * 0.88, c.b * 0.88, maxf(c.a, 0.6))
+	# lignes transverses : coutures et renforts verticaux qui croisent les lattes
+	for tu: float in [0.3, 0.52, 0.72]:
+		if absf(u - tu - 0.04 * v) < 0.0045 and v > 0.04 and v < 0.93:
+			c = Color(c.r * 0.72, c.g * 0.74, c.b * 0.76, maxf(c.a, 0.75))
 	# grandes lattes : fourreau sur toute la corde
 	for b: float in BATTENS:
 		var d := absf(v - b)
-		if d < 0.0055 and u < 0.988:
-			c = batten
-		elif d < 0.0085 and u < 0.988:
+		if d < 0.0095 and u < 1.0:
+			c = batten if d < 0.0075 else batten.darkened(0.3)
+		elif d < 0.012 and u < 0.988:
 			c = Color(c.r * 0.7, c.g * 0.7, c.b * 0.7, maxf(c.a, 0.85))
 	# lattes intermédiaires : courtes, entre deux grandes, côté chute
 	for k in BATTENS.size() - 1:
 		var mid := (float(BATTENS[k]) + float(BATTENS[k + 1])) * 0.5
-		if absf(v - mid) < 0.004 and u > 0.76 and u < 0.988:
+		if absf(v - mid) < 0.0065 and u > 0.8 and u < 1.0:
 			c = batten
+	# tendeurs de lattes qui dépassent à la chute
+	for b: float in BATTENS:
+		if absf(v - b) < 0.006 and u > 0.975:
+			c = Color(0.05, 0.05, 0.06, 1.0)
 	# ruban de chute et de bordure
 	if u > 0.986 or v < 0.008:
 		c = trim
@@ -778,12 +891,12 @@ static func _sail_details(c: Color, u: float, v: float, batten: Color, trim: Col
 ## bleu-vert soutenus, grand panneau blanc au milieu, fenêtre de monofilm clair en bas,
 ## panneau de bordure foncé, fourreau et lattes à la couleur d'accent.
 static func _sail_texture(acc: Color) -> ImageTexture:
-	var w := 256
-	var h := 512
+	var w := 512
+	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var teal := Color(0.03, 0.3, 0.33, 0.92)
 	var teal_dk := Color(0.02, 0.18, 0.21, 0.94)
-	var white := Color(0.96, 0.97, 0.97, 0.86)
+	var white := Color(0.95, 0.97, 0.98, 0.62)
 	var clear := Color(0.92, 0.95, 0.97, 0.12)
 	var trim := Color(0.06, 0.08, 0.09, 0.96)
 	var bat := Color(acc.r, acc.g, acc.b, 0.97)
@@ -792,25 +905,27 @@ static func _sail_texture(acc: Color) -> ImageTexture:
 		for x in w:
 			var u := (float(x) + 0.5) / w
 			var c := teal
-			# grand panneau blanc au milieu, coupe en biais
-			var lo := 0.2 + 0.08 * u
-			var hi := 0.6 - 0.12 * u
+			# grand monofilm blanc translucide dans le bas, limite haute en biais (monte vers
+			# le guindant), dégradé pointillé vers la couleur du haut
+			var hi := 0.5 - 0.1 * u
+			var lo := 0.1 - 0.04 * u
 			if v > lo and v < hi:
-				c = white.lerp(teal, smoothstep(0.7, 1.0, u) * 0.6)
-			# fenêtre de monofilm clair dans le bas, côté guindant
-			var win := _window(u, v, 0.08, 0.55, 0.07, 0.19)
-			if win == 1:
-				c = clear
-			elif win == 2:
-				c = trim
-			# fin liseré clair courbe sous le panneau du haut
-			if absf(v - (hi + 0.03 + 0.03 * sin(PI * u))) < 0.004 and u < 0.85:
+				c = white
+				# coutures verticales du monofilm
+				if fposmod(u * 5.0, 1.0) < 0.025:
+					c = Color(0.55, 0.62, 0.64, 0.8)
+				var fade := smoothstep(hi - 0.08, hi, v)
+				var dot := fposmod(u * 90.0, 1.0) < 0.5 and fposmod(v * 180.0, 1.0) < 0.5
+				if fade > 0.0 and (dot or fade > 0.8):
+					c = c.lerp(teal, fade)
+			# fin liseré clair courbe dans le panneau du haut
+			if absf(u - (0.12 + 0.25 * (v - 0.55))) < 0.006 and v > 0.58 and v < 0.95:
 				c = Color(0.9, 0.95, 0.96, 0.9)
 			if v > 0.8:
 				c = c.lerp(teal_dk, clampf((v - 0.8) / 0.12, 0.0, 1.0))
 			if v < 0.07 - 0.03 * u:
 				c = teal_dk
-			img.set_pixel(x, y, _sail_details(c, u, v, bat, trim))
+			img.set_pixel(x, y, _brand(_sail_details(c, u, v, bat, trim), u, v, Color(0.03, 0.2, 0.23, 0.95), Color(1, 1, 1, 0.97)))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -819,8 +934,8 @@ static func _sail_texture(acc: Color) -> ImageTexture:
 ## rouge, motif d'anneaux concentriques, grand panneau blanc en bas, panneaux rouges en
 ## bordure, liserés turquoise.
 static func _race_texture() -> ImageTexture:
-	var w := 256
-	var h := 512
+	var w := 512
+	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var violet := Color(0.24, 0.12, 0.62, 0.9)
 	var red := Color(0.86, 0.16, 0.16, 0.88)
@@ -850,7 +965,7 @@ static func _race_texture() -> ImageTexture:
 			# bande turquoise le long du guindant (derrière le fourreau)
 			if u < 0.035:
 				c = turq
-			img.set_pixel(x, y, _sail_details(c, u, v, navy, navy))
+			img.set_pixel(x, y, _brand(_sail_details(c, u, v, navy, navy), u, v, navy, Color(1, 1, 1, 0.97)))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -859,8 +974,8 @@ static func _race_texture() -> ImageTexture:
 ## bas, grand panneau central blanc qui fond vers le bleu-vert côté chute, fin liseré blanc
 ## courbe, coutures de panneaux, ruban de chute sombre.
 static func _rafale_texture() -> ImageTexture:
-	var w := 256
-	var h := 512
+	var w := 512
+	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var teal := Color(RAFALE_TEAL.r, RAFALE_TEAL.g, RAFALE_TEAL.b, 0.9)
 	var teal_dk := Color(0.01, 0.1, 0.12, 0.93)
@@ -889,7 +1004,7 @@ static func _rafale_texture() -> ImageTexture:
 				c = Color(c.r * 0.82, c.g * 0.82, c.b * 0.82, c.a)
 			if u > 0.88 and v < 0.03 + 0.4 * (u - 0.88):
 				c = orange
-			img.set_pixel(x, y, _sail_details(c, u, v, orange, dark))
+			img.set_pixel(x, y, _brand(_sail_details(c, u, v, orange, dark), u, v, dark, Color(1, 1, 1, 0.97)))
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

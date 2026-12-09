@@ -1561,6 +1561,8 @@ func _update_visuals(dt: float) -> void:
 	rig.transform = Transform3D(Basis(Vector3.RIGHT, -(_bob + _chop_p) * 0.85) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos())
 	var tw := clampf(0.3 + 0.5 * (1.0 - sheet) + 0.3 * (gust - 1.0), 0.1, 1.0)
 	# voile lattée : profil tenu, seule la chute vibre un peu
+	# haut de chute sans latte : gigote selon le vent apparent
+	rig.head_flick = clampf(app_wind.length() / 14.0, 0.0, 1.6)
 	rig.set_state(vis_side, sa, camber, tw, flutter * 0.3, dt)
 
 	rider.visible = Settings.get_q("rider")

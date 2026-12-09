@@ -33,11 +33,12 @@ func _ready() -> void:
 	_sets = [
 		["asset_1_rafalesail_rider", _scene_full.bind("rafale", "rocket"), Vector3(8.0, 3.0, 4.2), Vector3(0, 2.7, 0.7), 52.0],
 		["asset_2_voiles_slalom_course_rafale", _scene_sails, Vector3(11.0, 3.0, -2.0), Vector3(0, 2.7, 1.0), 50.0],
-		["asset_3_wishbone_dessus", _scene_full.bind("rafale", "slalom", false), Vector3(0.0, 5.2, 0.9), Vector3(0, 1.0, 0.9), 40.0],
+		["asset_3_wishbone_dessus", _scene_full.bind("rafale", "slalom", false), Vector3(-2.2, 8.5, 0.9), Vector3(0, 1.0, 0.9), 26.0],
 		["asset_4_planches_100L", _scene_boards, Vector3(0.0, 4.6, 0.01), Vector3(0, 0, 0), 42.0],
 		["asset_6_bouees_barge", _scene_buoys, Vector3(-2.5, 4.5, 17.0), Vector3(-1.0, 2.2, -2.0), 64.0],
 		["asset_7_pads_gros_plan", _scene_boards, Vector3(0.05, 0.45, 1.25), Vector3(-0.47, 0.0, 0.55), 38.0],
 		["asset_8_voile_profil", _scene_one_sail, Vector3(7.2, 2.6, 1.4), Vector3(0, 2.6, 1.1), 50.0],
+		["asset_9_carenes", _scene_boards_bottom, Vector3(0.0, 4.6, 0.01), Vector3(0, 0, 0), 42.0],
 		["asset_5_rider_cheveux_straps", _scene_full.bind("race", "rocket"), Vector3(1.9, 1.7, 1.6), Vector3(0.1, 1.15, 0.35), 45.0],
 	]
 	_next()
@@ -120,6 +121,14 @@ func _scene_one_sail() -> void:
 	r.configure(7.8, 0.6, "slalom")
 	r.set_state(1.0, 0.0, 0.6, 0.3, 0.6, 0.0)
 	r.set_state(1.0, 0.0, 0.6, 0.3, 0.6, 0.2)
+
+func _scene_boards_bottom() -> void:
+	var models := ["slalom", "rocket"]
+	for k in 2:
+		var b := Gear.build_board(Color(1.0, 0.42, 0.18), 44.0, models[k])
+		_root.add_child(b)
+		b.position = Vector3((k - 0.5) * 0.95, 0.1, 0)
+		b.rotation = Vector3(0, 0, PI)
 
 func _scene_boards() -> void:
 	var models := ["slalom", "rocket"]

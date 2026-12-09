@@ -9,7 +9,7 @@ signal back
 
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
-const BOARD_LABELS := {"slalom": "Planche de base", "rocket": "BABou rocket"}
+const BOARD_LABELS := {"slalom": "Planche de base", "rocket": "BABOU STARSHIPS"}
 const SAIL_LABELS := {"slalom": "Voile de base", "race": "Voile course", "rafale": "RafaleSail"}
 
 var _s := 1.0
