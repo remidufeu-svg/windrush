@@ -131,12 +131,14 @@ func stop() -> void:
 	active = false
 	phase = ""
 	_show_buoys(false)
+	_show_line(false)
 
 
 func update(dt: float, player_pos: Vector3) -> void:
 	if not active:
 		return
 	_update_buoys(dt, false)
+	_collide(dt)
 	var pp := Vector2(player_pos.x, player_pos.z)
 	if _have_prev and dt > 0.0:
 		_speed = lerpf(_speed, (pp - _last_pp).length() / dt, clampf(dt * 3.0, 0.0, 1.0))
@@ -206,6 +208,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 	_prev_lat = lat
 	_have_prev = true
 	_prev_line_is_start = leg != n_legs
+	_update_line()
 
 
 func get_spawn() -> Dictionary:
@@ -710,6 +713,7 @@ var _mat: ShaderMaterial
 var _band_mat: ShaderMaterial
 var _mark_mesh: ArrayMesh
 var _line_mesh: ArrayMesh
+var _logo_mesh: QuadMesh
 var _handle_mat: StandardMaterial3D
 const MARK_YELLOW := Color(1.0, 0.82, 0.02)
 
@@ -727,6 +731,17 @@ func _make_meshes() -> void:
 	# et en bas. Empannages : 1,5 m de large, 1,6 m de haut ; ligne : 1,15 m x 1,25 m.
 	_mark_mesh = inflatable_mesh(0.75, 0.8)
 	_line_mesh = inflatable_mesh(0.58, 0.62)
+	# logo ZEPHAL (marque inventée), imprimé sur le PVC : quad 2:1 posé sur chaque face
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.0, 0.5)
+	var lm := StandardMaterial3D.new()
+	lm.albedo_texture = load("res://assets/decals/zephal_logo.png")
+	lm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	lm.alpha_scissor_threshold = 0.5
+	lm.roughness = 0.2
+	lm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	qm.material = lm
+	_logo_mesh = qm
 
 
 ## Coussin gonflable : section en carré arrondi (superellipse) et profil vertical arrondi,
@@ -831,9 +846,20 @@ func _add_buoy(n: String, body: Mesh, half_w: float, half_h: float, draft: float
 		h.rotation = Vector3(0.0, 0.0, PI * 0.5)
 		h.scale = Vector3(1.0, 1.0, 1.6)
 		root.add_child(h)
+	# logo de la marque (inventée) sur les deux faces sans poignées, à mi-hauteur
+	var lw := half_w * 0.98
+	for f in 2:
+		var q := MeshInstance3D.new()
+		q.mesh = _logo_mesh
+		q.scale = Vector3(lw, lw, 1.0)
+		var a := float(f) * PI
+		q.rotation = Vector3(0.0, a, 0.0)
+		q.position = Vector3(sin(a), 0.0, cos(a)) * half_w * 1.045 + Vector3(0.0, half_h, 0.0)
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(q)
 	add_child(root)
 	_buoys.append({"node": root, "pos": pos, "draft": draft, "up": Vector3.UP,
-		"spin": randf() * TAU})
+		"spin": randf() * TAU, "hw": half_w, "hh": half_h, "off": Vector2.ZERO, "vel": Vector2.ZERO})
 
 
 func _show_buoys(v: bool) -> void:
@@ -850,8 +876,17 @@ func _update_buoys(dt: float, snap: bool) -> void:
 		var n: Node3D = b.node
 		var h := 0.0
 		var up := Vector3.UP
+		# bouée heurtée : elle recule puis revient sur son mouillage (ressort amorti)
+		if not snap and dt > 0.0:
+			var vel: Vector2 = b.vel
+			var off: Vector2 = b.off
+			vel += (-off * 2.5 - vel * 1.6) * dt
+			off += vel * dt
+			b.vel = vel
+			b.off = off
+		var bp: Vector2 = b.pos + b.off
 		if waves != null:
-			var s: Vector4 = waves.sample(b.pos.x, b.pos.y, t)
+			var s: Vector4 = waves.sample(bp.x, bp.y, t)
 			h = s.x
 			up = Vector3(-s.y, 1.0, -s.z).normalized()
 		var cur: Vector3 = b.up
@@ -859,4 +894,180 @@ func _update_buoys(dt: float, snap: bool) -> void:
 		b.up = cur
 		var q := Quaternion(Vector3.UP, cur)
 		var bs := Basis(q) * Basis(Vector3.UP, b.spin)
-		n.transform = Transform3D(bs, Vector3(b.pos.x, h - b.draft, b.pos.y))
+		n.transform = Transform3D(bs, Vector3(bp.x, h - b.draft, bp.y))
+
+
+# --- Collision avec les bouées ---------------------------------------------------------
+
+const HIT_SPEED := 2.0          # m/s : au-dessus, le choc fait tomber (Windsurfer.hit_obstacle)
+var _hit_cd := 0.0
+var hits := 0                   # nombre de bouées percutées pendant la manche (tests)
+
+## Boîte de collision orientée par bouée (cube gonflable) contre trois points de la planche
+## (nez, pieds, arrière) et le rider. Rapide : on percute et on tombe ; lent : on est repoussé.
+func _collide(dt: float) -> void:
+	_hit_cd = maxf(0.0, _hit_cd - dt)
+	var pl = main.get("player") if main != null else null
+	if pl == null:
+		return
+	var p3: Vector3 = pl.pos
+	var yaw: float = pl.yaw
+	var fw := Vector2(-sin(yaw), -cos(yaw))
+	var pts := [Vector2(p3.x, p3.z) + fw * 1.1, Vector2(p3.x, p3.z), Vector2(p3.x, p3.z) - fw * 1.0]
+	for b in _buoys:
+		if not b.node.visible:
+			continue
+		var c: Vector2 = b.pos + b.off
+		var top: float = b.node.position.y + 2.0 * float(b.hh)
+		if p3.y > top + 0.2:
+			continue                       # en l'air au-dessus de la bouée
+		var hw: float = float(b.hw) + 0.25
+		var sp: float = b.spin
+		for p: Vector2 in pts:
+			var d := (p - c).rotated(sp)  # repère de la bouée (rotation -spin autour de Y)
+			if absf(d.x) >= hw or absf(d.y) >= hw:
+				continue
+			# sortie par la face la plus proche
+			var push_l := Vector2(signf(d.x) * (hw - absf(d.x)), 0.0) if hw - absf(d.x) < hw - absf(d.y) \
+				else Vector2(0.0, signf(d.y) * (hw - absf(d.y)))
+			var push := push_l.rotated(-sp)
+			var spd: float = pl.vh.length()
+			var np: Vector3 = pl.pos
+			np.x += push.x
+			np.z += push.y
+			pl.pos = np
+			var n := push.normalized() if push.length() > 1e-4 else -fw
+			b.vel = b.vel - n * clampf(spd * 0.35, 0.3, 3.0)
+			if spd >= HIT_SPEED and _hit_cd <= 0.0:
+				_hit_cd = 1.5
+				hits += 1
+				pl.hit_obstacle("Bouée percutée !")
+				sound.emit("beep")
+			elif spd < HIT_SPEED:
+				# contact lent : on glisse le long de la bouée, la vitesse vers elle est annulée
+				var v2 := Vector2(pl.vh.x, pl.vh.z)
+				var into := v2.dot(n)
+				if into < 0.0:
+					v2 -= n * into
+					pl.vh = Vector3(v2.x, pl.vh.y, v2.y)
+			break
+
+
+# --- Ligne de départ sur l'eau ----------------------------------------------------------
+
+const LINE_RED := Color(0.95, 0.1, 0.08)
+const LINE_BLUE := Color(0.05, 0.45, 1.0)
+const DASH_L := 3.0
+const DASH_GAP := 2.0
+const ZONE_D := 9.0              # profondeur de la zone interdite hachurée, côté parcours
+var _line_mm: MultiMeshInstance3D
+var _zone_mm: MultiMeshInstance3D
+var _line_mat: StandardMaterial3D
+var _zone_mat: StandardMaterial3D
+var line_state := ""             # "red", "blue" ou "" (tests)
+
+func _make_line() -> void:
+	if _line_mm != null:
+		return
+	_line_mat = StandardMaterial3D.new()
+	_line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_line_mat.albedo_color = LINE_RED
+	_zone_mat = StandardMaterial3D.new()
+	_zone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_zone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_zone_mat.albedo_color = Color(LINE_RED, 0.55)
+	_zone_mat.no_depth_test = false
+	var dash := BoxMesh.new()
+	dash.size = Vector3(DASH_L, 0.05, 0.45)
+	dash.material = _line_mat
+	var hatch := BoxMesh.new()
+	hatch.size = Vector3(4.6, 0.04, 0.5)
+	hatch.material = _zone_mat
+	var n_d := int(ceil(LINE_HALF * 2.0 / (DASH_L + DASH_GAP))) + 1
+	_line_mm = _mk_mm(dash, n_d, "LigneDepart")
+	var n_h := int(LINE_HALF * 2.0 / 2.5) * 2
+	_zone_mm = _mk_mm(hatch, n_h, "ZoneInterdite")
+
+func _mk_mm(mesh: Mesh, n: int, nm: String) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = n
+	var mi := MultiMeshInstance3D.new()
+	mi.name = nm
+	mi.multimesh = mm
+	mi.top_level = true
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visible = false
+	add_child(mi)
+	return mi
+
+func _show_line(v: bool) -> void:
+	if _line_mm != null:
+		_line_mm.visible = v
+		_zone_mm.visible = v and line_state == "red"
+	if not v:
+		line_state = ""
+
+## Pointillés entre les deux bouées de départ, posés sur les vagues : rouges pendant la
+## procédure (et en départ volé), bleus au coup de corne jusqu'au franchissement. Côté
+## parcours, une bande de hachures rouges marque la zone interdite avant le départ.
+## Au dernier bord, la ligne d'arrivée est tracée en bleu.
+func _update_line() -> void:
+	_make_line()
+	if headings.is_empty():
+		return
+	var n_legs := headings.size()
+	var st := ""
+	var c := start_c
+	var h: Vector2 = headings[0]
+	if phase == "prep" or phase == "ocs":
+		st = "red"
+	elif phase == "racing" and leg == 0:
+		st = "blue"
+	elif phase == "racing" and leg == n_legs:
+		st = "blue"
+		c = finish_c
+		h = headings[n_legs - 1]
+	if st == "":
+		_line_mm.visible = false
+		_zone_mm.visible = false
+		line_state = ""
+		return
+	line_state = st
+	_line_mat.albedo_color = LINE_RED if st == "red" else LINE_BLUE
+	_line_mm.visible = true
+	_zone_mm.visible = st == "red"
+	var waves = main.get("waves") if main != null else null
+	var t: float = main.get("time_s") if main != null and main.get("time_s") != null else 0.0
+	var perp := Vector2(-h.y, h.x)
+	var mm := _line_mm.multimesh
+	var ll := LINE_HALF * 2.0 - 2.0
+	for i in mm.instance_count:
+		var u := -ll * 0.5 + DASH_L * 0.5 + float(i) * (DASH_L + DASH_GAP)
+		if u > ll * 0.5:
+			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
+			continue
+		mm.set_instance_transform(i, _on_water(waves, t, c + perp * u, perp, 0.06))
+	if st == "red":
+		# hachures obliques sur trois rangées, côté parcours (au-delà de la ligne)
+		var zm := _zone_mm.multimesh
+		var per_row := zm.instance_count / 2
+		var diag := (perp + h).normalized()
+		for r in 2:
+			for i in per_row:
+				var u := -LINE_HALF + 2.5 + float(i) * 2.5
+				var p := c + perp * u + h * (3.4 + float(r) * 3.3)
+				zm.set_instance_transform(r * per_row + i, _on_water(waves, t, p, diag, 0.08))
+
+func _on_water(waves, t: float, p: Vector2, along: Vector2, lift: float) -> Transform3D:
+	var y := 0.0
+	var up := Vector3.UP
+	if waves != null:
+		var s: Vector4 = waves.sample(p.x, p.y, t)
+		y = s.x
+		up = Vector3(-s.y, 1.0, -s.z).normalized()
+	var x := Vector3(along.x, 0.0, along.y)
+	var z := x.cross(up).normalized()
+	x = up.cross(z).normalized()
+	return Transform3D(Basis(x, up, z), Vector3(p.x, y + lift, p.y))

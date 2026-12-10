@@ -77,6 +77,7 @@ func _label(text: String, variation: String = "") -> Label:
 
 func _hint() -> Label:
 	var l := _label("", "DimLabel")
+	l.visible = false
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_font_size_override("font_size", UITheme.px(15, _s))
 	l.custom_minimum_size = Vector2(_p(200), 0)
@@ -111,7 +112,7 @@ func _segmented(v: VBoxContainer, values: Array, fmt: Callable, part: String) ->
 	v.add_child(h)
 	return out
 
-func _slider(v: VBoxContainer, left: String, right: String, part: String) -> HSlider:
+func _slider(v: VBoxContainer, _left: String, _right: String, part: String) -> HSlider:
 	var sl := HSlider.new()
 	sl.min_value = 0.0
 	sl.max_value = 1.0
@@ -120,12 +121,6 @@ func _slider(v: VBoxContainer, left: String, right: String, part: String) -> HSl
 	sl.value_changed.connect(_on_slide.bind(part))
 	sl.drag_started.connect(func() -> void: focus_part.emit(part))
 	v.add_child(sl)
-	var h := HBoxContainer.new()
-	var l := _label(left.to_upper(), "CapsLabel")
-	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	h.add_child(l)
-	h.add_child(_label(right.to_upper(), "CapsLabel"))
-	v.add_child(h)
 	return sl
 
 func _build() -> void:
@@ -146,48 +141,44 @@ func _build() -> void:
 	var pc := PanelContainer.new()
 	pc.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	pc.mouse_filter = Control.MOUSE_FILTER_STOP
-	pc.anchor_left = 0.5
+	pc.anchor_left = 0.42
 	pc.anchor_right = 1.0
 	pc.anchor_top = 0.0
 	pc.anchor_bottom = 1.0
-	pc.offset_left = _p(24)
-	pc.offset_right = -_p(32)
-	pc.offset_top = _p(32)
-	pc.offset_bottom = -_p(32)
+	pc.offset_left = 0.0
+	pc.offset_right = -_p(64)
+	pc.offset_top = _p(56)
+	pc.offset_bottom = -_p(48)
 	add_child(pc)
 
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	pc.add_child(scroll)
-	var m := MarginContainer.new()
-	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		m.add_theme_constant_override(side, roundi(_p(14)))
-	scroll.add_child(m)
+	# pas de défilement : tout tient à l'écran (titres et boutons seulement, sans descriptions)
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", roundi(_p(8)))
-	m.add_child(v)
+	pc.add_child(v)
 
-	v.add_child(_label("PRÉPARATION", "AccentLabel"))
 	v.add_child(_label("MATÉRIEL", "HeaderLabel"))
 	_wind_label = _label("", "DimLabel")
+	_wind_label.visible = false
 	v.add_child(_wind_label)
-	v.add_child(HSeparator.new())
+	v.add_child(_gap(14))
 
-	# Réglages (colonne gauche) et estimations (colonne droite)
+	# CHOIX (colonne gauche) et ESTIMATION (colonne droite), bien séparés
 	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", roundi(_p(28)))
+	cols.add_theme_constant_override("separation", roundi(_p(72)))
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(cols)
 	var left := VBoxContainer.new()
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.size_flags_stretch_ratio = 1.5
-	left.add_theme_constant_override("separation", roundi(_p(8)))
+	left.size_flags_stretch_ratio = 1.6
+	left.add_theme_constant_override("separation", roundi(_p(7)))
 	cols.add_child(left)
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.add_theme_constant_override("separation", roundi(_p(8)))
+	right.add_theme_constant_override("separation", roundi(_p(10)))
 	cols.add_child(right)
+	left.add_child(_label("CHOIX", "SubHeader"))
+	left.add_child(_gap(4))
 
 	_section(left, "Planche", "board_model")
 	_board_btns = _model_picker(left, "board_model", UITheme.class_const("Gear", "BOARD_MODELS", ["slalom", "rocket"]), BOARD_LABELS, "board")
@@ -224,7 +215,8 @@ func _build() -> void:
 	_hints["mastfoot"] = _hint()
 	left.add_child(_hints["mastfoot"])
 
-	right.add_child(_label("ESTIMATIONS", "CapsLabel"))
+	right.add_child(_label("ESTIMATION", "SubHeader"))
+	right.add_child(_gap(4))
 	_power = _PowerGauge.new()
 	_power.s = _s
 	_power.custom_minimum_size = Vector2(0, _p(78))
@@ -237,7 +229,6 @@ func _build() -> void:
 	_stat_meter(right, "upwind", "Remontée au vent")
 	_stat_meter(right, "control", "Contrôle")
 
-	v.add_child(HSeparator.new())
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", roundi(_p(12)))
 	v.add_child(foot)
@@ -266,6 +257,11 @@ static func _whiten(t: Theme, s: float) -> void:
 	t.set_color("font_color", "ValueLabel", Color.WHITE)
 	t.set_color("font_color", "DimLabel", Color(1, 1, 1, 0.66))
 	t.set_color("font_color", "Label", Color.WHITE)
+	# titres de colonne (CHOIX, ESTIMATION) : police du titre, blanc
+	t.set_type_variation("SubHeader", "Label")
+	t.set_font("font", "SubHeader", title)
+	t.set_font_size("font_size", "SubHeader", UITheme.px(28, s))
+	t.set_color("font_color", "SubHeader", Color.WHITE)
 	var ink := Color(0.04, 0.06, 0.1)
 	for typ in ["Button", "BigButton", "AccentButton"]:
 		var mh: float = 16.0 if typ == "Button" else 26.0
@@ -301,9 +297,9 @@ static func _whiten(t: Theme, s: float) -> void:
 func _draw() -> void:
 	var w := size.x
 	var h := size.y
-	var x0 := w * 0.35
+	var x0 := w * 0.28
 	var c0 := Color(0.0, 0.02, 0.05, 0.0)
-	var c1 := Color(0.0, 0.02, 0.05, 0.72)
+	var c1 := Color(0.0, 0.02, 0.05, 0.78)
 	draw_polygon(PackedVector2Array([Vector2(x0, 0), Vector2(w, 0), Vector2(w, h), Vector2(x0, h)]),
 		PackedColorArray([c0, c1, c1, c0]))
 

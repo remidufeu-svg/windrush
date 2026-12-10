@@ -54,6 +54,9 @@ uniform vec2 sh_tri[3];      // voile : point d'amure, tête, point d'écoute
 uniform vec4 sh_board;       // centre x, z, axe x, z
 uniform vec4 sh_body;        // segment pieds -> tête (x0, z0, x1, z1)
 uniform float sh_on = 0.0;   // intensité (0 : pas d'ombre)
+// planche : centre x, z et axe avant x, z ; vitesse en m/s (micro-mousse et petits remous autour)
+uniform vec4 board_fx = vec4(0.0, 0.0, 0.0, -1.0);
+uniform float board_spd = 0.0;
 
 // impacts de pluie : petits anneaux qui s'ouvrent et s'effacent (deux couches de cellules)
 vec2 rain_ripples(vec2 p, float t, float amount) {
@@ -203,21 +206,25 @@ vec2 wake_at(vec2 p) {
 	float n3 = texture(smooth_tex, vec2(along * 0.035 + 0.6, 0.21)).r;
 	float ad = best;
 	// écartement lent et irrégulier (pas un V tiré à la règle)
-	float off = 0.22 + bage * (0.16 + 0.42 * bstr) + (n3 - 0.5) * 0.5 * min(bage, 1.5);
-	float wdt = 0.34 + bage * 0.12;
+	// étroit sous la planche, puis le V s'ouvre franchement en vieillissant, avec des bords qui ondulent
+	float off = 0.05 + bage * (0.22 + 0.75 * bstr) * (0.6 + 0.4 * min(bage, 1.0)) + (n3 - 0.5) * 0.9 * min(bage, 2.0);
+	float wdt = 0.16 + bage * 0.2;
 	float x = (ad - off) / wdt;
 	float ridge = exp(-x * x);
 	float hfade = exp(-bage / 2.6);
 	float trough = exp(-pow(ad / max(off * 0.8, 0.2), 2.0)) * exp(-bage / 1.4);
 	float h = bstr * (0.1 * ridge * hfade * lee - 0.05 * trough) * smoothstep(0.0, 0.09, bage);
 	// écume : étroite, cassée par le bruit, dissipée en ~2 s
-	float wf = 0.14 + bage * 0.1 + n1 * 0.12;
+	float wf = 0.05 + bage * 0.16 + n1 * 0.14 * min(bage, 1.5);
 	float band = exp(-pow((ad - off) / wf, 2.0));
 	float broken = smoothstep(0.25 + bage * 0.18, 0.7 + bage * 0.1, n2 * 0.6 + n1 * 0.6);
-	float ffade = exp(-bage / 1.5);
+	float ffade = exp(-bage / 1.25);
 	float foam = bstr * lee * band * mix(1.0, broken, smoothstep(0.0, 0.5, bage)) * ffade * 2.0;
+	// bouffées irrégulières le long de la trace : gerbes plus ou moins fortes, jamais une bande régulière
+	float burst = texture(smooth_tex, vec2(along * 0.45, 0.13 + sign(sd) * 0.3)).r;
+	foam *= mix(0.4, 1.35, smoothstep(0.25, 0.75, burst));
 	// gerbe à la poupe : eau blanche brassée, large et éclatée, très courte
-	float churn = exp(-pow(ad / (0.28 + bage * 0.5), 2.0)) * exp(-bage / 0.5);
+	float churn = exp(-pow(ad / ((0.12 + bage * 0.3) * (0.7 + 0.6 * n1)), 2.0)) * exp(-bage / 0.45);
 	foam = max(foam, bstr * churn * (0.35 + 0.9 * n2) * 1.4);
 	// mousse éparse qui reste un peu plus longtemps autour de la trace
 	float resid = smoothstep(0.55, 0.85, n2) * exp(-pow((ad - off) / (wf * 2.5), 2.0)) * exp(-bage / 3.5) * 0.5;
@@ -389,6 +396,14 @@ void fragment() {
 		float e = 0.12;
 		grad += vec2(wake_at(p + vec2(e, 0.0)).x - wk.x, wake_at(p + vec2(0.0, e)).x - wk.x) / e;
 	}
+	// petits remous autour de la planche : l'eau bouge un peu sous et autour du rider
+	vec2 bdl = p - board_fx.xy;
+	float br2 = dot(bdl, bdl);
+	if (br2 < 30.0) {
+		float rr = exp(-br2 / 5.0) * (0.35 + 0.65 * clamp(board_spd / 7.0, 0.0, 1.0));
+		vec2 rp = p * 0.9 + vec2(time_s * 0.55, -time_s * 0.4);
+		grad += rr * 0.16 * (vec2(texture(smooth_tex, rp).r, texture(smooth_tex, rp + 0.5).r) - 0.5) * 2.0;
+	}
 	vec3 n = normalize(vec3(-grad.x, 1.0, -grad.y));
 
 	// risées : plaques de rides plus serrées et plus sombres qui avancent avec le vent
@@ -471,12 +486,12 @@ void fragment() {
 		vec3 behind = textureLod(screen_tex, ruv, 0.0).rgb;
 		vec3 trans = exp(-absorb * thick * 1.2);
 		// eau bretonne : claire sur le sable, vite opaque dès 3 à 4 m
-		transp = clamp(exp(-thick * 0.7), 0.0, 1.0);
+		transp = clamp(exp(-thick * 1.35), 0.0, 1.0) * 0.8;
 		// tout ce qu'on voit à travers l'eau vire au bleu : le rouge est absorbé d'abord, puis
 		// la diffusion noie l'image dans le bleu-vert avec l'épaisseur ; turquoise sur le sable
 		float sand = 1.0 - smoothstep(0.5, 4.0, depth);
 		vec3 tint = mix(inscatter, vec3(0.08, 0.42, 0.44), sand);
-		vec3 seen = mix(behind * trans, tint, 1.0 - exp(-thick * 0.55));
+		vec3 seen = mix(behind * trans, tint, 1.0 - exp(-thick * 0.95));
 		emit += seen * transp * 0.85;
 	}
 
@@ -572,6 +587,22 @@ void fragment() {
 		float wl = clamp(wk.y, 0.0, 1.0);
 		float wt = wl * (0.35 + 0.75 * lace + 0.35 * (1.0 - smoothstep(0.0, 0.3, cells2)));
 		foam = max(foam, smoothstep(0.32, 0.55, wt) * 0.97 + wl * 0.08);
+		// micro-mousse : petites bulles blanches éparses autour de la planche et du rider,
+		// plus nombreuses à l'arrière et avec la vitesse
+		if (br2 < 49.0) {
+			vec2 ax = board_fx.zw;
+			vec2 bl = vec2(dot(bdl, ax), dot(bdl, vec2(-ax.y, ax.x)));
+			float bk = max(-bl.x, 0.0);
+			float ell = length(vec2(bl.x / (1.5 + bk * 0.5), bl.y / (0.7 + bk * 0.1)));
+			float zone_m = 1.0 - smoothstep(0.5, 1.6, ell);
+			float spd = clamp(board_spd / 8.0, 0.2, 1.0);
+			vec2 mp = p + ax * time_s * 0.05;
+			float b1 = 1.0 - smoothstep(0.0, 0.1, texture(lace_tex, mp * 2.3 + 0.13).r);
+			float b2 = 1.0 - smoothstep(0.0, 0.14, texture(lace_tex, mp * 4.1 + 0.57).r);
+			float patchy = smoothstep(0.35, 0.7, texture(smooth_tex, mp * 0.7 + 0.29).r);
+			float micro = zone_m * spd * max(b1 * 0.9, b2 * 0.6) * mix(0.3, 1.0, patchy);
+			foam = max(foam, micro * 0.85);
+		}
 		// au loin le détail se perd : densité moyenne, encore modulée par les grandes taches
 		foam = mix(foam, foam_cov * (0.22 + 0.4 * blob), smoothstep(220.0, 1100.0, v_dist));
 		foam *= clamp(1.0 - v_dist / 2500.0, 0.0, 1.0);

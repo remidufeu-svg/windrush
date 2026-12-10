@@ -54,7 +54,7 @@ func _build_streaks() -> void:
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m.vertex_color_use_as_albedo = true
-	m.albedo_color = Color(0.82, 0.86, 0.9, 0.11)
+	m.albedo_color = Color(0.82, 0.86, 0.9, 0.055)
 	m.roughness = 1.0
 	m.disable_receive_shadows = true
 	m.proximity_fade_enabled = true
@@ -130,7 +130,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		orbit.y = clampf(orbit.y - e.relative.y * Settings.mouse_sens * 0.01, -0.5, 0.9)
 
 ## Trois vues : poursuite (derrière, décalée au vent), cinéma de côté, embarquée (FPS).
-const MODES := [0, 2, 3]
+## Vues : poursuite (3e personne), caméra sur perche, POV dans la tête du rider.
+const MODES := [0, 3, 4]
 func cycle() -> void:
 	var i := MODES.find(mode)
 	mode = MODES[(i + 1) % MODES.size()]
@@ -178,6 +179,8 @@ func focus_orbit(f: Dictionary, dt: float) -> void:
 func follow(dt: float) -> void:
 	if player == null:
 		return
+	if intro != null and intro.active:
+		intro.pre(self)
 	var speed := player.vh.length()
 	var s01 := clampf(speed / 14.0, 0.0, 1.0)
 	var heading := player.yaw
@@ -199,11 +202,11 @@ func follow(dt: float) -> void:
 	match mode:
 		0:
 			# au planing on reste près du rider : le recul ne grandit presque plus avec la vitesse
-			var dist := 5.0 + s01 * 0.3
+			var dist := 4.6 + s01 * 0.4
 			# légèrement au vent pour voir la voile de trois quarts
 			# en saut : recul et hauteur pour garder rider, voile et réception dans le cadre
 			dist += 3.2 * _air
-			desired = target + back * dist + side_dir * (player.side * 1.7 - _turn_lag) + Vector3(0, 0.9 + orbit.y * 4.0 + s01 * 0.2 + 1.6 * _air, 0)
+			desired = target + back * dist + side_dir * (player.side * 1.3 - _turn_lag) + Vector3(0, -0.45 + orbit.y * 4.0 + s01 * 0.15 + 1.9 * _air, 0)
 		1:
 			desired = target + back * 16.0 + Vector3(0, 7.0 + orbit.y * 10.0, 0)
 		2:
@@ -214,19 +217,24 @@ func follow(dt: float) -> void:
 			var head: Vector3 = player.rider.head_global() if player.rider.visible else target + Vector3(0, 0.3, 0)
 			var fwd_b := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
 			var side_b := Vector3(cos(player.yaw), 0, -sin(player.yaw))
-			desired = head - fwd_b * 1.25 + side_b * player.side * 0.55 + Vector3(0, 0.45, 0)
+			if mode == 4:
+				# POV : dans la tête, décalé vers le bord où se tient le rider (côté au vent)
+				desired = head - fwd_b * 0.35 + side_b * player.side * 0.6 + Vector3(0, 0.18, 0)
+			else:
+				desired = head - fwd_b * 1.9 + side_b * player.side * 0.95 + Vector3(0, 0.15, 0)
 			# caméra fixée au matériel : elle gîte avec la planche
 			_bank = lerpf(_bank, -player.roll * 0.8, 1.0 - exp(-6.0 * dt))
-	if mode == 3:
+	if mode >= 3:
 		_pos = desired
 	else:
 		# suivi souple : la caméra traîne un peu derrière la planche (inertie)
-		_pos = _pos.lerp(desired, 1.0 - exp(-(3.2 if mode != 1 else 2.2) * dt))
+		_pos = _pos.lerp(desired, 1.0 - exp(-(5.0 if mode != 1 else 2.2) * dt))
 	var wh := waves.sample(_pos.x, _pos.z, main.time_s).x
-	_pos.y = maxf(_pos.y, wh + 0.7)
+	_pos.y = maxf(_pos.y, wh + 0.55)
 	# --- chute : départ de la vrille ---
 	var falling := player.state_name() == "fall"
-	if falling and not _was_fall and Settings.get_q("camera_shake"):
+	# la vrille de chute n'a de sens qu'en vue subjective ; en 3e personne on regarde la chute de loin
+	if falling and not _was_fall and mode == 4 and Settings.get_q("camera_shake"):
 		var sp := clampf(speed / 9.0, 0.4, 1.4)
 		_tumble_t = 0.0
 		_tumble_w = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized() * randf_range(5.0, 9.0) * sp
@@ -259,7 +267,7 @@ func follow(dt: float) -> void:
 			_tumble_t = -1.0
 	# vue embarquée : les gerbes viennent perler sur l'objectif
 	_pov_spray_cd -= dt
-	if mode == 3 and player.planing > 0.5 and player.chatter > 0.35 and _pov_spray_cd <= 0.0 and main.get("weather") != null:
+	if mode >= 3 and player.planing > 0.5 and player.chatter > 0.35 and _pov_spray_cd <= 0.0 and main.get("weather") != null:
 		_pov_spray_cd = randf_range(1.2, 3.5)
 		main.weather.splash_wet(0.35 + 0.3 * player.chatter)
 	var shake := Vector3.ZERO
@@ -286,22 +294,26 @@ func follow(dt: float) -> void:
 		var fast := player.planing * smoothstep(0.35, 1.0, s01)
 		streaks.emitting = Settings.get_q("speed_lines") and fast > 0.05 and player.on_water
 		streaks.amount_ratio = clampf(fast, 0.05, 1.0)
-	var look := target + Vector3(-sin(player.yaw), 0, -cos(player.yaw)) * (3.0 + s01 * 4.0)
-	if in_air and mode == 0:
+	# près de l'eau, regard porté loin devant (vers l'horizon)
+	var look := target + Vector3(-sin(player.yaw), 0, -cos(player.yaw)) * (9.0 + s01 * 6.0) + Vector3(0, -0.5, 0)
+	if _air > 0.01 and mode == 0:
 		# regarde entre le rider et l'eau en dessous : la réception reste visible
 		look = look.lerp(player.global_position + Vector3(0, 0.6, 0), 0.35 * _air)
-	if mode == 3:
+	if mode >= 3:
 		# vue embarquée : tourne avec la planche ; la souris permet de regarder autour
 		var ly := player.yaw + orbit.x
 		look = player.global_position + Vector3(0, 0.9 + orbit.y * 6.0, 0) + Vector3(-sin(ly), 0.0, -cos(ly)) * 9.0
+		if mode == 4:
+			# regard vers l'avant, un peu au vent du mât : la voile reste sur le côté de l'image
+			look += Vector3(cos(ly), 0.0, -sin(ly)) * player.side * 1.2 + Vector3(0, -1.4, 0)
 	# point visé lissé : plus d'à-coups quand la planche tape le clapot
-	if mode != 3:
+	if mode < 3:
 		if _look_s == Vector3.INF or _look_s.distance_to(look) > 30.0:
 			_look_s = look
 		_look_s = _look_s.lerp(look, 1.0 - exp(-4.0 * dt))
 		look = _look_s
 	look_at(look, Vector3.UP)
-	if mode == 3:
+	if mode >= 3:
 		rotate_object_local(Vector3.FORWARD, _bank)
 		# caméra fixée sur perche : elle encaisse le clapot (petits coups en tangage)
 		rotate_object_local(Vector3.RIGHT, (player.pitch_v * 0.012 + player.chatter * 0.02 * sin(_shake_t * 31.0)))
@@ -310,9 +322,21 @@ func follow(dt: float) -> void:
 		rotate_object_local(Vector3.UP, _tumble_a.y)
 		rotate_object_local(Vector3.FORWARD, _tumble_a.z)
 	# champ de vision qui s'ouvre fort au planing : c'est lui qui donne la vitesse
-	var fov_t := 62.0 + s01 * 8.0 + player.planing * s01 * 10.0
+	var fov_t := 56.0 + s01 * 5.0 + player.planing * s01 * 7.0
 	if mode == 3:
-		fov_t = 104.0 + player.planing * s01 * 6.0   # grand angle fixe de caméra embarquée
+		fov_t = 82.0 + player.planing * s01 * 5.0    # caméra sur perche, grand angle modéré
+	elif mode == 4:
+		fov_t = 92.0 + player.planing * s01 * 5.0    # POV : large sans déformer
 	_surge = maxf(_surge - dt * 1.3, 0.0)
 	fov_t += 9.0 * _surge * _surge
 	fov = lerpf(fov, fov_t, 1.0 - exp(-(2.5 + 6.0 * _surge) * dt))
+	if intro != null and intro.active:
+		intro.post(self, dt)
+
+## Intro à l'arrivée en jeu (vue de la baie de loin puis descente derrière le rider) : voir CameraIntro.
+var intro: CameraIntro = null
+func play_intro(hud: CanvasItem = null) -> void:
+	if intro == null:
+		intro = CameraIntro.new()
+		add_child(intro)
+	intro.play(self, hud)

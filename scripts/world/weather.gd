@@ -107,13 +107,23 @@ func _target() -> Dictionary:
 	var base_gust: float = _custom.get("gust", L.gust) if _offset == 0 else L.gust
 	var base_swell: float = _custom.get("swell", L.swell) if _offset == 0 else L.swell
 	var g := maxf(grain_k, storm)
+	var cover: float = lerpf(L.cover, 1.0, g)
+	var dark: float = lerpf(L.dark, maxf(L.dark, 0.72) + 0.12, g)
+	var rain: float = maxf(L.rain, 0.85 * smoothstep(0.35, 0.8, g))
+	# ciel choisi dans les réglages : il remplace celui du niveau de vent (les grains restent)
+	var ciel := int(Settings.get("ciel")) if Settings.get("ciel") != null else 0
+	if ciel > 0 and storm <= 0.0:
+		var sk: Array = [[0.0, 0.0, 0.0], [0.28, 0.0, 0.0], [0.66, 0.22, 0.0], [0.95, 0.6, 0.35]][ciel]
+		cover = lerpf(sk[0], 1.0, grain_k * 0.6)
+		dark = lerpf(sk[1], maxf(sk[1], 0.6), grain_k * 0.6)
+		rain = maxf(sk[2], 0.6 * smoothstep(0.35, 0.8, grain_k)) if ciel > 1 else 0.0
 	return {
 		"kts": base_kts * (1.0 + 0.35 * g),
 		"gust": minf(base_gust + 15.0 * g, 35.0),
 		"swell": base_swell,
-		"cover": lerpf(L.cover, 1.0, g),
-		"dark": lerpf(L.dark, maxf(L.dark, 0.72) + 0.12, g),
-		"rain": maxf(L.rain, 0.85 * smoothstep(0.35, 0.8, g)),
+		"cover": cover,
+		"dark": dark,
+		"rain": rain,
 	}
 
 ## Gerbe dans la figure : l'objectif se couvre d'eau.

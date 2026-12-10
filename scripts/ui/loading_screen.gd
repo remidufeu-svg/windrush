@@ -1,12 +1,12 @@
 class_name LoadingScreen
 extends Control
-## Écran de chargement : photo du rider au planing vue de face en fond (avec grain animé et
-## vignettage), titre et barre de progression en bas à droite, alignés à droite.
+## Écran de chargement : fond bleu uni, logo et barre de progression en bas à droite.
 ## Barre blanche épaisse découpée en crans en parallélogrammes penchés. Angles droits partout.
 
 const BG_PATH := "res://assets/ui/loading_bg.jpg"
 const LOGO_PATH := "res://assets/ui/logo_windrush.png"
 const SEGMENTS := 20
+const BLUE := Color(0.035, 0.2, 0.62)
 
 var progress := 0.0
 var _shown := 0.0
@@ -50,8 +50,6 @@ func _ready() -> void:
 	_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if ResourceLoader.exists(BG_PATH):
-		_bg.texture = load(BG_PATH)
 	if ResourceLoader.exists(LOGO_PATH):
 		_logo = load(LOGO_PATH)
 	add_child(_bg)
@@ -62,6 +60,7 @@ func _ready() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
 	_fx.material = mat
+	_fx.visible = false
 	add_child(_fx)
 	_fg = Control.new()
 	_fg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -109,7 +108,7 @@ func _process(dt: float) -> void:
 		_fg.queue_redraw()
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.055, 0.065, 0.075))
+	draw_rect(Rect2(Vector2.ZERO, size), BLUE)
 
 func _draw_fg() -> void:
 	var sz := size
@@ -133,7 +132,7 @@ func _draw_fg() -> void:
 		_fg.draw_colored_polygon(poly, Color(1, 1, 1, a * enter))
 	# logo aligné à droite au-dessus de la barre
 	if _logo != null:
-		var lh := 150.0 * s
+		var lh := 190.0 * s
 		var lw := lh * float(_logo.get_width()) / float(_logo.get_height())
 		_fg.draw_texture_rect(_logo, Rect2(Vector2(mx - lw, by - bh - 18.0 * s - lh), Vector2(lw, lh)), false, Color(1, 1, 1, enter))
 	# pourcentage discret à gauche de la barre

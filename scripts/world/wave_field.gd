@@ -17,6 +17,9 @@ var a_list := PackedVector4Array()   # dir.x, dir.z, longueur d'onde, amplitude
 var b_list := PackedVector4Array()   # cambrure Q, phase, famille, célérité
 var terrain: Terrain
 var shore_on := true
+var chop := 1.0          # échelle de la mer du vent (clapot) : < 1 = plan d'eau plus lisse
+var swell_style := ""    # "jump" = houle régulière, courte et marquée, qui fait des tremplins
+var surf := 1.0          # échelle des vagues de bord (mode VAGUE : > 1 = grosses déferlantes)
 var giga := 0.0   # mode Nazaré : 0 = normal, 1 = houle géante en séries
 var wind: Wind    # risées (mêmes plaques que gust_tex du shader) : elles creusent le clapot
 var sea_dir := Vector2(1.0, 0.0)   # sens de la mer du vent (uniforme sea_dir du shader)
@@ -29,7 +32,13 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	var sw := swell_m * (0.65 + 0.35 * wf)
 	# par paliers (pas en continu, sinon toute la mer glisserait) : houle de tempête très longue
 	var lm := 1.0 if swell_m < 1.8 else (1.7 if swell_m < 3.2 else 2.6)
-	if giga > 0.0:
+	if swell_style == "jump":
+		# Houle de saut (freestyle) : trains réguliers de ~45 m, crêtes un peu pointues,
+		# légère modulation par une seconde composante proche (séries lisibles).
+		_add(swell_dir, 46.0, 0.42 * swell_m, 0.62, 0.0, 0)
+		_add(swell_dir.rotated(0.06), 39.0, 0.14 * swell_m, 0.5, 1.7, 0)
+		_add(swell_dir.rotated(-0.1), 120.0, 0.12 * swell_m, 0.15, 0.9, 0)
+	elif giga > 0.0:
 		# Grosse houle de tempête (inspirée de Nazaré, en plus crédible) : houle longue
 		# (≈ 16 s), séries de 8 à 12 m creux-crête, face lisse et raide, dos long et doux ;
 		# les groupes de la famille 0 font les séries, la mer du vent hachée par-dessus.
@@ -74,10 +83,12 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	for i in ratios.size():
 		var w3: float = wp * ratios[i]
 		var L := TAU * G / (w3 * w3)
-		_add(wind_to.rotated(dirs[i]), L, amps[i] * norm, 0.55 * qs, fposmod(float(i) * 2.39996 + 0.4, TAU), 1)
+		_add(wind_to.rotated(dirs[i]), L, amps[i] * norm * chop, 0.55 * qs, fposmod(float(i) * 2.39996 + 0.4, TAU), 1)
 	var shore_amp := 0.3 + 0.5 * swell_m
-	_add(Vector2(0.04, 1.0).normalized(), 32.0, 0.55 * shore_amp, 0.8, 0.5, 2)
-	_add(Vector2(-0.1, 1.0).normalized(), 21.0, 0.3 * shore_amp, 0.75, 2.4, 2)
+	# surf > 1 : vagues plus hautes et plus longues (plus de place entre les séries pour surfer)
+	var sl := 1.0 + (surf - 1.0) * 0.3
+	_add(Vector2(0.04, 1.0).normalized(), 32.0 * sl, 0.55 * shore_amp * surf, 0.8, 0.5, 2)
+	_add(Vector2(-0.1, 1.0).normalized(), 21.0 * sl, 0.3 * shore_amp * lerpf(1.0, surf, 0.7), 0.75, 2.4, 2)
 	while a_list.size() < MAX_WAVES:
 		_add(Vector2(1.0, 0.0), 10.0, 0.0, 0.0, 0.0, 1)
 

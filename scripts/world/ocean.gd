@@ -191,7 +191,9 @@ func apply_settings() -> void:
 	mat.set_shader_parameter("curl_on", 1.0 if Settings.q.get("breakers_3d", true) else 0.0)
 
 func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
-	global_position = Vector3(snappedf(cam_pos.x, 2.0), 0.0, snappedf(cam_pos.z, 2.0))
+	# pas d'accrochage à une grille : le maillage radial ne tombe jamais sur les mêmes points
+	# des vagues, chaque saut de 2 m faisait sauter toute la mer (impression de mer à 2 fps)
+	global_position = Vector3(cam_pos.x, 0.0, cam_pos.z)
 	_t = t
 	mat.set_shader_parameter("time_s", t)
 	mat.set_shader_parameter("cam_center", cam_pos)

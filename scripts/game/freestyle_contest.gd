@@ -1,6 +1,6 @@
 class_name FreestyleContest
 extends Node
-## FREESTYLE : manche de 3 min sur eau plate, figures au sol et en l'air, score et combos.
+## FREESTYLE : manche de 3 min sur houle régulière (tremplins), peu de clapot, figures au sol et en l'air, score et combos.
 ## Figures au sol avec la touche Figure (G, LB à la manette) et une direction :
 ##   G seul        SPOCK     pivot 360° sur le nez
 ##   G + haut      VULCAN    petit saut, la planche fait le tour sous le rider (planing)
@@ -16,7 +16,7 @@ signal message(text: String, kind: String)
 
 const HEAT_S := 180.0
 const ACTION := "figure"
-const SPAWN := Vector3(-96.0, 0.0, -95.0)
+const SPAWN := Vector3(-96.0, 0.0, -360.0)   # 10 m de fond : la houle de saut y garde sa hauteur
 const KTS := 1.0 / 0.514444
 const WIN_LO := 0.72          # zone de réception propre sur la jauge (0..1)
 const WIN_HI := 0.93

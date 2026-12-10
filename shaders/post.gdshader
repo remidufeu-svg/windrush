@@ -10,6 +10,7 @@ uniform float ca_on = 1.0;
 uniform float lines_on = 1.0;
 uniform float speed01 = 0.0;
 uniform float flash = 0.0;
+uniform float freeze = 0.0;      // pause : arrêt sur image (image figée, désaturée, cadre sombre)
 uniform float death = 0.0;       // transition de chute grave : ralenti, désaturation, flou radial, fondu bleu nuit
 uniform float glare = 1.0;       // éblouissement face au soleil
 uniform float wet = 0.0;          // eau sur l'objectif 0..1
@@ -225,6 +226,15 @@ void fragment() {
 		float lg = dot(col, vec3(0.2126, 0.7152, 0.0722));
 		col = mix(col, vec3(lg) * vec3(0.8, 0.92, 1.05), death * 0.75);
 		col *= 1.0 - death * 0.6 * smoothstep(0.15, 0.75, r);
+	}
+	if (freeze > 0.01) {
+		// arrêt sur image : couleurs passées et froides, contraste écrasé, bandes fines, bords sombres
+		float lf = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		vec3 fz = mix(col, vec3(lf) * vec3(0.92, 0.98, 1.06), 0.6);
+		fz = mix(vec3(0.5), fz, 0.85) * 0.82;
+		fz *= 0.94 + 0.06 * step(0.5, fract(FRAGCOORD.y * 0.5));
+		fz *= 1.0 - 0.45 * smoothstep(0.3, 0.95, r);
+		col = mix(col, fz, freeze);
 	}
 	// fondu au bleu nuit (retour à l'eau)
 	col = mix(col, vec3(0.01, 0.03, 0.06), flash);

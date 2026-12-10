@@ -10,6 +10,14 @@ var _step := 0
 var _menu := false
 
 func _ready() -> void:
+	if OS.get_cmdline_user_args().has("loading"):
+		var ls := LoadingScreen.new()
+		add_child(ls)
+		ls.set_step(0.45, "")
+		await get_tree().create_timer(1.5).timeout
+		_shot("0_chargement")
+		get_tree().quit()
+		return
 	_menu = OS.get_cmdline_user_args().has("menu")
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
@@ -41,8 +49,16 @@ func _autopilot() -> void:
 	if not p.hooked and p.lean > 0.2:
 		p.hooked = true
 
+var _lt := 0.0
+var _load_shot := false
 func _process(delta: float) -> void:
-	if main == null or not main.built:
+	if main == null:
+		return
+	if not main.built:
+		_lt += delta
+		if _menu and not _load_shot and _lt > 1.2:
+			_load_shot = true
+			_shot("0_chargement")
 		return
 	_t += delta
 	if main.mode != "menu":
@@ -108,6 +124,8 @@ func _menu_steps() -> void:
 				_t = 0.0
 				_step = 1
 		1:
+			if _t > 0.13 and _t - get_process_delta_time() <= 0.13:
+				_shot("1b_transition")
 			if _t > 1.0:
 				_shot("2_choix_map")
 				m._show(m.Page.RACES)
@@ -135,6 +153,15 @@ func _menu_steps() -> void:
 		3:
 			if _t > 8.0:
 				_shot("4_storm_en_jeu")
+				main.paused = true
+				m.show_pause()
+				_t = 0.0
+				_step = 30
+		30:
+			if _t > 1.0:
+				_shot("4b_pause")
+				m._emit("resume")
+				main.paused = false
 				main.camera.mode = 2
 				_t = 0.0
 				_step = 4
@@ -152,6 +179,8 @@ func _menu_steps() -> void:
 func _setup_steps() -> void:
 	match _step:
 		0:
+			if _t < 1.5:
+				return
 			main._open_setup()
 			_t = 0.0
 			_step = 1
@@ -164,4 +193,23 @@ func _setup_steps() -> void:
 		2:
 			if _t > 3.0:
 				_shot("8_materiel_planche_sable")
+				main._focus = "sail"
+				_t = 0.0
+				_step = 3
+		3:
+			if _t > 3.0:
+				_shot("9_materiel_voile")
+				main._focus = "fin"
+				_t = 0.0
+				_step = 4
+		4:
+			if _t > 3.0:
+				_shot("9b_materiel_aileron")
+				main.camera.orbit = Vector2(1.6 - main.stage._yaw * 0.0, -0.1)
+				main._focus = ""
+				_t = 0.0
+				_step = 5
+		5:
+			if _t > 3.0:
+				_shot("9c_materiel_profil")
 				get_tree().quit()

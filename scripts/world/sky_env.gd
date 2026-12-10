@@ -90,7 +90,8 @@ func build() -> void:
 var dark := 0.3
 func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	dark = p_dark
-	var d := p_dark
+	# même par tempête le ciel reste lisible : on n'assombrit qu'aux trois quarts
+	var d := p_dark * 0.72
 	sky_mat.set_shader_parameter("cover", cover)
 	sky_mat.set_shader_parameter("zenith", Color(0.3, 0.47, 0.68).lerp(Color(0.19, 0.21, 0.24), d))
 	var hz := Color(0.72, 0.78, 0.82).lerp(Color(0.36, 0.38, 0.4), d)
@@ -100,12 +101,12 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	sky_mat.set_shader_parameter("cloud_shade", Color(0.52, 0.57, 0.65).lerp(Color(0.15, 0.16, 0.18), d))
 	sky_mat.set_shader_parameter("sun_vis", clampf(1.0 - d * 1.25, 0.0, 1.0))
 	sky_mat.set_shader_parameter("rain", rain)
-	var clear := clampf(1.0 - d * 1.3, 0.0, 1.0)
-	sun.light_energy = lerpf(0.14, 1.45, pow(clear, 0.8))
+	var clear := clampf(1.0 - d * 1.25, 0.0, 1.0)
+	sun.light_energy = lerpf(0.45, 1.45, pow(clear, 0.8))
 	sun.light_color = Color(0.78, 0.83, 0.9).lerp(Color(1.0, 0.92, 0.8), clear)
 	sun.shadow_opacity = lerpf(0.25, 1.0, clear)
-	env.ambient_light_energy = lerpf(0.8, 1.05, clear)
-	env.tonemap_exposure = lerpf(1.2, 1.0, clear)
+	env.ambient_light_energy = lerpf(0.98, 1.05, clear)
+	env.tonemap_exposure = lerpf(1.32, 1.0, clear)
 	env.fog_light_color = hz
 	env.fog_depth_begin = lerpf(240.0, 25.0, rain)
 	env.fog_depth_end = lerpf(lerpf(3200.0, 1500.0, d), 420.0, rain)

@@ -429,6 +429,8 @@ func _enter_game() -> void:
 	player.visible = true
 	player.score = 0
 	player.max_speed = 0.0
+	if not _shot_mode:
+		camera.play_intro(hud)
 
 func to_menu() -> void:
 	ScreenTransition.run(_to_menu_now)
@@ -584,7 +586,7 @@ func _on_sound(snd: String) -> void:
 		sfx.play(snd)
 	if name == "land":
 		camera.impulse(0.7)
-		if weather and camera.mode == 3:
+		if weather and camera.mode >= 3:
 			weather.splash_wet(0.5)
 	elif name == "catapult" or name == "splash_big":
 		camera.impulse(1.0)
@@ -605,6 +607,8 @@ func _on_setting_changed(key: String) -> void:
 		player.apply_gear()
 		stage.rebuild()
 		return
+	if key == "ciel":
+		hud.notify("Ciel : " + ["selon le vent", "beau temps", "temps moyen", "mauvais temps"][clampi(Settings.ciel, 0, 3)], "info")
 	if key == "meteo":
 		weather.set_level(int(Settings.meteo))
 		hud.notify("Météo : " + weather.label(), "info")
@@ -640,9 +644,27 @@ func _sync_pause() -> void:
 		return
 	_sim_frozen = want
 	var pm := Node.PROCESS_MODE_DISABLED if want else Node.PROCESS_MODE_INHERIT
-	for n: Node in [player, props, weather, race, ocean, challenge, disc]:
+	for n: Node in [player, props, weather, race, ocean, challenge, disc, camera]:
 		if n != null:
 			n.process_mode = pm
+	# toutes les particules (traits de vent, pluie, embruns, gouttes) s'arrêtent net
+	_freeze_particles(self, want)
+	# HUD masqué pendant la pause (arrêt sur image)
+	hud.visible = not want and Settings.q.get("dbg_hud", true)
+	post_mat.set_shader_parameter("freeze", 1.0 if want else 0.0)
+
+var _p_speed := {}
+func _freeze_particles(n: Node, on: bool) -> void:
+	for c in n.get_children():
+		if c is GPUParticles3D or c is CPUParticles3D:
+			if on:
+				_p_speed[c.get_instance_id()] = c.speed_scale
+				c.speed_scale = 0.0
+			elif _p_speed.has(c.get_instance_id()):
+				c.speed_scale = _p_speed[c.get_instance_id()]
+		_freeze_particles(c, on)
+	if not on and n == self:
+		_p_speed.clear()
 
 ## Ce que les changements de mode remettent visible : on le recoupe à chaque image.
 func _enforce_debug_blocks() -> void:
@@ -751,7 +773,7 @@ func _process(delta: float) -> void:
 		var f := stage.focus(_focus)
 		camera.focus_orbit(f, dt)
 		# la moitié droite est prise par le panneau : on décale la vue vers la gauche
-		camera.h_offset = lerpf(camera.h_offset, float(f.get("dist", 8.0)) * 0.33, 1.0 - exp(-3.0 * dt))
+		camera.h_offset = lerpf(camera.h_offset, float(f.get("dist", 8.0)) * 0.42, 1.0 - exp(-3.0 * dt))
 	else:
 		if not paused:
 			player.tick(dt)

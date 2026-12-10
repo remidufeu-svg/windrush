@@ -70,6 +70,9 @@ func _ready() -> void:
 	add_child(_rect)
 	visible = false
 	set_process(false)
+	# sons d'interface : un seul nœud pour tout le jeu, posé avec la transition commune
+	if UiSfx._inst == null:
+		add_sibling.call_deferred(UiSfx.new())
 
 func _start(change: Callable, opts: Dictionary) -> void:
 	if _phase == 1:
@@ -95,6 +98,8 @@ func _process(delta: float) -> void:
 	if _phase == 1:
 		_cover = minf(1.0, _cover + dt / (LIGHT_OUT_S if _light else OUT_S))
 		if _cover >= 1.0:
+			if not _light:
+				UiSfx.play("open")
 			_do_changes()
 			_phase = 2
 			_reveal = 0.0

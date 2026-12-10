@@ -289,8 +289,9 @@ func update_hands(target: float, dt: float) -> void:
 
 func hand_targets(side: float) -> Dictionary:
 	var sg := 1.0 if side >= 0.0 else -1.0
-	_hands["front"] = _to_global_turn(boom_point(HAND_S_FRONT + 0.05 * _hs_f, sg))
-	_hands["back"] = _to_global_turn(boom_point(HAND_S_BACK + 0.12 * _hs_b, sg))
+	# voile ouverte (choquée) : mains vers l'avant du wishbone ; bordée : vers l'arrière
+	_hands["front"] = _to_global_turn(boom_point(HAND_S_FRONT + 0.08 * (_hs_f - 0.25), sg))
+	_hands["back"] = _to_global_turn(boom_point(HAND_S_BACK + 0.15 * (_hs_b - 0.25), sg))
 	return _hands
 
 
@@ -592,10 +593,10 @@ func _rebuild() -> void:
 				zf = -0.15 * a_leech * lk * absf(slap)
 			# haut de chute au-dessus de la dernière latte : jamais tenu, il faseye toujours un
 			# peu en mouvement (plus fort avec le vent apparent)
-			var hf := smoothstep(BATTENS[BATTENS.size() - 1], 0.97, v) * smoothstep(0.35, 0.95, u)
+			# chute haute qui faseye : dès le tiers haut, surtout sur le bord de fuite
+			var hf := smoothstep(0.52, 0.82, v) * smoothstep(0.62, 0.96, u)
 			if hf > 0.0:
-				# léger flottement de la chute haute, sans tordre la têtière
-				var ah := (0.006 + 0.014 * head_flick) * _k * (1.0 - smoothstep(0.93, 1.0, v))
+				var ah := (0.012 + 0.03 * head_flick) * _k * (1.0 - smoothstep(0.95, 1.0, v))
 				x += ah * hf * (sin(tt * 8.5 + u * 7.0 + v * 21.0) + 0.5 * sin(tt * 14.0 + u * 13.0))
 				zf -= 0.25 * ah * hf * absf(sin(tt * 8.5 + u * 5.0))
 			_sv[r * COLS + c] = Vector3(x, p.y, lp.z + dz * cb + zf)

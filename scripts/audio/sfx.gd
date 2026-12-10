@@ -37,7 +37,7 @@ var _gen_names: Array = []
 var _amb := {}        # nom -> AudioStreamPlayer (boucles 2D du planchiste)
 var _amb_gain := {}   # nom -> gain linéaire lissé
 var _amb_base := {"wind_loop": -5.0, "wind_strong_loop": -7.0, "water_slow_loop": -4.0,
-	"planing_loop": -8.0, "sail_flutter_loop": -6.0, "board_whistle_loop": -15.0}
+	"planing_loop": -8.0, "sail_flutter_loop": -6.0, "board_whistle_loop": -11.0}
 var _pool: Array = []
 var _pool_i := 0
 var _shore: Array = []
@@ -86,11 +86,11 @@ func update(d: Dictionary) -> void:
 	var plane := planing * clampf(speed / 11.0, 0.35, 1.25)
 	_amb_set("planing_loop", plane if wet else 0.0,
 		clampf(0.8 + speed * 0.025, 0.8, 1.5), dt, 25.0 if in_air else 5.0)
-	# sifflement de la planche (aileron et carène qui chantent) : naît vers 19 nœuds au
-	# planing, monte en hauteur et en force avec la vitesse
-	var wh := smoothstep(9.5, 13.5, speed) * smoothstep(0.6, 0.9, planing)
-	_amb_set("board_whistle_loop", wh * clampf(0.6 + (speed - 10.0) / 8.0, 0.6, 1.3) if wet else 0.0,
-		clampf(0.72 + speed * 0.022, 0.8, 1.45), dt, 6.0)
+	# sifflement d'aileron continu, façon foil : naît doucement au planing vers 14 nœuds,
+	# monte en force et en hauteur avec la vitesse (en l'air il s'éteint en douceur)
+	var wh := smoothstep(7.0, 15.0, speed) * smoothstep(0.5, 0.9, planing)
+	_amb_set("board_whistle_loop", wh * clampf(0.45 + (speed - 7.0) / 10.0, 0.45, 1.25) if wet else 0.0,
+		clampf(0.7 + speed * 0.024, 0.75, 1.5), dt, 1.5 if in_air else 2.5, 0.6)
 	_amb_set("sail_flutter_loop", flutter * clampf(app / 8.0, 0.3, 1.2),
 		clampf(0.85 + app * 0.02, 0.85, 1.35), dt, 8.0)
 
@@ -228,12 +228,12 @@ func _start_loops() -> void:
 			p.play(randf() * _length(p.stream) * 0.9)
 
 
-func _amb_set(n: String, target: float, pitch: float, dt: float, rate: float) -> void:
+func _amb_set(n: String, target: float, pitch: float, dt: float, rate: float, up := 2.5) -> void:
 	var p: AudioStreamPlayer = _amb.get(n)
 	if p == null:
 		return
 	var g: float = _amb_gain[n]
-	g = move_toward(g, target, rate * dt) if target < g else move_toward(g, target, 2.5 * dt)
+	g = move_toward(g, target, rate * dt) if target < g else move_toward(g, target, up * dt)
 	_amb_gain[n] = g
 	p.volume_db = _amb_base[n] + linear_to_db(maxf(g, 0.0001))
 	p.pitch_scale = lerpf(p.pitch_scale, pitch, clampf(dt * 3.0, 0.0, 1.0))
@@ -635,32 +635,38 @@ func _gen_water(r: RandomNumberGenerator) -> AudioStreamWAV:
 ## Sifflement de planche : son tonal (≈ 1,05 kHz et ses harmoniques impaires) qui vibre
 ## un peu, mêlé d'une bande de bruit étroite, avec des « chants » qui enflent et retombent.
 func _gen_whistle(r: RandomNumberGenerator) -> AudioStreamWAV:
-	var dur := 3.6
-	var xf := int(0.35 * RATE)
+	# chant d'aileron façon foil : note pure qui ondule (deux sinus à 1,5 Hz d'écart), une
+	# octave très discrète, et un souffle étroit centré sur la note ; boucle de 4 s sans couture
+	var dur := 4.0
+	var xf := int(0.5 * RATE)
 	var b := _alloc(dur)
 	b.resize(b.size() + xf)
 	var n := b.size()
 	var w := TAU / dur
-	var ph := 0.0
-	var f0 := 1050.0
+	var f0 := 820.0
+	var ph1 := 0.0
+	var ph2 := 0.0
+	var ph3 := 0.0
 	var low := 0.0
 	var band := 0.0
 	var fq := 2.0 * sin(PI * f0 / RATE)
-	var q := 0.02
+	var q := 0.015
 	var p1 := r.randf() * TAU
 	var p2 := r.randf() * TAU
 	for i in n:
 		var t := float(i) / RATE
-		var vib := 1.0 + 0.006 * sin(TAU * 5.3 * t) + 0.004 * sin(w * 3.0 * t + p1)
-		ph += TAU * f0 * vib / RATE
-		var tone := sin(ph) + 0.22 * sin(3.0 * ph + 0.4) + 0.07 * sin(5.0 * ph + 1.1)
-		var swell := 0.55 + 0.3 * sin(w * t + p2) + 0.15 * sin(w * 4.0 * t + p1)
+		var drift := 1.0 + 0.004 * sin(w * t + p1) + 0.002 * sin(w * 3.0 * t + p2)
+		ph1 += TAU * f0 * drift / RATE
+		ph2 += TAU * (f0 + 1.5) * drift / RATE
+		ph3 += TAU * f0 * 2.003 * drift / RATE
+		var tone := 0.5 * (sin(ph1) + sin(ph2)) + 0.12 * sin(ph3)
+		var swell := 0.75 + 0.15 * sin(w * t + p2) + 0.1 * sin(w * 2.0 * t + p1)
 		var x := r.randf() * 2.0 - 1.0
 		low += fq * band
 		var high := x - low - q * band
 		band += fq * high
-		b[i] = (tone * 0.32 + band * 0.05) * swell
-	return _finish(b, xf, 0.7)
+		b[i] = (tone * 0.3 + band * 0.035) * swell
+	return _finish(b, xf, 0.6)
 
 
 func _gen_planing(r: RandomNumberGenerator) -> AudioStreamWAV:

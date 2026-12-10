@@ -10,7 +10,7 @@ const CFG_PATH := "user://reglages.cfg"
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "board_model", "sail_model"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "board_model", "sail_model"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -43,6 +43,8 @@ var controls := "fleches"
 var meteo := 4
 ## Météo évolutive : le temps dérive d'un cran et des grains passent.
 var meteo_auto := true
+## Ciel : 0 selon le vent, 1 beau temps, 2 temps moyen, 3 mauvais temps (nuages, lumière, pluie).
+var ciel := 0
 
 ## Qualité / debug : chaque clé se coupe à la volée.
 var q := {
@@ -72,7 +74,7 @@ var q := {
 	"camera_shake": true,
 	"rider": true,
 	"props": true,
-	"rocks_detail": false,      # rochers en granit détaillés (sinon simples cubes, plus léger)
+	"rocks_detail": false,      # rochers en granit détaillés (sinon blocs low poly, plus léger)
 	"msaa": 0,                  # 0 off, 1 2x, 2 4x : lisse les arêtes (mât, wishbone, rails, bouts)
 	"fxaa": true,
 	"taa": false,
@@ -209,7 +211,7 @@ func _setup_inputs() -> void:
 		return
 	_phys("saut", [KEY_SPACE])
 	_phys("manoeuvre", [KEY_E])
-	_phys("pomper", [KEY_SHIFT])
+	_phys("pomper", [KEY_Q])
 	_phys("harnais", [KEY_F])
 	_phys("pause", [KEY_ESCAPE])
 	_phys("debug", [KEY_F3])

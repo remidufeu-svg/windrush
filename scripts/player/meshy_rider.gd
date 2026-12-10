@@ -13,7 +13,7 @@ const HARNESS_SHIFT := Vector3(0.0, 0.02, 0.01)
 const HARNESS_CENTER := Vector3(-0.01, 0.97, -0.03)    # centre du bassin (repos)
 const HOOK_REST := Vector3(-0.02, 0.985, 0.215)        # crochet du harnais d'origine (repos)
 const ANKLE_H := 0.124                                 # cheville au-dessus de la semelle
-const ANKLE_BACK := 0.02                              # cheville derrière le strap (strap sur le cou-de-pied)
+const ANKLE_BACK := 0.085                             # cheville derrière le strap (strap sur le cou-de-pied)
 const M_HIP_HALF := 0.09
 const M_SHOULDER_HALF := 0.193
 const STAND_UP := 0.45                                # part de redressement du bassin
@@ -23,8 +23,8 @@ const WRIST_UP := 0.04                                 # poignet au-dessus de l'
 const ARM_EXT := 0.93                                  # bras quasi tendus au planing
 const FRONT_LEG := 0.92                                # extension de la jambe avant au planing
 const HIP_SIT := 0.77                                  # hauteur du bassin au planing (part de la jambe)
-const TORSO_MAX := 0.62                                # inclinaison maxi du buste au harnais (rad)
-const HIP_OUT := 0.34                                  # bassin au vent des pieds au planing (m)
+const TORSO_MAX := 0.8                                 # inclinaison maxi du buste au harnais (rad)
+const HIP_OUT := 0.46                                  # bassin au vent des pieds au planing (m)
 const HIPS_TO_CHEST := 0.7                             # bassin aligné sur le buste (dos moins creusé)
 
 var _sk: Skeleton3D
@@ -123,7 +123,9 @@ func _detail_materials(sc: Node) -> void:
 			mi.set_surface_override_material(i, m)
 
 
+var _pump := 0.0
 func update_pose(p: Dictionary) -> void:
+	_pump = float(p.get("pump", 0.0))
 	super.update_pose(p)
 	_drive()
 
@@ -202,6 +204,13 @@ func _drive() -> void:
 		fys.append(fy)
 		var th := _rx(_thigh[i])
 		kpole.append(_pole_of(th.origin, th.origin + th.basis.y * THIGH, ft.origin))
+	# genoux écartés : chaque genou part du côté de son pied (avant vers l'avant, arrière vers
+	# l'arrière), sinon l'IK les ramène l'un contre l'autre
+	var sep := ank[0] - ank[1]
+	if sep.length() > 0.05:
+		sep = sep.normalized()
+		kpole[0] = (kpole[0] + sep * 0.8).normalized()
+		kpole[1] = (kpole[1] - sep * 0.8).normalized()
 	# mains : prise du Rider -> poignet Meshy
 	var grip: Array[Vector3] = []
 	var wt: Array[Vector3] = []
@@ -216,6 +225,17 @@ func _drive() -> void:
 		var ep := _pole_of(ua.origin, ua.origin + ua.basis.y * UPPER_ARM, hx.origin)
 		ep = ep.normalized() if ep.length_squared() > 1e-8 else Vector3.DOWN
 		epole.append((ep + Vector3.DOWN * 1.3).normalized())
+	# à l'eau et au waterstart : jamais les bras croisés (chaque main prend le côté du wishbone
+	# qui est de son côté du corps)
+	if _fall_kind == "water" or _fall_kind == "waterstart":
+		var ls := _rx(_uarm[0]).origin - _rx(_uarm[1]).origin
+		if (grip[0] - grip[1]).dot(ls) < 0.0:
+			var g0 := grip[0]
+			grip[0] = grip[1]
+			grip[1] = g0
+			var e0 := epole[0]
+			epole[0] = epole[1]
+			epole[1] = e0
 	var tube := grip[0] - grip[1]
 	tube = tube.normalized() if tube.length_squared() > 1e-6 else Vector3.FORWARD
 	var hdir: Array[Vector3] = [Vector3.FORWARD, Vector3.FORWARD]
@@ -236,7 +256,9 @@ func _drive() -> void:
 	# moins assis que le rider procédural : bassin plus haut, jambes plus tendues
 	if _fall_kind == "":
 		var tuck_k := 1.0 - clampf(_tuck_d / 0.32, 0.0, 1.0)
-		var k_pl := smoothstep(0.06, 0.32, _hip_out) * tuck_k
+		# f : force dans la voile (0 voile vide, 1 pleine puissance au harnais)
+		var f := smoothstep(0.04, 0.45, _hip_out)
+		var k_pl := smoothstep(0.02, 0.25, _hip_out) * tuck_k
 		var su := STAND_UP * (1.0 - _crouch) * tuck_k * (1.0 - k_pl)
 		var midf := (ank[0] + ank[1]) * 0.5
 		var tall := Vector3(midf.x, midf.y + legs, pelvis.z)
@@ -244,10 +266,17 @@ func _drive() -> void:
 		# au planing : assis dans le harnais, fesses au vent hors du rail, au-dessus du pied
 		# arrière ; genoux fléchis, c'est le harnais qui porte le poids
 		if k_pl > 0.0:
-			var pt := ank[0].lerp(ank[1], 0.78)
-			pt.y = midf.y + legs * (HIP_SIT - 0.05 * _hang)
-			pt.x += _side * (HIP_OUT + 0.08 * _hang)
+			# plus il y a de puissance, plus le corps recule et part au vent (contrepoids)
+			var pt := ank[0].lerp(ank[1], lerpf(0.6, 0.85, f))
+			pt.y = midf.y + legs * (lerpf(0.86, HIP_SIT, f) - 0.05 * _hang)
+			pt.x += _side * (lerpf(0.1, HIP_OUT, f) + 0.1 * _hang)
 			pelvis = pelvis.lerp(pt, k_pl)
+		# en l'air (et vite) : bassin reculé vers la poupe, sous la voile bordée en arrière
+		if _back > 0.0:
+			pelvis += Vector3(0.0, -0.05, 0.12) * _back
+		# pompage : le corps descend et recule en tirant, le pied avant pousse
+		if _pump > 0.0:
+			pelvis += Vector3(_side * 0.07, -0.07, 0.05) * _pump
 	# corps gainé : le buste prolonge la jambe avant (suspendu au harnais, pas assis)
 	if _fall_kind == "" and _tuck_d < 0.05:
 		pelvis = _pull(pelvis + lat_h * M_HIP_HALF, ank[0], legs, 1.0) - lat_h * M_HIP_HALF
@@ -282,11 +311,12 @@ func _drive() -> void:
 		if straight:
 			# dos droit, buste à 35° maxi : au-delà c'est le bassin qui part au vent
 			var ang := tup.angle_to(Vector3.UP)
-			if ang > TORSO_MAX:
+			var tmax := lerpf(0.3, TORSO_MAX, smoothstep(0.04, 0.45, _hip_out))
+			if ang > tmax:
 				var ax := Vector3.UP.cross(tup)
 				if ax.length_squared() > 1e-8:
-					tup = Vector3.UP.rotated(ax.normalized(), TORSO_MAX)
-			pelvis += push * 0.38
+					tup = Vector3.UP.rotated(ax.normalized(), tmax)
+			pelvis += push * 0.3
 		else:
 			pelvis += push * 0.12
 	var front_bone := "Right" if _side > 0.0 else "Left"

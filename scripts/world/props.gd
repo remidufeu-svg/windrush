@@ -279,7 +279,7 @@ func _emerge(kind: int, sy: float, hh: float, top: float) -> float:
 var _rock_list: Array = []
 var _rock_root: Node3D
 
-## Rochers : simples cubes par défaut (1 seul MultiMesh, 12 triangles par bloc) ; les rochers
+## Rochers : patates low poly par défaut (2 MultiMesh, 80 triangles par bloc) ; les rochers
 ## détaillés se réactivent dans le menu debug (F3, « Rochers détaillés »).
 func _boulders() -> void:
 	_rock_list = _rock_layout()
@@ -307,28 +307,95 @@ func _show_rocks() -> void:
 	else:
 		_build_rock_cubes(_rock_list)
 
-## Version légère : un cube par gros bloc (pierrailles et galets omis), un seul MultiMesh.
+## Version légère : une « patate » low poly à facettes (80 triangles) par gros bloc,
+## pierrailles et galets omis. Deux formes, donc deux MultiMesh pour tout le décor.
 func _build_rock_cubes(list: Array) -> void:
-	var ts := []
+	var lows := [_lowpoly_rock(5), _lowpoly_rock(17)]
+	var groups := [[], []]
 	for e in list:
 		var kind: int = e[1]
 		if kind == RockKind.SCREE or kind == RockKind.PEBBLE:
 			continue
 		var sq: Vector3 = ROCK_SQUASH[kind]
 		var t: Transform3D = e[0]
-		ts.append(Transform3D(t.basis * Basis.from_scale(sq), t.origin))
-	var box := BoxMesh.new()
-	box.size = Vector3(2.0, 2.0, 2.0)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = box
-	mm.instance_count = ts.size()
-	for i in ts.size():
-		mm.set_instance_transform(i, ts[i])
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.material_override = _mat(Color(0.42, 0.39, 0.37), 0.9)
-	_rock_root.add_child(mmi)
+		var g := 1 if hash(t.origin) % 2 == 0 else 0
+		groups[g].append(Transform3D(t.basis * Basis.from_scale(sq), t.origin))
+	var mat := _mat(Color(1.0, 1.0, 1.0), 0.92)
+	mat.vertex_color_use_as_albedo = true
+	for g in 2:
+		var ts: Array = groups[g]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = lows[g]
+		mm.instance_count = ts.size()
+		for i in ts.size():
+			mm.set_instance_transform(i, ts[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		_rock_root.add_child(mmi)
+
+## Icosaèdre subdivisé une fois (80 faces), bosselé, faces plates de teintes de granit
+## légèrement différentes : le style low poly se lit même de loin.
+func _lowpoly_rock(rock_seed: int) -> ArrayMesh:
+	var t := (1.0 + sqrt(5.0)) * 0.5
+	var v := [Vector3(-1, t, 0), Vector3(1, t, 0), Vector3(-1, -t, 0), Vector3(1, -t, 0),
+		Vector3(0, -1, t), Vector3(0, 1, t), Vector3(0, -1, -t), Vector3(0, 1, -t),
+		Vector3(t, 0, -1), Vector3(t, 0, 1), Vector3(-t, 0, -1), Vector3(-t, 0, 1)]
+	var f := [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4],
+		[11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+		[4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
+	for i in v.size():
+		v[i] = (v[i] as Vector3).normalized()
+	# une subdivision : milieux d'arêtes partagés
+	var mids := {}
+	var f2 := []
+	for tri in f:
+		var m := []
+		for k in 3:
+			var a: int = tri[k]
+			var b: int = tri[(k + 1) % 3]
+			var key := Vector2i(mini(a, b), maxi(a, b))
+			if not mids.has(key):
+				v.append(((v[a] as Vector3) + (v[b] as Vector3)).normalized())
+				mids[key] = v.size() - 1
+			m.append(mids[key])
+		f2.append([tri[0], m[0], m[2]])
+		f2.append([tri[1], m[1], m[0]])
+		f2.append([tri[2], m[2], m[1]])
+		f2.append([m[0], m[1], m[2]])
+	var n := FastNoiseLite.new()
+	n.seed = rock_seed
+	n.frequency = 0.8
+	var rng := RandomNumberGenerator.new()
+	rng.seed = rock_seed
+	for i in v.size():
+		var p: Vector3 = v[i]
+		var r := 1.0 + n.get_noise_3dv(p * 1.5) * 0.35 + rng.randf_range(-0.06, 0.06)
+		# dessous aplati, comme un bloc posé
+		if p.y < -0.4:
+			p.y = lerpf(p.y, -0.4, 0.5)
+		v[i] = p * r
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for tri in f2:
+		var a: Vector3 = v[tri[0]]
+		var b: Vector3 = v[tri[1]]
+		var c: Vector3 = v[tri[2]]
+		var nn := (c - a).cross(b - a).normalized()
+		if nn.dot(a + b + c) < 0.0:
+			nn = -nn
+			var tmp := b
+			b = c
+			c = tmp
+		var shade := rng.randf_range(0.75, 1.15)
+		var col := Color(0.16, 0.145, 0.135) * shade
+		col.a = 1.0
+		for p: Vector3 in [a, c, b]:
+			st.set_color(col)
+			st.set_normal(nn)
+			st.add_vertex(p)
+	return st.commit()
 
 func _rock_layout() -> Array:
 	var rng := RandomNumberGenerator.new()

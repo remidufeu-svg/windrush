@@ -33,7 +33,7 @@ func _controls_list() -> Array:
 	out.append([k.call("saut", "Espace"), "Sauter. Maintenez pour charger."])
 	out.append([k.call("manoeuvre", "E"), "Virement ou empannage."])
 	out.append([k.call("manoeuvre", "E"), "Au bon moment : changez la voile de bord."])
-	out.append([k.call("pomper", "Maj"), "Pomper"])
+	out.append([k.call("pomper", "A"), "Pomper"])
 	out.append([k.call("harnais", "F"), "Harnais"])
 	out.append([k.call("figure", "G"), "Figure freestyle (+ direction)"])
 	out.append([k.call("vue", "C"), "Changer de vue"])
@@ -95,7 +95,29 @@ func show_main() -> void:
 	_show(Page.MAIN)
 
 func show_pause() -> void:
+	UiSfx.play("open")
+	if _pause_tag != null:
+		_pause_tag.text = _session_name()
 	_show(Page.PAUSE)
+
+var _pause_tag: Label
+
+## Nom de la session en cours, affiché au-dessus de PAUSE (format de course, discipline, défi).
+func _session_name() -> String:
+	var m := _main()
+	if m == null:
+		return MAP_NAME.to_upper()
+	if m.get("storm"):
+		return "STORM CHALLENGE"
+	var d: Object = m.get("disc")
+	if d != null and d.has_method("is_active") and d.call("is_active"):
+		return str(Disciplines.TITLES.get(str(d.get("id")), "")).to_upper()
+	if str(m.get("mode")) == "race":
+		for r in RACES:
+			if r[0] == race_format:
+				return "RACE  ·  " + str(r[1])
+		return "RACE"
+	return "FREE  ·  " + MAP_NAME.to_upper()
 
 func hide_all() -> void:
 	_page = Page.NONE
@@ -183,23 +205,20 @@ func _button(text: String, cb: Callable, variation: String = "BigButton") -> But
 func _make_main() -> Control:
 	# Menu en trois temps : on navigue (l'action principale d'abord), on prépare sa session,
 	# puis les réglages du jeu. Une seule action mise en avant : partir naviguer.
-	var v := _left_column(_p(520))
-	v.add_child(_label("PLANCHE À VOILE · BRETAGNE", "AccentLabel"))
-	# logo du jeu (WIND / RUSH, texte seul)
+	var v := _left_column(_p(620))
+	# logo du jeu (WIND / RUSH, texte seul), calé au ras de la colonne des boutons
 	var logo := TextureRect.new()
-	logo.texture = load("res://assets/ui/logo_windrush.png")
+	var ltex: Texture2D = load("res://assets/ui/logo_windrush.png")
+	logo.texture = ltex
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
-	logo.custom_minimum_size = Vector2(_p(150) * 640.0 / 531.0, _p(150))
+	var lh := _p(230)
+	logo.custom_minimum_size = Vector2(lh * float(ltex.get_width()) / float(ltex.get_height()), lh)
 	logo.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(logo)
-	v.add_child(_rule(90, UITheme.CORAL))
-	v.add_child(_spacer(14))
+	v.add_child(_spacer(26))
 	v.add_child(_button("Jouer", _open_modes, "AccentButton"))
-	v.add_child(_spacer(10))
-	v.add_child(_button("Matériel", _emit.bind("open_setup")))
-	v.add_child(_button("Prévisions", _emit.bind("open_forecast")))
 	v.add_child(_spacer(10))
 	v.add_child(_button("Réglages", _open_settings))
 	v.add_child(_button("Quitter", _quit))
@@ -217,7 +236,7 @@ const MODE_ROWS := [
 	]],
 	["EXPRESSION", [
 		["disc:wave", "VAGUE", "", "Manche de 5 min dans les déferlantes : bottom turns, cutbacks, aerials et sauts notés sur 30.", "res://assets/ui/preview_wave.jpg"],
-		["disc:freestyle", "FREESTYLE", "", "Eau plate, 3 min : spock, vulcan, culo, flaka et sauts, enchaînés en combos.", "res://assets/ui/preview_freestyle.jpg"],
+		["disc:freestyle", "FREESTYLE", "", "Belle houle régulière et peu de clapot, 3 min : sauts, spock, vulcan, culo, flaka, enchaînés en combos.", "res://assets/ui/preview_freestyle.jpg"],
 		["start_storm", "STORM CHALLENGE", "res://assets/ui/storm_challenge_logo.png", "Énorme tempête au ras des côtes : 3 minutes pour marquer un max de points en figures dans les vagues.", "res://assets/ui/preview_storm.jpg"],
 	]],
 ]
@@ -241,7 +260,9 @@ func _make_races() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(10)))
 	root.add_child(v)
-	v.add_child(_label("RACE  ·  " + MAP_NAME.to_upper(), "AccentLabel"))
+	var rtag := _label("RACE  ·  " + MAP_NAME.to_upper(), "AccentLabel")
+	rtag.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
+	v.add_child(rtag)
 	v.add_child(_label("CHOISIR UN FORMAT", "HeaderLabel"))
 	v.add_child(_spacer(18))
 	var row := HBoxContainer.new()
@@ -285,7 +306,6 @@ func _make_modes() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	root.add_child(v)
-	v.add_child(_label("JOUER", "AccentLabel"))
 	v.add_child(_label("CHOISIR UNE MAP", "HeaderLabel"))
 	v.add_child(_spacer(8))
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
@@ -325,9 +345,10 @@ func _open_modes() -> void:
 
 func _make_pause() -> Control:
 	var v := _left_column(_p(520))
-	v.add_child(_label("SESSION EN COURS", "AccentLabel"))
+	_pause_tag = _label(_session_name(), "AccentLabel")
+	_pause_tag.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
+	v.add_child(_pause_tag)
 	v.add_child(_label("PAUSE", "TitleLabel"))
-	v.add_child(_rule(90, UITheme.CORAL))
 	v.add_child(_spacer(18))
 	v.add_child(_button("Reprendre", _emit.bind("resume"), "AccentButton"))
 	v.add_child(_button("Recommencer", _restart))
@@ -434,6 +455,15 @@ func _make_weather(v: VBoxContainer) -> void:
 	var levels := UITheme.weather_levels()
 	if levels.is_empty():
 		return
+	v.add_child(_label("CIEL", "CapsLabel"))
+	var ciel_ob := OptionButton.new()
+	for i in 4:
+		ciel_ob.add_item(["Selon le vent", "Beau temps", "Temps moyen", "Mauvais temps"][i], i)
+	ciel_ob.custom_minimum_size = Vector2(0, _p(40))
+	ciel_ob.select(clampi(int(UITheme.sget("ciel", 0)), 0, 3))
+	ciel_ob.item_selected.connect(func(i: int) -> void: UITheme.sset("ciel", i))
+	v.add_child(ciel_ob)
+	v.add_child(_spacer(4))
 	v.add_child(_label("MÉTÉO", "CapsLabel"))
 	_meteo_ob = OptionButton.new()
 	for i in levels.size():
@@ -540,10 +570,11 @@ func _apply_page() -> void:
 			first = _first_button(_main_box)
 		Page.PAUSE:
 			first = _first_button(_pause_box)
-		Page.MODES:
-			first = _cards[0] if not _cards.is_empty() else null
-		Page.RACES:
-			first = _race_cards[0] if not _race_cards.is_empty() else null
+		Page.MODES, Page.RACES:
+			# aucune vignette sélectionnée par défaut : le focus part seulement au clavier
+			var fo := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+			if fo != null:
+				fo.release_focus()
 		Page.SETTINGS:
 			_sync_sliders()
 			first = _sliders.get("wind_kts")
@@ -570,6 +601,8 @@ func _emit(sig: String) -> void:
 			ScreenTransition.run(_start_disc_now.bind(m, sig.substr(5)))
 		return
 	# Les prévisions et le lancement de session prennent la main : le menu s'efface.
+	if sig == "resume":
+		UiSfx.play("close")
 	if sig == "open_forecast":
 		# la carte a sa propre ouverture (même balayage)
 		_emit_now(sig)
@@ -627,9 +660,20 @@ func _quit() -> void:
 func _input(e: InputEvent) -> void:
 	if not visible:
 		return
+	# pages de vignettes sans sélection par défaut : la première flèche sélectionne la première
+	if (_page == Page.MODES or _page == Page.RACES) and get_viewport().gui_get_focus_owner() == null:
+		for a in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept"]:
+			if e.is_action_pressed(a):
+				var list: Array = _cards if _page == Page.MODES else _race_cards
+				if not list.is_empty():
+					(list[0] as Control).grab_focus()
+					get_viewport().set_input_as_handled()
+				return
 	var esc := e.is_action_pressed("ui_cancel") or (InputMap.has_action("pause") and e.is_action_pressed("pause"))
 	if not esc or e.is_echo():
 		return
+	if _page in [Page.SETTINGS, Page.MODES, Page.RACES]:
+		UiSfx.play("back")
 	if _page == Page.SETTINGS:
 		_close_settings()
 		get_viewport().set_input_as_handled()
@@ -704,6 +748,5 @@ func _draw() -> void:
 				var x := vp.x * i / n
 				pts.append(Vector2(x, y + sin(x / _p(90) + k * 1.3) * _p(4)))
 			draw_polyline(pts, Color(UITheme.TURQ, 0.05 + 0.025 * k), maxf(1.0, _p(1.2)), true)
-		draw_rect(Rect2(Vector2(0, vp.y - _p(3)), Vector2(vp.x, _p(3))), Color(UITheme.CORAL, 0.7))
 	elif _page != Page.NONE:
 		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.01, 0.025, 0.05, 0.6))

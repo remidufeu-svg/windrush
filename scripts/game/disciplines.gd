@@ -16,8 +16,10 @@ const MS_TO_KTS := 1.0 / 0.514444
 ## vagues de bord, voile imposée (0 = matériel du joueur).
 const ENV := {
 	"speed": {"level": 5, "kts": 27.0, "gust": 12.0, "swell": 0.12, "shore": false, "sail": 0.0},
-	"wave": {"level": 5, "kts": 24.0, "gust": 22.0, "swell": 1.7, "shore": true, "sail": 5.0},
-	"freestyle": {"level": 4, "kts": 19.0, "gust": 14.0, "swell": 0.12, "shore": false, "sail": 0.0},
+	"wave": {"level": 5, "kts": 24.0, "gust": 22.0, "swell": 1.7, "shore": true, "sail": 5.0,
+		"chop": 0.6, "surf": 2.2},
+	"freestyle": {"level": 4, "kts": 19.0, "gust": 10.0, "swell": 2.6, "shore": false, "sail": 0.0,
+		"chop": 0.3, "swell_style": "jump"},
 }
 const TITLES := {"speed": "VITESSE", "wave": "VAGUE", "freestyle": "FREESTYLE"}
 
@@ -82,7 +84,13 @@ func stop() -> void:
 	id = ""
 	# remet la mer et la voile du joueur
 	main.waves.shore_on = Settings.get_q("shore_waves")
+	main.waves.chop = 1.0
+	main.waves.swell_style = ""
+	main.waves.surf = 1.0
 	main.weather.set_level(int(Settings.meteo))
+	main.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if main.ocean:
+		main.ocean.update_waves()
 	if main.player:
 		main.player.apply_gear()
 
@@ -139,6 +147,10 @@ func _apply_env(e: Dictionary) -> void:
 	for k in w.cur:
 		w.cur[k] = t[k]
 	main.waves.shore_on = bool(e.shore)
+	# freestyle : peu de clapot, houle régulière qui fait des tremplins
+	main.waves.chop = float(e.get("chop", 1.0))
+	main.waves.swell_style = str(e.get("swell_style", ""))
+	main.waves.surf = float(e.get("surf", 1.0))
 	w._push(true)
 	main.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 	if main.ocean:

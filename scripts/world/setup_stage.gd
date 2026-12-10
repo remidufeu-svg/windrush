@@ -31,7 +31,9 @@ func setup(p_main: Node) -> void:
 
 const TRESTLE_PATH := "res://assets/props/treteau_bois.glb"
 const TRESTLE_H := 0.75     # dessus de la poutre du tréteau Meshy (origine au sol)
-const STAND_Z := [-0.75, 0.85]
+const STAND_Z := [-0.62, 0.42]   # avant, arrière (l'arrière reste devant l'aileron)
+const STAND_LIFT := [0.0, 0.0]   # rehausse de chaque tréteau pour toucher la coque (ajustée au rocker)
+const WOOD_TINT := Color(0.5, 0.4, 0.33)   # bois plus foncé
 
 ## Deux tréteaux en bois (modèle Meshy, pin légèrement usé) sous la planche, poutre en travers.
 ## Repli sur les tréteaux en boîtes si le modèle manque.
@@ -40,12 +42,28 @@ func _build_stands() -> void:
 	if scene == null:
 		_build_box_stands()
 	else:
-		for z in STAND_Z:
+		for i in STAND_Z.size():
 			var t := scene.instantiate() as Node3D
 			# le dessus de la poutre arrive sous la coque ; les pieds s'enfoncent un peu dans le sable
-			t.position = Vector3(0, STAND_H - 0.04 - TRESTLE_H, z)
+			t.position = Vector3(0, STAND_H - 0.004 - TRESTLE_H + float(STAND_LIFT[i]), float(STAND_Z[i]))
 			add_child(t)
+			_darken(t)
 	_build_sand()
+
+## Même texture de bois, teinte plus foncée.
+func _darken(n: Node) -> void:
+	if n is MeshInstance3D:
+		var mi := n as MeshInstance3D
+		if mi.mesh != null:
+			for si in mi.mesh.get_surface_count():
+				var m := mi.get_active_material(si)
+				if m is BaseMaterial3D:
+					var d := (m as BaseMaterial3D).duplicate() as BaseMaterial3D
+					d.albedo_color = d.albedo_color * WOOD_TINT
+					d.roughness = minf(1.0, d.roughness * 1.05)
+					mi.set_surface_override_material(si, d)
+	for c in n.get_children():
+		_darken(c)
 
 ## Sable en relief sous les tréteaux (vue Matériel seulement : le nœud est caché en jeu).
 func _build_sand() -> void:
@@ -170,7 +188,7 @@ func _focus_raw(part: String) -> Dictionary:
 	match part:
 		"sail":
 			var h := 2.0 + Settings.sail_m2 * 0.12
-			return {"target": mast + Vector3(0, h, 0) + global_transform.basis.z * 1.2, "dist": 6.5 + Settings.sail_m2 * 0.35, "pitch": 0.05}
+			return {"target": mast + Vector3(0, h, 0) + global_transform.basis.z * 1.2, "dist": 4.6 + Settings.sail_m2 * 0.26, "pitch": 0.05}
 		"outhaul":
 			var hands := rig.hand_targets(1.0)
 			var f: Vector3 = hands.get("front", mast)
@@ -178,9 +196,9 @@ func _focus_raw(part: String) -> Dictionary:
 			var clew := b + (b - f).normalized() * 0.7
 			return {"target": clew, "dist": 2.4, "pitch": 0.25}
 		"board":
-			return {"target": hull.to_global(Vector3(0, 0.1, 0.1)), "dist": 3.6, "pitch": 0.55}
+			return {"target": hull.to_global(Vector3(0, 0.1, 0.1)), "dist": 2.9, "pitch": 0.55}
 		"fin":
 			return {"target": hull.to_global(Vector3(0, -0.35, 1.05)), "dist": 2.0, "pitch": -0.12}
 		"mastfoot":
 			return {"target": mast + Vector3(0, 0.05, 0), "dist": 2.2, "pitch": 0.45}
-	return {"target": hull.global_position + Vector3(0, 1.8, 0), "dist": 8.5, "pitch": 0.15}
+	return {"target": hull.global_position + Vector3(0, 1.2, 0), "dist": 5.6, "pitch": 0.15}

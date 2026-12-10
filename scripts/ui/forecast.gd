@@ -280,7 +280,7 @@ func _land_at(wp: Vector2) -> bool:
 
 func _mode_label() -> String:
 	if _main == null:
-		return "Aperçu du plan d'eau"
+		return "Plan d'eau"
 	if _main.get("nazare") == true and str(_main.get("mode")) == "free":
 		return "Nazaré · Giga houle"
 	match str(_main.get("mode")):
@@ -290,7 +290,7 @@ func _mode_label() -> String:
 			return "Régate · Slalom"
 		"setup":
 			return "Réglage du matériel"
-	return "Aperçu du plan d'eau"
+	return "Plan d'eau"
 
 func _game_hour() -> float:
 	if _main != null:
@@ -710,25 +710,22 @@ func _paint_top(ci: CanvasItem) -> void:
 	_paint_course(ci)
 	_paint_player(ci)
 
-## Indicateurs de vent : flèches blanches sur une grille fixée au monde (elles ne glissent pas
-## quand on déplace la carte), orientées vers où souffle le vent, longueur et opacité selon la force.
-## Une légère vague de luminosité parcourt la grille dans le sens du vent.
+## Indicateurs de vent façon Windy : petits triangles pleins (6 px à 1080p), pointe vers où va
+## le vent, sur une grille espacée fixée au monde (ils ne glissent pas quand on déplace la carte).
+## Taille quasi constante, opacité légèrement liée à la force ; un léger souffle de luminosité
+## parcourt la grille dans le sens du vent.
 func _paint_arrows(ci: CanvasItem) -> void:
 	if _fv.is_empty():
 		return
 	var z := _view_z()
-	var step_px := 74.0 * _s
-	var step_w := step_px / z
+	var step_w := 64.0 * _s / z
 	var lo := _to_world(Vector2.ZERO)
 	var hi := _to_world(size)
 	var i0 := floori(lo.x / step_w)
 	var i1 := ceili(hi.x / step_w)
 	var j0 := floori(lo.y / step_w)
 	var j1 := ceili(hi.y / step_w)
-	var lw := maxf(1.2, 1.6 * _s)
-	var shadow := PackedVector2Array()
-	var lines := PackedVector2Array()
-	var cols := PackedColorArray()
+	var sz := 6.0 * _s
 	for j in range(j0, j1 + 1):
 		for i in range(i0, i1 + 1):
 			# quinconce : une ligne sur deux décalée d'une demi-maille
@@ -740,26 +737,13 @@ func _paint_arrows(ci: CanvasItem) -> void:
 			if kts < 0.5:
 				continue
 			var d := v / v.length()
+			var n := d.orthogonal()
 			var c := _to_px(wp)
-			var half := (9.0 + clampf(kts, 0.0, 35.0) * 0.55) * _s
-			var tip := c + d * half
-			var tail := c - d * half
-			var head := 6.0 * _s
-			var hl := tip - d * head + d.orthogonal() * head * 0.62
-			var hr := tip - d * head - d.orthogonal() * head * 0.62
+			var k := sz * (0.9 + clampf(kts, 0.0, 35.0) / 35.0 * 0.2)
+			var tri := PackedVector2Array([c + d * k, c - d * k * 0.6 + n * k * 0.55, c - d * k * 0.6 - n * k * 0.55])
 			var wave := 0.5 + 0.5 * sin(_time * 2.2 - (wp.x * d.x + wp.y * d.y) * 0.012)
-			var a := clampf(0.35 + kts / 40.0, 0.35, 0.8) * (0.72 + 0.28 * wave)
-			var col := Color(ICE, a)
-			for seg in [[tail, tip], [hl, tip], [hr, tip]]:
-				lines.append(seg[0])
-				lines.append(seg[1])
-				cols.append(col)
-				shadow.append(seg[0] + Vector2(0, 1.2) * _s)
-				shadow.append(seg[1] + Vector2(0, 1.2) * _s)
-	if lines.is_empty():
-		return
-	ci.draw_multiline(shadow, Color(0.02, 0.08, 0.14, 0.35), lw, true)
-	ci.draw_multiline_colors(lines, cols, lw, true)
+			var a := clampf(0.28 + kts / 60.0, 0.28, 0.6) * (0.8 + 0.2 * wave)
+			ci.draw_colored_polygon(tri, Color(ICE, a))
 
 func _caps_text(ci: CanvasItem, p: Vector2, s: String, sz: float, col: Color, align: int = 0) -> void:
 	var f := UITheme.font_caps(UITheme.px(2, _s))
@@ -774,18 +758,9 @@ func _paint_places(ci: CanvasItem) -> void:
 	for pl in PLACES:
 		_caps_text(ci, _to_px(pl[1]), str(pl[0]).to_upper(), 14.0, Color(ICE, 0.8 * a))
 
-## Récifs, têtes de roche, balises et phare.
+## Balises de récif et phare (sans cercle autour).
 func _paint_marks(ci: CanvasItem) -> void:
-	var z := _view_z()
-	var rock := Color(0.12, 0.1, 0.1)
-	for rf in UITheme.class_const("Terrain", "REEFS", []):
-		if rf is Vector4:
-			var c := _to_px(Vector2(rf.x, rf.y))
-			ci.draw_circle(c, rf.z * z, Color(1, 1, 1, 0.08), true, -1.0, true)
-			ci.draw_arc(c, rf.z * z, 0.0, TAU, 48, Color(1, 1, 1, 0.45), maxf(1.0, 0.8 * _s), true)
-	for hd in UITheme.class_const("Terrain", "REEF_HEADS", []):
-		if hd is Vector4:
-			ci.draw_circle(_to_px(Vector2(hd.x, hd.y)), maxf(1.5 * _s, hd.z * z * 0.6), Color(rock, 0.35), true, -1.0, true)
+	# les récifs se lisent par l'eau peu profonde et l'écume du fond de carte : rien autour
 	for b in UITheme.class_const("Terrain", "REEF_BUOYS", []):
 		if b is Vector2:
 			var bp := _to_px(b)
@@ -795,15 +770,15 @@ func _paint_marks(ci: CanvasItem) -> void:
 			ci.draw_line(bp - Vector2(br * 0.9, 0), bp + Vector2(br * 0.9, 0), Color(ICE, 0.7), maxf(1.0, br * 0.6), true)
 	var lh = UITheme.class_const("Terrain", "LIGHTHOUSE", null)
 	if lh is Vector2:
-		var lp := _to_px(lh)
-		var pulse := 0.5 + 0.5 * sin(_time * 2.4)
-		ci.draw_circle(lp, (8.0 + 10.0 * pulse) * _s, Color(ICE, 0.18 * (1.0 - pulse)), true, -1.0, true)
-		ci.draw_circle(lp, 3.2 * _s, Color.WHITE, true, -1.0, true)
-		ci.draw_arc(lp, 7.0 * _s, 0.0, TAU, 32, Color.WHITE, maxf(1.0, 1.3 * _s), true)
+		ci.draw_circle(_to_px(lh), 3.2 * _s, Color.WHITE, true, -1.0, true)
 
-## Parcours de régate : trait blanc épais, bouées rouges numérotées, distances le long des bords.
+## Parcours de régate (mode course seulement) : trajectoire lissée qui contourne chaque bouée
+## en arc de cercle (rayon COURSE_R, du côté de passage : la bouée à l'intérieur du virage),
+## courbes douces entre les bouées, bouées orange numérotées, distances le long des bords.
+const COURSE_R := 16.0
+
 func _paint_course(ci: CanvasItem) -> void:
-	if _main == null:
+	if _main == null or _main.get("mode") != "race":
 		return
 	var race = _main.get("race")
 	if not (race is Object) or race.get("_placed") != true:
@@ -818,13 +793,21 @@ func _paint_course(ci: CanvasItem) -> void:
 	for m in marks:
 		path.append(m)
 	path.append(fc)
+	var pts := _course_line(path)
 	var lw := maxf(2.0, 3.2 * _s)
+	var px := PackedVector2Array()
+	var sh := PackedVector2Array()
+	for q in pts:
+		var pq := _to_px(q)
+		px.append(pq)
+		sh.append(pq + Vector2(0, 1.5) * _s)
+	if px.size() >= 2:
+		ci.draw_polyline(sh, Color(0, 0.02, 0.08, 0.35 * a), lw + 2.0 * _s, true)
+		ci.draw_polyline(px, Color(1, 1, 1, 0.92 * a), lw, true)
+	# distance de chaque bord, au milieu de la corde entre les bouées
 	for i in range(path.size() - 1):
 		var p0 := _to_px(path[i])
 		var p1 := _to_px(path[i + 1])
-		ci.draw_line(p0 + Vector2(0, 1.5) * _s, p1 + Vector2(0, 1.5) * _s, Color(0, 0.02, 0.08, 0.35 * a), lw + 2.0 * _s, true)
-		ci.draw_line(p0, p1, Color(1, 1, 1, 0.92 * a), lw, true)
-		# distance le long du segment
 		var dist := (path[i + 1] as Vector2).distance_to(path[i])
 		var mid := (p0 + p1) * 0.5
 		var ang := (p1 - p0).angle()
@@ -834,7 +817,7 @@ func _paint_course(ci: CanvasItem) -> void:
 			ang += PI
 		if p0.distance_to(p1) > 70.0 * _s:
 			ci.draw_set_transform(mid, ang, Vector2.ONE)
-			_caps_text(ci, Vector2(0, -8.0 * _s), "%d m" % roundi(dist), 14.0, Color(1, 1, 1, 0.9 * a))
+			_caps_text(ci, Vector2(0, -10.0 * _s), "%d m" % roundi(dist), 14.0, Color(1, 1, 1, 0.9 * a))
 			ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# lignes de départ et d'arrivée
 	var td := Vector2(1, 0)
@@ -857,15 +840,61 @@ func _paint_course(ci: CanvasItem) -> void:
 		var mp := _to_px(marks[i])
 		var hot := active and leg == i + 1
 		var rad := 11.0 * _s
-		if hot:
-			var pulse := 0.5 + 0.5 * sin(_time * 5.0)
-			ci.draw_circle(mp, rad + 8.0 * _s * pulse, Color(1, 1, 1, 0.45 * (1.0 - pulse)), false, maxf(1.0, 1.5 * _s), true)
-		ci.draw_circle(mp + Vector2(0, 1.5) * _s, rad + 1.5 * _s, Color(0, 0.02, 0.08, 0.4), true, -1.0, true)
-		ci.draw_circle(mp, rad + 1.5 * _s, Color.WHITE, true, -1.0, true)
+		ci.draw_circle(mp + Vector2(0, 1.5) * _s, rad, Color(0, 0.02, 0.08, 0.4), true, -1.0, true)
 		ci.draw_circle(mp, rad, ACCENT if not hot else ACCENT_HOT, true, -1.0, true)
 		var lbl := str(i + 1)
 		var tw := fb.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		ci.draw_string(fb, mp + Vector2(-tw * 0.5, fs * 0.36), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+
+## Trajectoire lissée en coordonnées monde : arcs de rayon COURSE_R autour de chaque bouée
+## intermédiaire (côté extérieur du virage), raccordés par des courbes de Hermite tangentes.
+func _course_line(path: Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var n := path.size()
+	if n < 2:
+		return out
+	var arcs: Array[PackedVector2Array] = []
+	var din: Array[Vector2] = []
+	var dout: Array[Vector2] = []
+	for i in n:
+		var p: Vector2 = path[i]
+		var prev: Vector2 = path[maxi(i - 1, 0)]
+		var nxt: Vector2 = path[mini(i + 1, n - 1)]
+		var di: Vector2 = (p - prev).normalized() if i > 0 else (nxt - p).normalized()
+		var dn: Vector2 = (nxt - p).normalized() if i < n - 1 else di
+		din.append(di)
+		dout.append(dn)
+		var arc := PackedVector2Array()
+		if i == 0 or i == n - 1:
+			arc.append(p)
+		else:
+			# bouée à l'intérieur du virage : on passe de l'autre côté, à COURSE_R
+			var turn := signf(di.cross(dn))
+			if turn == 0.0:
+				turn = 1.0
+			var e := p - Vector2(-di.y, di.x) * turn * COURSE_R
+			var a0 := (e - p).angle()
+			var sweep := di.angle_to(dn)
+			var steps := maxi(4, ceili(absf(sweep) / 0.15))
+			for k in steps + 1:
+				arc.append(p + Vector2.from_angle(a0 + sweep * float(k) / float(steps)) * COURSE_R)
+		arcs.append(arc)
+	out.append_array(arcs[0])
+	# courbe de Hermite de la sortie d'un point à l'entrée du suivant, tangente aux deux
+	for i in n - 1:
+		var p0: Vector2 = arcs[i][arcs[i].size() - 1]
+		var p1: Vector2 = arcs[i + 1][0]
+		var l := p0.distance_to(p1)
+		var m0 := dout[i] * l * 0.5
+		var m1 := din[i + 1] * l * 0.5
+		var segs := clampi(ceili(l / 12.0), 2, 40)
+		for k in range(1, segs):
+			var t := float(k) / float(segs)
+			var t2 := t * t
+			var t3 := t2 * t
+			out.append(p0 * (2.0 * t3 - 3.0 * t2 + 1.0) + m0 * (t3 - 2.0 * t2 + t) + p1 * (3.0 * t2 - 2.0 * t3) + m1 * (t3 - t2))
+		out.append_array(arcs[i + 1])
+	return out
 
 func _paint_player(ci: CanvasItem) -> void:
 	var p := _player()
@@ -875,8 +904,6 @@ func _paint_player(ci: CanvasItem) -> void:
 	var yaw := float(p.get("yaw")) if p.get("yaw") != null else p.rotation.y
 	var fwd := Vector2(-sin(yaw), -cos(yaw))
 	var nrm := Vector2(-fwd.y, fwd.x)
-	var pulse := fmod(_time * 0.8, 1.0)
-	ci.draw_arc(pp, (10.0 + 26.0 * pulse) * _s, 0.0, TAU, 48, Color(ACCENT, 0.7 * (1.0 - pulse)), maxf(1.0, 2.0 * _s), true)
 	var sz := 13.0 * _s
 	var tri := PackedVector2Array([pp + fwd * sz, pp - fwd * sz * 0.7 + nrm * sz * 0.68, pp - fwd * sz * 0.3, pp - fwd * sz * 0.7 - nrm * sz * 0.68])
 	var sh := PackedVector2Array()
@@ -888,7 +915,6 @@ func _paint_player(ci: CanvasItem) -> void:
 	for q in tri:
 		inner.append(pp + (q - pp) * 0.55)
 	ci.draw_colored_polygon(inner, ACCENT)
-	_caps_text(ci, pp + Vector2(16.0 * _s, -12.0 * _s), "VOUS", 14.0, Color.WHITE, -1)
 
 # --- Dessin : panneaux ----------------------------------------------------------------
 
@@ -902,10 +928,20 @@ func _slide(delay: float) -> float:
 func _paint_ui(ci: CanvasItem) -> void:
 	_s = UITheme.ui_scale(self)
 	var m := 40.0 * _s
+	_paint_top_shade(ci, _slide(0.1))
 	_paint_title(ci, Vector2(m, m), _slide(0.25))
 	_paint_legend(ci, _slide(0.35))
 	_paint_prophet(ci, _slide(0.3))
 	_paint_frise(ci, _slide(0.45))
+
+## Dégradé noir sur toute la largeur du haut de l'écran (comme l'écran Matériel) : titre, mode et
+## légende posés dessus, sans boîte.
+func _paint_top_shade(ci: CanvasItem, e: float) -> void:
+	var h := 200.0 * _s
+	var top := Color(0, 0, 0, 0.6 * e)
+	var bot := Color(0, 0, 0, 0.0)
+	ci.draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), Vector2(size.x, h), Vector2(0.0, h)]),
+		PackedColorArray([top, top, bot, bot]))
 
 func _paint_title(ci: CanvasItem, p: Vector2, e: float) -> void:
 	var x := p.x - 40.0 * _s * (1.0 - e)
@@ -928,7 +964,6 @@ func _paint_legend(ci: CanvasItem, e: float) -> void:
 	var x := size.x - m - w + 60.0 * _s * (1.0 - e)
 	var y := m + 10.0 * _s
 	var a := e
-	_soft_box(ci, Rect2(Vector2(x - 16.0 * _s, y - 26.0 * _s), Vector2(w + 32.0 * _s, 116.0 * _s)), a)
 	_wtext(ci, UITheme.font(), Vector2(x, y), "Vent (nœuds)", _fs(16), a)
 	var bar := Rect2(Vector2(x, y + 10.0 * _s), Vector2(w, 9.0 * _s))
 	var n := 60
@@ -968,7 +1003,7 @@ func _paint_prophet(ci: CanvasItem, e: float) -> void:
 	_head_h = 30.0 * _s
 	_row_h = 36.0 * _s
 	var title_h := 46.0 * _s
-	var foot_h := 26.0 * _s
+	var foot_h := 4.0 * _s
 	var h := title_h + _head_h + _row_h * ROWS.size() + foot_h + pad
 	_wp_r = Rect2(Vector2(m, size.y - m - h + 80.0 * _s * (1.0 - e)), Vector2(w, h))
 	var a := e
@@ -1012,10 +1047,6 @@ func _paint_prophet(ci: CanvasItem, e: float) -> void:
 		ci.draw_rect(_col_rect(sh).grow(gap), Color(1, 1, 1, 0.9 * a), false, maxf(1.0, 2.0 * _s))
 	if _selected >= 0 and _selected < _rows.size() and _selected != sh:
 		ci.draw_rect(_col_rect(_selected).grow(gap), Color(1, 1, 1, 0.45 * a), false, maxf(1.0, _s))
-	var foot := "Survol : aperçu sur la carte · Double-clic ou Entrée : appliquer"
-	if sh >= 0:
-		foot = "Aperçu du vent à %d h · Double-clic ou Entrée : appliquer ces conditions" % _rows[sh].hour
-	UITheme.text(ci, UITheme.font(), Vector2(x0, _wp_r.end.y - 14.0 * _s), foot, _fs(15), Color(1, 1, 1, 0.75 * a))
 
 func _col_rect(i: int) -> Rect2:
 	return Rect2(Vector2(_tab_r.position.x + _label_w + _cell_w * i, _tab_r.position.y), Vector2(_cell_w, _tab_r.size.y))
@@ -1045,7 +1076,7 @@ func _draw_cell(ci: CanvasItem, r: Rect2, key: String, d: Dictionary, a: float) 
 			var t: float = d.temp
 			UITheme.text_mid(ci, fb, c, str(roundi(t)) + "°", _fs(16), Color(1, 1, 1, a), 0)
 
-## Bas droite : frise des heures, curseur orange arrondi sur l'heure actuelle.
+## Bas droite : frise des heures à traits épais, repère orange carré sur l'heure actuelle.
 func _paint_frise(ci: CanvasItem, e: float) -> void:
 	var m := 40.0 * _s
 	var x0 := _wp_r.end.x + 44.0 * _s
@@ -1068,18 +1099,16 @@ func _paint_frise(ci: CanvasItem, e: float) -> void:
 	var h1 := float(HOURS[HOURS.size() - 1])
 	var to_x := func(h: float) -> float:
 		return lerpf(x0 + 12.0 * _s, x1 - 12.0 * _s, (h - h0) / (h1 - h0))
-	ci.draw_line(Vector2(x0, y), Vector2(x1, y), Color(1, 1, 1, 0.55 * a), maxf(1.0, 2.0 * _s), true)
+	ci.draw_line(Vector2(x0, y), Vector2(x1, y), Color(1, 1, 1, 0.75 * a), maxf(2.0, 4.0 * _s))
 	for i in HOURS.size():
 		var hx2: float = to_x.call(float(HOURS[i]))
 		var hot := i == _shown()
-		ci.draw_line(Vector2(hx2, y - 4.0 * _s), Vector2(hx2, y + 4.0 * _s), Color(1, 1, 1, 0.5 * a), maxf(1.0, 1.5 * _s))
+		ci.draw_line(Vector2(hx2, y - 9.0 * _s), Vector2(hx2, y + 9.0 * _s), Color(1, 1, 1, (1.0 if hot else 0.85) * a), maxf(2.0, (4.0 if hot else 3.0) * _s))
 		if i < _rows.size():
 			# pastille de couleur du vent prévu
 			var wc := _windy(float(_rows[i].wind))
-			ci.draw_rect(Rect2(Vector2(hx2 - 10.0 * _s, y + 8.0 * _s), Vector2(20.0 * _s, 5.0 * _s)), Color(wc, a))
-		UITheme.text(ci, UITheme.font_bold(), Vector2(hx2, y + 32.0 * _s), "%dh" % HOURS[i], _fs(16), Color(1, 1, 1, (1.0 if hot else 0.8) * a), 0)
-		if hot:
-			ci.draw_circle(Vector2(hx2, y), 6.0 * _s, Color(1, 1, 1, a), false, maxf(1.0, 2.0 * _s), true)
+			ci.draw_rect(Rect2(Vector2(hx2 - 11.0 * _s, y + 12.0 * _s), Vector2(22.0 * _s, 6.0 * _s)), Color(wc, a))
+		UITheme.text(ci, UITheme.font_bold(), Vector2(hx2, y + 38.0 * _s), "%dh" % HOURS[i], _fs(17), Color(1, 1, 1, (1.0 if hot else 0.85) * a), 0)
 	# curseur de l'heure actuelle
 	var gh := clampf(_game_hour(), h0, h1)
 	var cx: float = to_x.call(gh)
@@ -1088,12 +1117,12 @@ func _paint_frise(ci: CanvasItem, e: float) -> void:
 	var bfs := _fs(14)
 	var bw := bf.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x + 18.0 * _s
 	var bh := 22.0 * _s
-	var pill := Rect2(Vector2(cx - bw * 0.5, y - bh * 0.5 - 18.0 * _s), Vector2(bw, bh))
+	var pill := Rect2(Vector2(cx - bw * 0.5, y - bh * 0.5 - 26.0 * _s), Vector2(bw, bh))
 	var orange := Color(ACCENT, a)
 	ci.draw_rect(pill, orange)
 	UITheme.text_mid(ci, bf, pill.get_center(), lbl, bfs, Color(0.08, 0.05, 0.02, a), 0)
-	ci.draw_line(Vector2(cx, pill.end.y), Vector2(cx, y), orange, maxf(1.0, 2.0 * _s))
-	ci.draw_circle(Vector2(cx, y), 4.0 * _s, orange, true, -1.0, true)
+	ci.draw_line(Vector2(cx, pill.end.y), Vector2(cx, y + 9.0 * _s), orange, maxf(2.0, 4.0 * _s))
+	ci.draw_rect(Rect2(Vector2(cx - 5.0 * _s, y - 5.0 * _s), Vector2(10.0 * _s, 10.0 * _s)), orange)
 
 # --- Entrées ------------------------------------------------------------------------
 

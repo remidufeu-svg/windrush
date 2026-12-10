@@ -7,7 +7,7 @@ const NOTIF_LIFE := 2.8
 const NOTIF_MAX := 3
 const MARGIN := 24.0
 const MAP_VIEW_M := 900.0
-const MAP_SIDE := 270.0
+const MAP_SIDE := 330.0
 
 const WHITE := Color(1.0, 0.99, 0.97)
 const WHITE_DIM := Color(1.0, 0.99, 0.97, 0.86)
@@ -232,17 +232,9 @@ func _fs(v: float) -> int:
 
 ## Texte blanc avec contour sombre léger. align -1 gauche, 0 centre, 1 droite. Renvoie la largeur.
 func _t(pos: Vector2, text: String, size: float, color: Color = WHITE, align: int = -1, kind: int = 0) -> float:
-	var f: Font
-	match kind:
-		1:
-			f = UITheme.font_bold()
-		2:
-			f = UITheme.font_caps(UITheme.px(2, _s))
-			text = text.to_upper()
-		3:
-			f = UITheme.font_num()
-		_:
-			f = UITheme.font()
+	# tout le HUD dans la police du titre : Barlow Condensed gras italique, en capitales
+	var f: Font = UITheme.font_hud(UITheme.px(2, _s) if kind == 2 else 0)
+	text = text.to_upper()
 	var fs := _fs(size)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var x := pos.x
@@ -280,6 +272,7 @@ func _draw() -> void:
 		_mm.visible = not _d.is_empty()
 	if not _d.is_empty():
 		_draw_bottom_left(vp)
+		_draw_power(vp)
 		_draw_wind(vp)
 		_draw_edge_wind(vp)
 		_draw_top_left(vp)
@@ -303,7 +296,7 @@ func _draw_bottom_left(vp: Vector2) -> void:
 	var on_board := st in ["sailing", "tack", "jibe", "air"]
 
 	# Compteur : arc de 270° ouvert en bas, graduations tous les 5 nds, seuil de planing.
-	var R := _p(76)
+	var R := _p(96)
 	var c := Vector2(m + R + _p(6), vp.y - m - R - _p(14))
 	var a0 := PI * 0.75
 	var sweep := PI * 1.5
@@ -336,29 +329,32 @@ func _draw_bottom_left(vp: Vector2) -> void:
 		var nn := Vector2(-dm.y, dm.x)
 		draw_colored_polygon(PackedVector2Array([tip, tip + dm * _p(8) + nn * _p(5), tip + dm * _p(8) - nn * _p(5)]), WHITE_DIM)
 	# chiffre au centre
-	_t(c + Vector2(0, _p(14)), str(roundi(spd)), 52, WHITE, 0, 3)
-	_t(c + Vector2(0, _p(32)), "nds", 11, WHITE_DIM, 0, 2)
+	_t(c + Vector2(0, _p(18)), str(roundi(spd)), 64, WHITE, 0, 3)
+	_t(c + Vector2(0, _p(40)), "nds", 13, WHITE_DIM, 0, 2)
 	var plc := WHITE_FAINT
 	if _planing_glow > 0.01:
 		plc = Color(UITheme.TURQ, 0.4 + 0.6 * _planing_glow)
-	_t(c + Vector2(0, R * 0.78 + _p(6)), "planing" if planing > 0.6 else "max " + UITheme.fr(vmax), 11, plc, 0, 2)
+	_t(c + Vector2(0, R * 0.78 + _p(6)), "max " + UITheme.fr(vmax), 12, plc, 0, 2)
 
-	# À droite : jauge d'équilibre et pictos
-	var gx := c.x + R + _p(30)
-	var gw := _p(230)
-	var gy := c.y - _p(18)
-	if on_board:
-		_draw_gauge(Vector2(gx, gy), gw)
-	var iy := c.y + _p(26)
-	_icon_harness(Vector2(gx + _p(14), iy), bool(_d.get("hooked", false)))
-	_icon_straps(Vector2(gx + _p(78), iy), clampf(_f("in_straps"), 0.0, 1.0))
-	_icon_stamina(Vector2(gx + _p(142), iy), clampf(_f("stamina", 1.0), 0.0, 1.0))
-	var pw := str(_d.get("power_label", ""))
-	if pw != "":
-		_t(Vector2(gx + _p(196), iy + _p(4)), pw, 12, WHITE_DIM, -1, 2)
+	# À droite du compteur : harnais, straps, énergie (grossis)
+	# au-dessus du compteur, pour laisser la jauge de puissance seule au centre
+	var gx := m + _p(26)
+	var iy := c.y - R - _p(62)
+	var icons := [[0, bool(_d.get("hooked", false))], [1, clampf(_f("in_straps"), 0.0, 1.0)], [2, clampf(_f("stamina", 1.0), 0.0, 1.0)]]
+	for i in icons.size():
+		var ic := Vector2(gx + _p(78) * float(i), iy)
+		draw_set_transform(ic, 0.0, Vector2(1.6, 1.6))
+		match int(icons[i][0]):
+			0:
+				_icon_harness(Vector2.ZERO, icons[i][1])
+			1:
+				_icon_straps(Vector2.ZERO, icons[i][1])
+			_:
+				_icon_stamina(Vector2.ZERO, icons[i][1])
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	# Au-dessus du compteur : infos courtes (les risques passent par le cercle d'action)
-	var y := c.y - R - _p(26)
+	# Au-dessus des pictos : infos courtes (les risques passent par le cercle d'action)
+	var y := c.y - R - _p(120)
 	if _f("chatter") > 0.35:
 		_t(Vector2(m, y), "Le nez broute", 16, WHITE_DIM, -1, 1)
 		y -= _p(24)
@@ -375,47 +371,46 @@ func _draw_bottom_left(vp: Vector2) -> void:
 			_t(Vector2(m, y), row, 17, WHITE, -1, 1)
 			y -= _p(22)
 
-## Renvoie le haut de la zone occupée.
-func _draw_gauge(pos: Vector2, gw: float) -> float:
+## Jauge de puissance de la voile : en bas au centre, large et épaisse, texte au-dessus.
+func _draw_power(vp: Vector2) -> void:
+	var st := str(_d.get("state", "sailing"))
+	if not (st in ["sailing", "tack", "jibe", "air"]):
+		return
 	var bal := clampf((_f("force_ratio", 1.0) - 1.0) / 0.6, -1.0, 1.0)
 	var sheet := clampf(_f("sheet"), 0.0, 1.0)
-	var x0 := pos.x
-	var y := pos.y
-	# Libellés aux extrémités
-	_t(Vector2(x0, y - _p(7)), "dévent", 9, WHITE_FAINT, -1, 2)
-	_t(Vector2(x0 + gw, y - _p(7)), "catapulte", 9, WHITE_FAINT, 1, 2)
-	if _d.has("power"):
-		var pw := clampf(_f("power"), -1.0, 1.0)
-		var pc := WHITE_DIM
-		if pw > 0.33:
-			pc = WHITE.lerp(UITheme.CORAL, 0.5)
-		_t(Vector2(x0 + gw * 0.5, y - _p(7)), str(_d.get("power_label", "")), 10, pc, 0, 2)
-	# Trait de base et zones de danger (traits plus épais aux bouts)
-	_ln(Vector2(x0, y), Vector2(x0 + gw, y), WHITE_FAINT, 1.0)
-	_ln(Vector2(x0, y), Vector2(x0 + gw * 0.18, y), Color(UITheme.CORAL, 0.7), 2.0)
-	_ln(Vector2(x0 + gw * 0.82, y), Vector2(x0 + gw, y), Color(UITheme.CORAL, 0.7), 2.0)
-	_ln(Vector2(x0 + gw * 0.5, y - _p(3)), Vector2(x0 + gw * 0.5, y + _p(3)), WHITE_DIM, 1.0)
-	# Marque d'équilibre
+	var gw := minf(_p(560), vp.x * 0.42)
+	var th := _p(12)
+	var x0 := vp.x * 0.5 - gw * 0.5
+	var y := vp.y - _p(MARGIN) - _p(30)
+	# texte au-dessus : état de la voile au centre, extrémités
+	var pc := WHITE
+	if _d.has("power") and clampf(_f("power"), -1.0, 1.0) > 0.33:
+		pc = WHITE.lerp(UITheme.CORAL, 0.6)
+	_t(Vector2(vp.x * 0.5, y - th - _p(10)), str(_d.get("power_label", "puissance")), 20, pc, 0, 2)
+	_t(Vector2(x0, y - th - _p(10)), "dévent", 12, WHITE_DIM, -1, 2)
+	_t(Vector2(x0 + gw, y - th - _p(10)), "catapulte", 12, WHITE_DIM, 1, 2)
+	# barre : fond sombre, zones rouges aux deux bouts, repère central
+	var r := Rect2(x0, y - th, gw, th)
+	draw_rect(r.grow(_p(2)), Color(SHADE, 0.45))
+	draw_rect(r, Color(1, 1, 1, 0.14))
+	draw_rect(Rect2(x0, y - th, gw * 0.18, th), Color(UITheme.CORAL, 0.75))
+	draw_rect(Rect2(x0 + gw * 0.82, y - th, gw * 0.18, th), Color(UITheme.CORAL, 0.75))
+	draw_rect(Rect2(x0 + gw * 0.18, y - th, gw * 0.64, th), Color(UITheme.TURQ, 0.28))
+	draw_rect(Rect2(x0 + gw * 0.5 - _p(1), y - th - _p(3), _p(2), th + _p(6)), WHITE_DIM)
+	# curseur d'équilibre
 	var bx := x0 + gw * (0.5 + 0.5 * bal)
-	var mc := WHITE
-	if absf(bal) > 0.62:
-		mc = WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * sin(_time * 14.0))
-	_ln(Vector2(bx, y - _p(6)), Vector2(bx, y + _p(6)), mc, 3.0)
-	# Bordé : fin trait sous la jauge
-	var sy := y + _p(9)
-	draw_line(Vector2(x0, sy), Vector2(x0 + gw, sy), Color(SHADE, 0.3), maxf(1.0, _p(2)))
-	draw_line(Vector2(x0, sy), Vector2(x0 + gw * sheet, sy), WHITE_DIM, maxf(1.0, _p(2)))
-	# surtoilé : butée du bordé et alerte bien visible
+	var mc := WHITE if absf(bal) <= 0.62 else WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * sin(_time * 14.0))
+	draw_rect(Rect2(bx - _p(4), y - th - _p(7), _p(8), th + _p(14)), Color(SHADE, 0.6))
+	draw_rect(Rect2(bx - _p(2.5), y - th - _p(5), _p(5), th + _p(10)), mc)
+	# bordé : trait épais sous la jauge
+	var sy := y + _p(8)
+	draw_rect(Rect2(x0, sy, gw, _p(4)), Color(SHADE, 0.35))
+	draw_rect(Rect2(x0, sy, gw * sheet, _p(4)), WHITE_DIM)
 	var smax := clampf(_f("sheet_max", 1.0), 0.0, 1.0)
 	if smax < 0.97:
 		var bl := 0.6 + 0.4 * sin(_time * 8.0)
-		draw_line(Vector2(x0 + gw * smax, sy), Vector2(x0 + gw, sy), Color(UITheme.CORAL, 0.55), maxf(1.0, _p(3)))
-		_ln(Vector2(x0 + gw * smax, sy - _p(5)), Vector2(x0 + gw * smax, sy + _p(5)), Color(UITheme.CORAL, bl), 2.5)
-		var by := sy + _p(26)
-		var tw := _p(250)
-		draw_rect(Rect2(x0, by - _p(17), tw, _p(24)), Color(UITheme.CORAL, 0.22 + 0.12 * bl))
-		_t(Vector2(x0 + _p(8), by), "SURTOILÉ · impossible de border, choquez", 14, Color(WHITE, 0.9 + 0.1 * bl), -1, 2)
-	return y - _p(20)
+		draw_rect(Rect2(x0 + gw * smax, sy, gw * (1.0 - smax), _p(4)), Color(UITheme.CORAL, 0.6))
+		_t(Vector2(vp.x * 0.5, y - th - _p(40)), "surtoilé · impossible de border, choquez", 16, Color(WHITE.lerp(UITheme.CORAL, 0.5), 0.85 + 0.15 * bl), 0, 2)
 
 func _icon_harness(c: Vector2, hooked: bool) -> void:
 	var col := WHITE if hooked else WHITE_FAINT
@@ -475,8 +470,8 @@ func _wind_from() -> float:
 
 func _draw_wind(vp: Vector2) -> void:
 	var m := _p(MARGIN)
-	var R := _p(76)
-	var c := Vector2(vp.x - m - R - _p(22), m + R + _p(22))
+	var R := _p(96)
+	var c := Vector2(vp.x - m - R - _p(40), vp.y - m - R - _p(40))
 	var heading := _f("heading_deg")
 	var wfrom := _wind_from()
 	var gust := _f("gust", 1.0)
@@ -562,46 +557,21 @@ func _draw_wind(vp: Vector2) -> void:
 	var ad := Vector2(sin(awa), -cos(awa))
 	_ln(c + ad * (R - _p(2)), c + ad * (R - _p(20)), Color(UITheme.TURQ, 0.8), 2.0)
 
-	# Textes sous la rose, alignés à droite
-	var x := vp.x - m
-	var y := c.y + R + _p(34)
+	# Trois infos à gauche de la rose : vent, cap, vitesse
+	var x := c.x - R - _p(46)
 	var tw := _f("true_wind_kts", float(UITheme.sget("wind_kts", 18.0)))
-	var tws := _t(Vector2(x, y), "nds", 12, WHITE_DIM, 1, 2)
-	_t(Vector2(x - tws - _p(5), y), "%d" % roundi(tw), 28, WHITE, 1, 3)
-	_t(Vector2(x - tws - _p(48), y), "vent du %s" % UITheme.cardinal(wfrom), 16, WHITE, 1, 1)
-	y += _p(20)
-	var gtxt := "vent régulier"
-	var gcol := WHITE_FAINT
-	if gust > 1.05:
-		gtxt = "rafale +%d %%" % roundi((gust - 1.0) * 100.0)
-		gcol = WHITE if gust < 1.12 else WHITE.lerp(UITheme.CORAL, 0.5)
-	elif gust < 0.95:
-		gtxt = "molle %d %%" % roundi((gust - 1.0) * 100.0)
-		gcol = WHITE_DIM
-	_t(Vector2(x, y), gtxt, 11, gcol, 1, 2)
-	y += _p(20)
-	var twa := _f("twa_deg")
-	_t(Vector2(x, y), "cap %03d°  ·  %d° du vent  ·  %s" % [posmod(roundi(heading), 360), roundi(absf(twa)), UITheme.point_of_sail(twa)], 11, WHITE_DIM, 1, 2)
-	y += _p(17)
-	if pmax > 0.5:
-		var ti := clampi(roundi(absf(twa) / 10.0), 0, 18)
-		var target: float = polar[ti]
-		var col := Color(UITheme.TURQ, 0.95)
-		_t(Vector2(x, y), "polaire  ·  cible %d nds  ·  max %d nds à %d°" % [roundi(target), roundi(pmax), best_a], 11, col, 1, 2)
-		y += _p(17)
-	var tack := "tribord amures" if twa >= 0.0 else "bâbord amures"
-	_t(Vector2(x, y), "%s  ·  apparent %d nds" % [tack, roundi(_f("apparent_wind_kts"))], 10, WHITE_FAINT, 1, 2)
-	# Météo du moment, discrète
-	var meteo := str(_d.get("meteo", ""))
-	var naz := _is_nazare()
-	if meteo != "" or naz:
-		y += _p(22)
-		var mw := 0.0
-		if meteo != "":
-			mw = _t(Vector2(x, y), "météo  ·  " + meteo, 11, WHITE_DIM, 1, 2) + _p(14)
-		if naz:
-			_t(Vector2(x - mw, y), "nazaré", 11, Color(WHITE.lerp(UITheme.CORAL, 0.55), 0.95), 1, 2)
-	_wind_bottom = y
+	var gcol := WHITE
+	if gust > 1.12:
+		gcol = WHITE.lerp(UITheme.CORAL, 0.5)
+	var infos := [["vent", "%d" % roundi(tw), "nds", gcol], ["cap", "%03d" % posmod(roundi(heading), 360), "°", WHITE],
+			["vitesse", "%d" % roundi(spd), "nds", WHITE]]
+	var y := c.y - _p(58)
+	for inf in infos:
+		var uw := _t(Vector2(x, y), str(inf[2]), 13, WHITE_DIM, 1, 2)
+		_t(Vector2(x - uw - _p(6), y), str(inf[1]), 32, inf[3], 1, 3)
+		_t(Vector2(x, y - _p(32)), str(inf[0]), 11, WHITE_FAINT, 1, 2)
+		y += _p(58)
+	_wind_bottom = c.y - R - _p(56)
 
 ## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « OCS ».
 func _draw_flag_x(c: Vector2) -> void:
@@ -685,37 +655,32 @@ func _draw_prompt(vp: Vector2) -> void:
 	queue_redraw()
 	var urgent := bool(cur.get("urgent", false))
 	var fill := clampf(float(cur.get("fill", 0.0)), 0.0, 1.0)
-	var c := Vector2(vp.x * 0.5, vp.y - _p(MARGIN) - _p(96))
+	var c := Vector2(vp.x * 0.5, vp.y - _p(MARGIN) - _p(150))
 	# entrée avec rebond, sortie en grossissant légèrement
 	var k := clampf(_prompt_t / 0.22, 0.0, 1.0)
 	var sc := (0.55 + 0.45 * k + 0.22 * sin(k * PI)) if id != "" else 1.0 + 0.15 * _prompt_out
-	var R := _p(36) * sc
-	var accent := UITheme.CORAL if urgent else UITheme.TURQ
-	if urgent:
-		# onde qui sort du cercle
-		var ph := fposmod(_time * 1.6, 1.0)
-		draw_arc(c, R + _p(4) + _p(22) * ph, 0.0, TAU, 48, Color(accent, 0.55 * (1.0 - ph) * a), _p(2.5), true)
-	draw_circle(c, R, Color(0.0, 0.03, 0.08, 0.5 * a), true, -1.0, true)
-	draw_arc(c, R, 0.0, TAU, 48, Color(1, 1, 1, 0.28 * a), _p(3), true)
+	var R := _p(24) * sc
+	var accent := WHITE
+	draw_circle(c, R, Color(0.0, 0.03, 0.08, 0.4 * a), true, -1.0, true)
+	draw_arc(c, R, 0.0, TAU, 48, Color(1, 1, 1, 0.35 * a), _p(2), true)
 	if cur.has("sweet"):
 		# zone parfaite de la jauge de saut, en bout de course
 		var sw := float(cur["sweet"])
 		draw_arc(c, R + _p(7), -PI * 0.5 + TAU * sw, -PI * 0.5 + TAU, 24, Color(UITheme.CORAL, 0.85 * a), _p(4), true)
 	if fill > 0.005:
-		draw_arc(c, R, -PI * 0.5, -PI * 0.5 + TAU * fill, 48, Color(accent, a), _p(4.5), true)
+		draw_arc(c, R, -PI * 0.5, -PI * 0.5 + TAU * fill, 48, Color(accent, a), _p(3), true)
 	var key := _action_key(str(cur.get("action", "")))
 	if key != "":
-		var pulse := 1.0 + (0.08 * sin(_time * 10.0) if urgent else 0.0)
-		draw_set_transform(c, 0.0, Vector2(sc * pulse, sc * pulse))
-		_t(Vector2(0, _p(9) if key.length() <= 2 else _p(6)), key, 28.0 if key.length() <= 2 else 17.0, Color(WHITE, a), 0, 3)
+		draw_set_transform(c, 0.0, Vector2(sc, sc))
+		_t(Vector2(0, _p(7) if key.length() <= 2 else _p(5)), key, 20.0 if key.length() <= 2 else 13.0, Color(WHITE, a), 0, 3)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	else:
 		# attente : trois points qui s'allument tour à tour
 		for i in 3:
 			var on := 0.35 + 0.65 * clampf(sin(_time * 5.0 - float(i) * 0.9), 0.0, 1.0)
 			draw_circle(c + Vector2(_p(11) * float(i - 1), 0), _p(3.5) * sc, Color(WHITE, on * a), true, -1.0, true)
-	var tcol := Color(WHITE.lerp(accent, 0.35) if urgent else WHITE, a)
-	_t(Vector2(c.x, c.y + R + _p(26)), str(cur.get("text", "")), 20, tcol, 0, 1)
+	var tcol := Color(WHITE.lerp(UITheme.CORAL, 0.35) if urgent else WHITE, a)
+	_t(Vector2(c.x, c.y - R - _p(12)), str(cur.get("text", "")), 20, tcol, 0, 1)
 
 ## Chevron au bord de l'écran, du côté d'où vient le vent par rapport à la caméra.
 func _draw_edge_wind(vp: Vector2) -> void:
@@ -754,6 +719,9 @@ func _draw_edge_wind(vp: Vector2) -> void:
 func _draw_top_left(_vp: Vector2) -> void:
 	var m := _p(MARGIN)
 	var y := m
+	# tout le bloc un peu plus gros, ancré dans le coin
+	var zk := 1.25
+	draw_set_transform(Vector2(m, m) * (1.0 - zk), 0.0, Vector2(zk, zk))
 	var race = _d.get("race", {})
 	var racing: bool = race is Dictionary and not race.is_empty() and bool(race.get("active", false))
 	if racing:
@@ -772,8 +740,8 @@ func _draw_top_left(_vp: Vector2) -> void:
 	if in_disc and bool(disc.get("hide_score", false)):
 		pass
 	elif racing or storming or in_disc or sc > 0.0 or combo > 1:
-		_t(Vector2(m, y + _p(12)), "score", 10, WHITE_DIM, -1, 2)
-		var w := _t(Vector2(m, y + _p(38)), _thousands(roundi(_score_shown)), 22, WHITE, -1, 1)
+		_t(Vector2(m, y + _p(12)), "score", 11, WHITE_DIM, -1, 2)
+		var w := _t(Vector2(m, y + _p(40)), _thousands(roundi(_score_shown)), 28, WHITE, -1, 3)
 		var cx := m + w + _p(12)
 		if combo > 1:
 			var ct := clampf(_f("combo_t"), 0.0, 1.0)
@@ -792,6 +760,7 @@ func _draw_top_left(_vp: Vector2) -> void:
 		y += _p(54)
 	if UITheme.qget("show_fps", false):
 		_draw_fps(Vector2(m, y))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 ## STORM CHALLENGE : temps restant de la manche et record, texte blanc simple.
 func _draw_storm(pos: Vector2, st: Dictionary) -> float:
@@ -945,7 +914,15 @@ func _draw_minimap(vp: Vector2) -> void:
 	_ensure_minimap()
 	var m := _p(MARGIN)
 	var side := _p(MAP_SIDE)
-	var r := Rect2(Vector2(vp.x - m - side, vp.y - m - side), Vector2(side, side))
+	var r := Rect2(Vector2(vp.x - m - side, m - _p(30)), Vector2(side, side))
+	_mm.modulate = Color(1, 1, 1, 0.82)
+	# petite flèche du vent dans le coin bas gauche de la carte (hors masque)
+	var wf := deg_to_rad(_wind_from())
+	var wto := -Vector2(sin(wf), -cos(wf))
+	var wc := r.position + Vector2(_p(44), r.size.y - _p(52))
+	_arc(wc, _p(20), 0.0, TAU, WHITE_FAINT, 1.0)
+	_arrow(wc - wto * _p(13), wto, _p(26), _p(9), Color(WHITE, 0.9))
+	_t(wc + Vector2(0, _p(38)), "vent", 10, WHITE_DIM, 0, 2)
 	if _mm.position != r.position or _mm.size != r.size:
 		_mm.position = r.position
 		_mm.size = r.size
@@ -965,7 +942,7 @@ func _paint_minimap(ci: CanvasItem) -> void:
 		view.position.y = clampf(pos.y - vs.y * 0.5, _map_rect.position.y, _map_rect.end.y - vs.y)
 
 	# Voile blanc léger sous la carte (fondu par le masque)
-	ci.draw_rect(r, Color(1, 1, 1, 0.16))
+	ci.draw_rect(r, Color(1, 1, 1, 0.08))
 	if _map_white != null and _map_rect.size.x > 1.0:
 		var ts := _map_white.get_size()
 		var src := Rect2((view.position - _map_rect.position) / _map_rect.size * ts, view.size / _map_rect.size * ts)
@@ -995,10 +972,6 @@ func _paint_minimap(ci: CanvasItem) -> void:
 		ci.draw_circle(lp, _p(2.5), WHITE, true, -1.0, true)
 		ci.draw_circle(lp, _p(6), WHITE, false, maxf(1.0, _p(1.2)), true)
 
-	# Flèche du vent, large et blanche
-	var wf := deg_to_rad(_wind_from())
-	var wto := -Vector2(sin(wf), -cos(wf))
-	UITheme.arrow(ci, r.get_center(), wto, side * 0.55, _p(16), Color(WHITE, 0.55))
 
 	# Bouées de danger isolé : point noir à bande rouge, liseré blanc pour la lisibilité
 	for b in _reef_buoys:
@@ -1025,7 +998,7 @@ func _paint_minimap(ci: CanvasItem) -> void:
 	ci.draw_colored_polygon(tri, WHITE)
 
 	# Nord en haut, dans la zone lisible du masque
-	var f := UITheme.font_bold()
+	var f := UITheme.font_hud()
 	var fs := _fs(13)
 	var nw := f.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var np := Vector2(r.size.x * 0.5 - nw * 0.5, r.size.y * 0.16 + _p(5))
@@ -1083,7 +1056,7 @@ func _draw_hints(vp: Vector2) -> void:
 		_build_hints()
 	# commandes : colonne alignée sur le bord droit, texte blanc, sans fond ni touches encadrées
 	var x := vp.x - _p(MARGIN)
-	var y := vp.y * 0.36
+	var y := vp.y * 0.4
 	for h in _hints:
 		var kw := _t(Vector2(x, y), str(h[0]), 13, Color(WHITE, a), 1, 1)
 		_t(Vector2(x - kw - _p(12), y), str(h[1]), 13, Color(WHITE, 0.85 * a), 1)
@@ -1158,7 +1131,7 @@ func _paint_marks(ci: CanvasItem, r: Rect2, to_screen: Callable) -> void:
 			ci.draw_circle(a, _p(2.5), col, true, -1.0, true)
 			ci.draw_circle(b, _p(2.5), col, true, -1.0, true)
 	# bouées d'empannage, numérotées
-	var f := UITheme.font_bold()
+	var f := UITheme.font_hud()
 	var fs := _fs(9)
 	for i in n_buoys:
 		var mp: Vector2 = pts[i]
@@ -1274,7 +1247,7 @@ func _draw_gust(vp: Vector2) -> void:
 	var t: float = _gust.t
 	var a := clampf(t / 0.3, 0.0, 1.0) * clampf((GUST_LIFE - t) / 0.6, 0.0, 1.0)
 	var x := vp.x - _p(MARGIN)
-	var y := _wind_bottom + _p(30)
+	var y := _wind_bottom
 	var col := Color(WHITE.lerp(UITheme.TURQ, 0.45), a)
 	var w := _t(Vector2(x, y), str(_gust.text), 13, col, 1, 0)
 	# petit picto de vent : trois traits ondulés, le plus court en bas
@@ -1312,22 +1285,3 @@ func _draw_planing(vp: Vector2) -> void:
 			draw_line(Vector2(x0 - len, ly), Vector2(x0, ly), Color(UITheme.TURQ, 0.55 * a), maxf(1.5, _p(2)), true)
 			var x1 := cx + w * 0.5 + _p(18) + run
 			draw_line(Vector2(x1, ly), Vector2(x1 + len * 0.6, ly), Color(UITheme.TURQ, 0.3 * a), maxf(1.0, _p(1.5)), true)
-	# pastille discrète en bas au centre, chevrons qui défilent
-	if _planing_glow > 0.01:
-		var a2 := _planing_glow
-		var y2 := vp.y - _p(64)
-		var bw := _p(150)
-		var bh := _p(30)
-		var r := Rect2(cx - bw * 0.5, y2 - bh * 0.5, bw, bh)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.02, 0.12, 0.13, 0.55 * a2)
-		sb.border_color = Color(UITheme.TURQ, 0.85 * a2)
-		sb.set_border_width_all(maxi(1, roundi(_p(1.5))))
-		sb.set_corner_radius_all(0)
-		draw_style_box(sb, r)
-		_t(Vector2(cx + _p(8), y2 + _p(6)), "planing", 14.0, Color(WHITE, a2), 0, 2)
-		for i in 3:
-			var ph := fposmod(_time * 2.2 - i * 0.33, 1.0)
-			var x := r.position.x + _p(16) + _p(7) * i
-			var ca := Color(UITheme.TURQ, a2 * (0.3 + 0.7 * ph))
-			draw_polyline(PackedVector2Array([Vector2(x, y2 - _p(5)), Vector2(x + _p(5), y2), Vector2(x, y2 + _p(5))]), ca, maxf(1.5, _p(2)), true)

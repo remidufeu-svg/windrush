@@ -13,6 +13,7 @@ var preview: Texture2D
 var logo: Texture2D          # remplace le titre texte (STORM CHALLENGE)
 var diagram := ""            # schéma du parcours dessiné en blanc : classic, downwind, fig8
 var skew_k := UITheme.BUTTON_SKEW
+const LOGO_STRETCH := 1.15
 
 var _hot := 0.0
 var _hover := false
@@ -115,14 +116,15 @@ func _draw() -> void:
 		UITheme.text(self, UITheme.font_caps(2), Vector2(x, y), subtitle.to_upper(), int(14 * s), Color(1, 1, 1, 0.7))
 		y -= 22.0 * s
 	if logo != null:
-		var lw := minf(dw, 300.0 * s)
+		var lw := minf(dw * 0.7, 220.0 * s)
 		var lh := lw * float(logo.get_height()) / float(logo.get_width())
 		# vignette basse (deux rangées) : le logo ne dépasse pas la moitié de la hauteur
-		var lmax := size.y * 0.42
+		var lmax := size.y * 0.32
 		if lh > lmax:
 			lw *= lmax / lh
 			lh = lmax
-		draw_texture_rect(logo, Rect2(Vector2(x, y - lh), Vector2(lw, lh)), false)
+		# logo étiré de 15 % en largeur (demande de remi), hauteur inchangée
+		draw_texture_rect(logo, Rect2(Vector2(x, y - lh), Vector2(lw * LOGO_STRETCH, lh)), false)
 	elif title != "":
 		# taille réduite si le titre est plus large que la vignette
 		var fs := int(72 * s)
