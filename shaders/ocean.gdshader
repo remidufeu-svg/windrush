@@ -408,6 +408,12 @@ void fragment() {
 
 	// risées : plaques de rides plus serrées et plus sombres qui avancent avec le vent
 	float g = gust_at(p);
+	// bord irrégulier et texture interne des risées (pas de plaques lisses)
+	{
+		vec2 gq = p * 0.011 - wind_dir * time_s * 0.004;
+		float gd = texture(smooth_tex, gq).r * 0.6 + texture(smooth_tex, gq * 2.7 + vec2(0.41, 0.13)).r * 0.4;
+		g = clamp(g + (gd - 0.5) * 0.45 * smoothstep(0.15, 0.6, g), 0.0, 1.0);
+	}
 	float gust = mix(0.5, g, gust_on);
 	float wind01 = clamp(wind_ms / 14.0, 0.0, 1.6);
 	// mer calme : presque plus de rides, la surface devient un miroir qui ondule doucement
@@ -423,10 +429,15 @@ void fragment() {
 		vec2 sp0 = vec2(dot(p, wd0), dot(p, vec2(-wd0.y, wd0.x)));
 		vec2 warp = vec2(texture(smooth_tex, p * 0.0009 + vec2(0.31, 0.17)).r,
 				texture(smooth_tex, p * 0.0011 + vec2(0.71, 0.53)).r) - 0.5;
-		float l = texture(smooth_tex, sp0 * vec2(0.0016, 0.022) + warp * vec2(0.35, 0.9) - vec2(time_s * 0.0035, 0.0)).r;
-		slick = smoothstep(0.5, 0.78, l) * (1.0 - smoothstep(0.78, 0.95, l));
-		// les traits naissent et meurent : jamais continus sur des centaines de mètres
-		slick *= smoothstep(0.38, 0.7, texture(smooth_tex, sp0 * vec2(0.0045, 0.012) + vec2(-time_s * 0.006, 0.5)).r);
+		// taches organiques (pas des traits) : bruit fbm à peine étiré dans le sens du vent,
+		// tailles et intensités variables, qui dérivent avec le vent, naissent et s'estompent
+		vec2 q = sp0 * vec2(0.0055, 0.011) + warp * vec2(0.8, 0.8) - vec2(time_s * 0.011, 0.0);
+		float f = texture(smooth_tex, q).r * 0.5
+				+ texture(smooth_tex, q * 2.3 + vec2(0.37, 0.11)).r * 0.3
+				+ texture(smooth_tex, q * 5.3 + vec2(0.71, 0.29) - vec2(time_s * 0.02, 0.0)).r * 0.2;
+		float region = texture(smooth_tex, p * 0.0006 + vec2(0.23, 0.81)).r;
+		slick = smoothstep(0.56 - 0.1 * region, 0.7, f) * mix(0.45, 1.0, region);
+		slick *= smoothstep(0.32, 0.62, texture(smooth_tex, sp0 * vec2(0.0019, 0.0032) + vec2(-time_s * 0.004, 0.4)).r);
 		slick *= smoothstep(2.5, 6.0, wind_ms) * mix(1.0, 0.35, smoothstep(13.0, 22.0, wind_ms));
 		// moins marqués dans les risées, où la surface est hachée
 		slick *= mix(1.0, 0.55, gust);

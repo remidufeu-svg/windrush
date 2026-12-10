@@ -61,12 +61,14 @@ var _focus_m := 8.0            # distance de mise au point effective (auto ou ma
 
 # état du jeu sauvegardé à l'entrée, rendu à la sortie
 var _saved := {}
-var _frozen: Array = []
+var _hidden_layers: Array = []
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
+	# la pause du jeu ne doit pas bloquer la caméra libre
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_process(false)
 	set_process_unhandled_input(false)
 	_v = DEFAULTS.duplicate()
@@ -111,6 +113,7 @@ func open() -> void:
 		_saved["vignette_on"] = 1.0
 	if hud:
 		hud.visible = false
+	_hide_overlays(true)
 	# la caméra part d'où elle est
 	_pos = camera.global_position
 	var f := -camera.global_transform.basis.z
@@ -125,7 +128,6 @@ func open() -> void:
 	camera.attributes = _attr
 	RenderingServer.camera_attributes_set_dof_blur_quality(RenderingServer.DOF_BLUR_QUALITY_HIGH, false)
 	RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(RenderingServer.DOF_BOKEH_CIRCLE)
-	_freeze_particles(true)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_panel_on = true
 	_sel = 0
@@ -160,28 +162,33 @@ func close() -> void:
 		post_mat.set_shader_parameter("contrast", _saved["contrast"])
 		post_mat.set_shader_parameter("saturation", _saved["saturation"])
 		post_mat.set_shader_parameter("vignette_on", _saved["vignette_on"])
+		# on rend l'effet d'arrêt sur image si le jeu reste en pause (retour au menu pause)
+		post_mat.set_shader_parameter("freeze", 1.0 if main.get("_sim_frozen") else 0.0)
+	_hide_overlays(false)
 	var hud: Control = main.get("hud")
 	if hud:
 		hud.visible = _saved["hud"]
-	_freeze_particles(false)
 	Input.mouse_mode = _saved["mouse"]
 	closed.emit()
 
-## Fige les particules (sillage, gouttes, pluie, embruns) le temps du mode photo.
-func _freeze_particles(on: bool) -> void:
+## Masque toute l'interface du jeu (HUD, disciplines, menus, fondus) : tous les calques 2D
+## du jeu sauf le post-traitement et celui du mode photo. Les particules et la simulation sont
+## figées par la pause de main.gd.
+func _hide_overlays(on: bool) -> void:
 	if on:
-		_frozen.clear()
-		for n in main.find_children("*", "GPUParticles3D", true, false):
-			_frozen.append([n, n.speed_scale])
-			n.speed_scale = 0.0
-		for n in main.find_children("*", "CPUParticles3D", true, false):
-			_frozen.append([n, n.speed_scale])
-			n.speed_scale = 0.0
+		_hidden_layers.clear()
+		var post: Node = main.get("post")
+		var post_layer: Node = post.get_parent() if post else null
+		for n in main.find_children("*", "CanvasLayer", true, false):
+			if n == get_parent() or n == post_layer or not n.visible:
+				continue
+			n.visible = false
+			_hidden_layers.append(n)
 	else:
-		for it in _frozen:
-			if is_instance_valid(it[0]):
-				it[0].speed_scale = it[1]
-		_frozen.clear()
+		for n in _hidden_layers:
+			if is_instance_valid(n):
+				n.visible = true
+		_hidden_layers.clear()
 
 # --- Entrées --------------------------------------------------------------------
 
@@ -384,6 +391,10 @@ func _apply() -> void:
 		# pas d'effets de vitesse ni d'objectif embarqué sur une image figée
 		post_mat.set_shader_parameter("speed01", 0.0)
 		post_mat.set_shader_parameter("gopro", 0.0)
+		# rendu du jeu, pas celui de la pause (arrêt sur image désaturé, cadre sombre)
+		post_mat.set_shader_parameter("freeze", 0.0)
+		post_mat.set_shader_parameter("death", 0.0)
+		post_mat.set_shader_parameter("flash", 0.0)
 
 ## Profondeur de champ d'un vrai objectif (hyperfocale), traduite en flou proche / lointain.
 func _apply_dof(fmm: float, d_m: float) -> void:

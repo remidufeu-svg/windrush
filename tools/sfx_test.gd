@@ -11,6 +11,7 @@ class FakePlayer:
 	var force_ratio := 0.3
 	var app_wind := Vector3(6, 0, 0)
 	var true_wind := Vector3(5, 0, 0)
+	var gust := 1.0
 
 class FakeMain:
 	extends Node
@@ -33,9 +34,6 @@ var _ev := {}
 var _log_t := 0.0
 
 func _ready() -> void:
-	rec = AudioEffectRecord.new()
-	AudioServer.add_bus_effect(0, rec)
-	rec.set_recording_active(true)
 	m = FakeMain.new()
 	m.terrain = Terrain.new()
 	pl = FakePlayer.new()
@@ -47,6 +45,18 @@ func _ready() -> void:
 	sfx = Sfx.new()
 	m.add_child(sfx)
 	sfx.setup(m)
+	rec = AudioEffectRecord.new()
+	AudioServer.add_bus_effect(0, rec)
+	rec.set_recording_active(true)
+	var fx := []
+	for k in AudioServer.get_bus_effect_count(0):
+		fx.append(AudioServer.get_bus_effect(0, k).get_class())
+	print("master fx ", fx)
+	for n in ["sail_load", "rig_creak", "leech_loop"]:
+		var vs: Array = sfx.variants.get(n, [sfx.streams.get(n)])
+		for k in vs.size():
+			if vs[k] is AudioStreamWAV:
+				vs[k].save_to_wav("/tmp/gen_%s_%d.wav" % [n, k])
 	print("gen_ms ", sfx.gen_ms, " streams ", sfx.streams.size(), " variants ", sfx.variants.keys())
 
 func _once(k: String) -> bool:
@@ -72,6 +82,7 @@ func _process(dt: float) -> void:
 		planing = 1.0
 		pl.force_ratio = 0.9
 		pl.sheet = 0.5 + 0.35 * sin((t - 8.0) * 1.6)
+		pl.gust = 1.0 + 0.3 * sin((t - 8.0) * 1.1)
 		if t > 12.0 and _once("jibe"):
 			pl.state = Windsurfer.S.JIBE
 			pl.side = -1.0
@@ -108,7 +119,7 @@ func _process(dt: float) -> void:
 	pl.true_wind = Vector3(tw, 0, 0)
 	pl.app_wind = Vector3(tw, 0, -speed * 0.6)
 	cam.global_position = pl.pos + Vector3(0, 2.5, 6)
-	sfx.update({"speed_ms": speed, "planing": planing, "flutter": 0.0,
+	sfx.update({"speed_ms": speed, "planing": planing, "flutter": (0.9 if t > 24.0 and t < 28.0 else 0.0),
 		"app_wind_ms": pl.app_wind.length(), "in_air": pl.state == Windsurfer.S.AIR,
 		"on_water": true, "cam_pos": cam.global_position})
 	_log_t -= dt
@@ -121,7 +132,7 @@ func _process(dt: float) -> void:
 				s += "%s:%.2f " % [n.replace("_loop", ""), g]
 		if sfx._music:
 			s += "| music %.2f cut %d " % [sfx._music_gain, int(sfx._music_cut)]
-		print(s)
+		print(s + "| lp %d duck %.1f" % [int(sfx._wind_lp.cutoff_hz if sfx._wind_lp else -1), sfx._duck])
 	if t > 39.0:
 		rec.set_recording_active(false)
 		var w := rec.get_recording()

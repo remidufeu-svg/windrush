@@ -252,6 +252,7 @@ func _build() -> void:
 	hud.visible = false
 
 	var ui_layer := CanvasLayer.new()
+	_ui_layer = ui_layer
 	ui_layer.layer = 2
 	add_child(ui_layer)
 	forecast = ForecastPanel.new()
@@ -276,7 +277,8 @@ func _build() -> void:
 	setup_panel = SetupPanel.new()
 	setup_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(setup_panel)
-	setup_panel.set_estimator(func() -> Dictionary: return player.estimate())
+	setup_panel.set_estimator(_estimate_gear)
+	setup_panel.set_forecast_source(_forecast_rows)
 	setup_panel.focus_part.connect(func(p: String) -> void: _focus = p)
 	setup_panel.done.connect(_setup_done)
 	setup_panel.back.connect(_setup_back)
@@ -465,7 +467,103 @@ func _open_setup() -> void:
 	stage.rebuild()
 	stage.visible = true
 	camera.h_offset = 0.0
+	setup_panel.set_context("", 0.0)
 	setup_panel.open()
+
+# --- Lancement d'une map : on passe d'abord par l'écran Matériel -----------------------
+
+var _launch := ""            # signal du menu : start_free, start_race, start_storm, disc:<id>
+var _launch_level := -1      # FREE : météo tirée au hasard, gardée jusqu'au départ
+var _launch_sail := 0.0      # voile imposée par le mode (Storm, Vague), 0 = matériel du joueur
+
+## Appelé par le menu quand on choisit une map : on règle déjà la météo du mode (pour que
+## les prévisions et les estimations soient justes), puis on ouvre Matériel.
+func open_launch(sig: String) -> void:
+	_launch = sig
+	_launch_sail = 0.0
+	menu.hide_all()
+	race.stop()
+	disc.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	var title := "FREE"
+	match sig:
+		"start_free":
+			_launch_level = randi_range(2, 6)
+			weather.set_level(_launch_level)
+		"start_race":
+			weather.set_level(int(Settings.meteo))
+			title = "RACE"
+		"start_storm":
+			weather.storm = 0.55
+			weather.set_level(6)
+			_launch_sail = STORM_SAIL_M2
+			title = "STORM CHALLENGE"
+		_:
+			if sig.begins_with("disc:"):
+				var id := sig.substr(5)
+				var e: Dictionary = Disciplines.ENV.get(id, {})
+				if not e.is_empty():
+					disc._apply_env(e)
+				_launch_sail = float(e.get("sail", 0.0))
+				title = str(Disciplines.TITLES.get(id, id.to_upper()))
+	if sig == "start_race" and menu and "race_format" in menu:
+		for r in GameMenu.RACES:
+			if r[0] == menu.race_format:
+				title = "RACE  ·  " + str(r[1])
+	paused = false
+	_open_setup()
+	_setup_from = "launch"
+	stage.sail_lock = _launch_sail
+	stage.rebuild()
+	setup_panel.set_context(title + "  ·  " + GameMenu.MAP_NAME.to_upper(), _launch_sail)
+
+func _run_launch() -> void:
+	var sig := _launch
+	_launch = ""
+	stage.sail_lock = 0.0
+	match sig:
+		"start_free":
+			start_free(_launch_level)
+		"start_race":
+			start_race()
+		"start_storm":
+			start_storm()
+		_:
+			if sig.begins_with("disc:"):
+				start_discipline(sig.substr(5))
+			else:
+				start_free()
+
+## Retour au menu sans lancer : on remet la mer et la météo du joueur.
+func _launch_cancel() -> void:
+	_launch = ""
+	stage.sail_lock = 0.0
+	weather.storm = 0.0
+	waves.shore_on = Settings.get_q("shore_waves")
+	waves.chop = 1.0
+	waves.swell_style = ""
+	waves.surf = 1.0
+	weather.set_level(int(Settings.meteo))
+	player.apply_gear()
+
+## Estimations de l'écran Matériel, avec la voile imposée par le mode s'il y en a une.
+func _estimate_gear() -> Dictionary:
+	if _launch != "" and _launch_sail > 0.0:
+		var keep := Settings.sail_m2
+		Settings.sail_m2 = _launch_sail
+		var e: Dictionary = player.estimate()
+		Settings.sail_m2 = keep
+		player.apply_gear()
+		return e
+	return player.estimate()
+
+## Prévisions heure par heure (mêmes données que la carte WindProphet).
+func _forecast_rows() -> Dictionary:
+	if forecast == null or not forecast.has_method("_generate"):
+		return {}
+	forecast._generate()
+	return {"rows": forecast._rows, "now": forecast._now_i}
 
 func _close_setup() -> void:
 	setup_panel.visible = false
@@ -478,7 +576,9 @@ func _setup_done() -> void:
 
 func _setup_done_now() -> void:
 	_close_setup()
-	if _setup_from == "pause":
+	if _setup_from == "launch":
+		_run_launch()
+	elif _setup_from == "pause":
 		mode = _setup_prev_mode
 		_enter_game()
 		player.respawn(race.get_spawn() if mode == "race" else free_spawn())
@@ -491,7 +591,11 @@ func _setup_back() -> void:
 
 func _setup_back_now() -> void:
 	_close_setup()
-	if _setup_from == "pause":
+	if _setup_from == "launch":
+		_launch_cancel()
+		mode = "menu"
+		menu.show_main()
+	elif _setup_from == "pause":
 		mode = _setup_prev_mode
 		player.visible = true
 		hud.visible = true
@@ -581,6 +685,32 @@ func _on_notify(text: String, kind: String) -> void:
 	if hud:
 		hud.notify(text, kind)
 
+## Chute : fondu au noir court, le rider est replacé à couvert (change), puis on rouvre.
+var _fade_layer: CanvasLayer
+var _fade_rect: ColorRect
+func fall_fade(change: Callable) -> void:
+	if _shot_mode:
+		change.call()
+		return
+	if _fade_layer == null:
+		_fade_layer = CanvasLayer.new()
+		_fade_layer.layer = 15
+		add_child(_fade_layer)
+		_fade_rect = ColorRect.new()
+		_fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_fade_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+		_fade_layer.add_child(_fade_rect)
+	var tw := create_tween()
+	tw.tween_property(_fade_rect, "color:a", 1.0, 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		change.call()
+		if camera:
+			camera.reset()
+	)
+	tw.tween_interval(0.15)
+	tw.tween_property(_fade_rect, "color:a", 0.0, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
 func _on_sound(snd: String) -> void:
 	if sfx:
 		sfx.play(snd)
@@ -603,7 +733,7 @@ func _on_died(reason: String) -> void:
 	_death = 0.0
 
 func _on_setting_changed(key: String) -> void:
-	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "sail_model"]:
+	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "sail_model", "rider_kg"]:
 		player.apply_gear()
 		stage.rebuild()
 		return
@@ -639,6 +769,12 @@ func _apply_debug_blocks() -> void:
 ## particules (embruns, gouttes, gerbes des déferlantes), drapeaux, météo, course.
 var _sim_frozen := false
 func _sync_pause() -> void:
+	# image figée : seulement pour le menu pause (le mode photo et la carte ont besoin de la 3D)
+	var img_want := paused and mode != "menu" and mode != "setup" and not (photo != null and photo.active) \
+			and not (forecast != null and forecast.visible) and not ScreenTransition.busy()
+	if img_want != _img_frozen:
+		_img_frozen = img_want
+		_freeze_frame(img_want)
 	var want := paused and mode != "menu" and mode != "setup"
 	if want == _sim_frozen:
 		return
@@ -650,8 +786,43 @@ func _sync_pause() -> void:
 	# toutes les particules (traits de vent, pluie, embruns, gouttes) s'arrêtent net
 	_freeze_particles(self, want)
 	# HUD masqué pendant la pause (arrêt sur image)
-	hud.visible = not want and Settings.q.get("dbg_hud", true)
+	hud.visible = not want and mode != "setup" and mode != "menu" and Settings.q.get("dbg_hud", true)
 	post_mat.set_shader_parameter("freeze", 1.0 if want else 0.0)
+
+## Pause : vraie image figée. On capture l'image (sans menu), on l'affiche en fond fixe et on
+## coupe le rendu 3D : plus rien ne bouge ni ne tremble (eau, IK, caméra, TAA, grain).
+var _ui_layer: CanvasLayer
+var _img_frozen := false
+var _freeze_layer: CanvasLayer
+var _freeze_rect: TextureRect
+func _freeze_frame(on: bool) -> void:
+	if _freeze_layer == null:
+		_freeze_layer = CanvasLayer.new()
+		_freeze_layer.layer = 1
+		add_child(_freeze_layer)
+		_freeze_rect = TextureRect.new()
+		_freeze_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_freeze_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_freeze_rect.stretch_mode = TextureRect.STRETCH_SCALE
+		_freeze_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_freeze_layer.add_child(_freeze_rect)
+		_freeze_layer.visible = false
+	if not on:
+		_freeze_layer.visible = false
+		get_viewport().disable_3d = false
+		return
+	# une image sans les menus, avec l'effet arrêt sur image déjà appliqué
+	if _ui_layer:
+		_ui_layer.visible = false
+	await RenderingServer.frame_post_draw
+	if _ui_layer:
+		_ui_layer.visible = true
+	if not _img_frozen:
+		return
+	var img := get_viewport().get_texture().get_image()
+	_freeze_rect.texture = ImageTexture.create_from_image(img)
+	_freeze_layer.visible = true
+	get_viewport().disable_3d = true
 
 var _p_speed := {}
 func _freeze_particles(n: Node, on: bool) -> void:

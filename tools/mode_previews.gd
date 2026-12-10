@@ -63,7 +63,9 @@ func _process(delta: float) -> void:
 	_t += delta
 	if main.mode != "menu":
 		_autopilot()
-	if OS.get_cmdline_user_args().has("setup"):
+	if OS.get_cmdline_user_args().has("launch"):
+		_launch_steps()
+	elif OS.get_cmdline_user_args().has("setup"):
 		_setup_steps()
 	elif _menu:
 		_menu_steps()
@@ -212,4 +214,55 @@ func _setup_steps() -> void:
 		5:
 			if _t > 3.0:
 				_shot("9c_materiel_profil")
+				get_tree().quit()
+
+## Réglages, lancement Storm / Free via Matériel, Matériel ouvert depuis la pause (HUD masqué).
+func _launch_steps() -> void:
+	match _step:
+		0:
+			if _t < 1.5:
+				return
+			main.menu._open_settings()
+			_t = 0.0
+			_step = 1
+		1:
+			if _t > 1.5:
+				_shot("10_reglages")
+				main.open_launch("start_storm")
+				_t = 0.0
+				_step = 2
+		2:
+			if _t > 3.5:
+				_shot("11_lancement_storm_materiel")
+				main._setup_back_now()
+				_t = 0.0
+				_step = 3
+		3:
+			if _t > 1.5:
+				main.open_launch("start_free")
+				_t = 0.0
+				_step = 4
+		4:
+			if _t > 3.5:
+				_shot("12_lancement_free_materiel")
+				get_tree().quit()
+				return
+				main._setup_done_now()
+				_t = 0.0
+				_step = 5
+		5:
+			if _t > 4.0:
+				_shot("13_free_en_jeu")
+				main.paused = true
+				main.menu.show_pause()
+				_t = 0.0
+				_step = 6
+		6:
+			if _t > 1.0:
+				main._open_setup()
+				_t = 0.0
+				_step = 7
+		7:
+			if _t > 3.5:
+				_shot("14_materiel_depuis_pause")
 				get_tree().quit()

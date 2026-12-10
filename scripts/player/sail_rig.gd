@@ -182,12 +182,12 @@ func configure(area: float, outhaul_tension: float, sail_model: String = "slalom
 ## power_mult : puissance à surface égale ; flutter_mult : faseyement ; top_speed_mult : vitesse de pointe.
 static func sail_specs(sail_model: String) -> Dictionary:
 	if sail_model == "rafale":
-		return {"model": "rafale", "name": "RafaleSail", "pro": true, "battens": 6, "cams": 3,
+		return {"model": "rafale", "name": "SHOTSAIL SLALOM CAM", "pro": true, "battens": 6, "cams": 3,
 				"power_mult": 1.08, "top_speed_mult": 1.02, "flutter_mult": 0.25, "weight_mult": 1.25}
 	if sail_model == "race":
-		return {"model": "race", "name": "Voile course", "pro": true, "battens": 6, "cams": 4,
+		return {"model": "race", "name": "SHOTSAIL RACE CAM", "pro": true, "battens": 6, "cams": 4,
 				"power_mult": 1.06, "top_speed_mult": 1.03, "flutter_mult": 0.5, "weight_mult": 1.0}
-	return {"model": "slalom", "name": "Voile slalom", "pro": false, "battens": 6, "cams": 4,
+	return {"model": "slalom", "name": "SHOTSAIL FREERIDE", "pro": false, "battens": 6, "cams": 4,
 			"power_mult": 1.0, "top_speed_mult": 1.0, "flutter_mult": 1.0, "weight_mult": 1.0}
 
 
@@ -339,7 +339,7 @@ func boom_point(s: float, sg: float) -> Vector3:
 		hw = 0.285 * pow(sin(PI * 0.5 * sc / 0.22), 0.6)
 	else:
 		hw = lerpf(0.285, 0.065, pow((sc - 0.22) / 0.78, 0.9))
-	return Vector3(sg * hw, BOOM_H + 0.08 * sc, z0 + s * _boom_len)
+	return Vector3(sg * hw, BOOM_H + 0.035 * sc, z0 + s * _boom_len)
 
 
 ## Fin du wishbone (fraction de _boom_len) : il s'arrête au coin de l'encoche du point d'écoute.
@@ -747,8 +747,10 @@ func sail_points(n: int = 6) -> PackedVector3Array:
 
 ## Point d'écoute (repère tournant), reculé quand la bordure est molle.
 func _clew_point() -> Vector3:
-	var z := mast_z(BOOM_H) - 0.08 + _boom_len - _clew_gap - 0.04 * (1.0 - outhaul) * _k
-	return Vector3(0.0, BOOM_H + 0.07, z)
+	# point d'écoute un peu plus bas et plus en arrière : le bout du wishbone arrive juste
+	# au coin de l'encoche, sans traverser la toile
+	var z := mast_z(BOOM_H) - 0.08 + _boom_len - _clew_gap + 0.06 - 0.04 * (1.0 - outhaul) * _k
+	return Vector3(0.0, BOOM_H + 0.045, z)
 
 
 ## Lattes de la voile course : chaque latte suit la membrane à son iso-v, traverse le fourreau
@@ -986,8 +988,8 @@ func _build_spars() -> ArrayMesh:
 			Vector3(0.0, BOOM_H - 0.16, z0 + 0.01)])
 	G.sweep(st, dp, PackedVector2Array([Vector2(0.004, 0.004), Vector2(0.004, 0.004), Vector2(0.004, 0.004)]),
 			Vector3.RIGHT, 6, id, func(_i: int, _a: float) -> Color: return Color(0.07, 0.07, 0.08), true)
-	var tp := PackedVector3Array([boom_point(se - 0.03, -1.0), Vector3(-0.02, BOOM_H + 0.08, ze + 0.015),
-			Vector3(0.02, BOOM_H + 0.08, ze + 0.015), boom_point(se - 0.03, 1.0)])
+	var tp := PackedVector3Array([boom_point(se - 0.03, -1.0), Vector3(-0.02, BOOM_H + 0.035, ze + 0.015),
+			Vector3(0.02, BOOM_H + 0.035, ze + 0.015), boom_point(se - 0.03, 1.0)])
 	var tr := PackedVector2Array([Vector2(0.016, 0.016), Vector2(0.02, 0.02), Vector2(0.02, 0.02),
 			Vector2(0.016, 0.016)])
 	G.sweep(st, tp, tr, Vector3.UP, 8, id, func(_i: int, _a: float) -> Color: return alu, true)
@@ -997,7 +999,7 @@ func _build_spars() -> ArrayMesh:
 		# puis le bout revient le long du bras tribord jusqu'au taquet.
 		var rope := Color(0.82, 0.92, 0.92)
 		var cl := _clew_attach()
-		var tail := Vector3(0.0, BOOM_H + 0.08, ze + 0.01)
+		var tail := Vector3(0.0, BOOM_H + 0.035, ze + 0.01)
 		var rcol := func(_i: int, _a: float) -> Color: return rope
 		for dy: float in [-0.012, 0.012]:
 			var rp := PackedVector3Array([cl + Vector3(0.0, dy, 0.0), tail + Vector3(0.0, dy * 0.5, -0.01)])

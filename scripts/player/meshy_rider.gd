@@ -22,9 +22,9 @@ const WRIST_BACK := 0.08                               # poignet en retrait du t
 const WRIST_UP := 0.04                                 # poignet au-dessus de l'axe du tube (paume sur le tube)
 const ARM_EXT := 0.93                                  # bras quasi tendus au planing
 const FRONT_LEG := 0.92                                # extension de la jambe avant au planing
-const HIP_SIT := 0.66                                  # hauteur du bassin au planing (part de la jambe)
+const HIP_SIT := 0.73                                  # hauteur du bassin au planing (part de la jambe)
 const TORSO_MAX := 0.8                                 # inclinaison maxi du buste au harnais (rad)
-const HIP_OUT := 0.58                                  # bassin au vent des pieds au planing (m)
+const HIP_OUT := 0.48                                  # bassin au vent des pieds au planing (m)
 const HIPS_TO_CHEST := 0.7                             # bassin aligné sur le buste (dos moins creusé)
 
 var _sk: Skeleton3D
@@ -124,10 +124,65 @@ func _detail_materials(sc: Node) -> void:
 
 
 var _pump := 0.0
+# lissage de la pose (ressorts amortis critiques, indépendants du framerate)
+const SM_PARAM := 4.0      # assis/debout, accroupi, couché : transitions douces
+const SM_PELVIS := 11.0    # bassin
+const SM_TORSO := 9.0      # buste
+var _sm := {}
+var _shake_y := 0.0      # secousse verticale de la planche, absorbée par les jambes
+var hide_head := false   # vue POV : tête masquée (échelle quasi nulle)
+var _sm_us := 0
+var _sm_dt := 0.0
+var _sm_pel := Vector3.ZERO
+var _sm_pel_v := Vector3.ZERO
+var _sm_tup := Vector3.UP
+var _sm_tup_v := Vector3.ZERO
+var _sm_init := false
+
+static func _spring_f(x: float, v: float, target: float, w: float, dt: float) -> Vector2:
+	var f := 1.0 + 2.0 * dt * w
+	var hoo := dt * w * w
+	var det := 1.0 / (f + dt * hoo)
+	return Vector2((f * x + dt * v + dt * hoo * target) * det, (v + hoo * (target - x)) * det)
+
+func _spring_v(x: Vector3, v: Vector3, target: Vector3, w: float, dt: float) -> Array:
+	var f := 1.0 + 2.0 * dt * w
+	var hoo := dt * w * w
+	var det := 1.0 / (f + dt * hoo)
+	return [(x * f + v * dt + target * (dt * hoo)) * det, (v + (target - x) * hoo) * det]
+
+func _smooth_param(p: Dictionary, key: String, w: float) -> void:
+	if not p.has(key):
+		return
+	var t := float(p[key])
+	if not _sm.has(key) or _sm_dt <= 0.0:
+		if not _sm.has(key):
+			_sm[key] = Vector2(t, 0.0)
+		p[key] = _sm[key].x
+		return
+	var st: Vector2 = _sm[key]
+	st = _spring_f(st.x, st.y, t, w, _sm_dt)
+	_sm[key] = st
+	p[key] = st.x
+
 func update_pose(p: Dictionary) -> void:
 	_pump = float(p.get("pump", 0.0))
-	super.update_pose(p)
+	_shake_y = float(p.get("shake_y", 0.0))
+	var now := Time.get_ticks_usec()
+	_sm_dt = clampf(float(now - _sm_us) / 1e6, 0.0, 0.1) if _sm_us > 0 else 0.0
+	_sm_us = now
+	if _fall_kind == "":
+		var q := p.duplicate()
+		_smooth_param(q, "hip_out", SM_PARAM)
+		_smooth_param(q, "hang", SM_PARAM)
+		_smooth_param(q, "crouch", SM_PARAM * 1.6)
+		_smooth_param(q, "back_lean", SM_PARAM * 1.4)
+		_pump = float(q.get("pump", 0.0))
+		super.update_pose(q)
+	else:
+		super.update_pose(p)
 	_drive()
+	_sm_dt = 0.0
 
 
 func set_fall(kind: String, t: float) -> void:
@@ -319,6 +374,29 @@ func _drive() -> void:
 			pelvis += push * 0.3
 		else:
 			pelvis += push * 0.12
+	# le bassin reste bien au-dessus du pont : assis dans le harnais, jamais fesses dans l'eau
+	if _fall_kind == "":
+		var floor_y := (ank[0].y + ank[1].y) * 0.5 + legs * 0.62
+		pelvis.y = maxf(pelvis.y, floor_y)
+	# pas de saut de pose d'une image à l'autre : bassin et buste suivent leur cible en
+	# ressort amorti ; les membres sont ensuite résolus vers les pieds et mains (IK)
+	if not _sm_init or pelvis.distance_to(_sm_pel) > 0.8:
+		_sm_init = true
+		_sm_pel = pelvis
+		_sm_pel_v = Vector3.ZERO
+		_sm_tup = tup
+		_sm_tup_v = Vector3.ZERO
+	elif _sm_dt > 0.0:
+		var wp := SM_PELVIS * (1.6 if _fall_kind != "" else 1.0)
+		var r1 := _spring_v(_sm_pel, _sm_pel_v, pelvis, wp, _sm_dt)
+		_sm_pel = r1[0]
+		_sm_pel_v = r1[1]
+		var r2 := _spring_v(_sm_tup, _sm_tup_v, tup, SM_TORSO * (1.6 if _fall_kind != "" else 1.0), _sm_dt)
+		_sm_tup = r2[0]
+		_sm_tup_v = r2[1]
+	pelvis = _sm_pel - Vector3(0.0, _shake_y, 0.0)
+	if _sm_tup.length_squared() > 1e-6:
+		tup = _sm_tup.normalized()
 	var front_bone := "Right" if _side > 0.0 else "Left"
 	var base := _frame(Vector3.UP, Vector3.BACK)
 	# bassin : il prend l'inclinaison du buste (dos droit) mais garde son orientation
@@ -415,6 +493,7 @@ func _drive() -> void:
 		var loc := _g[i] if pi < 0 else _g[pi].affine_inverse() * _g[i]
 		_sk.set_bone_pose_position(i, loc.origin)
 		_sk.set_bone_pose_rotation(i, Quaternion(loc.basis.orthonormalized()))
+	_sk.set_bone_pose_scale(_idx["Head"], Vector3.ONE * (0.001 if hide_head else 1.0))
 	# bout de harnais accroché : V du crochet aux deux attaches du wishbone
 	var show := _hooked and (_fall_kind == "" or _fall_kind == "catapult") and _ha != _hb
 	var hook := _g[_idx["Hips"]] * (_rest[_idx["Hips"]].affine_inverse() * _hook_rest)

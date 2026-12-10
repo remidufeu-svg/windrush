@@ -9,8 +9,8 @@ signal back
 
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
-const BOARD_LABELS := {"slalom": "Planche de base", "rocket": "BABOU STARSHIPS"}
-const SAIL_LABELS := {"slalom": "Voile de base", "race": "Voile course", "rafale": "RafaleSail"}
+const BOARD_LABELS := {"slalom": "BABOU SLALOM", "rocket": "BABOU STARSHIPS"}
+const SAIL_LABELS := {"slalom": "SHOTSAIL FREERIDE", "race": "SHOTSAIL RACE CAM", "rafale": "SHOTSAIL SLALOM CAM"}
 
 var _s := 1.0
 var _built_h := -1.0
@@ -29,6 +29,12 @@ var _wind_label: Label
 var _power: _PowerGauge
 var _stats: Dictionary = {}       # clé -> Label ou _Meter
 var _refresh_queued := false
+var _forecast_src: Callable
+var _fc: _ForecastStrip
+var _ctx_title := ""
+var _sail_lock := 0.0
+var _ctx_label: Label
+var _weight: HSlider
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -51,6 +57,20 @@ func _ready() -> void:
 func set_estimator(c: Callable) -> void:
 	_estimator = c
 	_refresh()
+
+## c.call() -> {"rows": [{hour, wind, gust, dir, swell, temp}], "now": index}
+func set_forecast_source(c: Callable) -> void:
+	_forecast_src = c
+
+## Contexte de lancement : nom du mode et de la map, voile imposée (0 = libre).
+func set_context(title: String, sail_lock: float) -> void:
+	_ctx_title = title
+	_sail_lock = sail_lock
+	if _ctx_label != null:
+		_ctx_label.text = title
+		_ctx_label.visible = title != ""
+	_sync()
+	_refresh_forecast()
 
 ## Ouvre l'écran (raccourci : visible = true fait la même chose).
 func open() -> void:
@@ -157,6 +177,9 @@ func _build() -> void:
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	pc.add_child(v)
 
+	_ctx_label = _label(_ctx_title, "CapsLabel")
+	_ctx_label.visible = _ctx_title != ""
+	v.add_child(_ctx_label)
 	v.add_child(_label("MATÉRIEL", "HeaderLabel"))
 	_wind_label = _label("", "DimLabel")
 	_wind_label.visible = false
@@ -179,6 +202,19 @@ func _build() -> void:
 	cols.add_child(right)
 	left.add_child(_label("CHOIX", "SubHeader"))
 	left.add_child(_gap(4))
+
+	_section(left, "Poids du rider", "weight")
+	_weight = HSlider.new()
+	_weight.min_value = 50.0
+	_weight.max_value = 110.0
+	_weight.step = 1.0
+	_weight.custom_minimum_size = Vector2(0, _p(24))
+	_weight.value_changed.connect(func(x: float) -> void:
+		UITheme.sset("rider_kg", x)
+		_update_texts()
+		_queue_refresh())
+	left.add_child(_weight)
+	left.add_child(_gap(10))
 
 	_section(left, "Planche", "board_model")
 	_board_btns = _model_picker(left, "board_model", UITheme.class_const("Gear", "BOARD_MODELS", ["slalom", "rocket"]), BOARD_LABELS, "board")
@@ -215,6 +251,12 @@ func _build() -> void:
 	_hints["mastfoot"] = _hint()
 	left.add_child(_hints["mastfoot"])
 
+	right.add_child(_label("PRÉVISIONS", "SubHeader"))
+	_fc = _ForecastStrip.new()
+	_fc.s = _s
+	_fc.custom_minimum_size = Vector2(0, _p(170))
+	right.add_child(_fc)
+	right.add_child(_gap(8))
 	right.add_child(_label("ESTIMATION", "SubHeader"))
 	right.add_child(_gap(4))
 	_power = _PowerGauge.new()
@@ -224,6 +266,7 @@ func _build() -> void:
 	right.add_child(_gap(4))
 	_stat_number(right, "plane_min_kts", "Vent mini pour planer")
 	_stat_number(right, "top_speed_kts", "Vitesse max")
+	_stat_number(right, "advised_sail", "Voile conseillée")
 	right.add_child(_gap(4))
 	_stat_meter(right, "early_planing", "Déjauge")
 	_stat_meter(right, "upwind", "Remontée au vent")
@@ -368,8 +411,14 @@ func _sync() -> void:
 	var sm := str(UITheme.sget("sail_model", "slalom"))
 	for k in _rig_btns:
 		(_rig_btns[k] as Button).set_pressed_no_signal(k == sm)
+	if _sail_lock > 0.0:
+		sail = _sail_lock
 	for i in _sail_btns.size():
-		(_sail_btns[i] as Button).set_pressed_no_signal(absf(SAIL_SIZES[i] - sail) < 0.05)
+		var b := _sail_btns[i] as Button
+		b.set_pressed_no_signal(absf(SAIL_SIZES[i] - sail) < 0.05)
+		b.disabled = _sail_lock > 0.0
+		b.visible = _sail_lock <= 0.0
+	_weight.set_value_no_signal(float(UITheme.sget("rider_kg", 75.0)))
 	for i in _fin_btns.size():
 		(_fin_btns[i] as Button).set_pressed_no_signal(absf(FIN_SIZES[i] - fin) < 0.5)
 	_outhaul.set_value_no_signal(float(UITheme.sget("outhaul", 0.5)))
@@ -379,7 +428,7 @@ func _sync() -> void:
 func _on_setting_changed(key: String) -> void:
 	if not visible:
 		return
-	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "wind_kts", "wind_from_deg", "gust_pct", "board_model", "sail_model"]:
+	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "wind_kts", "wind_from_deg", "gust_pct", "board_model", "sail_model", "rider_kg"]:
 		_sync()
 		_queue_refresh()
 
@@ -409,6 +458,7 @@ func _refresh() -> void:
 		if r is Dictionary:
 			_est = r
 	_update_texts()
+	_refresh_forecast()
 	if _power == null:
 		return
 	_power.value = float(_est.get("power", 0.0))
@@ -438,10 +488,17 @@ func _update_texts() -> void:
 	_wind_label.text = "Vent actuel : %d nds de %s, rafales à %d nds." % [roundi(w), UITheme.cardinal(dir), roundi(w * (1.0 + g / 100.0))]
 
 	var sail := float(UITheme.sget("sail_m2", 7.8))
+	if _sail_lock > 0.0:
+		sail = _sail_lock
+	var kg := float(UITheme.sget("rider_kg", 75.0))
+	_set_value("weight", "%d kg" % roundi(kg))
 	var oh := float(UITheme.sget("outhaul", 0.5))
 	var fin := float(UITheme.sget("fin_cm", 44.0))
 	var mf := float(UITheme.sget("mast_foot", 0.5))
-	_set_value("sail", UITheme.fr(sail) + " m²")
+	_set_value("sail", UITheme.fr(sail) + " m²" + ("  ·  IMPOSÉE" if _sail_lock > 0.0 else ""))
+	var adv: Label = _stats.get("advised_sail")
+	if adv != null:
+		adv.text = UITheme.fr(advised_sail(kg, w)) + " m²"
 	_set_value("outhaul", "%d %%" % roundi(oh * 100.0))
 	_set_value("fin", "%d cm" % roundi(fin))
 	_set_value("mastfoot", "%d %%" % roundi(mf * 100.0))
@@ -460,7 +517,7 @@ func _update_texts() -> void:
 			pros.append("moins de traînée")
 		var dims := "%d × %d cm" % [int(bs.get("length_cm", 0)), int(bs.get("width_cm", 0))]
 		if pros.is_empty():
-			_set_hint("board_model", "Planche de base, saine et polyvalente. %s." % dims)
+			_set_hint("board_model", "BABOU SLALOM, saine et polyvalente. %s." % dims)
 		else:
 			_set_hint("board_model", "Planche de course : %s. %s." % [", ".join(pros), dims])
 	else:
@@ -479,7 +536,7 @@ func _update_texts() -> void:
 		if float(ss.get("flutter_mult", 1.0)) < 0.95:
 			sp.append("plus rigide, faseye moins")
 		if sp.is_empty():
-			_set_hint("sail_model", "Voile de base : tolérante et facile à régler.")
+			_set_hint("sail_model", "SHOTSAIL FREERIDE : tolérante et facile à régler.")
 		else:
 			_set_hint("sail_model", "Voile de course : %s." % ", ".join(sp))
 	else:
@@ -525,6 +582,21 @@ func _update_texts() -> void:
 		_set_hint("mastfoot", "Pied de mât en arrière : nez libre et planche qui décolle, idéal dans le petit temps.")
 	else:
 		_set_hint("mastfoot", "Pied de mât au milieu : compromis entre vitesse et contrôle.")
+
+## Taille de voile conseillée : poids du rider et vent moyen (règle usuelle ~ kg x 1,85 / nœuds).
+static func advised_sail(kg: float, wind_kts: float) -> float:
+	return clampf(kg * 1.85 / maxf(wind_kts, 6.0), 4.5, 9.0)
+
+func _refresh_forecast() -> void:
+	if _fc == null:
+		return
+	_fc.rows = []
+	if _forecast_src.is_valid():
+		var r = _forecast_src.call()
+		if r is Dictionary:
+			_fc.rows = r.get("rows", [])
+			_fc.now = int(r.get("now", 0))
+	_fc.queue_redraw()
 
 func _set_hint(part: String, t: String) -> void:
 	var l: Label = _hints.get(part)
@@ -585,3 +657,50 @@ class _PowerGauge extends Control:
 		draw_rect(Rect2(Vector2(x - 2.5 * s, y - 6.0 * s), Vector2(5.0 * s, h + 12.0 * s)), UITheme.TEXT)
 		var col := Color.WHITE
 		UITheme.text(self, UITheme.font_num(), Vector2(0, 22.0 * s), label, UITheme.px(22, s), col)
+
+## Prévisions compactes (WindProphet) : vent, rafales, direction, houle, puis barres heure par heure.
+class _ForecastStrip extends Control:
+	var rows: Array = []
+	var now := 0
+	var s := 1.0
+
+	func _draw() -> void:
+		var w := size.x
+		var dim := Color(1, 1, 1, 0.6)
+		var caps := UITheme.font_caps(UITheme.px(2, s))
+		var num := UITheme.font_num()
+		if rows.is_empty():
+			UITheme.text(self, UITheme.font(), Vector2(0, 22.0 * s), "Prévisions indisponibles.", UITheme.px(15, s), dim)
+			return
+		var cur: Dictionary = rows[clampi(now, 0, rows.size() - 1)]
+		# chiffres du moment
+		var cols := [
+			["VENT", "%d nds" % roundi(float(cur.get("wind", 0.0)))],
+			["RAFALES", "%d nds" % roundi(float(cur.get("gust", 0.0)))],
+			["DIRECTION", UITheme.cardinal(float(cur.get("dir", 0.0)))],
+			["HOULE", UITheme.fr(float(cur.get("swell", 0.0))) + " m"],
+		]
+		var cw := w / cols.size()
+		for i in cols.size():
+			UITheme.text(self, caps, Vector2(cw * i, 14.0 * s), cols[i][0], UITheme.px(11, s), dim)
+			UITheme.text(self, num, Vector2(cw * i, 42.0 * s), cols[i][1], UITheme.px(26, s), Color.WHITE)
+		# évolution : barres de vent moyen, trait des rafales, heure dessous
+		var top := 84.0 * s
+		var base := size.y - 20.0 * s
+		var hmax := 0.0
+		for r in rows:
+			hmax = maxf(hmax, float(r.get("gust", 0.0)))
+		hmax = maxf(hmax, 10.0)
+		var n := rows.size()
+		var bw := w / n
+		for i in n:
+			var r: Dictionary = rows[i]
+			var x := bw * i
+			var hw := (base - top) * float(r.get("wind", 0.0)) / hmax
+			var hg := (base - top) * float(r.get("gust", 0.0)) / hmax
+			var a := 0.95 if i == now else 0.38
+			draw_rect(Rect2(Vector2(x + bw * 0.18, base - hw), Vector2(bw * 0.64, hw)), Color(1, 1, 1, a))
+			draw_line(Vector2(x + bw * 0.18, base - hg), Vector2(x + bw * 0.82, base - hg), Color(1, 1, 1, a * 0.9), maxf(1.0, 2.0 * s))
+			if i == now:
+				UITheme.text(self, num, Vector2(x + bw * 0.5, base - hg - 6.0 * s), "%d" % roundi(float(r.get("wind", 0.0))), UITheme.px(14, s), Color.WHITE, 0)
+			UITheme.text(self, caps, Vector2(x + bw * 0.5, size.y - 4.0 * s), "%dh" % int(r.get("hour", 0)), UITheme.px(10, s), Color(1, 1, 1, 0.9 if i == now else 0.5), 0)

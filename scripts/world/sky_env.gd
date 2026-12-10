@@ -102,16 +102,41 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	sky_mat.set_shader_parameter("sun_vis", clampf(1.0 - d * 1.25, 0.0, 1.0))
 	sky_mat.set_shader_parameter("rain", rain)
 	var clear := clampf(1.0 - d * 1.25, 0.0, 1.0)
-	sun.light_energy = lerpf(0.45, 1.45, pow(clear, 0.8))
-	sun.light_color = Color(0.78, 0.83, 0.9).lerp(Color(1.0, 0.92, 0.8), clear)
-	sun.shadow_opacity = lerpf(0.25, 1.0, clear)
-	env.ambient_light_energy = lerpf(0.98, 1.05, clear)
-	env.tonemap_exposure = lerpf(1.32, 1.0, clear)
+	_clear = clear
+	_apply_light()
 	env.fog_light_color = hz
 	env.fog_depth_begin = lerpf(240.0, 25.0, rain)
 	env.fog_depth_end = lerpf(lerpf(3200.0, 1500.0, d), 420.0, rain)
 	env.fog_sun_scatter = lerpf(0.0, 0.25, clear)
 	env.glow_intensity = lerpf(0.3, 0.55, clear)
+
+var _clear := 1.0
+var _light_t := 0.0
+
+func _process(delta: float) -> void:
+	# lumière seulement (pas de recalcul du ciel) : percées lentes par temps couvert
+	if _clear < 0.98:
+		_light_t += delta
+		_apply_light()
+
+func _apply_light() -> void:
+	if sun == null or env == null:
+		return
+	var clear := _clear
+	var tt := _light_t
+	# percées : par temps couvert, le soleil perce de temps en temps (lumière plus franche,
+	# reflets sur l'eau, ombres) ; jamais une lumière totalement plate
+	var brk := smoothstep(0.35, 0.85, 0.5 + 0.5 * sin(tt * 0.045) * sin(tt * 0.029 + 1.3)) * (1.0 - clear)
+	var lit := clampf(clear + brk * 0.55, 0.0, 1.0)
+	sun.light_energy = lerpf(0.95, 1.55, pow(lit, 0.8))
+	sun.light_color = Color(0.82, 0.86, 0.92).lerp(Color(1.0, 0.92, 0.8), lit)
+	sun.shadow_opacity = lerpf(0.65, 1.0, lit)
+	# moins de lumière d'ambiance : c'est le contraste soleil / ombre qui donne du relief
+	env.ambient_light_energy = lerpf(0.72, 0.92, lit)
+	env.tonemap_exposure = lerpf(1.22, 1.0, lit)
+	env.adjustment_enabled = true
+	env.adjustment_contrast = lerpf(1.14, 1.06, clear)
+	env.adjustment_saturation = lerpf(1.08, 1.02, clear)
 
 func sun_dir() -> Vector3:
 	return -sun.global_transform.basis.z

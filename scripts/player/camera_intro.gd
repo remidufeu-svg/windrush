@@ -1,8 +1,8 @@
 class_name CameraIntro
 extends Node
-## Intro caméra à l'arrivée en jeu : la baie vue de loin, en plongée de 3/4 (côte, phare,
-## plan d'eau), un temps d'arrêt, puis un mouvement continu et légèrement courbe jusqu'à la
-## position exacte de la caméra de jeu derrière le rider (raccord invisible).
+## Intro caméra à l'arrivée en jeu : vue plongeante proche du rider (~37 m, 3/4 arrière), centrée
+## sur lui, puis glissé lent et très doux jusqu'à la position exacte de la caméra de jeu derrière
+## lui (raccord invisible). Fondu depuis le noir si aucune transition d'écran ne couvre le début.
 ##
 ## Branchement : CameraRig.play_intro() la lance ; CameraRig.follow() appelle pre() au début
 ## (rend à la caméra de jeu son propre champ de vision) et post() à la fin (mélange la vue
@@ -10,12 +10,15 @@ extends Node
 ## ignorées et le HUD est masqué puis revient en fondu ; une touche ou un bouton la saute
 ## (raccord rapide). Terminée, elle ne tourne plus.
 
-const HOLD_S := 0.35       # vue de loin, immobile
-const MOVE_S := 1.6        # descente jusqu'au rider
+const HOLD_S := 0.1        # court temps d'arrêt au départ
+const MOVE_S := 2.0        # glissé jusqu'à la caméra de jeu
 const SKIP_S := 0.25       # raccord rapide quand on saute l'intro
 const HUD_FADE_S := 0.45
-const START_FOV := 55.0
-const BAY := Vector3(60.0, 0.0, -380.0)
+const START_FOV_ADD := 4.0     # champ de départ : celui du jeu + 4°
+const START_BACK := 30.0       # m derrière le rider
+const START_SIDE := 12.0       # m sur le côté
+const START_UP := 18.0         # m de haut
+const FADE_S := 0.4            # fondu depuis le noir (seulement hors transition d'écran)
 
 var active := false
 var _cam: Camera3D
@@ -26,7 +29,7 @@ var _curve := 1.0
 var _started := false
 var _from_pos := Vector3.ZERO
 var _from_rot := Quaternion.IDENTITY
-var _from_fov := START_FOV
+var _from_fov := 50.0
 var _bend := Vector3.ZERO
 var _game_fov := 50.0
 var _hud: CanvasItem = null
@@ -88,7 +91,7 @@ func post(cam: Camera3D, dt: float) -> void:
 	cam.global_transform = Transform3D(Basis(q), p)
 	cam.fov = lerpf(_from_fov, _game_fov, e)
 
-func _begin(cam: Camera3D, to_pos: Vector3, to_rot: Quaternion) -> void:
+func _begin(cam: Camera3D, to_pos: Vector3, _to_rot: Quaternion) -> void:
 	_started = true
 	var player := cam.get("player") as Node3D
 	var pp := player.global_position if player != null else to_pos
@@ -99,18 +102,32 @@ func _begin(cam: Camera3D, to_pos: Vector3, to_rot: Quaternion) -> void:
 		back = Vector3(0, 0, 1)
 	back = back.normalized()
 	var side := Vector3(back.z, 0.0, -back.x)
-	# point visé : entre le rider et le phare (ou le centre de la baie), pour voir côte et plan d'eau
-	var lh := BAY
-	var lh2 = UITheme.class_const("Terrain", "LIGHTHOUSE", null)
-	if lh2 is Vector2:
-		lh = Vector3(lh2.x, 0.0, lh2.y)
-	var look := pp.lerp(lh, 0.3)
-	# haut et loin derrière, décalé de 3/4 : ~300 m du rider
-	_from_pos = pp + back * 220.0 + side * 90.0 + Vector3(0.0, 175.0, 0.0)
+	# proche, en plongée de 3/4 arrière, visée centrée sur le rider (~37 m)
+	var look := pp + Vector3(0.0, 1.0, 0.0)
+	_from_pos = pp + back * START_BACK + side * START_SIDE + Vector3(0.0, START_UP, 0.0)
 	var xf := Transform3D(Basis.IDENTITY, _from_pos).looking_at(look, Vector3.UP)
 	_from_rot = xf.basis.get_rotation_quaternion()
-	_from_fov = START_FOV
-	_bend = side * 70.0 + Vector3(0.0, 25.0, 0.0)
+	_from_fov = _game_fov + START_FOV_ADD
+	# trajectoire à peine courbe
+	_bend = side * 3.0 + Vector3(0.0, 2.0, 0.0)
+	if not ScreenTransition.busy():
+		_fade_from_black()
+
+## Fondu doux depuis le noir (quand aucune transition d'écran ne couvre déjà l'arrivée).
+func _fade_from_black() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 19
+	add_child(layer)
+	var r := ColorRect.new()
+	r.color = Color.BLACK
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(r)
+	r.position = Vector2.ZERO
+	r.size = get_viewport().get_visible_rect().size
+	var tw := r.create_tween()
+	tw.tween_property(r, "color:a", 0.0, FADE_S).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_callback(layer.queue_free)
 
 ## Saut de l'intro : raccord rapide depuis la pose actuelle.
 func skip() -> void:

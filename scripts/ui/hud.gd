@@ -296,7 +296,7 @@ func _draw_bottom_left(vp: Vector2) -> void:
 
 	# Compteur : arc de 270° ouvert en bas, graduations tous les 5 nds, seuil de planing.
 	var R := _p(96)
-	var c := Vector2(m + R + _p(6), vp.y - m - R - _p(14))
+	var c := Vector2(m + R + _p(30), vp.y - m - R - _p(30))
 	var a0 := PI * 0.75
 	var sweep := PI * 1.5
 	var top := 40.0
@@ -333,23 +333,6 @@ func _draw_bottom_left(vp: Vector2) -> void:
 	var plc := WHITE_FAINT
 	if _planing_glow > 0.01:
 		plc = Color(UITheme.TURQ, 0.4 + 0.6 * _planing_glow)
-
-	# À droite du compteur : harnais, straps, énergie (grossis)
-	# petits pictos en colonne à droite du compteur, en miroir des chiffres de la rose
-	var gx := c.x + R + _p(40)
-	var iy := c.y - _p(18)
-	var icons := [[0, bool(_d.get("hooked", false))], [1, clampf(_f("in_straps"), 0.0, 1.0)], [2, clampf(_f("stamina", 1.0), 0.0, 1.0)]]
-	for i in icons.size():
-		var ic := Vector2(gx, iy + _p(40) * float(i))
-		draw_set_transform(ic, 0.0, Vector2(1.3, 1.3))
-		match int(icons[i][0]):
-			0:
-				_icon_harness(Vector2.ZERO, icons[i][1])
-			1:
-				_icon_straps(Vector2.ZERO, icons[i][1])
-			_:
-				_icon_stamina(Vector2.ZERO, icons[i][1])
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# Au-dessus des pictos : infos courtes (les risques passent par le cercle d'action)
 	var y := c.y - R - _p(30)
@@ -447,7 +430,7 @@ func _wind_from() -> float:
 func _draw_wind(vp: Vector2) -> void:
 	var m := _p(MARGIN)
 	var R := _p(96)
-	var c := Vector2(vp.x - m - R - _p(40), vp.y - m - R - _p(40))
+	var c := Vector2(vp.x - m - R - _p(30), vp.y - m - R - _p(30))
 	var heading := _f("heading_deg")
 	var wfrom := _wind_from()
 	var gust := _f("gust", 1.0)
@@ -456,18 +439,23 @@ func _draw_wind(vp: Vector2) -> void:
 	var scr := func(bearing_deg: float) -> Vector2:
 		var a := deg_to_rad(bearing_deg - heading)
 		return Vector2(sin(a), -cos(a))
-	draw_circle(c, R + _p(4), Color(SHADE, 0.26), true, -1.0, true)
-	_arc(c, R, 0.0, TAU, WHITE_FAINT, 1.0)
+	# même cercle que le compteur : fond, piste épaisse, graduations intérieures
+	draw_circle(c, R + _p(10), Color(SHADE, 0.22), true, -1.0, true)
+	draw_arc(c, R, 0.0, TAU, 64, Color(1, 1, 1, 0.13), _p(7), true)
 	_arc(c, R * 0.5, 0.0, TAU, Color(1, 1, 1, 0.16), 1.0)
+	# arc bleu : vent apparent sur la piste, comme l'arc de vitesse du compteur
+	var aw0 := deg_to_rad(_f("awa_deg")) - PI * 0.5
+	draw_arc(c, R, aw0 - 0.22, aw0 + 0.22, 16, Color(SHADE, 0.5), _p(9), true)
+	draw_arc(c, R, aw0 - 0.22, aw0 + 0.22, 16, UITheme.TURQ, _p(7), true)
 	# Rose : graduations tous les 15°, cardinaux
 	for k in 24:
 		var d: Vector2 = scr.call(float(k) * 15.0)
 		var major := k % 6 == 0
-		_ln(c + d * (R - _p(7 if major else 4)), c + d * R, WHITE if major else WHITE_FAINT, 1.4 if major else 1.0)
+		_ln(c + d * (R - _p(12 if major else 9)), c + d * (R - _p(5)), WHITE if major else WHITE_FAINT, 1.6 if major else 1.0)
 	var card := ["N", "E", "S", "O"]
 	for k in 4:
 		var d2: Vector2 = scr.call(float(k) * 90.0)
-		_t(c + d2 * (R - _p(17)) + Vector2(0, _p(5)), card[k], 12, UITheme.CORAL if k == 0 else WHITE_DIM, 0, 1)
+		_t(c + d2 * (R - _p(22)) + Vector2(0, _p(4)), card[k], 10, UITheme.CORAL if k == 0 else WHITE_FAINT, 0, 0)
 
 	# Polaire : vitesse possible selon l'angle au vent, pour les réglages actuels
 	var polar = _d.get("polar", PackedFloat32Array())
@@ -529,22 +517,10 @@ func _draw_wind(vp: Vector2) -> void:
 		var a := sin(ph * PI) * 0.4
 		draw_line(p0, p0 + into * _p(16), Color(1, 1, 1, a), maxf(1.0, _p(1.4)), true)
 	# vent apparent : fin trait discret
-	var awa := deg_to_rad(_f("awa_deg"))
-	var ad := Vector2(sin(awa), -cos(awa))
-	_ln(c + ad * (R - _p(2)), c + ad * (R - _p(20)), Color(UITheme.TURQ, 0.8), 2.0)
 
-	# Trois infos à gauche de la rose : vent, cap, vitesse
-	var x := c.x - R - _p(46)
+	# force du vent dans la rose, en bas (pas de colonne à côté : symétrie avec le compteur)
 	var tw := _f("true_wind_kts", float(UITheme.sget("wind_kts", 18.0)))
-	var gcol := WHITE
-	if gust > 1.12:
-		gcol = WHITE.lerp(UITheme.CORAL, 0.5)
-	var infos := [["%d" % roundi(tw), "nds", gcol], ["%03d" % posmod(roundi(heading), 360), "°", WHITE]]
-	var y := c.y + _p(6)
-	for inf in infos:
-		var uw := _t(Vector2(x, y), str(inf[1]), 13, WHITE_DIM, 1, 2)
-		_t(Vector2(x - uw - _p(6), y), str(inf[0]), 30, inf[2], 1, 3)
-		y += _p(44)
+	_t(c + Vector2(0, R * 0.62 + _p(6)), "%d nds" % roundi(tw), 13, WHITE_DIM, 0, 2)
 	_wind_bottom = c.y - R - _p(56)
 
 ## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « OCS ».
@@ -634,15 +610,23 @@ func _draw_prompt(vp: Vector2) -> void:
 	var k := clampf(_prompt_t / 0.22, 0.0, 1.0)
 	var sc := (0.55 + 0.45 * k + 0.22 * sin(k * PI)) if id != "" else 1.0 + 0.15 * _prompt_out
 	var R := _p(24) * sc
-	var accent := WHITE
-	draw_circle(c, R, Color(0.0, 0.03, 0.08, 0.4 * a), true, -1.0, true)
-	draw_arc(c, R, 0.0, TAU, 48, Color(1, 1, 1, 0.35 * a), _p(2), true)
+	# parallélogramme penché, comme le reste de l'interface ; le maintien le remplit de gauche à droite
+	var hw := _p(34) * sc
+	var hh := _p(21) * sc
+	var sk := _p(9) * sc
+	var para := func(x0: float, x1: float, y0: float, y1: float) -> PackedVector2Array:
+		return PackedVector2Array([Vector2(x0 + sk, y0), Vector2(x1 + sk, y0), Vector2(x1 - sk, y1), Vector2(x0 - sk, y1)])
+	var box: PackedVector2Array = para.call(c.x - hw, c.x + hw, c.y - hh, c.y + hh)
+	draw_colored_polygon(box, Color(0.0, 0.03, 0.08, 0.45 * a))
+	if fill > 0.005:
+		draw_colored_polygon(para.call(c.x - hw, c.x - hw + 2.0 * hw * fill, c.y - hh, c.y + hh), Color(1, 1, 1, 0.28 * a))
 	if cur.has("sweet"):
 		# zone parfaite de la jauge de saut, en bout de course
 		var sw := float(cur["sweet"])
-		draw_arc(c, R + _p(7), -PI * 0.5 + TAU * sw, -PI * 0.5 + TAU, 24, Color(UITheme.CORAL, 0.85 * a), _p(4), true)
-	if fill > 0.005:
-		draw_arc(c, R, -PI * 0.5, -PI * 0.5 + TAU * fill, 48, Color(accent, a), _p(3), true)
+		draw_colored_polygon(para.call(c.x - hw + 2.0 * hw * sw, c.x + hw, c.y + hh + _p(4), c.y + hh + _p(7)), Color(1, 1, 1, 0.85 * a))
+	var outl := box.duplicate()
+	outl.append(box[0])
+	draw_polyline(outl, Color(1, 1, 1, 0.55 * a), maxf(1.0, _p(1.6)), true)
 	var key := _action_key(str(cur.get("action", "")))
 	if key != "":
 		draw_set_transform(c, 0.0, Vector2(sc, sc))
@@ -653,8 +637,8 @@ func _draw_prompt(vp: Vector2) -> void:
 		for i in 3:
 			var on := 0.35 + 0.65 * clampf(sin(_time * 5.0 - float(i) * 0.9), 0.0, 1.0)
 			draw_circle(c + Vector2(_p(11) * float(i - 1), 0), _p(3.5) * sc, Color(WHITE, on * a), true, -1.0, true)
-	var tcol := Color(WHITE.lerp(UITheme.CORAL, 0.35) if urgent else WHITE, a)
-	_t(Vector2(c.x, c.y - R - _p(12)), str(cur.get("text", "")), 20, tcol, 0, 1)
+	var tcol := Color(WHITE, a)
+	_t(Vector2(c.x, c.y - hh - _p(12)), str(cur.get("text", "")), 20, tcol, 0, 1)
 
 ## Chevron au bord de l'écran, du côté d'où vient le vent par rapport à la caméra.
 func _draw_edge_wind(vp: Vector2) -> void:

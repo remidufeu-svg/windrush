@@ -362,47 +362,57 @@ func _make_pause() -> Control:
 	return v
 
 func _make_settings() -> Control:
-	var pc := PanelContainer.new()
-	pc.theme_type_variation = "DeepPanel"
-	pc.anchor_top = 0.0
-	pc.anchor_bottom = 1.0
-	pc.offset_left = _p(110)
-	pc.offset_right = _p(110) + _p(580)
-	pc.offset_top = _p(48)
-	pc.offset_bottom = -_p(48)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	pc.add_child(scroll)
-	var m := MarginContainer.new()
-	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for side in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
-		m.add_theme_constant_override(side, roundi(_p(18)))
-	scroll.add_child(m)
+	# Même langage que l'écran Matériel : pas de panneau ni de contour, dégradé léger (dans _draw),
+	# tout en blanc, police du titre, deux colonnes, pas de défilement ni de textes d'aide.
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var th := UITheme.make(_s)
+	SetupPanel._whiten(th, _s)
+	_whiten_menu(th, _s)
+	root.theme = th
 	var v := VBoxContainer.new()
+	v.anchor_right = 0.0
+	v.anchor_bottom = 1.0
+	v.offset_left = _p(110)
+	v.offset_right = _p(110) + minf(_p(1040), get_viewport_rect().size.x * 0.62 if is_inside_tree() else _p(1040))
+	v.offset_top = _p(56)
+	v.offset_bottom = -_p(48)
 	v.add_theme_constant_override("separation", roundi(_p(8)))
-	m.add_child(v)
-	v.add_child(_label("CONDITIONS ET COMMANDES", "AccentLabel"))
+	root.add_child(v)
 	v.add_child(_label("RÉGLAGES", "HeaderLabel"))
-	v.add_child(_spacer(6))
-	_make_weather(v)
-	v.add_child(_spacer(6))
-	v.add_child(_label("VENT ET MER EN DÉTAIL", "CapsLabel"))
+	v.add_child(_spacer(14))
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", roundi(_p(72)))
+	cols.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(cols)
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", roundi(_p(7)))
+	cols.add_child(left)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", roundi(_p(7)))
+	cols.add_child(right)
+
+	left.add_child(_label("CONDITIONS", "SubHeader"))
+	left.add_child(_spacer(4))
+	_make_weather(left)
+	left.add_child(_spacer(6))
+	right.add_child(_label("COMMANDES", "SubHeader"))
+	right.add_child(_spacer(4))
+	_chip = null
 	for sd in SLIDERS:
 		var key: String = sd[0]
+		var col: VBoxContainer = right if key == "mouse_sens" else left
 		var head := HBoxContainer.new()
 		var lab := _label(str(sd[1]).to_upper(), "CapsLabel")
 		lab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		head.add_child(lab)
-		if key == "wind_kts":
-			_chip = ColorRect.new()
-			_chip.custom_minimum_size = Vector2(_p(14), _p(14))
-			_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			head.add_child(_chip)
 		var val := _label("", "ValueLabel")
 		val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		val.custom_minimum_size = Vector2(_p(110), 0)
 		head.add_child(val)
-		v.add_child(head)
 		var sl := HSlider.new()
 		sl.min_value = sd[2]
 		sl.max_value = sd[3]
@@ -412,46 +422,89 @@ func _make_settings() -> Control:
 		sl.value_changed.connect(_on_slider.bind(key))
 		sl.drag_started.connect(func() -> void: _dragging[key] = true)
 		sl.drag_ended.connect(_on_drag_end.bind(key))
-		v.add_child(sl)
-		v.add_child(_spacer(4))
+		if key == "mouse_sens":
+			_scheme_row(right)
+			right.add_child(_spacer(8))
+		col.add_child(head)
+		col.add_child(sl)
+		col.add_child(_spacer(4))
 		_sliders[key] = sl
 		_values[key] = val
-	v.add_child(_label("Le vent et la houle s'appliquent à la prochaine session.", "DimLabel"))
-	v.add_child(_spacer(6))
-	v.add_child(_label("COMMANDES", "CapsLabel"))
+	right.add_child(_spacer(8))
+	right.add_child(_label("IMAGE", "CapsLabel"))
+	_fps_cb = CheckButton.new()
+	_fps_cb.text = "Afficher les FPS"
+	_fps_cb.button_pressed = bool(UITheme.qget("show_fps", true))
+	_fps_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("show_fps", on))
+	right.add_child(_fps_cb)
+	var back := _button("Retour", _close_settings)
+	v.add_child(back)
+	return root
+
+## Choix du schéma de commandes (deux boutons, sans texte d'aide).
+func _scheme_row(v: VBoxContainer) -> void:
+	v.add_child(_label("SCHÉMA DE TOUCHES", "CapsLabel"))
 	var sh := HBoxContainer.new()
-	sh.add_theme_constant_override("separation", roundi(_p(8)))
+	sh.add_theme_constant_override("separation", roundi(_p(6)))
 	var grp := ButtonGroup.new()
 	var cur := UITheme.controls_scheme()
-	var desc := _label("", "DimLabel")
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for sc in SCHEMES:
 		var b := Button.new()
 		b.toggle_mode = true
 		b.button_group = grp
 		b.text = sc[1]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, _p(40))
+		b.custom_minimum_size = Vector2(0, _p(42))
 		b.set_pressed_no_signal(cur == sc[0])
-		if cur == sc[0]:
-			desc.text = sc[2]
 		b.pressed.connect(func() -> void:
 			if UITheme.controls_scheme() != sc[0]:
 				UITheme.sset("controls", sc[0]))
 		sh.add_child(b)
 	v.add_child(sh)
-	v.add_child(desc)
-	v.add_child(_spacer(6))
-	v.add_child(_label("IMAGE", "CapsLabel"))
-	_fps_cb = CheckButton.new()
-	_fps_cb.text = "Afficher les FPS"
-	_fps_cb.button_pressed = bool(UITheme.qget("show_fps", true))
-	_fps_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("show_fps", on))
-	v.add_child(_fps_cb)
-	v.add_child(_spacer(6))
-	var back := _button("Retour", _close_settings)
-	v.add_child(back)
-	return pc
+
+## Listes déroulantes et interrupteurs en blanc, angles vifs (en plus de SetupPanel._whiten).
+static func _whiten_menu(t: Theme, s: float) -> void:
+	var title := UITheme.font_num()
+	var n := UITheme._flat(Color(1, 1, 1, 0.07), Color(0, 0, 0, 0), s, 0.0, 0.0, 16.0, 8.0)
+	var h := UITheme._flat(Color(1, 1, 1, 0.18), Color(0, 0, 0, 0), s, 0.0, 0.0, 16.0, 8.0)
+	var f := UITheme._flat(Color(0, 0, 0, 0), Color(1, 1, 1, 0.85), s, 1.0, 0.0, 16.0, 8.0)
+	f.draw_center = false
+	for b in [n, h, f]:
+		UITheme._slant(b, s)
+	for typ in ["OptionButton", "CheckButton"]:
+		t.set_stylebox("normal", typ, n)
+		t.set_stylebox("hover", typ, h)
+		t.set_stylebox("pressed", typ, h)
+		t.set_stylebox("hover_pressed", typ, h)
+		t.set_stylebox("focus", typ, f)
+		t.set_font("font", typ, title)
+		t.set_font_size("font_size", typ, UITheme.px(20, s))
+		for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			t.set_color(c, typ, Color.WHITE)
+	var pm := StyleBoxFlat.new()
+	pm.bg_color = Color(0.03, 0.04, 0.06, 0.96)
+	pm.set_content_margin_all(6.0 * s)
+	t.set_stylebox("panel", "PopupMenu", pm)
+	var ph := StyleBoxFlat.new()
+	ph.bg_color = Color(1, 1, 1, 0.16)
+	t.set_stylebox("hover", "PopupMenu", ph)
+	t.set_font("font", "PopupMenu", title)
+	t.set_color("font_color", "PopupMenu", Color.WHITE)
+	t.set_color("font_hover_color", "PopupMenu", Color.WHITE)
+	t.set_icon("checked", "CheckButton", _white_switch(true, s))
+	t.set_icon("unchecked", "CheckButton", _white_switch(false, s))
+
+## Interrupteur blanc à angles droits (pas de couleur).
+static func _white_switch(on: bool, s: float) -> ImageTexture:
+	var w := UITheme.px(36, s)
+	var h := UITheme.px(18, s)
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(1, 1, 1, 0.5 if on else 0.14))
+	var m := maxi(1, roundi(2.0 * s))
+	var kw := h - 2 * m
+	var x0 := (w - m - kw) if on else m
+	img.fill_rect(Rect2i(x0, m, kw, kw), Color.WHITE if on else Color(1, 1, 1, 0.55))
+	return ImageTexture.create_from_image(img)
 
 ## Section météo : niveau de 0 à 8 et option « évolutive ».
 func _make_weather(v: VBoxContainer) -> void:
@@ -480,9 +533,6 @@ func _make_weather(v: VBoxContainer) -> void:
 	_meteo_auto.button_pressed = bool(UITheme.sget("meteo_auto", true))
 	_meteo_auto.toggled.connect(func(on: bool) -> void: UITheme.sset("meteo_auto", on))
 	v.add_child(_meteo_auto)
-	var ex := _label("Le temps varie d'un cran autour de votre choix et des grains passent.", "DimLabel")
-	ex.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(ex)
 
 func _make_controls() -> Control:
 	# Commandes : texte blanc, sans fond ni touches encadrées, aligné sur le bord droit.
@@ -565,7 +615,7 @@ func _apply_page() -> void:
 	_settings_box.visible = _page == Page.SETTINGS
 	_modes_box.visible = _page == Page.MODES
 	_races_box.visible = _page == Page.RACES
-	_controls_box.visible = _page != Page.NONE and _page != Page.MODES and _page != Page.RACES
+	_controls_box.visible = _page != Page.NONE and _page != Page.MODES and _page != Page.RACES and _page != Page.SETTINGS
 	queue_redraw()
 	var first: Control = null
 	match _page:
@@ -597,6 +647,12 @@ func _close_settings() -> void:
 	_show(_back_page)
 
 func _emit(sig: String) -> void:
+	# lancer une map : on passe d'abord par l'écran Matériel (prévisions, poids, voile)
+	if sig in ["start_free", "start_race", "start_storm"] or sig.begins_with("disc:"):
+		var lm := _main()
+		if lm != null and lm.has_method("open_launch"):
+			ScreenTransition.run(_launch_now.bind(lm, sig))
+			return
 	# disciplines (vitesse, vague, freestyle) : lancées directement sur main
 	if sig.begins_with("disc:"):
 		var m := _main()
@@ -616,6 +672,10 @@ func _emit_now(sig: String) -> void:
 	if sig in ["start_free", "start_race", "start_storm", "resume", "restart", "open_forecast", "open_setup"]:
 		hide_all()
 	emit_signal(sig)
+
+func _launch_now(m: Node, sig: String) -> void:
+	hide_all()
+	m.call("open_launch", sig)
 
 func _start_disc_now(m: Node, id: String) -> void:
 	hide_all()
@@ -736,7 +796,13 @@ func _update_value_label(key: String, v: float) -> void:
 
 func _draw() -> void:
 	var vp := size
-	if _page == Page.MAIN or (_page == Page.SETTINGS and _back_page == Page.MAIN):
+	if _page == Page.SETTINGS:
+		# dégradé sombre léger depuis la gauche, comme l'écran Matériel (vers la droite)
+		var c0 := Color(0.0, 0.02, 0.05, 0.86)
+		var c1 := Color(0.0, 0.02, 0.05, 0.1)
+		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(vp.x, 0), vp, Vector2(0, vp.y)]),
+			PackedColorArray([c0, c1, c1, c0]))
+	elif _page == Page.MAIN:
 		# Dégradé bleu nuit depuis la gauche : le monde reste visible à droite.
 		var deep := Color(0.02, 0.045, 0.085, 0.94)
 		var clear := Color(0.02, 0.045, 0.085, 0.25)

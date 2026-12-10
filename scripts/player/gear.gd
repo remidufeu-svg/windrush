@@ -74,7 +74,7 @@ static func board_specs(model: String) -> Dictionary:
 		return {"model": "rocket", "name": "BABOU STARSHIPS", "pro": true, "length_cm": 234,
 				"width_cm": 78, "volume_l": 100.0, "plane_on_mult": 0.86, "speed_mult": 1.05,
 				"drag_mult": 0.93}
-	return {"model": "slalom", "name": "Slalom 100", "pro": false, "length_cm": 238,
+	return {"model": "slalom", "name": "BABOU SLALOM", "pro": false, "length_cm": 238,
 			"width_cm": 75, "volume_l": 100.0, "plane_on_mult": 1.0, "speed_mult": 1.0,
 			"drag_mult": 1.0}
 

@@ -131,7 +131,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 ## Trois vues : poursuite (derrière, décalée au vent), cinéma de côté, embarquée (FPS).
 ## Vues : poursuite (3e personne), caméra sur perche, POV dans la tête du rider.
-const MODES := [0, 3, 4]
+const MODES := [0, 1, 3, 4]
 func cycle() -> void:
 	var i := MODES.find(mode)
 	mode = MODES[(i + 1) % MODES.size()]
@@ -202,13 +202,15 @@ func follow(dt: float) -> void:
 	match mode:
 		0:
 			# au planing on reste près du rider : le recul ne grandit presque plus avec la vitesse
-			var dist := 4.6 + s01 * 0.4
+			var dist := 4.1 + s01 * 0.35
 			# légèrement au vent pour voir la voile de trois quarts
 			# en saut : recul et hauteur pour garder rider, voile et réception dans le cadre
 			dist += 3.2 * _air
 			desired = target + back * dist + side_dir * (player.side * 1.3 - _turn_lag) + Vector3(0, -0.45 + orbit.y * 4.0 + s01 * 0.15 + 1.9 * _air, 0)
 		1:
-			desired = target + back * 16.0 + Vector3(0, 7.0 + orbit.y * 10.0, 0)
+			# 3e personne rapprochée : même cadrage que la poursuite, plus près du rider
+			var dist1 := 2.9 + s01 * 0.25 + 2.4 * _air
+			desired = target + back * dist1 + side_dir * (player.side * 0.95 - _turn_lag * 0.7) + Vector3(0, -0.55 + orbit.y * 3.0 + s01 * 0.1 + 1.4 * _air, 0)
 		2:
 			desired = target + side_dir * player.side * 9.0 + back * 2.0 + Vector3(0, 1.2 + orbit.y * 5.0, 0)
 		_:
@@ -219,16 +221,20 @@ func follow(dt: float) -> void:
 			var side_b := Vector3(cos(player.yaw), 0, -sin(player.yaw))
 			if mode == 4:
 				# POV : dans la tête, décalé vers le bord où se tient le rider (côté au vent)
-				desired = head - fwd_b * 0.35 + side_b * player.side * 0.6 + Vector3(0, 0.18, 0)
+				# vrai POV : à la place des yeux, la tête du rider est masquée (on ne voit plus
+				# l'intérieur du visage), mains, wishbone et planche restent dans le cadre
+				desired = head + fwd_b * 0.08 + Vector3(0, 0.04, 0)
 			else:
 				desired = head - fwd_b * 1.9 + side_b * player.side * 0.95 + Vector3(0, 0.15, 0)
 			# caméra fixée au matériel : elle gîte avec la planche
 			_bank = lerpf(_bank, -player.roll * 0.8, 1.0 - exp(-6.0 * dt))
+	if "hide_head" in player.rider:
+		player.rider.hide_head = mode == 4 and (intro == null or not intro.active)
 	if mode >= 3:
 		_pos = desired
 	else:
 		# suivi souple : la caméra traîne un peu derrière la planche (inertie)
-		_pos = _pos.lerp(desired, 1.0 - exp(-(5.0 if mode != 1 else 2.2) * dt))
+		_pos = _pos.lerp(desired, 1.0 - exp(-(5.0 if mode != 1 else 6.0) * dt))
 	var wh := waves.sample(_pos.x, _pos.z, main.time_s).x
 	_pos.y = maxf(_pos.y, wh + 0.55)
 	# --- chute : départ de la vrille ---
@@ -316,7 +322,7 @@ func follow(dt: float) -> void:
 	if mode >= 3:
 		rotate_object_local(Vector3.FORWARD, _bank)
 		# caméra fixée sur perche : elle encaisse le clapot (petits coups en tangage)
-		rotate_object_local(Vector3.RIGHT, (player.pitch_v * 0.012 + player.chatter * 0.02 * sin(_shake_t * 31.0)))
+		rotate_object_local(Vector3.RIGHT, (player.pitch_v * 0.005 + player.chatter * 0.006 * sin(_shake_t * 31.0)))
 	if _tumble_t >= 0.0:
 		rotate_object_local(Vector3.RIGHT, _tumble_a.x)
 		rotate_object_local(Vector3.UP, _tumble_a.y)

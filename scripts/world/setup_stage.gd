@@ -15,6 +15,7 @@ var _fin_built := -1.0
 var _t := 0.0
 var _flap := 0.0
 var _yaw := 0.0
+var sail_lock := 0.0   # voile imposée par le mode lancé (m²), 0 = celle du joueur
 
 func setup(p_main: Node) -> void:
 	main = p_main
@@ -150,7 +151,7 @@ func rebuild() -> void:
 		hull.add_child(board)
 		hull.move_child(board, 0)
 		_board_key = key
-	rig.configure(Settings.sail_m2, Settings.outhaul, Settings.sail_model)
+	rig.configure(sail_lock if sail_lock > 0.0 else Settings.sail_m2, Settings.outhaul, Settings.sail_model)
 	rig.position = _mast_foot()
 	Gear.set_mast_foot(board, Settings.mast_foot)
 
@@ -187,8 +188,9 @@ func _focus_raw(part: String) -> Dictionary:
 	var mast := hull.to_global(_mast_foot())
 	match part:
 		"sail":
-			var h := 2.0 + Settings.sail_m2 * 0.12
-			return {"target": mast + Vector3(0, h, 0) + global_transform.basis.z * 1.2, "dist": 4.6 + Settings.sail_m2 * 0.26, "pitch": 0.05}
+			var sm := sail_lock if sail_lock > 0.0 else Settings.sail_m2
+			var h := 2.0 + sm * 0.12
+			return {"target": mast + Vector3(0, h, 0) + global_transform.basis.z * 1.2, "dist": 4.6 + sm * 0.26, "pitch": 0.05}
 		"outhaul":
 			var hands := rig.hand_targets(1.0)
 			var f: Vector3 = hands.get("front", mast)
