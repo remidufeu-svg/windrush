@@ -47,6 +47,7 @@ uniform float shore_on = 1.0;
 uniform float ssr_on = 0.0;   // reflets nets (coûteux)
 uniform float curl_on = 1.0;  // déferlantes 3D des vagues de bord
 uniform float rain = 0.0;
+uniform float storm = 0.0;  // 0..1 : tempête (STORM CHALLENGE) : eau sombre gris-vert, écume partout
 uniform float giga = 0.0;   // mode Nazaré (identique à WaveField.giga)
 uniform vec4 reefs[4];   // x, z, rayon, profondeur du plateau
 // ombre portée du planchiste (projetée le long du soleil sur le plan d'eau, calculée côté CPU)
@@ -103,6 +104,12 @@ vec3 coast_at(vec2 p) {
 	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(-1000.0, 1.5707963, 0.0);
 	vec4 t = texture(depth_tex, uv);
 	return vec3(t.g, t.a, t.b);
+}
+
+// le creux ne doit jamais descendre jusqu'au fond : si la somme des amplitudes dépasse
+// ~85 % de la profondeur, toutes les vagues sont réduites ensemble (identique à WaveField)
+float bottom_k(float amp_sum, float depth) {
+	return min(1.0, max(depth - 0.15, 0.0) * 0.85 / max(amp_sum, 0.0001));
 }
 
 float kind_mask(float kind, float depth, float band) {
@@ -288,6 +295,7 @@ void vertex() {
 	vec3 co = coast_at(p);
 	vec3 disp = vec3(0.0);
 	float crest = 0.0;
+	float amp_sum = 0.0;
 	vec3 zn = zone(p);
 	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
@@ -299,6 +307,7 @@ void vertex() {
 		float A = a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, zn) * fade * deep_k(a, b, depth);
 		vec2 se = shore_env(a, b, p, co, time_s);
 		A *= se.x;
+		amp_sum += A;
 		float th = k * (sph(a, b.z, p, co) + se.y) - b.w * k * time_s + b.y;
 		float c = cos(th);
 		float s = sin(th);
@@ -320,6 +329,9 @@ void vertex() {
 			}
 		}
 	}
+	float bk = bottom_k(amp_sum, depth);
+	disp *= bk;
+	crest *= bk;
 	disp.y += wake_at(p).x;
 	VERTEX += disp;
 	base_xz = p;
@@ -339,6 +351,7 @@ void fragment() {
 	float shore_crest = 0.0;
 	float giga_white = 0.0;
 	float sw_a = 0.0, sw_s = 0.0, sw_c = 0.0;   // plus grande houle : phase au pixel (déferlantes des récifs)
+	float amp_sum = 0.0;
 	// écume « physique » : chaque crête qui casse laisse une traîne qui se dissout derrière elle
 	float wc_cov = 0.0;     // moutons du clapot
 	float surf_cov = 0.0;   // déferlement des vagues de bord
@@ -355,6 +368,7 @@ void fragment() {
 		float A = a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, zn) * fade * deep_k(a, b, depth);
 		vec2 se = shore_env(a, b, p, co, time_s);
 		A *= se.x;
+		amp_sum += A;
 		float th = k * (sph(a, b.z, p, co) + se.y) - b.w * k * time_s + b.y;
 		float c = cos(th);
 		float s = sin(th);
@@ -387,8 +401,11 @@ void fragment() {
 			// vague de bord : elle casse quand sa hauteur approche la profondeur (H/d ≈ 0,8)
 			float brk2 = smoothstep(0.22, 0.45, A / max(depth, 0.05));
 			// la crête casse par tronçons (10 à 40 m) qui changent d'une crête à l'autre
-			float segn2 = texture(smooth_tex, vec2(along * 0.02, crest_n * 0.41 + float(i) * 0.3)).r;
-			float segb = texture(smooth_tex, vec2(along * 0.07 + crest_n * 0.29, behind * 0.03 + float(i) * 0.17)).r;
+			// tronçons déformés par un bruit 2D : plus de blocs rectangulaires répétés le long de la crête
+			float wob2 = (texture(smooth_tex, p * 0.031 + vec2(float(i) * 0.23, crest_n * 0.113)).r - 0.5) * 3.0;
+			float alw = along + (texture(smooth_tex, p * 0.017 + vec2(0.41, crest_n * 0.07)).r - 0.5) * 40.0;
+			float segn2 = texture(smooth_tex, vec2(alw * 0.02, crest_n * 0.41 + float(i) * 0.3)).r;
+			float segb = texture(smooth_tex, vec2(alw * 0.07 + crest_n * 0.29, (behind + wob2) * 0.03 + float(i) * 0.17)).r;
 			brk2 *= smoothstep(0.28, 0.62, segb * mix(0.85, 1.2, segn2));
 			float trail2 = behind > 0.0 ? exp(-behind * 0.6) : exp(behind * 5.0);
 			surf_cov = max(surf_cov, brk2 * trail2 * mix(0.6, 1.0, segn2));
@@ -404,6 +421,14 @@ void fragment() {
 			giga_white = max(giga_white, max(lip, soup) * set_k);
 		}
 	}
+	{
+		float bk = bottom_k(amp_sum, depth);
+		grad *= bk;
+		crest *= bk;
+		shore_crest *= bk;
+	}
+	// tempête : les crêtes du clapot moutonnent presque toutes
+	wc_cov = min(1.0, wc_cov * (1.0 + 1.3 * storm));
 	// sillage : relief et écume (pente par différences finies, seulement près de la planche)
 	vec2 wk = vec2(0.0);
 	if (wake_n >= 2 && length(p - wake_pts[0].xy) < 60.0) {
@@ -507,6 +532,8 @@ void fragment() {
 	float dcol = clamp(depth, 0.0, 40.0);
 	vec3 water = mix(shallow_col, mid_col, smoothstep(0.5, 7.0, dcol));
 	water = mix(water, deep_col, smoothstep(8.0, 28.0, dcol));
+	// tempête : plus de turquoise, eau sombre gris-vert chargée de sable en suspension
+	water = mix(water, mix(vec3(0.035, 0.06, 0.058), vec3(0.05, 0.075, 0.068), 1.0 - smoothstep(1.0, 8.0, dcol)), storm * 0.8);
 	// les risées assombrissent la surface (moins de reflet du ciel clair)
 	water *= mix(1.0, mix(1.05, 0.9, gust), gust_on * clamp(wind01 * 1.2, 0.3, 1.0));
 	// risées : eau assombrie par les petites rides serrées, plus ou moins marquées
@@ -525,6 +552,7 @@ void fragment() {
 		// la diffusion noie l'image dans le bleu-vert avec l'épaisseur ; turquoise sur le sable
 		float sand = 1.0 - smoothstep(0.5, 4.0, depth);
 		vec3 tint = mix(inscatter, vec3(0.08, 0.42, 0.44), sand);
+		tint = mix(tint, vec3(0.05, 0.085, 0.08), storm * 0.85);
 		vec3 seen = mix(behind * trans, tint, 1.0 - exp(-thick * 0.95));
 		emit += seen * transp * 0.85;
 	}
@@ -623,6 +651,9 @@ void fragment() {
 		}
 		foam_cov = max(max(max(wc_cov, surf_cov * shore_on), max(edge, shoal)), max(max(giga_cov, reef_cov), max(splash_cov, clamp(wk.y, 0.0, 1.0))));
 		foam_cov = clamp(foam_cov + streak * (1.0 - foam_cov), 0.0, 1.0);
+		// tempête : mer blanchie partout, nappes et traînées d'écume de tailles variées
+		float sfoam = storm * (0.12 + 0.55 * smoothstep(0.38, 0.78, blob)) * (0.7 + 0.6 * texture(smooth_tex, fp * 0.011 + 0.63).r);
+		foam_cov = clamp(foam_cov + sfoam * (1.0 - foam_cov), 0.0, 1.0);
 		// structure : plus la couverture baisse, plus il ne reste que les parois des bulles
 		float thr = 1.0 - foam_cov;
 		// bords fondus : largeur de transition suivant la taille du pixel (pas de contour net)

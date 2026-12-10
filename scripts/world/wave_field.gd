@@ -199,11 +199,16 @@ func _ph(a: Vector4, kind: float, p: Vector2, co: Vector3) -> float:
 		return a.x * p.x + a.y * p.y
 	return a.y * co.x + a.x * p.x
 
+## Le creux ne descend jamais jusqu'au fond : réduction commune de toutes les vagues (identique au shader).
+func _bottom_k(amp_sum: float, depth: float) -> float:
+	return minf(1.0, maxf(depth - 0.15, 0.0) * 0.85 / maxf(amp_sum, 0.0001))
+
 func _disp(p: Vector2, t: float) -> Vector2:
 	var depth := _depth(p.x, p.y)
 	var co := _coast(p.x, p.y)
 	var zn := zone(p, t)
 	var d := Vector2.ZERO
+	var amp_sum := 0.0
 	for i in MAX_WAVES:
 		var a := a_list[i]
 		if a.w <= 0.0:
@@ -212,10 +217,11 @@ func _disp(p: Vector2, t: float) -> Vector2:
 		var k := TAU / a.z
 		var se := _shore_env(a, b, p, co, t) if b.z > 1.5 else Vector2(1.0, 0.0)
 		var A := a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, t, zn) * se.x * _deep_k(a, b, depth)
+		amp_sum += A
 		var th := k * (_ph(a, b.z, p, co) + se.y) - b.w * k * t + b.y
 		var c := cos(th) * b.x * A
 		d += _kdir(a, b.z, co) * c
-	return d
+	return d * _bottom_k(amp_sum, depth)
 
 ## Vector4(hauteur, dh/dx, dh/dz, crête 0..1)
 func sample(x: float, z: float, t: float) -> Vector4:
@@ -228,6 +234,7 @@ func sample(x: float, z: float, t: float) -> Vector4:
 	var gx := 0.0
 	var gz := 0.0
 	var crest := 0.0
+	var amp_sum := 0.0
 	for i in MAX_WAVES:
 		var a := a_list[i]
 		if a.w <= 0.0:
@@ -236,6 +243,7 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		var k := TAU / a.z
 		var se := _shore_env(a, b, p, co, t) if b.z > 1.5 else Vector2(1.0, 0.0)
 		var A := a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, t, zn) * se.x * _deep_k(a, b, depth)
+		amp_sum += A
 		var th := k * (_ph(a, b.z, p, co) + se.y) - b.w * k * t + b.y
 		var s := sin(th)
 		var c := cos(th)
@@ -244,7 +252,7 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		gx += A * k * kd.x * c
 		gz += A * k * kd.y * c
 		crest += b.x * A * k * s
-	return Vector4(h, gx, gz, crest)
+	return Vector4(h, gx, gz, crest) * _bottom_k(amp_sum, depth)
 
 func height(x: float, z: float, t: float) -> float:
 	return sample(x, z, t).x

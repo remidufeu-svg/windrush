@@ -175,6 +175,8 @@ func _push(force: bool) -> void:
 	_pushed = {"kts": cur.kts, "gust": cur.gust, "swell": cur.swell}
 	if main == null:
 		return
+	if main.ocean:
+		main.ocean.mat.set_shader_parameter("storm", storm)
 	if (force or moved) and main.waves:
 		main.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 		main.ocean.update_waves()

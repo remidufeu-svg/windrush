@@ -791,15 +791,15 @@ func _draw_top_left(_vp: Vector2) -> void:
 		y = _draw_disc(Vector2(m, y), disc) + _p(14)
 	var sc := _f("score")
 	var combo := int(_f("combo", 1.0))
-	if in_disc and bool(disc.get("hide_score", false)):
+	if (in_disc and bool(disc.get("hide_score", false))) or racing:
 		pass
-	elif racing or storming or in_disc or sc > 0.0 or combo > 1:
+	elif storming or in_disc or sc > 0.0 or combo > 1:
 		_t(Vector2(m, y + _p(12)), "score", 11, WHITE_DIM, -1, 2)
 		var w := _t(Vector2(m, y + _p(40)), _thousands(roundi(_score_shown)), 28, WHITE, -1, 3)
 		var cx := m + w + _p(12)
 		if combo > 1:
 			var ct := clampf(_f("combo_t"), 0.0, 1.0)
-			var ccol := WHITE.lerp(UITheme.CORAL, 0.35 + 0.13 * float(combo - 1))
+			var ccol := WHITE
 			if ct < 0.25:
 				ccol.a = 0.6 + 0.4 * absf(sin(_time * 10.0))
 			var cw := _t(Vector2(cx, y + _p(38)), "×%d" % combo, 22, ccol, -1, 1)
@@ -859,68 +859,41 @@ func _thousands(n: int) -> String:
 	return ("-" if n < 0 else "") + out
 
 func _draw_race(pos: Vector2, race: Dictionary) -> float:
+	# Bloc épuré : chrono en gros, classement à côté, une seule ligne d'état courte.
+	# La prochaine bouée (côté, distance) est déjà affichée sur la bouée elle-même.
 	var x := pos.x
-	var y := pos.y + _p(12)
+	var y := pos.y + _p(40)
 	var phase := str(race.get("phase", ""))
-	var titles := {"prep": "départ dans", "racing": "en course", "ocs": "départ anticipé : repassez la ligne", "finished": "arrivée"}
-	var tcol := WHITE_DIM
-	if phase == "ocs":
-		tcol = WHITE.lerp(UITheme.CORAL, 0.6)
-	var legs := int(race.get("legs", 0))
-	var leg := int(race.get("leg", 0))
-	var head := "régate  ·  " + str(titles.get(phase, phase))
-	if legs > 0 and phase == "racing" and leg >= 1:
-		head += "  ·  bord %d/%d" % [mini(leg, legs), legs]
-	_t(Vector2(x, y), head, 10, tcol, -1, 2)
-	# classement face aux adversaires IA (s'il y en a)
-	var field := int(race.get("field", 0))
-	if field > 1 and phase != "prep":
-		var rk := int(race.get("rank", 0))
-		_t(Vector2(x + _p(250), y + _p(40)), ("1er" if rk == 1 else "%de" % rk) + " / %d" % field, 22, WHITE, -1, 1)
-	if phase == "ocs":
-		_draw_flag_x(Vector2(get_viewport_rect().size.x * 0.5, _p(MARGIN) + _p(96)))
 	var big: String
 	var bc := WHITE
 	if phase == "prep":
 		var cd := maxf(0.0, float(race.get("countdown_s", 0.0)))
 		big = UITheme.fmt_time(cd, 1 if cd < 10.0 else 0)
-		if cd < 10.0:
-			bc = WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * cos(_time * 8.0))
 	else:
 		big = UITheme.fmt_time(float(race.get("elapsed_s", 0.0)))
-	y += _p(40)
-	_t(Vector2(x, y), big, 38, bc, -1, 1)
-	var nm := str(race.get("next_mark", ""))
-	if nm != "" and phase != "finished":
-		y += _p(30)
-		var rel := deg_to_rad(float(race.get("next_bearing_deg", 0.0)) - _f("heading_deg"))
-		_arrow(Vector2(x + _p(10), y - _p(6)), Vector2(sin(rel), -cos(rel)), _p(20), _p(6), WHITE)
-		var dist := float(race.get("next_dist", 0.0))
-		var dtxt := ("%d m" % roundi(dist)) if dist < 1000.0 else (UITheme.fr(dist / 1000.0, 2) + " km")
-		var w := _t(Vector2(x + _p(28), y), dtxt, 18, WHITE, -1, 1)
-		_t(Vector2(x + _p(36) + w, y), nm, 14, WHITE_DIM)
-	# temps de chaque bord terminé, record perso signalé
-	var lt = race.get("leg_times", [])
-	var lb = race.get("leg_best", [])
-	if lt is Array and not lt.is_empty():
-		y += _p(8)
-		var first := maxi(0, lt.size() - 4)
-		for i in range(first, lt.size()):
-			y += _p(17)
-			var tv := float(lt[i])
-			var rec: bool = lb is Array and i < lb.size() and float(lb[i]) > 0.0 and tv <= float(lb[i]) + 0.05
-			var lw := _t(Vector2(x, y), "bord %d" % (i + 1), 10, WHITE_DIM, -1, 2)
-			var vw := _t(Vector2(x + maxf(lw, _p(52)) + _p(8), y), UITheme.fmt_time(tv, 1), 14, WHITE if not rec else WHITE.lerp(UITheme.TURQ, 0.5), -1, 1)
-			if rec:
-				_t(Vector2(x + maxf(lw, _p(52)) + vw + _p(16), y), "record", 9, Color(WHITE.lerp(UITheme.TURQ, 0.5), 0.9), -1, 2)
-	var rpts := int(race.get("points", 0))
-	if rpts > 0:
-		y += _p(20)
-		_t(Vector2(x, y), "empannages  +" + _thousands(rpts), 10, WHITE_DIM, -1, 2)
-	var best = race.get("best_s", -1.0)
-	if best != null and float(best) > 0.0:
+	var bw := _t(Vector2(x, y), big, 38, bc, -1, 1)
+	var field := int(race.get("field", 0))
+	if field > 1 and phase != "prep":
+		var rk := int(race.get("rank", 0))
+		_t(Vector2(x + bw + _p(18), y), ("1er" if rk == 1 else "%de" % rk) + " / %d" % field, 22, WHITE_DIM, -1, 1)
+	if phase == "ocs":
+		_draw_flag_x(Vector2(get_viewport_rect().size.x * 0.5, _p(MARGIN) + _p(96)))
+	var st := ""
+	var scol := WHITE_DIM
+	var legs := int(race.get("legs", 0))
+	var leg := int(race.get("leg", 0))
+	match phase:
+		"prep":
+			st = "départ"
+		"ocs":
+			st = "repassez la ligne"
+			scol = Color(WHITE, 0.55 + 0.45 * absf(sin(_time * 6.0)))
+		"racing":
+			if legs > 0 and leg >= 1:
+				st = "bord %d / %d" % [mini(leg, legs), legs]
+	if st != "":
 		y += _p(22)
-		_t(Vector2(x, y), "meilleur " + UITheme.fmt_time(float(best)), 10, WHITE_DIM, -1, 2)
+		_t(Vector2(x, y), st, 12, scol, -1, 2)
 	return y
 
 # --- Bas droite : mini-carte ----------------------------------------------------
