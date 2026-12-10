@@ -288,9 +288,9 @@ func boom_point(s: float, sg: float) -> Vector3:
 	var sc := clampf(s / boom_end_s(), 0.0, 1.0)
 	var hw: float
 	if sc < 0.22:
-		hw = 0.25 * pow(sin(PI * 0.5 * sc / 0.22), 0.6)
+		hw = 0.285 * pow(sin(PI * 0.5 * sc / 0.22), 0.6)
 	else:
-		hw = lerpf(0.25, 0.055, pow((sc - 0.22) / 0.78, 0.9))
+		hw = lerpf(0.285, 0.065, pow((sc - 0.22) / 0.78, 0.9))
 	return Vector3(sg * hw, BOOM_H + 0.08 * sc, z0 + s * _boom_len)
 
 
@@ -465,6 +465,8 @@ func _rebuild() -> void:
 		depth_frac = (0.075 + 0.035 * _camber) * (1.0 - 0.1 * fl)
 	if _rafale:
 		depth_frac *= 1.12
+	# creux global un peu réduit (le wishbone doit rester à l'extérieur de la toile)
+	depth_frac *= 0.88
 	# vrillage accentué : bas bien creux et bordé, haut qui s'ouvre franchement
 	var twist_max := (0.07 + 0.62 * _twist + lerpf(-0.05, 0.16, outhaul) + 0.1 * fl) * (0.75 if _rafale else 1.0)
 	# vent apparent fort (vitesse) : le bas reste bordé, le haut s'ouvre et s'efface sous le vent ;
@@ -490,6 +492,8 @@ func _rebuild() -> void:
 		# creux surtout en bas, profil qui s'aplatit vers le haut
 		var env := (0.95 + 0.2 * sin(PI * clampf(v * 1.05, 0.0, 1.0))) * (1.0 - 0.62 * v * v)
 		var depth := chord * depth_frac * env
+		# à hauteur du wishbone la toile reste à l'intérieur des bras : creux réduit autour du wish
+		depth *= 1.0 - 0.32 * exp(-pow((row_y - BOOM_H - 0.04) / 0.55, 2.0))
 		# Poids « panneau » : 0 sur une latte, 1 au milieu de deux lattes ; bordure libre sous la 1re.
 		var w_panel := 0.0
 		var w_foot := 0.0

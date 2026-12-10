@@ -1561,7 +1561,7 @@ func _update_visuals(dt: float) -> void:
 	var vis_side := side
 	# le wishbone suit l'écoute en douceur, et se rapproche de l'axe avec la vitesse
 	var spd01 := clampf((vh.length() - 5.0) / 10.0, 0.0, 1.0) * planing
-	var sa_t := sheet_angle * lerpf(1.0, 0.55, planing * clampf(sheet * 1.4, 0.0, 1.0)) * lerpf(1.0, 0.6, spd01 * clampf(sheet * 1.4, 0.0, 1.0))
+	var sa_t := sheet_angle * lerpf(1.0, 0.55, planing * clampf(sheet * 1.4, 0.0, 1.0)) * lerpf(1.0, 0.45, spd01 * clampf(sheet * 1.4, 0.0, 1.0))
 	_sa_vis = lerpf(_sa_vis, sa_t, 1.0 - exp(-3.0 * dt))
 	var hb_t := spd01 * 0.65 if (state == S.SAILING or state == S.JIBE) else 0.0
 	_hang_back = lerpf(_hang_back, hb_t, 1.0 - exp(-2.5 * dt))
@@ -1587,7 +1587,8 @@ func _update_visuals(dt: float) -> void:
 	# vite : voile très bordée, couchée au vent et vers l'arrière
 	# vite : gréement nettement couché au vent et vers l'avant, rider en contrepoids
 	var tilt_target := 0.12 + 0.38 * lean + 0.14 * spd01 + 0.16 * _speed_hang
-	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 + 0.1 * _speed_hang - steer * 0.32 - pump_anim * 0.15
+	# vite : mât nettement incliné vers la poupe, bordure fermée contre la planche
+	var rake := 0.12 + 0.05 * planing + 0.3 * spd01 + 0.18 * _speed_hang - steer * 0.32 - pump_anim * 0.15
 	if state == S.JIBE and not jibe_flipped:
 		# empannage à plat : voile basse, couchée vers l'avant et l'intérieur du virage
 		var jk := clampf(planing * 1.2, 0.0, 1.0) * clampf(vf / 8.0, 0.0, 1.0)
@@ -1623,13 +1624,15 @@ func _update_visuals(dt: float) -> void:
 		# le rider (côté au vent), presque à plat au-dessus de l'eau pour prendre le vent
 		# le rider fait passer la voile au vent, de son côté : mât couché vers le vent (tête de
 		# mât face au vent), puis il la soulève, bras hors de l'eau, pour que le vent passe dessous
-		var rc := smoothstep(0.0, 0.45, rig_clear)
-		tilt_target = lerpf(-1.45, 1.5, rc) if rig_clear < 0.45 else lerpf(1.5, 1.32, smoothstep(0.45, 1.0, rig_clear))
+		# la voile passe vite au vent, puis reste à plat sur l'eau (à peine soulevée)
+		var rc := smoothstep(0.0, 0.3, rig_clear)
+		tilt_target = lerpf(-1.45, 1.5, rc) if rig_clear < 0.3 else lerpf(1.5, 1.4, smoothstep(0.3, 1.0, rig_clear))
 	elif state == S.WATERSTART:
 		# la voile reste basse et à plat tant qu'elle tire le rider hors de l'eau, puis se
 		# redresse quand il remonte sur la planche
-		tilt_target = lerpf(1.32, 0.15, smoothstep(0.2, 1.0, _ws_k()))
-	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-(5.0 if state != S.FALL else 3.0) * dt))
+		# à plat sur l'eau pendant que le rider se fait tirer ; elle ne se redresse qu'au départ
+		tilt_target = lerpf(1.4, 0.15, smoothstep(0.72, 1.0, _ws_k()))
+	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-(5.0 if state != S.FALL else 3.0) * (2.0 if state == S.WATER else 1.0) * dt))
 	# le gréement compense le petit tangage du planing : il reste stable dans l'espace
 	rig.transform = Transform3D(Basis(Vector3.RIGHT, -(_bob + _chop_p) * 0.85) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos())
 	var tw := clampf(0.3 + 0.5 * (1.0 - sheet) + 0.3 * (gust - 1.0), 0.1, 1.0)
