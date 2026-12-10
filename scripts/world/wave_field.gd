@@ -204,35 +204,36 @@ func _bottom_k(amp_sum: float, depth: float) -> float:
 	return minf(1.0, maxf(depth - 0.15, 0.0) * 0.85 / maxf(amp_sum, 0.0001))
 
 func _disp(p: Vector2, t: float) -> Vector2:
-	var depth := _depth(p.x, p.y)
-	var co := _coast(p.x, p.y)
-	var zn := zone(p, t)
-	var d := Vector2.ZERO
-	var amp_sum := 0.0
-	for i in MAX_WAVES:
-		var a := a_list[i]
-		if a.w <= 0.0:
-			continue
-		var b := b_list[i]
-		var k := TAU / a.z
-		var se := _shore_env(a, b, p, co, t) if b.z > 1.5 else Vector2(1.0, 0.0)
-		var A := a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, t, zn) * se.x * _deep_k(a, b, depth)
-		amp_sum += A
-		var th := k * (_ph(a, b.z, p, co) + se.y) - b.w * k * t + b.y
-		var c := cos(th) * b.x * A
-		d += _kdir(a, b.z, co) * c
-	return d * _bottom_k(amp_sum, depth)
+	var r := _sum(p, t, true)
+	return Vector2(r.x, r.y)
 
 ## Vector4(hauteur, dh/dx, dh/dz, crête 0..1)
 func sample(x: float, z: float, t: float) -> Vector4:
 	var p := Vector2(x, z)
 	p -= _disp(p, t)
+	return _sum(p, t, false)
+
+## Perfs : somme des vagues au point p, tout en ligne (mêmes calculs que kind_mask, grp, _deep_k,
+## _ph, _kdir et le shader ; les appels de fonction par vague coûtaient plus que les calculs).
+## disp_only : Vector4(dx, dz, 0, 0) (déplacement horizontal) ; sinon Vector4(h, dh/dx, dh/dz, crête).
+func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
 	var depth := _depth(p.x, p.y)
 	var co := _coast(p.x, p.y)
 	var zn := zone(p, t)
+	var gust_amt := Settings.gust_pct / 100.0 if Settings else 0.25
+	var gz_zone := 0.65 + 0.7 * zn.x
+	var gz_side := 0.7 * (zn.y * 2.0 - 1.0)
+	var gz_gust := 1.0 + 0.6 * gust_amt * (2.0 * zn.z - 1.0)
+	var km0 := (smoothstep(5.0, 27.0, depth) * 0.97 + 0.03) if giga > 0.0 else clampf(depth / 10.0, 0.18, 1.0)
+	var km1 := clampf(depth / 6.0, 0.25, 1.0)
+	var km2 := 0.0
+	if shore_on:
+		km2 = smoothstep(0.3, 1.4, depth) * co.z * (0.6 + 0.4 * (1.0 - smoothstep(3.0, 10.0, depth)))
+	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, depth)
+	var shore_dir := Vector2(cos(co.y), sin(co.y))
 	var h := 0.0
 	var gx := 0.0
-	var gz := 0.0
+	var gzz := 0.0
 	var crest := 0.0
 	var amp_sum := 0.0
 	for i in MAX_WAVES:
@@ -240,19 +241,50 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		if a.w <= 0.0:
 			continue
 		var b := b_list[i]
-		var k := TAU / a.z
-		var se := _shore_env(a, b, p, co, t) if b.z > 1.5 else Vector2(1.0, 0.0)
-		var A := a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, t, zn) * se.x * _deep_k(a, b, depth)
+		var A := a.w
+		var kdx := a.x
+		var kdz := a.y
+		var ph := 0.0
+		var se_off := 0.0
+		if b.z > 1.5:
+			# vagues de bord : nulles hors de leur zone, on saute
+			if km2 <= 0.0:
+				continue
+			var se := _shore_env(a, b, p, co, t)
+			A *= km2 * se.x
+			se_off = se.y
+			ph = a.y * co.x + a.x * p.x
+			kdx = shore_dir.x * a.y + a.x
+			kdz = shore_dir.y * a.y
+		else:
+			var along := a.x * p.x + a.y * p.y
+			var perp := a.x * p.y - a.y * p.x
+			var cgt := b.w * 0.5 * t
+			var seed := b.y * 7.0
+			ph = along
+			if b.z < 0.5:
+				A *= km0 * (0.35 + 1.25 * smoothstep(0.2, 0.85, _vn((along - cgt) / (a.z * 7.0) + seed, perp / (a.z * 5.0) + seed * 0.37)))
+				if a.z >= 150.0:
+					A *= deep
+			else:
+				var g := 0.3 + 1.35 * smoothstep(0.15, 0.85, _vn((along - cgt) / (a.z * 5.0) + seed, perp / (a.z * 3.0) + seed * 0.61))
+				var side := clampf((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0)
+				A *= km1 * g * gz_zone * (1.0 + gz_side * side) * gz_gust
 		amp_sum += A
-		var th := k * (_ph(a, b.z, p, co) + se.y) - b.w * k * t + b.y
-		var s := sin(th)
+		var k := TAU / a.z
+		var th := k * (ph + se_off) - b.w * k * t + b.y
 		var c := cos(th)
-		var kd := _kdir(a, b.z, co)
-		h += A * s
-		gx += A * k * kd.x * c
-		gz += A * k * kd.y * c
-		crest += b.x * A * k * s
-	return Vector4(h, gx, gz, crest) * _bottom_k(amp_sum, depth)
+		if disp_only:
+			var cc := c * b.x * A
+			gx += kdx * cc
+			gzz += kdz * cc
+		else:
+			var s := sin(th)
+			h += A * s
+			gx += A * k * kdx * c
+			gzz += A * k * kdz * c
+			crest += b.x * A * k * s
+	return Vector4(gx, gzz, 0.0, 0.0) * _bottom_k(amp_sum, depth) if disp_only else Vector4(h, gx, gzz, crest) * _bottom_k(amp_sum, depth)
 
 func height(x: float, z: float, t: float) -> float:
 	return sample(x, z, t).x

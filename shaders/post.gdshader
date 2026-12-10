@@ -113,7 +113,8 @@ void fragment() {
 		col = textureLod(screen, uv, 0.0).rgb;
 	}
 	// filé de vitesse : les bords de l'image s'étirent vers l'extérieur, le centre reste net
-	if (sp > 0.02) {
+	// perfs : le centre de l'image (poids nul) ne fait pas les 5 lectures
+	if (sp > 0.02 && r > 0.22) {
 		float edge = smoothstep(0.22, 0.62, r) * sp;
 		vec3 acc = col;
 		for (int i = 1; i < 6; i++) {
@@ -128,7 +129,9 @@ void fragment() {
 		col += drop_m * 0.035;
 	}
 	// rayons de soleil : on remonte vers le soleil en accumulant ce qui est très lumineux
-	if (rays_on > 0.5 && sun_vis > 0.01) {
+	// perfs : seulement les pixels assez près du soleil (ailleurs near_sun = 0, rien n'est ajouté)
+	float near_sun0 = 1.0 - smoothstep(0.0, 1.1, length((uv - sun_uv) * vec2(aspect, 1.0)));
+	if (rays_on > 0.5 && sun_vis > 0.01 && near_sun0 > 0.0) {
 		vec2 dv = (sun_uv - uv) / 28.0;
 		vec2 su = uv;
 		float acc = 0.0;
@@ -171,10 +174,12 @@ void fragment() {
 		// flou radial sur les bords
 		vec3 acc = col;
 		float w = smoothstep(0.12, 0.65, r) * sp;
-		for (int i = 1; i <= 5; i++) {
-			acc += textureLod(screen, uv - c * float(i) * 0.02 * w, 0.0).rgb;
+		if (w > 0.0) {
+			for (int i = 1; i <= 5; i++) {
+				acc += textureLod(screen, uv - c * float(i) * 0.02 * w, 0.0).rgb;
+			}
+			col = mix(col, acc / 6.0, w);
 		}
-		col = mix(col, acc / 6.0, w);
 		// traits de vitesse
 		float a = atan(c.y, c.x);
 		float id = floor(a * 70.0);

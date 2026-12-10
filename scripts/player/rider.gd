@@ -217,7 +217,9 @@ func _build_hair() -> void:
 
 
 func _process(delta: float) -> void:
-	if _hair_mi == null or not is_visible_in_tree():
+	# MeshyRider cache ces mèches (il a ses propres cheveux) : ne pas simuler pour rien
+	# (c'était ~8 ms CPU par image avec 6 planchistes)
+	if _hair_mi == null or not _hair_mi.is_visible_in_tree():
 		return
 	var dt := minf(delta, 1.0 / 30.0)
 	_htime += dt

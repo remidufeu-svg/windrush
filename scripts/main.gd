@@ -30,7 +30,8 @@ var post: ColorRect
 var post_mat: ShaderMaterial
 var photo: PhotoMode
 var _photo_from_pause := false
-var replay: Replay
+const ReplayScript := preload("res://scripts/player/replay.gd")
+var replay: Control   # Replay (preload : ne dépend pas du cache des classes de l'éditeur)
 var _replay_from_pause := false
 
 var mode := "menu"       # menu, free, race, setup
@@ -311,11 +312,11 @@ func _build() -> void:
 	photo_layer.add_child(photo)
 	photo.closed.connect(_on_photo_closed)
 	# replay : enregistre en continu les dernières secondes (scripts/player/replay.gd)
-	Replay.ensure_action()
+	ReplayScript.ensure_action()
 	var replay_layer := CanvasLayer.new()
 	replay_layer.layer = 3
 	add_child(replay_layer)
-	replay = Replay.new()
+	replay = ReplayScript.new()
 	replay.main = self
 	replay.camera = camera
 	replay_layer.add_child(replay)
@@ -996,7 +997,7 @@ func _apply_debug_blocks() -> void:
 var _sim_frozen := false
 func _sync_pause() -> void:
 	# image figée : seulement pour le menu pause (le mode photo et la carte ont besoin de la 3D)
-	var img_want := paused and mode != "menu" and mode != "setup" and not (photo != null and photo.active) \
+	var img_want: bool = paused and mode != "menu" and mode != "setup" and not (photo != null and photo.active) \
 			and not (replay != null and replay.active) \
 			and not (forecast != null and forecast.visible) and not ScreenTransition.busy()
 	if img_want != _img_frozen:
@@ -1176,8 +1177,12 @@ func _process(delta: float) -> void:
 		camera.h_offset = lerpf(camera.h_offset, float(f.get("dist", 8.0)) * 0.42, 1.0 - exp(-3.0 * dt))
 	else:
 		if not paused:
+			PerfLog.b()
 			player.tick(dt)
+			PerfLog.e("player")
+			PerfLog.b()
 			crowd.tick(dt)
+			PerfLog.e("crowd")
 			if mode == "race":
 				race.update(dt, player.pos)
 				if race.phase == "finished":
@@ -1188,7 +1193,9 @@ func _process(delta: float) -> void:
 				disc.update(dt)
 				disc.after_player(dt)
 		if not photo.active and not replay.active:
+			PerfLog.b()
 			camera.follow(dt)
+			PerfLog.e("camera")
 	if _respawn_t >= 0.0:
 		# temps réel (le ralenti ne doit pas rallonger la transition)
 		var rd := delta / maxf(Engine.time_scale, 0.05)
@@ -1208,7 +1215,9 @@ func _process(delta: float) -> void:
 			_death = 0.0
 			Engine.time_scale = 1.0
 	var sun := sky.sun_dir()
+	PerfLog.b()
 	ocean.tick(camera.global_position, time_s, -sun)
+	PerfLog.e("ocean")
 	terrain.material.set_shader_parameter("time_s", time_s)
 	terrain.material.set_shader_parameter("sun_dir", -sun)
 	props.update_flag(Settings.wind_to_dir(), Settings.wind_ms())
@@ -1218,7 +1227,9 @@ func _process(delta: float) -> void:
 	post_mat.set_shader_parameter("death", _death)
 	post_mat.set_shader_parameter("gopro", 1.0 if (camera.mode == 3 and (mode == "free" or mode == "race")) else 0.0)
 	if not paused:
+		PerfLog.b()
 		weather.tick(dt, camera)
+		PerfLog.e("weather")
 		if mode == "free" or mode == "race":
 			hour += dt / 360.0
 			if hour >= 19.0:
@@ -1238,7 +1249,9 @@ func _process(delta: float) -> void:
 		sv = inside * clampf(1.0 - sky.dark * 1.4, 0.0, 1.0)
 	post_mat.set_shader_parameter("sun_vis", sv)
 	if mode == "free" or mode == "race":
+		PerfLog.b()
 		var d := player.hud_data()
+		PerfLog.e("hud_build0")
 		d["race"] = race.hud_data() if mode == "race" else {}
 		if mode == "race" and crowd.mode == "race":
 			d["race"].merge(crowd.player_rank(), true)
@@ -1248,20 +1261,24 @@ func _process(delta: float) -> void:
 		d["fps"] = Engine.get_frames_per_second()
 		d["meteo"] = weather.label()
 		d["meteo_level"] = weather._lvl()
+		PerfLog.b()
 		hud.update_data(d)
+		PerfLog.e("hud_data")
 	var sd := player.sfx_data()
 	sd["cam_pos"] = camera.global_position
 	if mode == "menu" or mode == "setup" or paused:
 		sd["speed_ms"] = 0.0
 		sd["flutter"] = 0.0
 		sd["on_water"] = false
+	PerfLog.b()
 	sfx.update(sd)
+	PerfLog.e("sfx")
 
 
 ## Recommencer : il faut maintenir R, la bulle de maintien du HUD se remplit.
 func _tick_restart_hold(delta: float) -> void:
 	var held := Input.is_action_pressed("recommencer")
-	var can := mode != "menu" and mode != "setup" and not paused and not photo.active and not replay.active and _respawn_t < 0.0
+	var can: bool = mode != "menu" and mode != "setup" and not paused and not photo.active and not replay.active and _respawn_t < 0.0
 	if not held:
 		_r_lock = false
 	if held and can and not _r_lock:

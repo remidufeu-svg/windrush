@@ -949,24 +949,49 @@ func _process(delta: float) -> void:
 	var t = main.get("time_s") if main != null else null
 	if waves == null or t == null:
 		return
-	var k := clampf(delta * 3.0, 0.0, 1.0)
+	_lod_frame += 1
+	var cam_p := cam.global_position if cam != null else Vector3.ZERO
+	var si := 0
 	for b in _swim:
+		# perfs : une bouée lointaine n'est recalée sur la houle qu'une image sur 3 ou 8
+		si += 1
+		var dt2 := _lod_dt(b, cam_p, si, delta)
+		if dt2 < 0.0:
+			continue
 		var s2: Vector4 = waves.sample(b.pos.x, b.pos.y, t)
 		var up2 := Vector3(-s2.y * 2.2, 1.0, -s2.z * 2.2).normalized()
-		var cur2: Vector3 = (b.up as Vector3).lerp(up2, clampf(delta * 5.0, 0.0, 1.0)).normalized()
+		var cur2: Vector3 = (b.up as Vector3).lerp(up2, clampf(dt2 * 5.0, 0.0, 1.0)).normalized()
 		b.up = cur2
 		var bs2 := Basis(Quaternion(Vector3.UP, cur2)) * Basis(Vector3.UP, b.spin)
 		(b.node as Node3D).transform = Transform3D(bs2, Vector3(b.pos.x, s2.x, b.pos.y))
 	_update_barges(delta, waves, t, main)
 	for b in _danger:
+		si += 1
+		var dt3 := _lod_dt(b, cam_p, si, delta)
+		if dt3 < 0.0:
+			continue
 		var s: Vector4 = waves.sample(b.pos.x, b.pos.y, t)
 		var up := Vector3(-s.y * 1.4, 1.0, -s.z * 1.4).normalized()
-		var cur: Vector3 = (b.up as Vector3).lerp(up, k).normalized()
+		var cur: Vector3 = (b.up as Vector3).lerp(up, clampf(dt3 * 3.0, 0.0, 1.0)).normalized()
 		b.up = cur
 		var bs := Basis(Quaternion(Vector3.UP, cur)) * Basis(Vector3.UP, b.spin)
 		(b.node as Node3D).transform = Transform3D(bs, Vector3(b.pos.x, s.x, b.pos.y))
 
 	_collide_buoys(delta, main)
+
+## Perfs : objets flottants loin de la caméra recalés sur la houle une image sur N (décalées
+## entre elles). Renvoie le temps écoulé depuis la dernière mise à jour, ou -1 pour sauter.
+var _lod_frame := 0
+func _lod_dt(b: Dictionary, cam_p: Vector3, idx: int, delta: float) -> float:
+	var acc: float = float(b.get("lod_acc", 0.0)) + delta
+	var p: Vector2 = b.pos
+	var d2 := Vector2(p.x - cam_p.x, p.y - cam_p.z).length_squared()
+	var every := 1 if d2 < 22500.0 else (3 if d2 < 160000.0 else 8)
+	if every > 1 and (_lod_frame + idx) % every != 0:
+		b["lod_acc"] = acc
+		return -1.0
+	b["lod_acc"] = 0.0
+	return minf(acc, 0.25)
 
 ## Balisage et bouées de baignade : collision balayée avec la planche (BuoyHit).
 var _hit := BuoyHit.new()
@@ -1056,8 +1081,15 @@ func _bbox(parent: Node3D, size: Vector3, at: Vector3, m: Material) -> MeshInsta
 func _update_barges(delta: float, waves, t: float, main: Node) -> void:
 	_barge_cd -= delta
 	var pl = main.get("player") if main != null else null
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var cam_p := cam.global_position if cam != null else Vector3.ZERO
+	var bi := 100
 	for b in _barge:
 		var p: Vector2 = b.pos
+		bi += 1
+		var bdt := _lod_dt(b, cam_p, bi, delta)
+		if bdt < 0.0:
+			continue
 		# hauteur et pente moyennées sur la longueur : une barge lourde filtre le clapot
 		var s0: Vector4 = waves.sample(p.x, p.y, t)
 		var fx := Vector2(cos(b.yaw), -sin(b.yaw)) * BARGE_HALF.x
@@ -1065,8 +1097,8 @@ func _update_barges(delta: float, waves, t: float, main: Node) -> void:
 		var sb: Vector4 = waves.sample(p.x - fx.x, p.y - fx.y, t)
 		var h := (s0.x * 2.0 + sa.x + sb.x) * 0.25
 		var up := Vector3(-s0.y * 0.8, 1.0, -s0.z * 0.8).normalized()
-		b.up = (b.up as Vector3).lerp(up, clampf(delta * 1.6, 0.0, 1.0)).normalized()
-		b.h = lerpf(float(b.h), h, clampf(delta * 2.5, 0.0, 1.0))
+		b.up = (b.up as Vector3).lerp(up, clampf(bdt * 1.6, 0.0, 1.0)).normalized()
+		b.h = lerpf(float(b.h), h, clampf(bdt * 2.5, 0.0, 1.0))
 		var bs := Basis(Quaternion(Vector3.UP, b.up)) * Basis(Vector3.UP, b.yaw)
 		var xf := Transform3D(bs, Vector3(p.x, float(b.h) - 0.05, p.y))
 		(b.node as Node3D).transform = xf

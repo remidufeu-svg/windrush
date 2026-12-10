@@ -1043,7 +1043,13 @@ func _sail(aw: Vector3, va: float, right: Vector3) -> Vector3:
 
 func _maneuver_pressed() -> void:
 	if state == S.SAILING:
-		if absf(twa) < deg_to_rad(95.0):
+		# virement ou empannage : au près on vire, au portant on empanne ; entre les deux
+		# (travers, 70 à 115°), c'est le sens où l'on tourne qui décide (abattre = empannage)
+		var a_twa := absf(twa)
+		var want_tack := a_twa < deg_to_rad(95.0)
+		if a_twa > deg_to_rad(70.0) and a_twa < deg_to_rad(115.0) and absf(steer) > 0.2:
+			want_tack = steer < 0.0
+		if want_tack:
 			state = S.TACK
 			man_t = 0.0
 			tack_from = yaw

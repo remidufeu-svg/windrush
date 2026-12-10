@@ -401,7 +401,12 @@ void fragment() {
 		if (a.w <= 0.0) continue;
 		float k = 6.2831853 / a.z;
 		float fade = clamp(2.0 - v_dist / (a.z * 14.0), 0.0, 1.0);
-		float A = a.w * kind_mask(b.z, depth, co.z) * grp(p, a, b, zn) * fade * deep_k(a, b, depth);
+		float km = kind_mask(b.z, depth, co.z);
+		// perfs : vague sans effet sur ce pixel (vague de bord hors de sa zone, ou clapot court
+		// effacé au loin qui ne porte pas de moutons) : on saute ses bruits et ses textures
+		if (b.z > 1.5 && km <= 0.0) continue;
+		if (fade <= 0.0 && b.z > 0.5 && b.z < 1.5 && !(a.z > 8.0 && cap_p > 0.0)) continue;
+		float A = a.w * km * grp(p, a, b, zn) * fade * deep_k(a, b, depth);
 		vec2 se = shore_env(a, b, p, co, time_s);
 		A *= se.x;
 		amp_sum += A;
