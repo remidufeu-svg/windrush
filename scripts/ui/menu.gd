@@ -491,9 +491,34 @@ func _make_settings() -> Control:
 	ai_cb.button_pressed = bool(UITheme.qget("ai_free", true))
 	ai_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("ai_free", on))
 	right.add_child(ai_cb)
+	_lang_row(right)
 	var back := _button("Retour", _close_settings)
 	v.add_child(back)
 	return root
+
+## Choix de la langue (Français / English), sauvegardé dans les réglages (clé "lang").
+func _lang_row(v: VBoxContainer) -> void:
+	v.add_child(_spacer(8))
+	v.add_child(_label("LANGUE", "CapsLabel"))
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", roundi(_p(6)))
+	var grp := ButtonGroup.new()
+	var cur := str(UITheme.sget("lang", "fr"))
+	for lg in [["fr", "Français"], ["en", "English"]]:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = grp
+		b.text = lg[1]
+		b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, _p(42))
+		b.set_pressed_no_signal(cur == lg[0])
+		b.pressed.connect(func() -> void:
+			if str(UITheme.sget("lang", "fr")) != lg[0]:
+				UITheme.sset("lang", lg[0]))
+		_white_toggle(b)
+		sh.add_child(b)
+	v.add_child(sh)
 
 ## Choix du schéma de commandes (deux boutons, sans texte d'aide).
 func _scheme_row(v: VBoxContainer) -> void:
@@ -616,7 +641,7 @@ class _KeyHints extends Control:
 
 	func _txt(pos: Vector2, text: String, size: float, col: Color, align: int) -> void:
 		var f: Font = UITheme.font_hud()
-		text = text.to_upper()
+		text = tr(text).to_upper()
 		var fs := _fs(size)
 		var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var x := pos.x - (w * 0.5 if align == 0 else (w if align > 0 else 0.0))
@@ -632,7 +657,7 @@ class _KeyHints extends Control:
 		_txt(Vector2(x, y - row * 1.3), "Commandes", 11, Color(1, 1, 1, 0.6 * a), 1)
 		for h in rows:
 			var key := str(h[0])
-			var kw := UITheme.font_hud().get_string_size(key.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(12)).x + _p(14)
+			var kw := UITheme.font_hud().get_string_size(tr(key).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(12)).x + _p(14)
 			var x1 := x
 			var x0 := x - kw
 			var y0 := y - _p(14)

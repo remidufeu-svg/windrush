@@ -128,7 +128,7 @@ func _draw() -> void:
 	elif title != "":
 		# taille réduite si le titre est plus large que la vignette
 		var fs := int(72 * s)
-		var tw := UITheme.font_num().get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var tw := UITheme.font_num().get_string_size(tr(title), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		if tw > dw:
 			fs = int(float(fs) * dw / tw)
 		UITheme.text(self, UITheme.font_num(), Vector2(x, y), title, fs, Color.WHITE)
@@ -144,6 +144,7 @@ func _draw() -> void:
 ## Texte sur plusieurs lignes, posé de bas en haut (y = ligne de base de la dernière ligne).
 ## Retourne le haut du bloc.
 func _wrap(pos: Vector2, txt: String, width: float, fsize: int, col: Color, _up: bool) -> float:
+	txt = tr(txt)
 	var f := UITheme.font()
 	var words := txt.split(" ")
 	var lines: Array[String] = []

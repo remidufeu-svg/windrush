@@ -10,7 +10,7 @@ const CFG_PATH := "user://reglages.cfg"
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "board_model", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "board_model", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -30,6 +30,9 @@ var rider_kg := 75.0          # poids du planchiste (kg), écran Matériel
 ## Son : musique des menus et sons du jeu (ambiance, effets, interface), coupables dans Réglages.
 var music_on := true
 var sound_on := true
+## Langue de l'interface : "fr" ou "en" (Réglages). Premier lancement : français si le système est en français.
+var lang := "fr" if OS.get_locale_language() == "fr" else "en"
+var _lang_tr: Translation = null
 
 ## Vent moyen en nœuds.
 var wind_kts := 18.0
@@ -113,6 +116,7 @@ const CUT_KEEP := ["show_fps", "fullscreen", "render_scale", "fxaa"]
 func _ready() -> void:
 	q_defaults = q.duplicate()
 	load_cfg()
+	_apply_lang()
 	_setup_inputs()
 
 func wind_ms() -> float:
@@ -134,6 +138,8 @@ func set_value(key: String, v) -> void:
 		set(key, v)
 	if key == "controls":
 		_setup_inputs()
+	if key == "lang":
+		_apply_lang()
 	changed.emit(key)
 	save_cfg()
 
@@ -188,6 +194,19 @@ func load_cfg() -> void:
 			q[k] = c.get_value("graphismes", k)
 	if old_q:
 		save_cfg.call_deferred()
+
+## Langue : traduction anglaise (scripts/core/lang_en.gd) chargée une fois, locale fr ou en.
+## Les Label/Button se retraduisent seuls ; les dessins (_draw) sont relancés.
+func _apply_lang() -> void:
+	if _lang_tr == null:
+		var sc = load("res://scripts/core/lang_en.gd")
+		if sc != null:
+			_lang_tr = sc.new()
+			TranslationServer.add_translation(_lang_tr)
+	TranslationServer.set_locale("en" if lang == "en" else "fr")
+	if is_inside_tree():
+		for n in get_tree().root.find_children("*", "CanvasItem", true, false):
+			(n as CanvasItem).queue_redraw()
 
 # --- Commandes -------------------------------------------------------------
 # Touches physiques : Z/Q/S/D sur AZERTY = W/A/S/D sur QWERTY.

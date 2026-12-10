@@ -24,10 +24,10 @@ const CHAIN_S := 1.1          # fenêtre pour enchaîner
 ## id : nom, points, durée (s), pivot (-1 arrière, 0 centre, 1 nez), saut (m), bascule (rad),
 ## vitesse mini (nds)
 const MOVES := {
-	"spock": {"name": "SPOCK", "pts": 500, "dur": 1.15, "pivot": 1.0, "hop": 0.12, "tilt": 0.22, "min_kts": 7.0},
-	"vulcan": {"name": "VULCAN", "pts": 650, "dur": 0.85, "pivot": 0.0, "hop": 0.75, "tilt": 0.0, "min_kts": 12.0},
-	"culo": {"name": "CULO", "pts": 700, "dur": 1.35, "pivot": -1.0, "hop": 0.1, "tilt": -0.3, "min_kts": 9.0},
-	"flaka": {"name": "FLAKA", "pts": 900, "dur": 1.0, "pivot": 1.0, "hop": 1.1, "tilt": 0.55, "min_kts": 14.0},
+	"spock": {"name": "SPOCK", "pts": 500, "dur": 1.2, "pivot": 1.0, "hop": 0.12, "tilt": 0.22, "min_kts": 7.0},
+	"vulcan": {"name": "VULCAN", "pts": 650, "dur": 1.35, "pivot": 0.0, "hop": 0.75, "tilt": 0.0, "min_kts": 12.0},
+	"culo": {"name": "CULO", "pts": 700, "dur": 1.45, "pivot": -1.0, "hop": 0.1, "tilt": -0.3, "min_kts": 9.0},
+	"flaka": {"name": "FLAKA", "pts": 900, "dur": 1.7, "pivot": 1.0, "hop": 1.1, "tilt": 0.55, "min_kts": 14.0},
 }
 const CHAINS := {"vulcan>spock": 350, "spock>culo": 300, "flaka>spock": 400, "vulcan>flaka": 450, "culo>vulcan": 300}
 
@@ -209,23 +209,74 @@ func _land(p: Windsurfer, m: Dictionary) -> void:
 	_last_move = id
 	_chain_t = CHAIN_S
 
-## Après la physique du planchiste : rotation visuelle autour du nez ou de l'arrière, petit saut,
-## bascule. La trajectoire reste celle de la planche ; tout revient à zéro en fin de figure.
+## Après la physique du planchiste : pose visuelle propre à chaque figure (voir _pose).
+## La trajectoire reste celle de la planche ; tout revient à zéro en fin de figure.
 func after_player(dt: float, p: Windsurfer) -> void:
 	if move == "":
 		return
-	var m: Dictionary = MOVES[move]
 	var k := clampf(mt, 0.0, 1.0)
-	var e := k * k * (3.0 - 2.0 * k)
-	var th := TAU * e * _mdir
-	var fwd := Vector3(-sin(p.yaw), 0.0, -cos(p.yaw))
-	var piv: Vector3 = p.pos + fwd * (1.05 if m.pivot > 0.0 else 1.0) * float(m.pivot)
-	var off: Vector3 = Basis(Vector3.UP, th) * (p.pos - piv)
-	var hop := float(m.hop) * sin(PI * k)
-	p.global_position = piv + off + Vector3(0.0, hop, 0.0)
-	var tilt := float(m.tilt) * sin(PI * k)
-	p.rotation = Vector3(0.0, p.yaw + th, 0.0)
-	p.rotate_object_local(Vector3.RIGHT, -tilt)
+	var q := _pose(move, k)
+	# 1) rotation autour du centre (en l'air), 2) rotation à plat autour du point accroché
+	# (nez, arrière), 3) bascule et gîte autour de ce même point
+	var yc: float = q.yc * _mdir
+	var th: float = q.yaw * _mdir
+	var anchor_l := Vector3(0.0, 0.0, -float(q.piv))
+	var b1 := Basis(Vector3.UP, p.yaw + yc)
+	var anchor_w: Vector3 = p.pos + b1 * anchor_l + Vector3(0.0, q.hop, 0.0)
+	var bas := Basis(Vector3.UP, p.yaw + yc + th) * Basis(Vector3.FORWARD, -q.roll * _mdir) * Basis(Vector3.RIGHT, -q.pitch)
+	p.global_transform = Transform3D(bas, anchor_w - bas * anchor_l)
+
+static func _ss(a: float, b: float, x: float) -> float:
+	var t := clampf((x - a) / (b - a), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+## Bosse 0 -> 1 -> 0 entre a et b, avec un plateau au milieu.
+static func _hump(a: float, b: float, x: float, edge := 0.25) -> float:
+	var w := (b - a) * edge
+	return _ss(a, a + w, x) * (1.0 - _ss(b - w, b, x))
+
+## Pose de chaque figure à l'avancement k (0..1) :
+## yc (rotation autour du centre, en l'air), yaw (rotation à plat autour du point accroché), piv (point accroché : +1 nez, -1 arrière, en m),
+## hop (hauteur, m), pitch (+ = nez vers l'eau, arrière en l'air), roll (gîte, rad).
+## SPOCK : la planche pivote d'un tour sur le nez, l'arrière levé.
+## VULCAN : saut avec demi-tour en l'air, réception en marche arrière, puis demi-tour à plat.
+## CULO : glisse en marche arrière en tournant à plat sur l'arrière, nez levé.
+## FLAKA : grand saut avec demi-tour couché sur le rail, puis un tour et demi à plat sur l'arrière.
+static func _pose(id: String, k: float) -> Dictionary:
+	var d := {"yc": 0.0, "yaw": 0.0, "piv": 0.0, "hop": 0.0, "pitch": 0.0, "roll": 0.0}
+	match id:
+		"spock":
+			d.piv = 1.1
+			d.yaw = TAU * _ss(0.12, 0.92, k)
+			d.pitch = 0.62 * _hump(0.0, 1.0, k, 0.18)
+			d.hop = 0.04 * _hump(0.0, 1.0, k)
+		"vulcan":
+			# envol nez levé, demi-tour en l'air, réception arrière
+			var air := _hump(0.0, 0.46, k, 0.5)
+			d.hop = 0.95 * sin(PI * clampf(k / 0.46, 0.0, 1.0))
+			d.yc = PI * _ss(0.06, 0.42, k)
+			d.yaw = PI * _ss(0.62, 0.96, k)
+			d.pitch = -0.35 * _hump(0.0, 0.2, k, 0.5) + 0.2 * _hump(0.3, 0.5, k, 0.5)
+			d.roll = 0.25 * air
+			# glisse arrière puis retour : on pivote sur l'arrière (qui est devant dans la marche)
+			d.piv = -0.9
+			d.pitch += -0.28 * _hump(0.5, 1.0, k, 0.3)
+		"culo":
+			# l'arrière s'enfonce, le nez monte, la planche tourne lentement à plat
+			d.piv = -1.0
+			d.yaw = TAU * _ss(0.05, 0.97, k)
+			d.pitch = -0.5 * _hump(0.0, 1.0, k, 0.15)
+			d.roll = -0.12 * sin(TAU * k)
+			d.hop = 0.03 * _hump(0.0, 1.0, k)
+		"flaka":
+			# grand saut, demi-tour en l'air couché sur le rail, nez plongeant
+			d.hop = 1.25 * sin(PI * clampf(k / 0.4, 0.0, 1.0))
+			d.yc = PI * _ss(0.04, 0.38, k)
+			d.yaw = 3.0 * PI * _ss(0.42, 0.98, k)
+			d.roll = 0.6 * _hump(0.02, 0.4, k, 0.4)
+			d.pitch = 0.3 * _hump(0.05, 0.35, k, 0.5) - 0.42 * _hump(0.42, 1.0, k, 0.15)
+			d.piv = -0.95
+	return d
 
 func _finish(p: Windsurfer) -> void:
 	done = true

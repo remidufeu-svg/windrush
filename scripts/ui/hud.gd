@@ -254,7 +254,7 @@ func _fs(v: float) -> int:
 func _t(pos: Vector2, text: String, size: float, color: Color = WHITE, align: int = -1, kind: int = 0) -> float:
 	# tout le HUD dans la police du titre : Barlow Condensed gras italique, en capitales
 	var f: Font = UITheme.font_hud(UITheme.px(2, _s) if kind == 2 else 0)
-	text = text.to_upper()
+	text = tr(text).to_upper()
 	var fs := _fs(size)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var x := pos.x
@@ -781,13 +781,22 @@ func _draw_edge_wind(vp: Vector2) -> void:
 	# Le chevron pointe vers l'intérieur : le vent entre par ce bord.
 	var inward := -d
 	var n := Vector2(-inward.y, inward.x)
-	var sz := _p(17)
-	var tip := p + inward * sz
-	var pulse := 0.65 + 0.2 * sin(_time * 3.0)
-	_ln(p + n * sz, tip, Color(WHITE, pulse), 3.0)
-	_ln(p - n * sz, tip, Color(WHITE, pulse), 3.0)
-	_ln(p + n * sz + inward * sz * 0.9, tip + inward * sz * 0.9, Color(WHITE, pulse * 0.6), 2.0)
-	_ln(p - n * sz + inward * sz * 0.9, tip + inward * sz * 0.9, Color(WHITE, pulse * 0.6), 2.0)
+	# double chevron plein, gros et épais, avec ombre portée
+	var sz := _p(28)
+	var th := _p(9)
+	p += inward * _p(10)
+	var pulse := 0.75 + 0.2 * sin(_time * 3.0)
+	for j in 2:
+		var o := p + inward * sz * 0.95 * float(j)
+		var tip := o + inward * sz
+		var shape := PackedVector2Array([o + n * sz, tip, o - n * sz, o - n * sz - inward * th,
+				tip - inward * th * 1.45, o + n * sz - inward * th])
+		var sh := PackedVector2Array()
+		for q in shape:
+			sh.append(q + Vector2(_p(2), _p(3)))
+		var a := pulse * (1.0 if j == 0 else 0.6)
+		draw_colored_polygon(sh, Color(SHADE, 0.55 * a))
+		draw_colored_polygon(shape, Color(WHITE, a))
 
 # --- Haut gauche : score et régate ----------------------------------------------
 
@@ -1111,7 +1120,7 @@ func _draw_hints(vp: Vector2) -> void:
 	var sk := _p(4)
 	for h in _hints:
 		var key := str(h[0])
-		var kw := UITheme.font_hud().get_string_size(key.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(11)).x + _p(12)
+		var kw := UITheme.font_hud().get_string_size(tr(key).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(11)).x + _p(12)
 		var x1 := x
 		var x0 := x - kw
 		var y0 := y - _p(13)
@@ -1330,7 +1339,7 @@ func _draw_edge_arrow(cam: Camera3D, vp: Vector2, wp: Vector3, label: String) ->
 	if label != "":
 		# étiquette sous la flèche (au-dessus si la flèche est en bas), gardée dans l'écran
 		var f: Font = UITheme.font_hud(0)
-		var lw := f.get_string_size(label.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(20)).x
+		var lw := f.get_string_size(tr(label).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(20)).x
 		var ly := at.y + r + _p(24) if at.y < vp.y * 0.7 else at.y - r - _p(12)
 		var lx := clampf(at.x, _p(MARGIN) + lw * 0.5, vp.x - _p(MARGIN) - lw * 0.5)
 		_t(Vector2(lx, ly), label, 20, WHITE, 0, 0)

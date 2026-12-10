@@ -506,10 +506,10 @@ func _draw() -> void:
 		var f := UITheme.font()
 		var fs := roundi(22 * s)
 		var a := clampf(_toast_t / 0.5, 0.0, 1.0)
-		var w := f.get_string_size(_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 36 * s
+		var w := f.get_string_size(tr(_toast), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 36 * s
 		var r := Rect2(Vector2((vs.x - w) * 0.5, vs.y - 96 * s), Vector2(w, 42 * s))
 		draw_rect(r, Color(UITheme.NIGHT, UITheme.NIGHT.a * a))
-		draw_string(f, r.position + Vector2(18 * s, 29 * s), _toast, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(UITheme.TEXT, a))
+		draw_string(f, r.position + Vector2(18 * s, 29 * s), tr(_toast), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(UITheme.TEXT, a))
 	if _flash > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, vs), Color(1, 1, 1, 0.55 * _flash * _flash))
 
@@ -530,7 +530,7 @@ func _draw_panel(vs: Vector2, s: float) -> void:
 	draw_rect(Rect2(x, y, w, h), UITheme.NIGHT)
 	var fb := UITheme.font_bold()
 	var f := UITheme.font()
-	draw_string(fb, Vector2(x + pad, y + pad + 26.0 * s), "MODE PHOTO", HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(30 * s), UITheme.TEXT)
+	draw_string(fb, Vector2(x + pad, y + pad + 26.0 * s), tr("MODE PHOTO"), HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(30 * s), UITheme.TEXT)
 	var ry := y + pad + 44.0 * s
 	for i in ROWS.size():
 		var id: String = ROWS[i]
@@ -539,8 +539,8 @@ func _draw_panel(vs: Vector2, s: float) -> void:
 			draw_rect(Rect2(x, ry, w, row_h), Color(1, 1, 1, 0.08))
 			draw_rect(Rect2(x, ry, 3.0 * s, row_h), UITheme.TEXT)
 		var base := ry + row_h * 0.5 + 8.0 * s
-		draw_string(f, Vector2(x + pad, base), LABELS[id], HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(22 * s), UITheme.TEXT if on else UITheme.TEXT_DIM)
-		var val := _value_text(id)
+		draw_string(f, Vector2(x + pad, base), tr(LABELS[id]), HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(22 * s), UITheme.TEXT if on else UITheme.TEXT_DIM)
+		var val := tr(_value_text(id))
 		if on:
 			val = "<  " + val + "  >"
 		draw_string(fb, Vector2(x + pad, base), val, HORIZONTAL_ALIGNMENT_RIGHT, w - pad * 2.0, roundi(22 * s), UITheme.TEXT)
@@ -548,5 +548,5 @@ func _draw_panel(vs: Vector2, s: float) -> void:
 	ry += 14.0 * s
 	draw_line(Vector2(x + pad, ry - 6.0 * s), Vector2(x + w - pad, ry - 6.0 * s), UITheme.LINE, maxf(1.0, s))
 	for t in hints:
-		draw_string(f, Vector2(x + pad, ry + 17.0 * s), t, HORIZONTAL_ALIGNMENT_LEFT, w - pad * 2.0, roundi(17 * s), UITheme.TEXT_FAINT)
+		draw_string(f, Vector2(x + pad, ry + 17.0 * s), tr(t), HORIZONTAL_ALIGNMENT_LEFT, w - pad * 2.0, roundi(17 * s), UITheme.TEXT_FAINT)
 		ry += hint_h

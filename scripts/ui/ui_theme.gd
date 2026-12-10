@@ -604,6 +604,7 @@ static func fr(v: float, decimals: int = 1) -> String:
 
 ## Écrit un texte. align : -1 gauche, 0 centre, 1 droite. pos.y = ligne de base.
 static func text(ci: CanvasItem, f: Font, pos: Vector2, s: String, size: int, color: Color, align: int = -1) -> float:
+	s = TranslationServer.translate(s)
 	var w := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	var x := pos.x
 	if align == 0:

@@ -106,6 +106,7 @@ func _build_streaks() -> void:
 
 var _surge := 0.0
 var _look_s := Vector3.INF
+var _far := 0.0               # recul dynamique : saut et waterstart, puis retour en douceur
 var _rear := false            # vue arrière (touche « derriere » maintenue)
 
 ## Coup d'accélérateur (déjaugeage, rafale, descente de vague) : le champ s'ouvre d'un coup
@@ -205,6 +206,10 @@ func follow(dt: float) -> void:
 	_turn_lag = lerpf(_turn_lag, clampf(player.yaw_rate * 1.4, -1.2, 1.2), 1.0 - exp(-2.0 * dt))
 	var in_air := player.state_name() == "air"
 	_air = lerpf(_air, 1.0 if in_air else 0.0, 1.0 - exp(-(3.0 if in_air else 1.5) * dt))
+	# recul dynamique : on s'éloigne vite au décollage et au waterstart, on revient lentement
+	var stn := player.state_name()
+	var far_t := 1.0 if in_air else (0.85 if stn in ["water", "waterstart"] else 0.0)
+	_far = lerpf(_far, far_t, 1.0 - exp(-(2.6 if far_t > _far else 0.7) * dt))
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		orbit = orbit.lerp(Vector2.ZERO, 1.0 - exp(-0.8 * dt))
 	# regarder derrière soi (touche maintenue) : caméra retournée d'un coup, dans toutes les vues
@@ -228,12 +233,12 @@ func follow(dt: float) -> void:
 			var dist := 4.1 + s01 * 0.35
 			# légèrement au vent pour voir la voile de trois quarts
 			# en saut : recul et hauteur pour garder rider, voile et réception dans le cadre
-			dist += 3.2 * _air
-			desired = target + back * dist + side_dir * (_side_s * 1.9 - _turn_lag) + Vector3(0, -0.45 + orbit.y * 4.0 + s01 * 0.15 + 1.9 * _air, 0)
+			dist += 3.2 * _air + 2.6 * _far
+			desired = target + back * dist + side_dir * (_side_s * 1.9 - _turn_lag) + Vector3(0, -0.45 + orbit.y * 4.0 + s01 * 0.15 + 1.9 * _air + 0.9 * _far, 0)
 		1:
 			# 3e personne rapprochée : même cadrage que la poursuite, plus près du rider
-			var dist1 := 2.9 + s01 * 0.25 + 2.4 * _air
-			desired = target + back * dist1 + side_dir * (_side_s * 1.4 - _turn_lag * 0.7) + Vector3(0, -0.55 + orbit.y * 3.0 + s01 * 0.1 + 1.4 * _air, 0)
+			var dist1 := 2.9 + s01 * 0.25 + 2.4 * _air + 2.0 * _far
+			desired = target + back * dist1 + side_dir * (_side_s * 1.4 - _turn_lag * 0.7) + Vector3(0, -0.55 + orbit.y * 3.0 + s01 * 0.1 + 1.4 * _air + 0.7 * _far, 0)
 		2:
 			desired = target + side_dir * player.side * 9.0 + back * 2.0 + Vector3(0, 1.2 + orbit.y * 5.0, 0)
 		_:

@@ -750,6 +750,7 @@ func _paint_arrows(ci: CanvasItem) -> void:
 			ci.draw_colored_polygon(tri, Color(ICE, a))
 
 func _caps_text(ci: CanvasItem, p: Vector2, s: String, sz: float, col: Color, align: int = 0) -> void:
+	s = TranslationServer.translate(s)
 	var f := UITheme.font_caps(UITheme.px(2, _s))
 	var fs := maxi(8, roundi(sz * _s))
 	var tw := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
