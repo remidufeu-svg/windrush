@@ -1,4 +1,3 @@
-class_name Wallet
 extends RefCounted
 ## FINS : monnaie du jeu, gagnée sur les sauts et les figures du joueur (jamais les IA).
 ## Solde gardé dans user://wallet.cfg. Servira plus tard aux cosmétiques (pas de boutique pour l'instant).

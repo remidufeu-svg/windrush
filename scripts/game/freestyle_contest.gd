@@ -1,5 +1,7 @@
 class_name FreestyleContest
 extends Node
+## Monnaie FINS : preload (pas de class_name global, non enregistré hors éditeur)
+const Wallet = preload("res://scripts/core/wallet.gd")
 ## FREESTYLE : manche de 3 min sur houle régulière (tremplins), peu de clapot, figures au sol et en l'air, score et combos.
 ## Figures au sol avec la touche Figure (G, LB à la manette) et une direction :
 ##   G seul        SPOCK     pivot 360° sur le nez

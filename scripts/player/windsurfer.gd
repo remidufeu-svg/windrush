@@ -1,5 +1,7 @@
 class_name Windsurfer
 extends Node3D
+## Monnaie FINS : preload (pas de class_name global, non enregistré hors éditeur)
+const Wallet = preload("res://scripts/core/wallet.gd")
 ## Physique de la planche à voile.
 ## - Voile : portance et traînée selon l'angle d'incidence sur le vent apparent (bordé = angle de voile).
 ## - Planche : traînée de carène forte en archimède, faible au planing (déjauge vers 9 nds de vitesse

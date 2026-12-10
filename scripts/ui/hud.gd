@@ -1,5 +1,7 @@
 class_name Hud
 extends Control
+## Monnaie FINS : preload (pas de class_name global, non enregistré hors éditeur)
+const Wallet = preload("res://scripts/core/wallet.gd")
 ## Affichage tête haute épuré : texte et traits blancs, sans fond, dans les quatre coins.
 ## Un seul nœud dessiné dans _draw. main.gd appelle update_data(d) à chaque image.
 
