@@ -50,6 +50,10 @@ var _vis_t := 0.0            # retour en douceur après la figure
 var _last_move := ""
 var _chain_t := 0.0
 var _fail_cd := 0.0
+# Intégré à la manche VAGUE (mode VAGUE ET FREESTYLE) : pas de chrono ni de fin de manche
+# propres, chaque figure posée est transmise à on_figure(id, nom, points).
+var embedded := false
+var on_figure: Callable
 
 func setup(m: Node, s: Disciplines) -> void:
 	main = m
@@ -81,8 +85,19 @@ func start() -> void:
 	var key := UITheme.key_label(ACTION)
 	message.emit("FREESTYLE : 3 min. %s + direction = figure, rappuyez %s dans la zone blanche" % [key if key != "" else "G", key if key != "" else "G"], "info")
 
+## Démarre seulement les figures (sans chrono), pour la manche VAGUE ET FREESTYLE.
+func start_embedded() -> void:
+	active = true
+	embedded = true
+	done = false
+	counts = {}
+	move = ""
+	_last_move = ""
+	_chain_t = 0.0
+
 func stop() -> void:
 	active = false
+	embedded = false
 	move = ""
 
 func spawn() -> Dictionary:
@@ -105,7 +120,7 @@ func update(dt: float, p: Windsurfer) -> void:
 	if not active:
 		return
 	_fail_cd -= dt
-	if not done:
+	if not done and not embedded:
 		left = maxf(left - dt, 0.0)
 		for mark in [60, 30, 10]:
 			if left <= float(mark) and not _warned.has(mark):
@@ -202,6 +217,8 @@ func _land(p: Windsurfer, m: Dictionary) -> void:
 		bonus = int(CHAINS.get(_last_move + ">" + id, 120))
 		label = MOVES[_last_move].name + " > " + label
 	p._award(int(pts) + bonus, label + " !", "trick", true)
+	if embedded and on_figure.is_valid():
+		on_figure.call(id, label, float(int(pts) + bonus))
 	if not clean:
 		# figure posée : on perd encore un peu de vitesse
 		p.vf *= 0.75

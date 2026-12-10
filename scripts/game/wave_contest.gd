@@ -4,7 +4,9 @@ extends Node
 ## - Chaque vague surfée est notée sur 10 : bottom turns, cutbacks (top turns), aerials,
 ##   plus un peu pour la durée. Une chute sur la vague divise la note par deux.
 ## - Chaque saut hors vague est noté sur 10 : hauteur, rotations (backflip, hélico), figures.
-## - Total de manche = les 2 meilleures vagues + le meilleur saut (sur 30). Record gardé.
+## - Chaque figure freestyle (G + direction, voir FreestyleContest) est notée sur 10.
+## - Total de manche = les 2 meilleures vagues + le meilleur saut + la meilleure figure
+##   (sur 40). Record gardé. (remi : VAGUE et FREESTYLE ne font plus qu'un mode.)
 
 signal message(text: String, kind: String)
 
@@ -22,6 +24,8 @@ var best := 0.0
 var last := 0.0
 var rides: Array = []         # notes des vagues (sur 10)
 var jumps: Array = []         # notes des sauts (sur 10)
+var figures: Array = []       # notes des figures freestyle (sur 10)
+const FIG_PTS_PER_10 := 1200.0   # points de figure (combo compris) pour un 10
 var _warned := {}
 # vague en cours
 var riding := false
@@ -47,7 +51,7 @@ var _prev_state := 0
 func setup(m: Node, s: Disciplines) -> void:
 	main = m
 	store = s
-	best = float(store.rec("wave_best", 0.0))
+	best = float(store.rec("wave_free_best", 0.0))
 
 func start() -> void:
 	active = true
@@ -55,10 +59,12 @@ func start() -> void:
 	left = HEAT_S
 	rides.clear()
 	jumps.clear()
+	figures.clear()
 	_warned = {}
 	_reset_ride()
 	_air = false
-	message.emit("VAGUE : 5 min. Notées : 2 meilleures vagues + meilleur saut, sur 30", "info")
+	var key := UITheme.key_label(FreestyleContest.ACTION)
+	message.emit("VAGUE ET FREESTYLE : 5 min. 2 meilleures vagues + meilleur saut + meilleure figure (%s + direction), sur 40" % (key if key != "" else "G"), "info")
 
 func stop() -> void:
 	active = false
@@ -90,7 +96,17 @@ func total() -> float:
 		t += float(r[i])
 	if not j.is_empty():
 		t += float(j[0])
+	if not figures.is_empty():
+		t += float(figures.max())
 	return t
+
+## Figure freestyle posée (appelée par FreestyleContest intégré).
+func add_figure(_id: String, label: String, pts: float) -> void:
+	if done or not active:
+		return
+	var s := clampf(pts / FIG_PTS_PER_10 * 10.0, 0.5, 10.0)
+	figures.append(s)
+	message.emit("%s : figure notée %.1f / 10" % [label, s], "good")
 
 func update(dt: float, p: Windsurfer) -> void:
 	if not active:
@@ -266,10 +282,10 @@ func _finish() -> void:
 	last = total()
 	if last > best:
 		best = last
-		store.set_rec("wave_best", best)
-		message.emit("Fin de manche : %.2f / 30. Nouveau record !" % last, "trick")
+		store.set_rec("wave_free_best", best)
+		message.emit("Fin de manche : %.2f / 40. Nouveau record !" % last, "trick")
 	else:
-		message.emit("Fin de manche : %.2f / 30 (record %.2f). R pour rejouer" % [last, best], "info")
+		message.emit("Fin de manche : %.2f / 40 (record %.2f). R pour rejouer" % [last, best], "info")
 
 func _top(arr: Array, n: int) -> Array:
 	var r := arr.duplicate()
@@ -278,17 +294,18 @@ func _top(arr: Array, n: int) -> Array:
 	return r.slice(0, n)
 
 func hud_data() -> Dictionary:
-	var d := {"title": "vague  ·  fin de manche" if done else "vague", "hide_score": true}
-	d["big"] = ("%.2f / 30" % last) if done else Disciplines.fmt_time(left)
+	var d := {"title": "vague et freestyle  ·  fin de manche" if done else "vague et freestyle", "hide_score": true}
+	d["big"] = ("%.2f / 40" % last) if done else Disciplines.fmt_time(left)
 	d["warn"] = not done and left < 10.0
 	var lines: Array = []
 	var tr := _top(rides, 2)
 	var tj := _top(jumps, 1)
 	var rs := "vagues  " + ("  ·  ".join(tr.map(func(v): return "%.1f" % v)) if not tr.is_empty() else "-")
 	var js := "saut  " + ("%.1f" % tj[0] if not tj.is_empty() else "-")
-	lines.append(rs + "     " + js + "     total %.2f" % total())
+	var fs := "figure  " + ("%.1f" % float(figures.max()) if not figures.is_empty() else "-")
+	lines.append(rs + "     " + js + "     " + fs + "     total %.2f" % total())
 	if riding:
 		lines.append("sur la vague  %.1f / 10  ·  %s" % [ride_score(), " ".join(ride_moves.slice(-3)) if not ride_moves.is_empty() else "faites des bottom turns"])
-	lines.append("record  %.2f / 30%s" % [best, "   ·   R pour rejouer" if done else ""])
+	lines.append("record  %.2f / 40%s" % [best, "   ·   R pour rejouer" if done else ""])
 	d["lines"] = lines
 	return d

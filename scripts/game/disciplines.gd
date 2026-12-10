@@ -22,7 +22,7 @@ const ENV := {
 	"freestyle": {"level": 4, "kts": 19.0, "gust": 10.0, "swell": 1.9, "shore": false, "sail": 0.0,
 		"chop": 1.1},
 }
-const TITLES := {"speed": "VITESSE", "wave": "VAGUE", "freestyle": "FREESTYLE"}
+const TITLES := {"speed": "VITESSE", "wave": "VAGUE ET FREESTYLE", "freestyle": "FREESTYLE"}
 
 var main: Node
 var id := ""
@@ -71,6 +71,15 @@ func start(p_id: String) -> void:
 		id = ""
 		return
 	d.start()
+	if id == "wave":
+		# VAGUE ET FREESTYLE : les figures freestyle sont notées dans la manche de vague
+		freestyle.on_figure = wave.add_figure
+		freestyle.start_embedded()
+	elif id == "speed":
+		# vitesse à plusieurs : planchistes IA dans le couloir (fil IA : AiCrowd.start_speed)
+		var crowd = main.get("crowd")
+		if crowd != null and crowd.has_method("start_speed"):
+			crowd.start_speed(int(Settings.q.get("ai_race", 2)))
 	main.player.score = 0
 	main.player.combo = 1
 	main.player.combo_t = 0.0
@@ -82,6 +91,7 @@ func stop() -> void:
 	var d := current()
 	if d != null:
 		d.stop()
+	freestyle.stop()
 	id = ""
 	# remet la mer et la voile du joueur
 	main.waves.shore_on = Settings.get_q("shore_waves")
@@ -106,6 +116,8 @@ func on_restart() -> void:
 	var d := current()
 	if d != null:
 		d.restart()
+	if id == "wave":
+		freestyle.start_embedded()
 
 func update(dt: float) -> void:
 	var d := current()
@@ -113,10 +125,12 @@ func update(dt: float) -> void:
 		return
 	_hold_env()
 	d.update(dt, main.player)
+	if id == "wave" and freestyle.embedded:
+		freestyle.update(dt, main.player)
 
 ## Visuel à poser après la physique du planchiste (figures freestyle).
 func after_player(dt: float) -> void:
-	if id == "freestyle":
+	if id == "freestyle" or (id == "wave" and freestyle.embedded):
 		freestyle.after_player(dt, main.player)
 
 func hud_data() -> Dictionary:

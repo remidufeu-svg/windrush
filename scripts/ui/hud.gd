@@ -1209,22 +1209,40 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 		[Vector2.LEFT, "Choquer" if classic else "Gauche"],
 		[Vector2.RIGHT, "Border" if classic else "Droite"],
 	]
-	var d := _p(42)
+	# 4 cases de touches en parallélogramme (même style que la case « E »), disposées
+	# comme les flèches du clavier : haut au-dessus, gauche / bas / droite en ligne
 	var col := Color(WHITE, 0.92 * a)
-	draw_circle(c, _p(4), Color(WHITE, 0.6 * a), true, -1.0, true)
+	var hw := _p(26)
+	var hh := _p(19)
+	var sk := _p(7)
+	var gap := _p(7)
+	var dx := 2.0 * hw + gap
+	var dy := hh + gap * 0.5
+	var centers := {
+		Vector2.UP: c + Vector2(0, -dy),
+		Vector2.LEFT: c + Vector2(-dx, dy),
+		Vector2.DOWN: c + Vector2(0, dy),
+		Vector2.RIGHT: c + Vector2(dx, dy),
+	}
 	for e in defs:
 		var dir: Vector2 = e[0]
-		var ac := c + dir * d
-		_arrow(ac, dir, _p(34), _p(10), col)
+		var kc: Vector2 = centers[dir]
+		var box := PackedVector2Array([Vector2(kc.x - hw + sk, kc.y - hh), Vector2(kc.x + hw + sk, kc.y - hh),
+			Vector2(kc.x + hw - sk, kc.y + hh), Vector2(kc.x - hw - sk, kc.y + hh)])
+		draw_colored_polygon(box, Color(0.0, 0.03, 0.08, 0.45 * a))
+		var outl := box.duplicate()
+		outl.append(box[0])
+		draw_polyline(outl, Color(1, 1, 1, 0.55 * a), maxf(1.0, _p(1.6)), true)
+		_arrow(kc, dir, _p(22), _p(8), col)
 		var lab: String = e[1]
 		if dir == Vector2.UP:
-			_t(ac + Vector2(0, -_p(26)), lab, 17, col, 0, 1)
+			_t(kc + Vector2(0, -hh - _p(8)), lab, 17, col, 0, 1)
 		elif dir == Vector2.DOWN:
-			_t(ac + Vector2(0, _p(38)), lab, 17, col, 0, 1)
+			_t(kc + Vector2(0, hh + _p(22)), lab, 17, col, 0, 1)
 		elif dir == Vector2.LEFT:
-			_t(ac + Vector2(-_p(24), _p(6)), lab, 17, col, 1, 1)
+			_t(kc + Vector2(-hw - sk - _p(8), _p(6)), lab, 17, col, 1, 1)
 		else:
-			_t(ac + Vector2(_p(24), _p(6)), lab, 17, col, -1, 1)
+			_t(kc + Vector2(hw + sk + _p(8), _p(6)), lab, 17, col, -1, 1)
 
 ## Compteur d'images par seconde en haut à droite, seulement si l'option « Afficher les FPS » est active.
 func _draw_fps(vp: Vector2) -> void:

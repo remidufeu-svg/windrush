@@ -223,6 +223,11 @@ func _test_steps() -> void:
 				wv.rides.append(4.0)
 				wv.rides.append(1.0)
 				_check(absf(wv.total() - (wv.rides.max() + 4.0 + 6.5)) < 0.01 or wv.total() > 10.0, "total = 2 vagues + 1 saut : %.2f" % wv.total())
+				# figure freestyle posée pendant la manche de vague : notée dans le total
+				_check(d.freestyle.embedded and d.freestyle.active, "vague : figures freestyle actives")
+				var t0 := wv.total()
+				d.freestyle.on_figure.call("spock", "SPOCK", 650.0)
+				_check(wv.figures.size() == 1 and wv.total() > t0, "vague : figure notée dans le total (%.2f -> %.2f)" % [t0, wv.total()])
 				wv.left = 0.05
 				_next()
 		10:

@@ -31,7 +31,7 @@ func _draw() -> void:
 		return
 	_s = UITheme.ui_scale(self)
 	var vp := get_viewport_rect().size
-	if disc.id == "freestyle":
+	if disc.id == "freestyle" or (disc.id == "wave" and disc.freestyle.embedded):
 		_draw_gauge(vp, disc.freestyle.gauge())
 	elif disc.id == "speed":
 		_draw_target(vp)
