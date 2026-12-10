@@ -795,7 +795,7 @@ func _step(dt: float) -> void:
 		vl *= exp(-0.5 * dt)
 
 	# pompage
-	if _in_tap("pomper") and state == S.SAILING and pump_cd <= 0.0 and stamina > 0.05:
+	if _in_tap("pomper") and (state == S.SAILING or (state == S.JIBE and jibe_flipped)) and pump_cd <= 0.0 and stamina > 0.05:
 		vf += 0.32 * (1.0 - planing * 0.6) * clampf(force_ratio * 2.0 + 0.4, 0.4, 1.2) * energy.pump_k()
 		stamina -= 0.035
 		energy.pumped()
@@ -865,7 +865,7 @@ func _step(dt: float) -> void:
 				var perfect := jump_charge >= JUMP_SWEET
 				var pw := jump_charge * (1.3 if perfect else 1.0)
 				# un saut de windsurf part surtout en hauteur : forte impulsion verticale
-				var jv := maxf(vy, 0.0) + 1.6 + 3.7 * pw * clampf(vf / 10.0, 0.35, 1.1) + face * 0.6
+				var jv := maxf(vy, 0.0) + 1.2 + 3.0 * pw * clampf(vf / 10.0, 0.35, 1.1) + face * 0.45
 				# vent fort : la voile arrache, on monte plus haut (boost réduit de moitié, petit vent inchangé)
 				_jump_wk = smoothstep(7.5, 16.0, true_wind.length())
 				jv += _jump_wk * (0.5 + 1.7 * pw * clampf(vf / 12.0, 0.4, 1.2) + face * 0.35)
@@ -888,7 +888,7 @@ func _step(dt: float) -> void:
 	# carène : un peu enfoncée à l'arrêt, au ras de l'eau au planing (plus de planche noyée)
 	var ride := water_h - 0.035 * (1.0 - planing)
 	if state == S.AIR:
-		var lift := clampf(0.18 * sheet * force_ratio, 0.0, 0.18) + 0.08 * _jump_wk * clampf(sheet, 0.3, 1.0) * clampf(1.0 - air_time / 2.2, 0.0, 1.0)
+		var lift := clampf(0.1 * sheet * force_ratio, 0.0, 0.1) + 0.06 * _jump_wk * clampf(sheet, 0.3, 1.0) * clampf(1.0 - air_time / 2.2, 0.0, 1.0)
 		vy -= G * (1.0 - lift) * dt
 		pos.y += vy * dt
 		air_time += dt
@@ -979,8 +979,9 @@ func _step(dt: float) -> void:
 		pos.y += vy * dt
 		# décollage naturel : la planche monte vite et la surface se dérobe sous elle (crête
 		# passée), à bonne vitesse ; ou elle est déjà bien au-dessus de l'eau en montant
-		var ramp := vy > 1.3 and vy - surf_vy > 0.9 and vh.length() > 4.5 and pos.y > ride + RIDE_UP
-		if state == S.SAILING and (ramp or (pos.y > ride + 0.4 and vy > 2.0)):
+		# (seuils relevés : seule une vraie rampe lance la planche, plus de petits sauts sur le clapot)
+		var ramp := vy > 2.3 and vy - surf_vy > 1.7 and vh.length() > 6.0 and pos.y > ride + RIDE_UP + 0.05
+		if state == S.SAILING and (ramp or (pos.y > ride + 0.6 and vy > 2.8)):
 			_take_off()
 		pos.y = maxf(pos.y, ride - 0.4)
 
@@ -1070,9 +1071,9 @@ func _maneuver_pressed() -> void:
 			_lay = 0.0
 			_lay_max = 0.0
 			if planing > 0.4:
-				notify.emit("Empannage : abattez puis validez. Maintenez E pour coucher la voile", "info")
+				notify.emit("Jibe : abattez puis validez. Maintenez E pour coucher la voile", "info")
 			else:
-				notify.emit("Empannage : abattez, la voile passera devant", "info")
+				notify.emit("Jibe : abattez, la voile passera devant", "info")
 	elif state == S.JIBE and not jibe_flipped:
 		# validation : un appui pendant la fenêtre d'une seconde fait passer la voile
 		if _jibe_win >= 0.0:
@@ -1222,7 +1223,7 @@ func _waterstart_update(dt: float, t: float) -> void:
 		sound.emit("pump")
 
 ## Choc contre un obstacle flottant (barge) : la planche s'arrête net, catapulte.
-func hit_obstacle(msg: String) -> void:
+func hit_obstacle(msg: String, kind := "catapult") -> void:
 	if state == S.FALL or state == S.WATER:
 		return
 	var sp := vh.length()
@@ -1231,7 +1232,7 @@ func hit_obstacle(msg: String) -> void:
 		vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
 		return
 	sound.emit("land")
-	_fall("catapult", msg)
+	_fall(kind, msg)
 	vf = -0.8
 	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
 
@@ -1371,18 +1372,18 @@ func _jibe_update(dt: float) -> void:
 		state = S.SAILING
 		if _jibe_late:
 			score += 30
-			notify.emit("Empannage laborieux", "info")
+			notify.emit("Jibe laborieux", "info")
 		elif _lay_max > 0.7 and jibe_min_plane > 0.35:
-			_award(400, "Empannage couché !", "trick", true)
+			_award(400, "Jibe couché !", "trick", true)
 		elif jibe_min_plane > 0.5:
 			score += 250
-			notify.emit("Empannage planant !", "trick")
+			notify.emit("Jibe planant !", "trick")
 		else:
 			score += 100
-			notify.emit("Empannage réussi", "good")
+			notify.emit("Jibe réussi", "good")
 	if absf(twa) < deg_to_rad(70.0) and not jibe_flipped:
 		state = S.SAILING
-		notify.emit("Empannage abandonné", "info")
+		notify.emit("Jibe abandonné", "info")
 
 ## Vol du planchiste après une catapulte, puis retour à la nage vers la planche.
 func _fly_update(dt: float) -> void:
@@ -2447,7 +2448,7 @@ func _prompt() -> Dictionary:
 			return {"id": "ws_go", "action": "border", "text": "Tenez l'équilibre, bordé", "fill": _ws_k(), "urgent": false}
 		S.JIBE:
 			if jibe_flipped:
-				return {"id": "jibe_out", "action": "abattre", "text": "Sortez de l'empannage", "fill": 1.0, "urgent": false}
+				return {"id": "jibe_out", "action": "abattre", "text": "Sortez du jibe", "fill": 1.0, "urgent": false}
 			if _jibe_win >= 0.0:
 				# la barre du parallélogramme se vide pendant la seconde de validation
 				return {"id": "jibe_go", "action": "manoeuvre", "text": "Validez : la voile passe devant", "fill": clampf(_jibe_win / JIBE_WIN, 0.0, 1.0), "urgent": true}

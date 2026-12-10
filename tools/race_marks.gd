@@ -42,6 +42,8 @@ func _buoy(n: String) -> Dictionary:
 			return b
 	return {}
 
+var _glance_hits := 0
+
 func _put(p2: Vector2, yaw: float, v: float) -> void:
 	var p = main.player
 	p.respawn({"pos": Vector3(p2.x, 0.0, p2.y), "yaw": yaw})
@@ -212,11 +214,24 @@ func _test() -> void:
 				_check(main.props._hit.hits >= 1, "mode libre : bouée de baignade percutée (%d)" % main.props._hit.hits)
 				var b: Dictionary = main.props._danger[0]
 				var bp: Vector2 = b.pos
+				main.props._hit._cd = 0.0
 				_put(bp + Vector2(0.0, 8.0), 0.0, 9.0)
 				_next()
 		13:
 			if _t > 1.5:
 				_check(main.props._hit.hits >= 2, "mode libre : balise percutée (%d)" % main.props._hit.hits)
+				# frôler une balise en biais à 9 m/s : on glisse le long, pas de chute
+				var b: Dictionary = main.props._danger[0]
+				var bp: Vector2 = b.pos
+				main.props._hit._cd = 0.0
+				_glance_hits = main.props._hit.hits
+				_put(bp + Vector2(1.3, 10.0), 0.0, 9.0)
+				_next()
+		14:
+			if _t > 1.6:
+				var hb = main.props._hit
+				_check(hb.hits == _glance_hits and hb.scraped >= 1, "frôler une balise en biais : on glisse sans tomber (%d frottement)" % hb.scraped)
+				_check(main.player.state != Windsurfer.S.FALL and main.player.state != Windsurfer.S.WATER, "pas de chute en frôlant")
 				print("RESULTAT %d OK, %d FAIL" % [_ok, _ko])
 				get_tree().quit()
 

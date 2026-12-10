@@ -4,17 +4,21 @@ extends RefCounted
 ## bouées de baignade (Props) et le couloir de vitesse (SpeedRun).
 ## Balayée : on teste toute la trajectoire de l'image (pas de 0,4 m), sinon à 30 nœuds et
 ## à bas FPS la planche saute par-dessus une bouée d'un mètre sans la toucher.
-## Trois points par position : nez, pieds, arrière. Rapide (> 2 m/s) : on percute et on
-## tombe (Windsurfer.hit_obstacle) ; lent : on est repoussé et on glisse le long.
+## Cinq points le long de la planche. Choc de face rapide : chute simple
+## (Windsurfer.hit_obstacle(msg, "normal")) ; sinon on frotte et on glisse le long en ralentissant.
 
-const HIT_SPEED := 2.0
+const HIT_SPEED := 2.0          # vitesse au-delà de laquelle la bouée réagit au choc
+const FALL_CLOSING := 6.5       # vitesse d'approche face à la bouée (m/s) pour tomber
+const FRONTAL := 0.8            # choc de face (part de la vitesse dirigée vers la bouée)
+const SCRAPE_KEEP := 0.85       # vitesse gardée en frottant la bouée
 const STEP := 0.4
 # Points testés le long de la planche : [décalage vers l'avant, demi-largeur de la planche à
 # cet endroit]. Nez fin, milieu large, arrière moyen : la collision suit la forme de la planche.
 const BOARD_PTS := [[1.1, 0.1], [0.55, 0.22], [0.0, 0.3], [-0.6, 0.26], [-1.0, 0.2]]
 const PLAN_N := 3.4            # bouées gonflables : carré aux coins arrondis (même forme que le maillage)
 
-var hits := 0
+var hits := 0                   # chocs qui font tomber
+var scraped := 0                # frottements (on glisse le long de la bouée)
 var _cd := 0.0
 var _prev := Vector2.INF
 var _samples: Array = []        # positions du centre de la planche le long de l'image
@@ -93,17 +97,31 @@ func _respond(at: Vector2, push: Vector2) -> void:
 	pl.pos = np
 	_prev = at
 	var n := push.normalized() if push.length() > 1e-4 else -_fw
-	if spd >= HIT_SPEED:
+	var v2 := Vector2(pl.vh.x, pl.vh.z)
+	var into := v2.dot(n)            # < 0 : on fonce dans la bouée
+	var closing := maxf(-into, 0.0)
+	# Choc frontal rapide seulement : chute simple (pas de catapulte). Sinon on frotte la
+	# bouée, on glisse le long en perdant un peu de vitesse, comme en vrai à l'empannage.
+	if closing >= FALL_CLOSING and closing >= spd * FRONTAL:
 		if _cd <= 0.0:
 			_cd = 1.5
 			hits += 1
-			pl.hit_obstacle(_msg)
+			if pl.has_method("hit_obstacle"):
+				pl.hit_obstacle(_msg, "normal")
 	else:
-		var v2 := Vector2(pl.vh.x, pl.vh.z)
-		var into := v2.dot(n)
 		if into < 0.0:
-			v2 -= n * into
-			pl.vh = Vector3(v2.x, pl.vh.y, v2.y)
+			v2 -= n * into * 1.15        # léger rebond
+		v2 *= SCRAPE_KEEP
+		pl.vh = Vector3(v2.x, pl.vh.y, v2.y)
+		if "vf" in pl:
+			pl.vf = float(pl.vf) * SCRAPE_KEEP
+		# la planche est déviée le long de la bouée
+		if v2.length() > 1.0 and "yaw" in pl:
+			var ty := atan2(-v2.x, -v2.y)
+			pl.yaw = lerp_angle(float(pl.yaw), ty, 0.25)
+		if closing > 1.0 and _cd <= 0.0:
+			_cd = 0.6
+			scraped += 1
 	_last_speed = spd
 
 var _last_speed := 0.0

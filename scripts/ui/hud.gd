@@ -513,7 +513,7 @@ func _draw_jibe(pos: Vector2, j: Dictionary) -> float:
 	_arc(c, rad, to_a.call(wmin), to_a.call(wmax), wc, 4.0)
 	var a: float = to_a.call(phi)
 	_ln(c, c + Vector2(cos(a), sin(a)) * (rad + _p(5)), UITheme.CORAL, 2.0)
-	var msg := "empannage"
+	var msg := "jibe"
 	var col := WHITE_DIM
 	if flipped:
 		msg = "voile changée"
@@ -681,21 +681,23 @@ func _race_prompt() -> Dictionary:
 	var pos3 = _d.get("pos", null)
 	if not (pos3 is Vector3):
 		return {}
-	var xz: Vector2 = race.next_xz
-	var dist := Vector2(pos3.x, pos3.z).distance_to(xz)
-	if dist > 35.0 or str(_d.get("state", "")) != "sailing":
+	if str(_d.get("state", "")) != "sailing":
 		return {}
-	if str(race.get("next_mark", "")).begins_with("Porte"):
-		return {}
-	var up := absf(_f("twa_deg")) < 90.0
-	var txt := ("Virez" if up else "Empannez") + (" MAINTENANT" if dist < 12.0 else " à la bouée")
-	return {"id": "mark_now" if dist < 12.0 else "mark", "action": "manoeuvre", "text": txt,
-			"fill": clampf(1.0 - (dist - 12.0) / 23.0, 0.0, 1.0), "urgent": dist < 12.0}
+	# bouée laissée du mauvais côté : seul message lié à la bouée
+	if bool(race.get("round_wrong", false)):
+		var sd := int(race.get("next_side", 0))
+		return {"id": "mark_wrong", "action": "", "text": "Mauvais côté : laissez la bouée " + ("à droite" if sd > 0 else "à gauche"),
+				"fill": 1.0, "urgent": true}
+	# plus d'invite « maintenant » à la bouée (remi : trompeuse) ; simple rappel quand on est
+	# vent arrière, dos au vent, sans lien avec la position de la bouée
+	if absf(_f("twa_deg")) > 150.0:
+		return {"id": "jibe_hint", "action": "manoeuvre", "text": "Jibez", "fill": 0.0, "urgent": false}
+	return {}
 
 func _draw_prompt(vp: Vector2) -> void:
 	var pr = _d.get("prompt", {})
 	var rp := _race_prompt()
-	if not (pr is Dictionary) or pr.is_empty() or str(rp.get("id", "")) in ["ocs", "over", "mark_now"]:
+	if not (pr is Dictionary) or pr.is_empty() or str(rp.get("id", "")) in ["ocs", "over", "mark_wrong"]:
 		pr = rp
 	if not hold_override.is_empty():
 		pr = hold_override

@@ -123,7 +123,7 @@ func start(fmt: String = "") -> void:
 	_show_buoys(true)
 	_update_buoys(0.0, true)
 	sound.emit("horn")
-	var how := "empannez à chaque bouée en descendant sous le vent"
+	var how := "jibez à chaque bouée en descendant sous le vent"
 	if format == "fig8":
 		how = "%d tours en huit autour des deux bouées" % FIG8_LAPS
 	elif format == "classic":
@@ -245,7 +245,7 @@ func hud_data() -> Dictionary:
 			"gate":
 				label = "Porte sous le vent (passez entre les deux)"
 			_:
-				label = "Bouée %d (empannez)" % leg
+				label = "Bouée %d (jibez)" % leg
 	elif phase == "racing" and leg == n_legs:
 		label = "Ligne d'arrivée"
 	# type de la prochaine marque et côté où la laisser (-1 gauche, 1 droite, 0 au choix)
@@ -265,6 +265,10 @@ func hud_data() -> Dictionary:
 	return {
 		"next_kind": nk,
 		"next_side": side,
+		# contournement en cours (joueur) : 0 = pas encore dépassée, 1 = dépassée du bon côté,
+		# il faut tourner maintenant ; round_wrong = laissée du mauvais côté
+		"round_stage": int(_trk.get("stage", 0)) if int(_trk.get("k", -1)) == leg - 1 else 0,
+		"round_wrong": bool(_trk.get("wrong", false)) and int(_trk.get("k", -1)) == leg - 1,
 		"gate_a": ga,
 		"gate_b": gb,
 		"finish_xz": finish_c,
@@ -655,6 +659,7 @@ func track_mark(tr: Dictionary, k: int, pp: Vector2) -> bool:
 		if int(tr.stage) == 0 and float(tr.pa) < 0.0 and a >= 0.0:
 			if lat_in > 0.0 and lat_in < ROUND_LAT:
 				tr.stage = 1
+				tr.wrong = false
 			elif lat_in < 0.0 and absf(lat_in) < ROUND_LAT:
 				tr.wrong = true
 		elif int(tr.stage) == 1 and float(tr.pb) < 0.0 and b >= 0.0:
@@ -714,7 +719,7 @@ func _mark_done(k: int) -> void:
 		if _min_dist < 20.0:
 			bonus += 50
 		points += bonus
-		message.emit("+%d empannage propre" % bonus, "trick")
+		message.emit("+%d jibe propre" % bonus, "trick")
 	leg += 1
 	_reset_gybe()
 	_trk = new_tracker()

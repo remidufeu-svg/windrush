@@ -693,7 +693,7 @@ func _trick_hint(t: String) -> String:
 	if t.contains("TWEAK"):
 		return "en l'air, maintenez %s" % jump
 	if t.contains("couché"):
-		return "maintenez %s pendant l'empannage" % _k("manoeuvre", "E")
+		return "maintenez %s pendant le jibe" % _k("manoeuvre", "E")
 	if t.contains("SURF"):
 		return "descendez la face d'une vague au planing"
 	return ""

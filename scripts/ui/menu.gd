@@ -35,7 +35,7 @@ func _controls_list() -> Array:
 		out.append([k.call("gauche", "Q") + " / ←", "Tourner à gauche"])
 		out.append([k.call("droite", "D") + " / →", "Tourner à droite"])
 	out.append([k.call("saut", "Espace"), "Saut (maintenir)"])
-	out.append([k.call("manoeuvre", "E"), "Virement / empannage"])
+	out.append([k.call("manoeuvre", "E"), "Virement / jibe"])
 	out.append([k.call("pomper", "A"), "Pomper"])
 	out.append([k.call("harnais", "F"), "Harnais"])
 	out.append([k.call("figure", "G"), "Figure freestyle"])
@@ -258,8 +258,8 @@ const MAP_NAME := "Baie du Phare"
 ## Formats de course : [format, titre, schéma, description].
 const RACES := [
 	["classic", "CLASSIQUE", "classic", "Une bouée au vent, une porte sous le vent : on remonte en tirant des bords, on redescend au portant. Deux tours."],
-	["downwind", "DOWNWIND SLALOM", "downwind", "Bouées en zigzag qui descendent sous le vent : un empannage à chaque bouée, au planing."],
-	["fig8", "FIGURE 8 SLALOM", "fig8", "Deux bouées en travers du vent : deux tours en huit, un empannage autour de chacune."],
+	["downwind", "DOWNWIND SLALOM", "downwind", "Bouées en zigzag qui descendent sous le vent : un jibe à chaque bouée, au planing."],
+	["fig8", "FIGURE 8 SLALOM", "fig8", "Deux bouées en travers du vent : deux tours en huit, un jibe autour de chacune."],
 ]
 
 ## Choix du format de course : mêmes vignettes, schéma du parcours dessiné sur l'aperçu.
