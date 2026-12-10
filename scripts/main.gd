@@ -48,6 +48,8 @@ var _map_from_game := false
 func _ready() -> void:
 	# police du jeu (Barlow Condensed) partout, y compris pour tout texte sans thème explicite
 	ThemeDB.fallback_font = UITheme.font()
+	# transition commune des changements d'écran (calque du haut, inactive au repos)
+	add_child(ScreenTransition.new())
 	var load_layer := CanvasLayer.new()
 	load_layer.layer = 10
 	add_child(load_layer)
@@ -59,7 +61,11 @@ func _ready() -> void:
 	_loading.finish()
 	_loading.finished_free(load_layer)
 	built = true
-	menu.show_main()
+	if OS.get_cmdline_user_args().has("shot"):
+		menu.show_main()
+	else:
+		# fin du chargement : l'écran de chargement est couvert puis le menu découvert
+		ScreenTransition.run(_loading_done)
 	if OS.get_cmdline_user_args().has("shot"):
 		_shot_mode = true
 		if OS.get_cmdline_user_args().has("nazare"):
@@ -401,6 +407,14 @@ func _enter_game() -> void:
 	player.max_speed = 0.0
 
 func to_menu() -> void:
+	ScreenTransition.run(_to_menu_now)
+
+func _loading_done() -> void:
+	if is_instance_valid(_loading):
+		_loading.queue_free()
+	menu.show_main()
+
+func _to_menu_now() -> void:
 	race.stop()
 	_set_storm(false)
 	mode = "menu"
@@ -433,6 +447,9 @@ func _close_setup() -> void:
 	camera.orbit = Vector2.ZERO
 
 func _setup_done() -> void:
+	ScreenTransition.run(_setup_done_now)
+
+func _setup_done_now() -> void:
 	_close_setup()
 	if _setup_from == "pause":
 		mode = _setup_prev_mode
@@ -443,6 +460,9 @@ func _setup_done() -> void:
 		start_free()
 
 func _setup_back() -> void:
+	ScreenTransition.run(_setup_back_now)
+
+func _setup_back_now() -> void:
 	_close_setup()
 	if _setup_from == "pause":
 		mode = _setup_prev_mode
@@ -454,10 +474,16 @@ func _setup_back() -> void:
 		menu.show_main()
 
 func _resume() -> void:
+	ScreenTransition.run(_resume_now, {"light": true})
+
+func _resume_now() -> void:
 	paused = false
 	menu.hide_all()
 
 func _restart() -> void:
+	ScreenTransition.run(_restart_now)
+
+func _restart_now() -> void:
 	paused = false
 	menu.hide_all()
 	if mode == "race":
@@ -476,10 +502,16 @@ func _open_photo(from_pause: bool) -> void:
 		return
 	_photo_from_pause = from_pause
 	paused = true
+	ScreenTransition.run(_open_photo_now)
+
+func _open_photo_now() -> void:
 	menu.hide_all()
 	photo.open()
 
 func _on_photo_closed() -> void:
+	ScreenTransition.run(_on_photo_closed_now, {"light": true})
+
+func _on_photo_closed_now() -> void:
 	if _photo_from_pause:
 		menu.show_pause()
 	else:
@@ -572,6 +604,19 @@ func _apply_debug_blocks() -> void:
 	post.visible = q.get("dbg_post", true)
 	AudioServer.set_bus_mute(0, not q.get("dbg_audio", true))
 
+## Pause (Échap, mode photo) : toute la simulation s'arrête, pas seulement le rider :
+## particules (embruns, gouttes, gerbes des déferlantes), drapeaux, météo, course.
+var _sim_frozen := false
+func _sync_pause() -> void:
+	var want := paused and mode != "menu" and mode != "setup"
+	if want == _sim_frozen:
+		return
+	_sim_frozen = want
+	var pm := Node.PROCESS_MODE_DISABLED if want else Node.PROCESS_MODE_INHERIT
+	for n: Node in [player, props, weather, race, ocean, challenge]:
+		if n != null:
+			n.process_mode = pm
+
 ## Ce que les changements de mode remettent visible : on le recoupe à chaque image.
 func _enforce_debug_blocks() -> void:
 	var q: Dictionary = Settings.q
@@ -663,6 +708,7 @@ func _process(delta: float) -> void:
 	if not built:
 		return
 	_enforce_debug_blocks()
+	_sync_pause()
 	var dt := minf(delta, 0.05)
 	if _shot_mode:
 		_shot_tick(delta)

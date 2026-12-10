@@ -1,7 +1,7 @@
 shader_type canvas_item;
 
 // Carte : post-effets plein écran posés sur la carte, sous les panneaux. Centre net ; vers les bords,
-// aberration chromatique croissante, flou, vignettage. Léger grain partout.
+// aberration chromatique croissante, flou, vignettage vers le bleu nuit. Léger grain partout.
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform float amount = 1.0;        // ouverture de la carte 0..1
 uniform float pulse = 0.0;         // pic pendant la transition
@@ -36,7 +36,9 @@ void fragment() {
 	float cg = tap(uv, lod, px).g;
 	float cb = tap(uv - off, lod, px).b;
 	vec3 c = vec3(cr, cg, cb);
-	c *= 1.0 - vignette * smoothstep(0.3, 1.1, r);
+	// bords : flou teinté et vignettage vers le bleu nuit (#050B14), pas vers le noir
+	c = mix(c, c * vec3(0.62, 0.76, 1.0), e * 0.35);
+	c = mix(c, vec3(0.020, 0.043, 0.078), vignette * smoothstep(0.3, 1.1, r));
 	c += (hash(floor(uv / SCREEN_PIXEL_SIZE) + fract(time * 7.0) * 61.0) - 0.5) * grain;
 	COLOR = vec4(c, amount);
 }

@@ -217,8 +217,8 @@ vec2 wake_at(vec2 p) {
 	float ffade = exp(-bage / 1.5);
 	float foam = bstr * lee * band * mix(1.0, broken, smoothstep(0.0, 0.5, bage)) * ffade * 2.0;
 	// gerbe à la poupe : eau blanche brassée, large et éclatée, très courte
-	float churn = exp(-pow(ad / (0.35 + bage * 0.6), 2.0)) * exp(-bage / 0.45);
-	foam = max(foam, bstr * churn * (0.55 + 0.6 * n2) * 1.3);
+	float churn = exp(-pow(ad / (0.28 + bage * 0.5), 2.0)) * exp(-bage / 0.5);
+	foam = max(foam, bstr * churn * (0.35 + 0.9 * n2) * 1.4);
 	// mousse éparse qui reste un peu plus longtemps autour de la trace
 	float resid = smoothstep(0.55, 0.85, n2) * exp(-pow((ad - off) / (wf * 2.5), 2.0)) * exp(-bage / 3.5) * 0.5;
 	foam = max(foam, bstr * resid * lee);
@@ -568,7 +568,10 @@ void fragment() {
 		// voile laiteux sous la mousse : l'eau blanchit avant que les bulles n'apparaissent
 		foam = max(foam, foam_cov * foam_cov * 0.2 * (0.5 + blob));
 		// sillage : traînée blanche franche (pas seulement les parois de bulles), texturée par la dentelle
-		foam = max(foam, clamp(wk.y, 0.0, 1.0) * (0.5 + 0.5 * lace));
+		// seuil franc sur la dentelle : taches d'eau blanche nettes et trouées, pas une bande laiteuse
+		float wl = clamp(wk.y, 0.0, 1.0);
+		float wt = wl * (0.35 + 0.75 * lace + 0.35 * (1.0 - smoothstep(0.0, 0.3, cells2)));
+		foam = max(foam, smoothstep(0.32, 0.55, wt) * 0.97 + wl * 0.08);
 		// au loin le détail se perd : densité moyenne, encore modulée par les grandes taches
 		foam = mix(foam, foam_cov * (0.22 + 0.4 * blob), smoothstep(220.0, 1100.0, v_dist));
 		foam *= clamp(1.0 - v_dist / 2500.0, 0.0, 1.0);

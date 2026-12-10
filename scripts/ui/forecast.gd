@@ -29,8 +29,8 @@ const FIELD_UP := 4           # suréchantillonnage bicubique de la texture du c
 const RESAMPLE_S := 0.5
 const N_PARTICLES := 380
 const TRAIL := 9
-const OPEN_S := 0.55
-const CLOSE_S := 0.36
+const OPEN_S := ScreenTransition.OPEN_S
+const CLOSE_S := ScreenTransition.CLOSE_S
 const KTS := 0.514444
 ## Noms de lieux : [texte, position monde (x, z)].
 const PLACES := [
@@ -453,17 +453,26 @@ func _field_texture() -> ImageTexture:
 ## (faible bleu, vert, jaune, orange, rouge, violet fort), lisible sans être criarde.
 ## Échelle de vent sobre aux couleurs naturelles (ciel clair, lagon, prairie, sable, ocre, brique,
 ## lie-de-vin), sans rose ni violet ; même ordre que l'échelle Windguru du jeu.
+## Échelle du vent en bleus (sombre = faible, bleu glacier = fort), l'accent chaud seulement
+## pour le très fort.
 const _SOFT_STOPS := [
-	[0.0, Color(0.84, 0.89, 0.93)],
-	[8.0, Color(0.64, 0.82, 0.90)],
-	[12.0, Color(0.56, 0.78, 0.66)],
-	[16.0, Color(0.78, 0.83, 0.52)],
-	[20.0, Color(0.92, 0.79, 0.47)],
-	[25.0, Color(0.91, 0.61, 0.40)],
-	[30.0, Color(0.81, 0.43, 0.35)],
-	[38.0, Color(0.64, 0.30, 0.29)],
-	[45.0, Color(0.48, 0.23, 0.25)],
+	[0.0, Color(0.086, 0.149, 0.227)],    # #16263A
+	[8.0, Color(0.118, 0.227, 0.341)],    # #1E3A57
+	[12.0, Color(0.161, 0.318, 0.455)],   # #295174
+	[16.0, Color(0.227, 0.424, 0.576)],   # #3A6C93
+	[20.0, Color(0.322, 0.533, 0.690)],   # #5288B0
+	[25.0, Color(0.475, 0.667, 0.796)],   # #79AACB
+	[30.0, Color(0.663, 0.804, 0.886)],   # #A9CDE2
+	[38.0, Color(0.831, 0.918, 0.953)],   # #D4EAF3
+	[45.0, Color(0.941, 0.533, 0.243)],   # #F0883E accent
 ]
+
+## Palette carte marine de nuit.
+const ACCENT := Color(0.941, 0.533, 0.243)       # #F0883E : seul accent chaud (bouées, joueur, heure)
+const ACCENT_HOT := Color(1.0, 0.663, 0.400)     # #FFA966 : bouée visée
+const ICE := Color(0.851, 0.918, 1.0)            # #D9EAFF : labels, flèches de vent
+const NIGHT := Color(0.027, 0.063, 0.110)        # #07101C : fonds des panneaux
+const SEA_OUT := Color(0.039, 0.086, 0.149)      # #0A1626 : mer hors carte
 
 static func _windy(kts: float) -> Color:
 	if kts <= 0.0:
@@ -484,7 +493,7 @@ func _wtext(ci: CanvasItem, f: Font, p: Vector2, s: String, fsize: int, a: float
 
 ## Fond doux sans contour derrière un panneau.
 func _soft_box(ci: CanvasItem, r: Rect2, a: float) -> void:
-	ci.draw_rect(r, Color(0.10, 0.14, 0.20, 0.42 * a))
+	ci.draw_rect(r, Color(NIGHT, 0.62 * a))
 
 # --- Caméra -------------------------------------------------------------------
 
@@ -540,8 +549,7 @@ func _to_world(p: Vector2) -> Vector2:
 	return (p - size * 0.5) / _view_z() + _cam_c
 
 static func _ease(x: float) -> float:
-	x = clampf(x, 0.0, 1.0)
-	return 1.0 - pow(1.0 - x, 3.0)
+	return ScreenTransition.ease_out(x)
 
 # --- Boucle ---------------------------------------------------------------------
 
@@ -687,7 +695,7 @@ func _map_px_rect() -> Rect2:
 
 func _paint_field(ci: CanvasItem) -> void:
 	# mer profonde hors de la carte ; le rendu naturel est fait par le calque du relief
-	ci.draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.22, 0.38))
+	ci.draw_rect(Rect2(Vector2.ZERO, size), SEA_OUT)
 
 func _paint_land(ci: CanvasItem) -> void:
 	if _depth_tex != null:
@@ -741,7 +749,7 @@ func _paint_arrows(ci: CanvasItem) -> void:
 			var hr := tip - d * head - d.orthogonal() * head * 0.62
 			var wave := 0.5 + 0.5 * sin(_time * 2.2 - (wp.x * d.x + wp.y * d.y) * 0.012)
 			var a := clampf(0.35 + kts / 40.0, 0.35, 0.8) * (0.72 + 0.28 * wave)
-			var col := Color(1, 1, 1, a)
+			var col := Color(ICE, a)
 			for seg in [[tail, tip], [hl, tip], [hr, tip]]:
 				lines.append(seg[0])
 				lines.append(seg[1])
@@ -764,7 +772,7 @@ func _caps_text(ci: CanvasItem, p: Vector2, s: String, sz: float, col: Color, al
 func _paint_places(ci: CanvasItem) -> void:
 	var a := clampf((_view_z() - 0.25) / 0.2, 0.0, 1.0)
 	for pl in PLACES:
-		_caps_text(ci, _to_px(pl[1]), str(pl[0]).to_upper(), 14.0, Color(1, 1, 1, 0.85 * a))
+		_caps_text(ci, _to_px(pl[1]), str(pl[0]).to_upper(), 14.0, Color(ICE, 0.8 * a))
 
 ## Récifs, têtes de roche, balises et phare.
 func _paint_marks(ci: CanvasItem) -> void:
@@ -782,14 +790,14 @@ func _paint_marks(ci: CanvasItem) -> void:
 		if b is Vector2:
 			var bp := _to_px(b)
 			var br := 3.6 * _s
-			ci.draw_circle(bp, br + _s, Color(1, 1, 1, 0.85), true, -1.0, true)
-			ci.draw_circle(bp, br, Color(0.05, 0.05, 0.06), true, -1.0, true)
-			ci.draw_line(bp - Vector2(br * 0.9, 0), bp + Vector2(br * 0.9, 0), Color(0.86, 0.12, 0.1), maxf(1.0, br * 0.6), true)
+			ci.draw_circle(bp, br + _s, Color(ICE, 0.8), true, -1.0, true)
+			ci.draw_circle(bp, br, NIGHT, true, -1.0, true)
+			ci.draw_line(bp - Vector2(br * 0.9, 0), bp + Vector2(br * 0.9, 0), Color(ICE, 0.7), maxf(1.0, br * 0.6), true)
 	var lh = UITheme.class_const("Terrain", "LIGHTHOUSE", null)
 	if lh is Vector2:
 		var lp := _to_px(lh)
 		var pulse := 0.5 + 0.5 * sin(_time * 2.4)
-		ci.draw_circle(lp, (8.0 + 10.0 * pulse) * _s, Color(1.0, 0.92, 0.6, 0.18 * (1.0 - pulse)), true, -1.0, true)
+		ci.draw_circle(lp, (8.0 + 10.0 * pulse) * _s, Color(ICE, 0.18 * (1.0 - pulse)), true, -1.0, true)
 		ci.draw_circle(lp, 3.2 * _s, Color.WHITE, true, -1.0, true)
 		ci.draw_arc(lp, 7.0 * _s, 0.0, TAU, 32, Color.WHITE, maxf(1.0, 1.3 * _s), true)
 
@@ -838,9 +846,9 @@ func _paint_course(ci: CanvasItem) -> void:
 		var c: Vector2 = ln[0]
 		var q0 := _to_px(c - lat)
 		var q1 := _to_px(c + lat)
-		ci.draw_line(q0, q1, Color(0.95, 0.6, 0.3, a), maxf(1.5, 2.2 * _s), true)
-		ci.draw_circle(q0, 3.0 * _s, Color(0.95, 0.6, 0.3, a), true, -1.0, true)
-		ci.draw_circle(q1, 3.0 * _s, Color(0.95, 0.6, 0.3, a), true, -1.0, true)
+		ci.draw_line(q0, q1, Color(ACCENT, a), maxf(1.5, 2.2 * _s), true)
+		ci.draw_circle(q0, 3.0 * _s, Color(ACCENT, a), true, -1.0, true)
+		ci.draw_circle(q1, 3.0 * _s, Color(ACCENT, a), true, -1.0, true)
 		_caps_text(ci, _to_px(c) + Vector2(0, 22.0 * _s), str(ln[1]).to_upper(), 13.0, Color(1, 1, 1, 0.85 * a))
 	# bouées numérotées
 	var fb := UITheme.font_bold()
@@ -854,7 +862,7 @@ func _paint_course(ci: CanvasItem) -> void:
 			ci.draw_circle(mp, rad + 8.0 * _s * pulse, Color(1, 1, 1, 0.45 * (1.0 - pulse)), false, maxf(1.0, 1.5 * _s), true)
 		ci.draw_circle(mp + Vector2(0, 1.5) * _s, rad + 1.5 * _s, Color(0, 0.02, 0.08, 0.4), true, -1.0, true)
 		ci.draw_circle(mp, rad + 1.5 * _s, Color.WHITE, true, -1.0, true)
-		ci.draw_circle(mp, rad, Color(0.85, 0.33, 0.30) if not hot else Color(0.95, 0.45, 0.35), true, -1.0, true)
+		ci.draw_circle(mp, rad, ACCENT if not hot else ACCENT_HOT, true, -1.0, true)
 		var lbl := str(i + 1)
 		var tw := fb.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		ci.draw_string(fb, mp + Vector2(-tw * 0.5, fs * 0.36), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
@@ -868,7 +876,7 @@ func _paint_player(ci: CanvasItem) -> void:
 	var fwd := Vector2(-sin(yaw), -cos(yaw))
 	var nrm := Vector2(-fwd.y, fwd.x)
 	var pulse := fmod(_time * 0.8, 1.0)
-	ci.draw_arc(pp, (10.0 + 26.0 * pulse) * _s, 0.0, TAU, 48, Color(UITheme.CORAL, 0.7 * (1.0 - pulse)), maxf(1.0, 2.0 * _s), true)
+	ci.draw_arc(pp, (10.0 + 26.0 * pulse) * _s, 0.0, TAU, 48, Color(ACCENT, 0.7 * (1.0 - pulse)), maxf(1.0, 2.0 * _s), true)
 	var sz := 13.0 * _s
 	var tri := PackedVector2Array([pp + fwd * sz, pp - fwd * sz * 0.7 + nrm * sz * 0.68, pp - fwd * sz * 0.3, pp - fwd * sz * 0.7 - nrm * sz * 0.68])
 	var sh := PackedVector2Array()
@@ -879,7 +887,7 @@ func _paint_player(ci: CanvasItem) -> void:
 	var inner := PackedVector2Array()
 	for q in tri:
 		inner.append(pp + (q - pp) * 0.55)
-	ci.draw_colored_polygon(inner, UITheme.CORAL)
+	ci.draw_colored_polygon(inner, ACCENT)
 	_caps_text(ci, pp + Vector2(16.0 * _s, -12.0 * _s), "VOUS", 14.0, Color.WHITE, -1)
 
 # --- Dessin : panneaux ----------------------------------------------------------------
@@ -1081,7 +1089,7 @@ func _paint_frise(ci: CanvasItem, e: float) -> void:
 	var bw := bf.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x + 18.0 * _s
 	var bh := 22.0 * _s
 	var pill := Rect2(Vector2(cx - bw * 0.5, y - bh * 0.5 - 18.0 * _s), Vector2(bw, bh))
-	var orange := Color(0.97, 0.62, 0.30, a)
+	var orange := Color(ACCENT, a)
 	ci.draw_rect(pill, orange)
 	UITheme.text_mid(ci, bf, pill.get_center(), lbl, bfs, Color(0.08, 0.05, 0.02, a), 0)
 	ci.draw_line(Vector2(cx, pill.end.y), Vector2(cx, y), orange, maxf(1.0, 2.0 * _s))

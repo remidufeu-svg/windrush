@@ -13,7 +13,7 @@ const HARNESS_SHIFT := Vector3(0.0, 0.02, 0.01)
 const HARNESS_CENTER := Vector3(-0.01, 0.97, -0.03)    # centre du bassin (repos)
 const HOOK_REST := Vector3(-0.02, 0.985, 0.215)        # crochet du harnais d'origine (repos)
 const ANKLE_H := 0.124                                 # cheville au-dessus de la semelle
-const ANKLE_BACK := 0.065                             # cheville derrière le strap (strap sur le cou-de-pied)
+const ANKLE_BACK := 0.02                              # cheville derrière le strap (strap sur le cou-de-pied)
 const M_HIP_HALF := 0.09
 const M_SHOULDER_HALF := 0.193
 const STAND_UP := 0.45                                # part de redressement du bassin
@@ -60,6 +60,7 @@ func _init() -> void:
 	var sc: Node3D = (load(SCENE) as PackedScene).instantiate()
 	add_child(sc)
 	_sk = sc.find_children("*", "Skeleton3D", true, false)[0]
+	_detail_materials(sc)
 	for i in _sk.get_bone_count():
 		_idx[_sk.get_bone_name(i)] = i
 		_names.append(_sk.get_bone_name(i))
@@ -99,6 +100,27 @@ func _init() -> void:
 		_mlines.append(mi)
 	_ready_m = true
 	_drive()
+
+
+## Matériau du perso : mêmes textures Meshy + grain, pores et humidité ajoutés en jeu.
+static var _skin_shader: Shader
+func _detail_materials(sc: Node) -> void:
+	if _skin_shader == null:
+		_skin_shader = load("res://shaders/rider_skin.gdshader")
+	for n in sc.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var sm := mi.mesh.surface_get_material(i) as StandardMaterial3D
+			if sm == null or sm.albedo_texture == null:
+				continue
+			var m := ShaderMaterial.new()
+			m.shader = _skin_shader
+			m.set_shader_parameter("albedo_tex", sm.albedo_texture)
+			if sm.roughness_texture:
+				m.set_shader_parameter("orm_tex", sm.roughness_texture)
+			if sm.normal_texture:
+				m.set_shader_parameter("normal_tex", sm.normal_texture)
+			mi.set_surface_override_material(i, m)
 
 
 func update_pose(p: Dictionary) -> void:

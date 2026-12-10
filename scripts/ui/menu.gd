@@ -438,12 +438,19 @@ func _on_setting_changed(key: String) -> void:
 # --- Pages -------------------------------------------------------------------
 
 func _show(p: int) -> void:
+	# changement de page : transition commune (légère), puis les éléments glissent en décalé
+	ScreenTransition.run(_show_now.bind(p), {"light": true})
+
+func _show_now(p: int) -> void:
 	_page = p
 	if p != Page.SETTINGS:
 		_back_page = p
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_apply_page()
+	var box: Control = {Page.MAIN: _main_box, Page.PAUSE: _pause_box, Page.SETTINGS: _settings_box, Page.MODES: _modes_box}.get(p, null)
+	if box != null:
+		ScreenTransition.stagger(box.get_children())
 
 func _apply_page() -> void:
 	if _main_box == null:
@@ -482,6 +489,13 @@ func _close_settings() -> void:
 
 func _emit(sig: String) -> void:
 	# Les prévisions et le lancement de session prennent la main : le menu s'efface.
+	if sig == "open_forecast":
+		# la carte a sa propre ouverture (même balayage)
+		_emit_now(sig)
+		return
+	ScreenTransition.run(_emit_now.bind(sig), {"light": sig == "resume"})
+
+func _emit_now(sig: String) -> void:
 	if sig in ["start_free", "start_race", "start_storm", "resume", "restart", "open_forecast", "open_setup"]:
 		hide_all()
 	emit_signal(sig)
@@ -504,6 +518,9 @@ func _start_nazare() -> void:
 	var m := _main()
 	if m == null or not m.has_method("start_nazare"):
 		return
+	ScreenTransition.run(_start_nazare_now.bind(m))
+
+func _start_nazare_now(m: Node) -> void:
 	hide_all()
 	if "paused" in m:
 		m.set("paused", false)

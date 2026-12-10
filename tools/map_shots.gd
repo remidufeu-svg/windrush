@@ -25,7 +25,7 @@ func _open_map() -> void:
 	main._map_from_game = true
 
 func _process(delta: float) -> void:
-	if main == null or not main.built:
+	if main == null or not main.built or ScreenTransition.busy():
 		return
 	_t += delta
 	var fc = main.forecast
