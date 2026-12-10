@@ -345,6 +345,16 @@ func success(big := true, volume_db := 0.0) -> void:
 	p.play()
 
 
+## Réglages : musique et sons du jeu coupables séparément (Settings.music_on / sound_on).
+func _apply_mutes() -> void:
+	var mus_on: bool = Settings.get("music_on") != false
+	var snd_on: bool = Settings.get("sound_on") != false
+	for b in [["Musique", mus_on], ["Ambiance", snd_on], ["Effets", snd_on], ["Interface", snd_on]]:
+		var i := AudioServer.get_bus_index(b[0])
+		if i != -1 and AudioServer.is_bus_mute(i) == bool(b[1]):
+			AudioServer.set_bus_mute(i, not bool(b[1]))
+
+
 ## Fin de manche Race ou Storm : on souffle (lecture seule de main.race / main.challenge).
 func _watch_round_end() -> void:
 	if main == null:
@@ -494,6 +504,7 @@ func _build_music() -> void:
 ## Musique des menus : démarre sur le premier beat, passe-bas selon l'écran (ouverte sur
 ## l'accueil, étouffée dans les sous-menus, Matériel et la carte) ; coupée en jeu et en pause.
 func _music_update(dt: float) -> void:
+	_apply_mutes()
 	if _music == null or not is_inside_tree():
 		return
 	var mode: String = str(main.get("mode")) if main != null else "menu"

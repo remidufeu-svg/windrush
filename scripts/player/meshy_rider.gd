@@ -399,7 +399,8 @@ func _drive() -> void:
 			pelvis += push * 0.12
 	# le bassin reste bien au-dessus du pont : assis dans le harnais, jamais fesses dans l'eau
 	if _fall_kind == "":
-		var floor_y := (ank[0].y + ank[1].y) * 0.5 + legs * 0.62
+		# en l'air, genoux groupés : la planche remonte sous les fesses, le plancher s'abaisse
+		var floor_y := (ank[0].y + ank[1].y) * 0.5 + legs * lerpf(0.62, 0.3, clampf(_tuck_d / 0.32, 0.0, 1.0))
 		pelvis.y = maxf(pelvis.y, floor_y)
 	# pas de saut de pose d'une image à l'autre : bassin et buste suivent leur cible en
 	# ressort amorti ; les membres sont ensuite résolus vers les pieds et mains (IK)

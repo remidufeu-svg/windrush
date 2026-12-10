@@ -131,7 +131,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 ## Trois vues : poursuite (derrière, décalée au vent), cinéma de côté, embarquée (FPS).
 ## Vues : poursuite (3e personne), caméra sur perche, POV dans la tête du rider.
-const MODES := [0, 1, 3, 4]
+const MODES := [0, 1, 4]
 func cycle() -> void:
 	var i := MODES.find(mode)
 	mode = MODES[(i + 1) % MODES.size()]
@@ -150,6 +150,8 @@ func reset() -> void:
 	_tumble_a = Vector3.ZERO
 
 var _snap := false
+var _pov_q := Basis.IDENTITY
+var _pov_ok := false
 
 func menu_orbit(dt: float) -> void:
 	menu_t += dt * 0.025
@@ -235,7 +237,7 @@ func follow(dt: float) -> void:
 				# POV : dans la tête, décalé vers le bord où se tient le rider (côté au vent)
 				# vrai POV : à la place des yeux, la tête du rider est masquée (on ne voit plus
 				# l'intérieur du visage), mains, wishbone et planche restent dans le cadre
-				desired = head + fwd_b * 0.08 + Vector3(0, 0.04, 0)
+				desired = head + fwd_b * 0.08 - side_b * 0.2 + Vector3(0, 0.04, 0)
 			else:
 				desired = head - fwd_b * 1.9 + side_b * player.side * 0.95 + Vector3(0, 0.15, 0)
 			# caméra fixée au matériel : elle gîte avec la planche
@@ -332,7 +334,18 @@ func follow(dt: float) -> void:
 		_look_s = _look_s.lerp(look, 1.0 - exp(-3.0 * dt))
 		look = _look_s
 	look_at(look, Vector3.UP)
-	if mode >= 3:
+	if mode == 4 and player.hull != null and (intro == null or not intro.active):
+		# POV : la caméra suit le regard du rider, collée à la planche, y compris en looping,
+		# vrille ou rotation (orientation complète, pas seulement le cap)
+		var hb: Basis = player.hull.global_transform.basis.orthonormalized()
+		var want := hb * Basis(Vector3.UP, player.side * 0.12 + orbit.x) * Basis(Vector3.RIGHT, -0.16 + orbit.y)
+		var qa := Quaternion(_pov_q if _pov_ok else want).normalized()
+		_pov_q = Basis(qa.slerp(Quaternion(want.orthonormalized()), 1.0 - exp(-14.0 * dt)))
+		_pov_ok = true
+		basis = _pov_q
+	else:
+		_pov_ok = false
+	if mode == 3:
 		rotate_object_local(Vector3.FORWARD, _bank)
 		# caméra fixée sur perche : elle encaisse le clapot (petits coups en tangage)
 		rotate_object_local(Vector3.RIGHT, (player.pitch_v * 0.005 + player.chatter * 0.006 * sin(_shake_t * 31.0)))

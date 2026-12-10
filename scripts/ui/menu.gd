@@ -80,6 +80,8 @@ var _dragging: Dictionary = {}
 var _meteo_ob: OptionButton
 var _meteo_auto: CheckButton
 var _fps_cb: CheckButton
+var _music_cb: CheckButton
+var _sound_cb: CheckButton
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -442,6 +444,18 @@ func _make_settings() -> Control:
 	_fps_cb.button_pressed = bool(UITheme.qget("show_fps", true))
 	_fps_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("show_fps", on))
 	right.add_child(_fps_cb)
+	right.add_child(_spacer(8))
+	right.add_child(_label("SON", "CapsLabel"))
+	_music_cb = CheckButton.new()
+	_music_cb.text = "Musique"
+	_music_cb.button_pressed = bool(UITheme.sget("music_on", true))
+	_music_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("music_on", on))
+	right.add_child(_music_cb)
+	_sound_cb = CheckButton.new()
+	_sound_cb.text = "Sons du jeu"
+	_sound_cb.button_pressed = bool(UITheme.sget("sound_on", true))
+	_sound_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("sound_on", on))
+	right.add_child(_sound_cb)
 	var back := _button("Retour", _close_settings)
 	v.add_child(back)
 	return root
@@ -755,6 +769,10 @@ func _sync_sliders() -> void:
 		_meteo_auto.set_pressed_no_signal(bool(UITheme.sget("meteo_auto", true)))
 	if _fps_cb != null and is_instance_valid(_fps_cb):
 		_fps_cb.set_pressed_no_signal(bool(UITheme.qget("show_fps", true)))
+	if _music_cb != null and is_instance_valid(_music_cb):
+		_music_cb.set_pressed_no_signal(bool(UITheme.sget("music_on", true)))
+	if _sound_cb != null and is_instance_valid(_sound_cb):
+		_sound_cb.set_pressed_no_signal(bool(UITheme.sget("sound_on", true)))
 	for key in _sliders:
 		var sl: HSlider = _sliders[key]
 		sl.set_value_no_signal(float(UITheme.sget(key, sl.min_value)))

@@ -181,7 +181,7 @@ var _v_side := 0.0
 # waterstart : équilibre de la voile au-dessus de l'eau (-1 trop bas .. +1 écrasé), puis poussée finale
 var ws_bal := 0.0
 const RIDE_UP := 0.07         # cible du ressort de flottaison au-dessus de la ligne d'eau
-const TUCK_LIFT := 0.32       # remontée de la planche quand le rider groupe les jambes
+const TUCK_LIFT := 0.48       # remontée de la planche quand le rider groupe les jambes
 var _tuck := 0.0
 var _air_drift := Vector2.ZERO  # en l'air : le matériel pique / tourne tout seul (x tangage, y lacet)
 var _ws_push := -1.0          # fenêtre de la poussée finale (s restantes), -1 : pas encore
@@ -1862,6 +1862,10 @@ func _update_visuals(dt: float) -> void:
 		# ordre : la voile sort d'abord de l'eau avec le vent, les bras suivent (mains sur le
 		# wishbone), puis le corps est tiré hors de l'eau et se place sur la planche
 		tilt_target = lerpf(1.57, 0.45, smoothstep(0.0, 0.85, _ws_k()))
+	if state == S.AIR:
+		# en l'air : le rider tire sur le wishbone, le gréement vient vers lui (bras fléchis)
+		tilt_target += 0.3 * _tuck
+		rake += 0.1 * _tuck
 	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-(3.0 if state != S.FALL else 3.0) * (2.0 if state == S.WATER else 1.0) * dt))
 	# le gréement compense le petit tangage du planing : il reste stable dans l'espace
 	rig.transform = Transform3D(Basis(Vector3.RIGHT, -_shk_p) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos() - Vector3(0.0, _shk_y, 0.0))

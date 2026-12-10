@@ -10,7 +10,7 @@ const CFG_PATH := "user://reglages.cfg"
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "board_model", "sail_model", "rider_kg", "meteo_custom"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "board_model", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -27,6 +27,9 @@ var mast_foot := 0.5
 var board_model := "slalom"
 var sail_model := "slalom"
 var rider_kg := 75.0          # poids du planchiste (kg), écran Matériel
+## Son : musique des menus et sons du jeu (ambiance, effets, interface), coupables dans Réglages.
+var music_on := true
+var sound_on := true
 
 ## Vent moyen en nœuds.
 var wind_kts := 18.0
