@@ -1279,6 +1279,10 @@ const MARK_TEXT_S := 4.0
 var _mark_key := ""
 var _mark_t0 := -100.0
 var _tag_a := 1.0
+var _mark_dist := 0.0
+# flèche de contournement : visible en approche, masquée au passage de la bouée
+const ROUND_ARROW_FAR := 120.0
+const ROUND_ARROW_NEAR := 22.0
 
 func _draw_mark_pointer() -> void:
 	var race = _d.get("race", {})
@@ -1289,6 +1293,7 @@ func _draw_mark_pointer() -> void:
 		_mark_key = key
 		_mark_t0 = _time
 	var age := _time - _mark_t0
+	_mark_dist = float(race.get("next_dist", 0.0))
 	_tag_a = 1.0 - clampf((age - MARK_TEXT_S) / 0.6, 0.0, 1.0)
 	if str(race.get("phase", "")) == "ocs":
 		_tag_a = 1.0   # départ anticipé : le message reste tant qu'il n'est pas réglé
@@ -1388,20 +1393,39 @@ func _draw_mark_tag(cam: Camera3D, vp: Vector2, xz: Vector2, label: String, side
 		var tri := PackedVector2Array([p + Vector2(-ts, -ts * 1.3), p + Vector2(ts, -ts * 1.3), p])
 		draw_colored_polygon(PackedVector2Array([tri[0] + Vector2(-1.5, -1.5), tri[1] + Vector2(1.5, -1.5), tri[2] + Vector2(0, 2)]), Color(SHADE, 0.5 * (1.0 - _tag_a)))
 		draw_colored_polygon(tri, Color(WHITE, 0.85 * (1.0 - _tag_a)))
-	if side != 0 and _tag_a > 0.01:
-		# flèche courbe : la bouée reste du côté indiqué, on tourne autour d'elle
-		var cc := p + Vector2(0, -s * 0.6)
-		var rr := s * 2.1
-		var a0 := PI * 0.5 + (0.0 if side > 0 else PI)
-		var a1 := a0 + (-PI * 0.95 if side > 0 else PI * 0.95)
-		_arc(cc, rr, minf(a0, a1), maxf(a0, a1), Color(WHITE, _tag_a), 2.4)
-		var ea := a1
-		var e := cc + Vector2(cos(ea), sin(ea)) * rr
-		var tg := Vector2(-sin(ea), cos(ea)) * (1.0 if a1 > a0 else -1.0)
-		var nr := Vector2(-tg.y, tg.x)
-		draw_colored_polygon(PackedVector2Array([e + tg * _p(9), e + nr * _p(6), e - nr * _p(6)]), Color(WHITE, _tag_a))
+	if side != 0:
+		_draw_round_arrow(p + Vector2(0, -s * 1.4), s, side)
 	if label != "" and _tag_a > 0.01:
-		_t(p + Vector2(0, -s * 1.6 - _p(22.0 if side != 0 else 6.0)), label, 22, Color(WHITE, _tag_a), 0, 0)
+		_t(p + Vector2(0, -s * 1.6 - (s * 2.4 + _p(14.0) if side != 0 else _p(6.0))), label, 22, Color(WHITE, _tag_a), 0, 0)
+
+## Flèche arrondie au-dessus de la bouée, dans le sens du tour : de droite à gauche quand
+## la bouée se laisse à gauche (side -1), de gauche à droite quand elle se laisse à droite.
+## Affichée en approche (ROUND_ARROW_FAR -> NEAR), masquée pendant le passage de la bouée.
+func _draw_round_arrow(c: Vector2, s: float, side: int) -> void:
+	var d := _mark_dist
+	var a := clampf((ROUND_ARROW_FAR - d) / 25.0, 0.0, 1.0) * clampf((d - ROUND_ARROW_NEAR) / 8.0, 0.0, 1.0)
+	if a <= 0.01:
+		return
+	var rx := s * 4.0
+	var ry := s * 2.0
+	var n := 22
+	var pts := PackedVector2Array()
+	for i in n + 1:
+		var u := float(i) / float(n)
+		# side -1 : de droite (angle 0) à gauche (PI) en passant par le haut ; side 1 : l'inverse
+		var ang := PI * u if side < 0 else PI * (1.0 - u)
+		pts.append(c + Vector2(cos(ang) * rx, -sin(ang) * ry))
+	var w := maxf(3.0, s * 0.38)
+	draw_polyline(pts, Color(SHADE, 0.55 * a), w + 3.0, true)
+	draw_polyline(pts, Color(WHITE, a), w, true)
+	# pointe au bout, dans le sens du tour
+	var e: Vector2 = pts[n]
+	var tg: Vector2 = (pts[n] - pts[n - 2]).normalized()
+	var nr := Vector2(-tg.y, tg.x)
+	var hl := s * 1.05
+	var head := PackedVector2Array([e + tg * hl * 0.6, e - tg * hl * 0.5 + nr * hl * 0.6, e - tg * hl * 0.5 - nr * hl * 0.6])
+	draw_colored_polygon(PackedVector2Array([head[0] + tg * 2.0, head[1] + (nr - tg) * 2.0, head[2] - (nr + tg) * 2.0]), Color(SHADE, 0.55 * a))
+	draw_colored_polygon(head, Color(WHITE, a))
 
 ## Dernier bord : grande bannière ARRIVÉE dans le ciel au-dessus de la ligne, reliée à l'eau
 ## par un fil pointillé ; à défaut, flèche au bord de l'écran.

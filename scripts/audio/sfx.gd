@@ -87,9 +87,9 @@ var _amb_gain := {}   # nom -> gain linéaire lissé
 var _amb_base := {"wind_loop": -4.0, "wind_lee": -11.0, "wind_strong_loop": -6.0,
 	"sea_wind_loop": -13.0, "sea_wind_strong_loop": -12.0, "sea_open_loop": -16.0,
 	"sea_mid_loop": -15.0, "surf_zone_loop": -12.0, "coast_wind_loop": -14.0, "storm_loop": -5.0,
-	"storm_surge_loop": -12.0, "gurgle_loop": -13.0, "water_slow_loop": -10.0,
+	"storm_surge_loop": -12.0, "gurgle_loop": -27.0, "water_slow_loop": -22.0,
 	"planing_loop": -11.0, "planing_hiss_loop": -15.0, "sail_flutter_loop": -4.0,
-	"board_whistle_loop": -5.0, "swim_loop": -8.0, "leech_loop": -21.0}
+	"board_whistle_loop": -5.0, "swim_loop": -16.0, "leech_loop": -21.0}
 var _pool: Array = []
 var _pool_i := 0
 var _pool3d: Array = []
@@ -250,10 +250,10 @@ func update(d: Dictionary) -> void:
 	if wet and active and not swimming and planing > 0.4 and speed > 5.0 and _chop_t <= 0.0:
 		var ck := smoothstep(5.0, 16.0, speed) * planing
 		_chop_t = randf_range(0.18, 0.75) / (0.6 + ck)
-		if randf() < 0.35 + 0.5 * ck:
+		if randf() < 0.15 + 0.3 * ck:
 			play_at("splash_small" if randf() < 0.7 else "takeoff",
 				ppos + Vector3(randf_range(-0.6, 0.6), 0.1, randf_range(-1.2, 0.6)),
-				-15.0 + 9.0 * ck + randf_range(-3.0, 1.5))
+				-25.0 + 7.0 * ck + randf_range(-3.0, 1.5))
 
 	# Claquement franc quand la voile se met brusquement à faseyer.
 	_flap_cd -= dt
