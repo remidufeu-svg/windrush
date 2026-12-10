@@ -907,7 +907,7 @@ func _on_setting_changed(key: String) -> void:
 		else:
 			crowd.stop()
 		return
-	if key in ["ai_race", "ai_count"]:
+	if key in ["ai_race", "ai_n"]:
 		return
 	if key == "ciel":
 		hud.notify("Ciel : " + ["selon le vent", "beau temps", "temps moyen", "mauvais temps"][clampi(Settings.ciel, 0, 3)], "info")

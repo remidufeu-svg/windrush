@@ -355,10 +355,11 @@ func _jibe(dt: float) -> void:
 	# fenêtre de validation (1 s) : les bons valident vite, les débutants tard ou jamais
 	var win := w.jibe_window()
 	if win >= 0.0 and not w.jibe_flipped and not _lay_this:
-		if Windsurfer.JIBE_WIN - win >= lerpf(0.75, 0.15, skill) + _jibe_lag:
+		# toujours dans la fenêtre (avant 0,85 s) : un empannage raté coûte trop cher en course
+		if Windsurfer.JIBE_WIN - win >= minf(lerpf(0.6, 0.12, skill) + _jibe_lag, 0.85):
 			_tap_("manoeuvre")
 	elif win < 0.0:
-		_jibe_lag = rng.randf_range(0.0, lerpf(0.5, 0.1, skill))
+		_jibe_lag = rng.randf_range(0.0, lerpf(0.3, 0.08, skill))
 
 # --- Waterstart --------------------------------------------------------------------------
 

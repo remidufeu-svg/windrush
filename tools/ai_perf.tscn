@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tools/ai_perf.gd" id="1"]
+
+[node name="AiPerf" type="Node"]
+script = ExtResource("1")

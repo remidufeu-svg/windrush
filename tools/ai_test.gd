@@ -26,6 +26,10 @@ var _shot_i := 0
 var _trick_name := ""
 var _tr_n := 0
 var _tr_air := false
+var _away := {}
+var _away_hit := {}
+var _back := {}
+var _gun_seen := false
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -67,6 +71,33 @@ func _process(delta: float) -> void:
 		if _prev_state.get(i, -1) != st and st == Windsurfer.S.FALL:
 			_falls[i] = int(_falls.get(i, 0)) + 1
 		_prev_state[i] = st
+	if _mode == "race" and not _gun_seen and c.main.race.phase != "prep":
+		_gun_seen = true
+		var ocs := []
+		var line := []
+		for i in c._active:
+			if c.mem[i].get("ocs", false):
+				ocs.append(c.pilots[i].nick)
+			var h0: Vector2 = c.main.race.headings[0]
+			line.append("%.0f" % (Vector2(c.riders[i].pos.x, c.riders[i].pos.z) - c.main.race.start_c).dot(h0))
+		print("CANON  OCS=", ocs, "  distance à la ligne (m, <0 = derrière) ", line)
+	if _mode == "race":
+		# demi-tours : l'IA s'éloigne franchement de son but pendant plus de 4 s
+		for i in c._active:
+			var w2: Windsurfer = c.riders[i]
+			if float(c.mem[i].get("fin", -1.0)) >= 0.0 or c.main.race.phase == "prep":
+				continue
+			var tg: Vector2 = c._race_target(i)
+			var to := (tg - Vector2(w2.pos.x, w2.pos.z)).normalized()
+			var v2 := Vector2(w2.vh.x, w2.vh.z)
+			var away := v2.length() > 1.5 and v2.normalized().dot(to) < -0.5
+			_away[i] = float(_away.get(i, 0.0)) + minf(delta, 0.05) if away else 0.0
+			if float(_away[i]) > 4.0 and not _away_hit.get(i, false):
+				_away_hit[i] = true
+				_back[i] = int(_back.get(i, 0)) + 1
+				print("  DEMI-TOUR %s leg %d t=%.0f" % [c.pilots[i].nick, int(c.mem[i].leg), _sim])
+			if float(_away[i]) == 0.0:
+				_away_hit[i] = false
 	if _mode == "shots":
 		_shots()
 		return
@@ -142,6 +173,7 @@ func _report(final: bool) -> void:
 			for i in c.race_order:
 				names.append("%s %.0f s" % [c.pilots[i].nick, float(c.mem[i].fin)])
 			print("ARRIVÉE ", names)
+			print("DEMI-TOURS ", _back)
 
 var _shot_wait := 0.0
 var _shot_cd := 0

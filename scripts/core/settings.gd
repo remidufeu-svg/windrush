@@ -92,7 +92,7 @@ var q := {
 	"droplets": true,          # gouttelettes autour de la planche
 	"ai_free": true,           # planchistes IA en balade libre (FREE)
 	"ai_race": 2,              # adversaires IA en course : 0 aucun, 1 facile, 2 moyen, 3 difficile
-	"ai_count": 11,            # nombre de planchistes IA par map (0 à 12)
+	"ai_n": 5,                 # nombre de planchistes IA par map (0 à 12) ; remplace l'ancienne clé ai_count (11)
 	# Debug (F3) : couper un bloc entier pour trouver ce qui rame. Jamais sauvegardés.
 	"dbg_ocean": true,
 	"dbg_terrain": true,

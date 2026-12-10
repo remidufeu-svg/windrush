@@ -17,8 +17,11 @@ const NAMES := ["Malo", "Inès", "Yann", "Lou", "Tiago", "Nora", "Kilian", "Maë
 const ORANGE := Color(1.0, 0.4, 0.04)
 const MAX_AI := 12
 const CIRCUIT_LEN := 430.0
-const RIDER_RANGE := 450.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
-const GEAR_RANGE := 1300.0
+const RIDER_RANGE := 120.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
+const FULL_RANGE := 110.0      # au-delà (ou hors écran), déplacement simplifié seulement
+const TRAIL_STEP := 3.0        # traînées blanches à plat : un point tous les 3 m
+const TRAIL_N := 40
+const GEAR_RANGE := 900.0
 
 var main: Node
 var mode := ""                 # "" | "free" | "race"
@@ -42,6 +45,14 @@ var _note_cd := 0.0
 var _pair_cd := {}
 var _pass_cd: Array = []
 var _far_acc: Array = []
+var _kin: Array = []           # true : déplacement simplifié (loin ou hors écran)
+var _kin_dirty: Array = []
+var _kin_pen: Array = []       # pénalité de vitesse après un changement de bord (s)
+var _kin_cd: Array = []        # sonde de fond / anti-va-et-vient
+var _kin_v: Array = []
+var _trails: Array = []        # PackedVector3Array par IA (le plus récent en dernier)
+var _trail_mi: MeshInstance3D
+var _trail_mesh: ImmediateMesh
 
 # course
 var race_order: Array = []     # indices d'IA arrivées, dans l'ordre
@@ -66,6 +77,19 @@ func setup(p_main: Node) -> void:
 		add_child(root)
 		_buoys.append({"node": root, "pos": Vector2.ZERO, "up": Vector3.UP, "spin": randf() * TAU,
 			"off": Vector2.ZERO, "vel": Vector2.ZERO})
+	_trail_mesh = ImmediateMesh.new()
+	_trail_mi = MeshInstance3D.new()
+	_trail_mi.mesh = _trail_mesh
+	_trail_mi.top_level = true
+	_trail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var tm := StandardMaterial3D.new()
+	tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tm.vertex_color_use_as_albedo = true
+	tm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	tm.no_depth_test = false
+	_trail_mi.material_override = tm
+	add_child(_trail_mi)
 	visible = false
 
 ## Crée les planchistes (une fois, pendant le chargement : ~0,1 s chacun).
@@ -92,6 +116,12 @@ func build(n: int) -> void:
 		_pass_cd.append(0.0)
 		_far_acc.append(0.0)
 		_tier.append(-1)
+		_kin.append(false)
+		_kin_dirty.append(false)
+		_kin_pen.append(0.0)
+		_kin_cd.append(0.0)
+		_kin_v.append(0.0)
+		_trails.append(PackedVector3Array())
 		if w.rig._mat_sail:
 			w.rig._mat_sail.refraction_enabled = false
 		_built += 1
@@ -103,7 +133,7 @@ func _collect(n: Node, out: Array) -> void:
 		_collect(c, out)
 
 func count_wanted() -> int:
-	return clampi(int(Settings.q.get("ai_count", 11)), 0, MAX_AI)
+	return clampi(int(Settings.q.get("ai_n", 5)), 0, MAX_AI)
 
 # --- Démarrage / arrêt --------------------------------------------------------------------
 
@@ -116,6 +146,10 @@ func stop() -> void:
 	for b in _buoys:
 		b.node.visible = false
 	race_order.clear()
+	for i in _trails.size():
+		_trails[i] = PackedVector3Array()
+	if _trail_mesh:
+		_trail_mesh.clear_surfaces()
 
 func start_free() -> void:
 	stop()
@@ -130,8 +164,14 @@ func start_free() -> void:
 	visible = true
 	_place_free_marks()
 	var used := {}
-	var styles := ["speed", "speed", "jump", "jump", "jump", "wave", "wave", "free", "free", "free", "jump", "speed"]
-	styles.shuffle()
+	# un profil de chaque d'abord (vitesse, sauts, vagues, balade), puis on complète
+	var styles := ["speed", "jump", "wave", "free"]
+	var extra := ["jump", "speed", "free", "jump", "wave", "speed", "jump", "free"]
+	extra.shuffle()
+	styles.append_array(extra)
+	var head := styles.slice(0, n)
+	head.shuffle()
+	styles = head
 	for i in n:
 		var p: AiPilot = pilots[i]
 		p.style = styles[i % styles.size()]
@@ -160,7 +200,7 @@ func start_race(lvl: int) -> void:
 	level = clampi(lvl, 0, 3)
 	if level == 0:
 		return
-	var n := clampi(int(Settings.q.get("ai_count", 11)), 0, MAX_AI)
+	var n := count_wanted()
 	build(n)
 	if n == 0:
 		return
@@ -183,14 +223,17 @@ func start_race(lvl: int) -> void:
 		p.brake = false
 		p.configure()
 		_equip(i, AiGear.choose(_rng, Settings.wind_kts, "race", p.skill, used))
-		var sp: Vector2 = race.start_c - h0 * _rng.randf_range(70.0, 130.0) + perp * _rng.randf_range(-70.0, 70.0)
+		var sp: Vector2 = race.start_c - h0 * _rng.randf_range(35.0, 75.0) + perp * _rng.randf_range(-70.0, 70.0)
 		sp = _wet_point(sp)
 		var lat := _rng.randf_range(-0.8, 0.8) * Race.LINE_HALF
 		# départ : les bons partent au bon moment, les autres trop tôt ou trop tard
-		var early := _rng.randfn(lerpf(4.5, 0.6, p.skill), lerpf(2.5, 0.7, p.skill))
+		# retard au départ (s) : les bons pile au canon, les autres un peu après
+		var early := absf(_rng.randfn(lerpf(3.0, 0.3, p.skill), lerpf(2.0, 0.5, p.skill)))
 		mem[i] = {"leg": 0, "lat": lat, "early": early, "go": false, "gun": false, "ocs": false, "fin": -1.0,
-			"hover": _rng.randf_range(45.0, 85.0), "hs": 1.0 if _rng.randf() < 0.5 else -1.0,
-			"prev_side": -1.0, "aim": Vector2.ZERO, "aim_k": -1, "miss": false, "stuck": 0.0}
+			"hover": _rng.randf_range(22.0, 45.0), "hs": 1.0 if _rng.randf() < 0.5 else -1.0,
+			"prev_side": -1.0, "aim": Vector2.ZERO, "aim_k": -1, "miss": false, "wide": false, "stuck": 0.0,
+			# départ volé volontaire : rare, en facile seulement (puis retour derrière la ligne)
+			"jump_gun": level == 1 and _rng.randf() < 0.1}
 		_spawn(i, sp, perp * (1.0 if _rng.randf() < 0.5 else -1.0))
 
 func _equip(i: int, g: Dictionary) -> void:
@@ -216,12 +259,171 @@ func _spawn(i: int, p: Vector2, dir: Vector2) -> void:
 	var y := atan2(-dir.x, -dir.y)
 	w.respawn({"pos": Vector3(p.x, 0.0, p.y), "yaw": y})
 	w.visible = true
+	_trails[i] = PackedVector3Array()
+	_kin[i] = false
+	_tier[i] = -1
 	# départ lancé quand il y a du vent : pas douze planchistes plantés à l'arrêt
 	if Settings.wind_kts >= 12.0 and mode == "free":
 		w.dbg_plane()
 		w.vf = maxf(w.plane_on + 1.5, 6.0)
 		w.vh = Vector3(-sin(y), 0, -cos(y)) * w.vf
 	w.score = 0
+
+# --- Déplacement simplifié (IA loin ou hors écran) -----------------------------------------
+
+## Vitesse de croisière selon l'angle au vent (m/s), sans physique : une polaire grossière.
+func _polar(twa_abs: float, p: AiPilot) -> float:
+	var a := rad_to_deg(twa_abs)
+	var k := 0.0
+	if a < 38.0:
+		k = 0.15
+	elif a < 90.0:
+		k = lerpf(0.75, 1.15, (a - 38.0) / 52.0)
+	elif a < 125.0:
+		k = lerpf(1.15, 1.2, (a - 90.0) / 35.0)
+	else:
+		k = lerpf(1.2, 0.75, clampf((a - 125.0) / 55.0, 0.0, 1.0))
+	var wms := Settings.wind_ms()
+	var v := wms * k * lerpf(0.82, 1.04, p.skill)
+	if wms < 5.5:
+		v *= 0.6     # pas de planing
+	return clampf(v, 1.5, 16.0)
+
+func _to_kin(i: int) -> void:
+	var w: Windsurfer = riders[i]
+	_kin[i] = true
+	_kin_v[i] = w.vh.length()
+	_kin_pen[i] = 0.0
+	if w.state != Windsurfer.S.SAILING:
+		w.state = Windsurfer.S.SAILING
+		_kin_dirty[i] = true
+	w.lod = 2
+	if _tier[i] != 2:
+		_set_tier(i, 2)
+
+func _to_full(i: int) -> void:
+	var w: Windsurfer = riders[i]
+	_kin[i] = false
+	_tier[i] = -1
+	var v: float = _kin_v[i]
+	var fwd := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
+	w.state = Windsurfer.S.SAILING
+	if v > w.plane_on:
+		w.dbg_plane()
+	w.vf = v
+	w.vh = fwd * v
+	w.yaw_rate = 0.0
+	w.visible = true
+	if w.rider.has_method("snap_pose"):
+		w.rider.snap_pose()
+
+func _kin_step(i: int, dt: float) -> void:
+	var w: Windsurfer = riders[i]
+	var p: AiPilot = pilots[i]
+	if w.true_wind.length() < 0.1:
+		var wd := Settings.wind_to_dir() * Settings.wind_ms()
+		w.true_wind = Vector3(wd.x, 0.0, wd.y)
+	var pp := Vector2(w.pos.x, w.pos.z)
+	var s := w.side
+	var beta := p._twa_of(p.goal - pp) if p.has_goal else s * deg_to_rad(100.0)
+	var ab := absf(beta)
+	var want := beta
+	var flip := false
+	_kin_cd[i] = float(_kin_cd[i]) - dt
+	if ab < p.twa_up:
+		want = s * p.twa_up
+		flip = beta * s < -deg_to_rad(4.0)
+	elif ab > p.twa_dn:
+		want = s * p.twa_dn
+		flip = beta * s < -deg_to_rad(4.0)
+	elif beta * s < 0.0:
+		flip = true
+	# fond ou bord de carte devant : on change de bord (sonde toutes les 0,5 s)
+	if not flip and float(_kin_cd[i]) <= 0.0:
+		_kin_cd[i] = 0.5
+		if not p._safe_dir(p._dir_of_twa(s * absf(want)), 45.0):
+			flip = true
+	if flip and float(_kin_pen[i]) <= 0.0:
+		var upwind := ab < deg_to_rad(90.0)
+		s = -s
+		w.side = s
+		_kin_pen[i] = 2.5 if upwind else 1.2
+		_kin_dirty[i] = true
+		_kin_cd[i] = 2.0
+	want = s * absf(want)
+	var yt := p._from_yaw() + want
+	var err := wrapf(yt - w.yaw, -PI, PI)
+	w.yaw += clampf(err, -1.1 * dt, 1.1 * dt) if float(_kin_pen[i]) <= 0.0 else clampf(err, -2.2 * dt, 2.2 * dt)
+	_kin_pen[i] = maxf(float(_kin_pen[i]) - dt, 0.0)
+	w.twa = wrapf(w.yaw - p._from_yaw(), -PI, PI)
+	var vt := _polar(absf(w.twa), p) * (0.45 if float(_kin_pen[i]) > 0.0 else 1.0)
+	_kin_v[i] = move_toward(float(_kin_v[i]), vt, dt * (0.9 if vt > float(_kin_v[i]) else 2.5))
+	var fwd := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
+	w.vf = _kin_v[i]
+	w.vh = fwd * w.vf
+	w.pos += w.vh * dt
+	w.pos.y = w.water_h
+	w.planing = 1.0 if w.vf > w.plane_on else 0.0
+
+# --- Traînées blanches à plat (tracé des IA, lisible de loin) -------------------------------
+
+func _trail_drop(i: int) -> void:
+	var w: Windsurfer = riders[i]
+	var tr: PackedVector3Array = _trails[i]
+	var p := Vector3(w.pos.x, w.water_h + 0.12, w.pos.z)
+	if w.state == Windsurfer.S.AIR or w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER:
+		return
+	if tr.is_empty() or tr[tr.size() - 1].distance_to(p) >= TRAIL_STEP:
+		tr.append(p)
+		if tr.size() > TRAIL_N:
+			tr.remove_at(0)
+		_trails[i] = tr
+
+func _trail_build(cp: Vector3) -> void:
+	_trail_mesh.clear_surfaces()
+	var any := false
+	for i in _active:
+		if (_trails[i] as PackedVector3Array).size() >= 2:
+			any = true
+	if not any:
+		return
+	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in _active:
+		var tr: PackedVector3Array = _trails[i]
+		var n := tr.size()
+		if n < 2:
+			continue
+		var w: Windsurfer = riders[i]
+		# dernier segment jusqu'à la planche
+		var pts := tr.duplicate()
+		pts.append(Vector3(w.pos.x, w.water_h + 0.12, w.pos.z))
+		var m := pts.size()
+		var scale := maxf(1.0, cp.distance_to(w.pos) / 110.0)
+		for k in range(m - 1):
+			var a: Vector3 = pts[k]
+			var b: Vector3 = pts[k + 1]
+			var dir := Vector3(b.x - a.x, 0.0, b.z - a.z)
+			if dir.length_squared() < 1e-4:
+				continue
+			dir = dir.normalized()
+			var nrm := Vector3(-dir.z, 0.0, dir.x)
+			var fa := float(k) / float(m - 1)          # 0 = bout de la traînée, 1 = planche
+			var fb := float(k + 1) / float(m - 1)
+			var wa := lerpf(1.3, 0.35, fa) * scale
+			var wb := lerpf(1.3, 0.35, fb) * scale
+			var ca := Color(1, 1, 1, 0.5 * fa)
+			var cb := Color(1, 1, 1, 0.5 * fb)
+			_trail_mesh.surface_set_color(ca)
+			_trail_mesh.surface_add_vertex(a + nrm * wa)
+			_trail_mesh.surface_add_vertex(a - nrm * wa)
+			_trail_mesh.surface_set_color(cb)
+			_trail_mesh.surface_add_vertex(b + nrm * wb)
+			_trail_mesh.surface_set_color(ca)
+			_trail_mesh.surface_add_vertex(a - nrm * wa)
+			_trail_mesh.surface_set_color(cb)
+			_trail_mesh.surface_add_vertex(b - nrm * wb)
+			_trail_mesh.surface_add_vertex(b + nrm * wb)
+	_trail_mesh.surface_end()
 
 ## Point d'eau profonde le plus proche (évite d'apparaître sur un haut-fond).
 func _wet_point(p: Vector2) -> Vector2:
@@ -339,7 +541,7 @@ func tick(dt: float) -> void:
 			_maybe_buzz()
 	else:
 		_race_t += dt
-	# les deux IA les plus proches seulement ont droit au détail complet (pose et voile à chaque image)
+	# les deux IA les plus proches seulement peuvent avoir la physique complète
 	var near_a := -1
 	var near_b := -1
 	var da := 1e9
@@ -361,38 +563,56 @@ func tick(dt: float) -> void:
 			_free_task(i, dt)
 		else:
 			_race_task(i, dt)
-		p.update(dt)
-		# niveaux de détail selon la distance (et derrière la caméra)
 		var rel := w.pos - cp
 		var d := rel.length()
-		var behind := rel.dot(cf) < 0.0 and d > 25.0
-		var tier := 0 if d < 70.0 else (1 if d < 160.0 else (2 if d < 400.0 else 3))
-		if tier == 0 and i != near_a and i != near_b:
-			tier = 1
-		if behind:
-			tier = maxi(tier, 1)
-		w.lod = mini(tier, 2)
-		w.vis_every = [1, 3, 5, 12][tier] * (2 if behind and tier >= 1 else 1)
-		if tier != _tier[i]:
-			_set_tier(i, tier)
-		# physique : 2 sous-pas comme le joueur quand l'image est longue, 1 seul au loin
+		var on_screen := cam.is_position_in_frustum(w.pos + Vector3.UP * 2.0) or cam.is_position_in_frustum(w.pos + Vector3.UP * 5.5)
+		# physique complète : proche et à l'écran (ou tout près, pour les frôlements et collisions)
+		var want_full := (i == near_a or i == near_b) and ((d < FULL_RANGE and on_screen) or d < 30.0)
+		if want_full != (not _kin[i]):
+			if want_full:
+				_to_full(i)
+			elif w.state == Windsurfer.S.SAILING or not on_screen or d > FULL_RANGE * 1.5:
+				_to_kin(i)
 		var t1 := Time.get_ticks_usec()
-		if tier == 3:
-			# très loin : physique à demi-cadence (pas de temps cumulé, plafonné pour rester stable)
-			_far_acc[i] += dt
-			if _far_acc[i] >= 0.04 or _far_acc[i] + dt > 0.07:
-				w._step(minf(_far_acc[i], 0.07))
-				_far_acc[i] = 0.0
-		else:
-			_far_acc[i] = 0.0
+		if not _kin[i]:
+			var tier := 0 if d < 40.0 else 1
+			w.lod = tier
+			w.vis_every = 1 if tier == 0 else 2
+			if tier != _tier[i]:
+				_set_tier(i, tier)
+			if not w.visible:
+				w.visible = true
+			p.update(dt)
 			var ns := 2 if (tier == 0 and dt > 1.0 / 55.0) else 1
 			for k in ns:
 				w._step(dt / ns)
-		var t2 := Time.get_ticks_usec()
-		w._update_visuals(dt)
-		us_step += t2 - t1
-		us_vis += Time.get_ticks_usec() - t2
+			var t2 := Time.get_ticks_usec()
+			w._update_visuals(dt)
+			us_step += t2 - t1
+			us_vis += Time.get_ticks_usec() - t2
+		else:
+			# déplacement seul ; rien n'est dessiné hors écran
+			_kin_step(i, dt)
+			var t2 := Time.get_ticks_usec()
+			var show := on_screen and d < GEAR_RANGE
+			if w.visible != show:
+				w.visible = show
+			if show:
+				if _tier[i] != 2:
+					_set_tier(i, 2)
+				w.global_position = w.pos
+				w.rotation = Vector3(0.0, w.yaw, 0.0)
+				if _kin_dirty[i]:
+					# changement de bord : on repose une fois voile et rider de l'autre côté
+					_kin_dirty[i] = false
+					w.lod = 2
+					w.vis_every = 1
+					w._update_visuals(0.016)
+			us_step += t2 - t1
+			us_vis += Time.get_ticks_usec() - t2
+		_trail_drop(i)
 		_stuck_check(i, dt)
+	_trail_build(cp)
 	_collisions(dt)
 	last_us = Time.get_ticks_usec() - t0
 
@@ -405,8 +625,9 @@ func _set_tier(i: int, tier: int) -> void:
 	for c in w.hull.get_children():
 		if c != w.rider:
 			_collect(c, gg)
-	var shadow_rider := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tier == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var shadow_gear := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tier <= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# ombres : seulement l'IA la plus proche (planche et voile), jamais le rider
+	var shadow_rider := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var shadow_gear := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tier == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for gi in rg:
 		gi.cast_shadow = shadow_rider
 		gi.visibility_range_end = RIDER_RANGE
@@ -654,9 +875,28 @@ func _race_task(i: int, dt: float) -> void:
 		var dline := race.start_c + perp0 * float(m.lat)
 		if race.phase == "prep":
 			var to_line := maxf(-side0, 0.0)
-			var t_need := to_line / maxf(w.vh.length() * 0.8 + 3.0, 5.0) - float(m.early)
-			if race.countdown <= t_need + 2.0:
+			# vitesse de lancement : celle du planing, pas celle de l'attente voile choquée
+			var v_est := maxf(w.vh.length(), clampf(Settings.wind_ms() * 0.75, 4.0, 9.0))
+			if absf(p._twa_of(h0)) < p.twa_up + deg_to_rad(5.0):
+				v_est *= 0.6     # départ au près : on remonte en bords, la ligne se rapproche moins vite
+			var t_arr := to_line / v_est + 1.5      # 1,5 s pour relancer
+			var t_need := t_arr + maxf(float(m.early), 0.0)
+			if m.get("jump_gun", false):
+				t_need += 4.0
+			if race.countdown <= t_need:
 				m.go = true
+			if m.go and not m.get("jump_gun", false):
+				# lancé mais nettement en avance : on choque un peu ; tout près de la ligne on la longe
+				if t_arr < race.countdown - 2.5:
+					p.brake = true
+				if side0 > -lerpf(14.0, 6.0, p.skill) and race.countdown > 0.6:
+					p.lazy = 0.6
+					p.brake = true
+					p.set_goal(race.start_c - h0 * 14.0 + perp0 * float(m.hs) * 250.0)
+					if absf(lat0) > Race.LINE_HALF * 0.9 and signf(lat0) == float(m.hs):
+						m.hs = -float(m.hs)
+					m.prev_side = side0
+					return
 			if not m.go:
 				# attente derrière la ligne : petits bords en travers, voile choquée
 				p.lazy = 0.75
@@ -682,7 +922,8 @@ func _race_task(i: int, dt: float) -> void:
 			return
 		p.lazy = 0.0
 		p.set_goal(dline + h0 * 60.0)
-		if race.phase != "prep" and float(m.prev_side) < 0.0 and side0 >= 0.0 and absf(lat0) <= Race.LINE_HALF + 3.0:
+		# ligne coupée après le canon (tolérant sur le travers : pas de demi-tour pour 10 m)
+		if race.phase != "prep" and side0 >= 0.0 and absf(lat0) <= Race.LINE_HALF * 2.0:
 			m.leg = 1
 			m.aim_k = -1
 		m.prev_side = side0
@@ -694,7 +935,7 @@ func _race_task(i: int, dt: float) -> void:
 		var sf := (pp - race.finish_c).dot(hl)
 		var lf := (pp - race.finish_c).dot(pl)
 		p.set_goal(race.finish_c + pl * float(m.lat) * 0.6 + hl * 40.0)
-		if float(m.prev_side) < 0.0 and sf >= 0.0 and absf(lf) <= Race.LINE_HALF + 3.0:
+		if sf >= 0.0 and absf(lf) <= Race.LINE_HALF * 2.0:
 			m.fin = race.elapsed
 			race_order.append(i)
 			if race_order.size() == 1 and race.phase == "racing":
@@ -710,11 +951,14 @@ func _race_task(i: int, dt: float) -> void:
 	if int(m.aim_k) != k:
 		m.aim_k = k
 		m.miss = false
+		m.wide = false
+		m.thru = false
 		var err := _rng.randfn(0.0, lerpf(14.0, 3.0, p.skill))
 		var off := absf(err) + lerpf(10.0, 6.0, p.skill)
-		# bouée mal prise : trop large, il faut revenir la chercher
-		if _rng.randf() < lerpf(0.3, 0.02, p.skill):
+		# bouée mal prise (facile seulement, rarement) : trop large, il faut revenir la chercher
+		if level == 1 and _rng.randf() < 0.08:
 			off = _rng.randf_range(55.0, 75.0)
+			m.wide = true
 		var outside := (h_in - h_out)
 		outside = outside.normalized() if outside.length() > 0.1 else Vector2(-h_in.y, h_in.x)
 		match kind:
@@ -725,22 +969,40 @@ func _race_task(i: int, dt: float) -> void:
 			_:
 				m.aim = mk + outside * off
 	var aim: Vector2 = m.aim
-	p.set_goal(aim)
 	var dm := pp.distance_to(mk)
+	# on vise à travers la bouée : à l'approche, le but passe déjà sur le bord suivant
+	# (sinon le pilote, arrivé sur son point, tourne en rond ou fait demi-tour)
+	var nxt: Vector2 = race.gybe_marks[k + 1] if k + 1 < race.gybe_marks.size() else race.finish_c
+	if not m.miss and pp.distance_to(aim) < 30.0:
+		m.thru = true     # reste acquis jusqu'à la validation (pas de va-et-vient du but)
+	if m.miss or not m.get("thru", false):
+		p.set_goal(aim)
+	elif kind == "gate":
+		p.set_goal(aim + race._t * 60.0)   # la porte se franchit en descendant
+	else:
+		p.set_goal(aim + (nxt - aim).normalized() * 80.0)
 	var done := false
 	match kind:
 		"gate":
 			var sd := (pp - mk).dot(race._t)
 			var lt := (pp - mk).dot(Vector2(-race._t.y, race._t.x))
-			done = sd >= 0.0 and absf(lt) <= Race.GATE_HALF + 3.0 and dm < 40.0
+			done = sd >= 0.0 and absf(lt) <= Race.GATE_HALF * 2.5 and dm < 70.0
 		"round":
-			done = dm < Race.ROUND_RADIUS * 0.8
+			done = dm < Race.ROUND_RADIUS * 0.8 or ((pp - mk).dot(h_out) > 5.0 and dm < 70.0)
 		_:
-			done = dm < Race.GYBE_RADIUS * 0.9 and (pp - mk).dot(h_in) > -8.0
-			# trop large : passé la bouée sans la prendre, on revient
-			if not done and (pp - mk).dot(h_in) > 35.0 and not m.miss:
+			var past := (pp - mk).dot(h_in)
+			done = dm < Race.GYBE_RADIUS * 0.9 and (past > -8.0 or m.get("thru", false))
+			# dépassée : validée si on est passé à peu près au bon endroit (pas de demi-tour),
+			# sauf bouée volontairement ratée en facile
+			if not done and past > 0.0 and dm < 90.0 and not m.get("wide", false):
+				done = true
+			if not done and past > 35.0 and m.get("wide", false) and not m.miss:
 				m.miss = true
+				m.thru = false
 				m.aim = mk + (h_in - h_out).normalized() * 8.0
+	# filet de sécurité : déjà sur le bord suivant et arrivé au but de sortie -> bouée prise
+	if not done and not m.miss and m.get("thru", false) and pp.distance_to(p.goal) < 25.0:
+		done = true
 	if done:
 		m.leg = leg + 1
 		m.aim_k = -1
@@ -837,6 +1099,8 @@ func _collisions(dt: float) -> void:
 			var cb: Vector2 = segs[b][2]
 			var dc := ca.distance_to(cb)
 			if dc > 6.0:
+				continue
+			if b < _active and _kin[a] and _kin[b]:
 				continue
 			if absf(wa.pos.y - wb.pos.y) > 1.3:
 				continue
