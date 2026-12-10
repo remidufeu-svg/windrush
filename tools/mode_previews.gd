@@ -110,6 +110,19 @@ func _menu_steps() -> void:
 		1:
 			if _t > 1.0:
 				_shot("2_choix_map")
+				m._show(m.Page.RACES)
+				_t = 0.0
+				_step = 10
+		10:
+			if _t > 1.0:
+				_shot("2b_formats_race")
+				m._race_cards[1].grab_focus()
+				_t = 0.0
+				_step = 11
+		11:
+			if _t > 0.8:
+				_shot("2c_formats_race_survol")
+				m._show(m.Page.MODES)
 				m._cards[2].grab_focus()
 				_t = 0.0
 				_step = 2

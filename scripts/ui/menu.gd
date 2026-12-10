@@ -12,7 +12,7 @@ signal quit_to_menu
 signal open_setup
 signal open_photo
 
-enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES }
+enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES, RACES }
 
 ## Liste des commandes affichée à droite, selon le schéma choisi et la disposition du clavier.
 func _controls_list() -> Array:
@@ -35,6 +35,7 @@ func _controls_list() -> Array:
 	out.append([k.call("manoeuvre", "E"), "Au bon moment : changez la voile de bord."])
 	out.append([k.call("pomper", "Maj"), "Pomper"])
 	out.append([k.call("harnais", "F"), "Harnais"])
+	out.append([k.call("figure", "G"), "Figure freestyle (+ direction)"])
 	out.append([k.call("vue", "C"), "Changer de vue"])
 	out.append([k.call("carte", "M"), "Carte"])
 	out.append([k.call("recommencer", "R"), "Recommencer"])
@@ -66,6 +67,8 @@ var _pause_box: Control
 var _settings_box: Control
 var _controls_box: Control
 var _modes_box: Control
+var _races_box: Control
+var race_format := "classic"
 var _cards: Array = []
 var _sliders: Dictionary = {}       # clé -> HSlider
 var _values: Dictionary = {}        # clé -> Label
@@ -122,7 +125,8 @@ func _build() -> void:
 	_settings_box = _make_settings()
 	_controls_box = _make_controls()
 	_modes_box = _make_modes()
-	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box]:
+	_races_box = _make_races()
+	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box, _races_box]:
 		add_child(b)
 		b.visible = false
 	queue_redraw()
@@ -201,16 +205,32 @@ func _make_main() -> Control:
 	v.add_child(_button("Quitter", _quit))
 	return v
 
-## Les trois modes, sur la même map pour l'instant : [signal, titre, logo, description, aperçu].
-const MODES := [
-	["start_free", "FREE", "", "Balade libre, sans chrono ni bouées. Météo tirée au hasard à chaque sortie.", "res://assets/ui/preview_free.jpg"],
-	["start_race", "RACE", "", "Régate classique : départ au coup de canon, bouées d'empannage, arrivée chronométrée.", "res://assets/ui/preview_race.jpg"],
-	["start_storm", "STORM CHALLENGE", "res://assets/ui/storm_challenge_logo.png", "Énorme tempête au ras des côtes : 3 minutes pour marquer un max de points en figures dans les vagues.", "res://assets/ui/preview_storm.jpg"],
+## Les modes, sur la même map pour l'instant : [action, titre, logo, description, aperçu].
+## action = signal du menu, ou "disc:<id>" pour une discipline lancée sur main.start_discipline.
+## Deux rangées : GLISSE ET COURSE (balade, régate, vitesse pure) et EXPRESSION (notées sur les
+## figures : vague, freestyle, storm challenge).
+const MODE_ROWS := [
+	["GLISSE ET COURSE", [
+		["start_free", "FREE", "", "Balade libre, sans chrono ni bouées. Météo tirée au hasard à chaque sortie.", "res://assets/ui/preview_free.jpg"],
+		["races", "RACE", "", "Trois formats de course : régate classique, Downwind Slalom ou Figure 8 Slalom. Chrono et records.", "res://assets/ui/preview_race.jpg"],
+		["disc:speed", "VITESSE", "", "Couloir de 500 m sur eau plate, au largue, par 27 nds : vitesse moyenne, pointe et records.", "res://assets/ui/preview_speed.jpg"],
+	]],
+	["EXPRESSION", [
+		["disc:wave", "VAGUE", "", "Manche de 5 min dans les déferlantes : bottom turns, cutbacks, aerials et sauts notés sur 30.", "res://assets/ui/preview_wave.jpg"],
+		["disc:freestyle", "FREESTYLE", "", "Eau plate, 3 min : spock, vulcan, culo, flaka et sauts, enchaînés en combos.", "res://assets/ui/preview_freestyle.jpg"],
+		["start_storm", "STORM CHALLENGE", "res://assets/ui/storm_challenge_logo.png", "Énorme tempête au ras des côtes : 3 minutes pour marquer un max de points en figures dans les vagues.", "res://assets/ui/preview_storm.jpg"],
+	]],
 ]
 const MAP_NAME := "Baie du Phare"
+## Formats de course : [format, titre, schéma, description].
+const RACES := [
+	["classic", "CLASSIQUE", "classic", "Une bouée au vent, une porte sous le vent : on remonte en tirant des bords, on redescend au portant. Deux tours."],
+	["downwind", "DOWNWIND SLALOM", "downwind", "Bouées en zigzag qui descendent sous le vent : un empannage à chaque bouée, au planing."],
+	["fig8", "FIGURE 8 SLALOM", "fig8", "Deux bouées en travers du vent : deux tours en huit, un empannage autour de chacune."],
+]
 
-## Choix de la map : trois vignettes en parallélogrammes penchés avec l'aperçu dedans.
-func _make_modes() -> Control:
+## Choix du format de course : mêmes vignettes, schéma du parcours dessiné sur l'aperçu.
+func _make_races() -> Control:
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -221,8 +241,8 @@ func _make_modes() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(10)))
 	root.add_child(v)
-	v.add_child(_label("JOUER", "AccentLabel"))
-	v.add_child(_label("CHOISIR UNE MAP", "HeaderLabel"))
+	v.add_child(_label("RACE  ·  " + MAP_NAME.to_upper(), "AccentLabel"))
+	v.add_child(_label("CHOISIR UN FORMAT", "HeaderLabel"))
 	v.add_child(_spacer(18))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(18)))
@@ -230,21 +250,73 @@ func _make_modes() -> Control:
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(560), vp.y * 0.56)
 	var cw := minf(ch * 0.82, (vp.x - _p(220) - _p(36)) / 3.0)
-	_cards.clear()
-	for m in MODES:
+	_race_cards.clear()
+	for r in RACES:
 		var c := ModeCard.new()
-		c.title = m[1]
-		c.subtitle = MAP_NAME
-		c.detail = m[3]
-		if str(m[2]) != "" and ResourceLoader.exists(m[2]):
-			c.logo = load(m[2])
-		if ResourceLoader.exists(m[4]):
-			c.preview = load(m[4])
+		c.title = r[1]
+		c.subtitle = "Race"
+		c.detail = r[3]
+		c.diagram = r[2]
+		if ResourceLoader.exists("res://assets/ui/preview_race.jpg"):
+			c.preview = load("res://assets/ui/preview_race.jpg")
 		c.custom_minimum_size = Vector2(cw, ch)
-		c.chosen.connect(_emit.bind(m[0]))
+		c.chosen.connect(_start_race_format.bind(str(r[0])))
 		row.add_child(c)
-		_cards.append(c)
+		_race_cards.append(c)
 	v.add_child(_spacer(26))
+	v.add_child(_button("Retour", func() -> void: _show(Page.MODES)))
+	return root
+
+var _race_cards: Array = []
+
+func _start_race_format(fmt: String) -> void:
+	race_format = fmt
+	_emit("start_race")
+
+## Choix de la map : deux rangées de vignettes en parallélogrammes penchés, aperçu dedans.
+func _make_modes() -> Control:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.offset_left = _p(110)
+	v.offset_right = -_p(110)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", roundi(_p(8)))
+	root.add_child(v)
+	v.add_child(_label("JOUER", "AccentLabel"))
+	v.add_child(_label("CHOISIR UNE MAP", "HeaderLabel"))
+	v.add_child(_spacer(8))
+	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
+	var ch := minf(_p(300), vp.y * 0.29)
+	var cw := minf(ch * 1.5, (vp.x - _p(220) - _p(36)) / 3.0)
+	_cards.clear()
+	for r in MODE_ROWS:
+		var cap := _label(str(r[0]), "HeaderLabel")
+		cap.modulate = Color(1, 1, 1, 0.7)
+		v.add_child(cap)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", roundi(_p(18)))
+		v.add_child(row)
+		for m in r[1]:
+			var c := ModeCard.new()
+			c.title = m[1]
+			c.subtitle = MAP_NAME
+			c.detail = m[3]
+			if str(m[2]) != "" and ResourceLoader.exists(m[2]):
+				c.logo = load(m[2])
+			if ResourceLoader.exists(m[4]):
+				c.preview = load(m[4])
+			c.custom_minimum_size = Vector2(cw, ch)
+			if m[0] == "races":
+				c.chosen.connect(func() -> void: _show(Page.RACES))
+			else:
+				c.chosen.connect(_emit.bind(m[0]))
+			row.add_child(c)
+			_cards.append(c)
+		v.add_child(_spacer(10))
+	v.add_child(_spacer(8))
 	v.add_child(_button("Retour", func() -> void: _show(Page.MAIN)))
 	return root
 
@@ -459,7 +531,8 @@ func _apply_page() -> void:
 	_pause_box.visible = _page == Page.PAUSE
 	_settings_box.visible = _page == Page.SETTINGS
 	_modes_box.visible = _page == Page.MODES
-	_controls_box.visible = _page != Page.NONE and _page != Page.MODES
+	_races_box.visible = _page == Page.RACES
+	_controls_box.visible = _page != Page.NONE and _page != Page.MODES and _page != Page.RACES
 	queue_redraw()
 	var first: Control = null
 	match _page:
@@ -469,6 +542,8 @@ func _apply_page() -> void:
 			first = _first_button(_pause_box)
 		Page.MODES:
 			first = _cards[0] if not _cards.is_empty() else null
+		Page.RACES:
+			first = _race_cards[0] if not _race_cards.is_empty() else null
 		Page.SETTINGS:
 			_sync_sliders()
 			first = _sliders.get("wind_kts")
@@ -488,6 +563,12 @@ func _close_settings() -> void:
 	_show(_back_page)
 
 func _emit(sig: String) -> void:
+	# disciplines (vitesse, vague, freestyle) : lancées directement sur main
+	if sig.begins_with("disc:"):
+		var m := _main()
+		if m != null and m.has_method("start_discipline"):
+			ScreenTransition.run(_start_disc_now.bind(m, sig.substr(5)))
+		return
 	# Les prévisions et le lancement de session prennent la main : le menu s'efface.
 	if sig == "open_forecast":
 		# la carte a sa propre ouverture (même balayage)
@@ -499,6 +580,12 @@ func _emit_now(sig: String) -> void:
 	if sig in ["start_free", "start_race", "start_storm", "resume", "restart", "open_forecast", "open_setup"]:
 		hide_all()
 	emit_signal(sig)
+
+func _start_disc_now(m: Node, id: String) -> void:
+	hide_all()
+	if "paused" in m:
+		m.set("paused", false)
+	m.call("start_discipline", id)
 
 ## Nœud principal (main.gd), trouvé en remontant les parents : on n'en dépend pas en dur.
 func _main() -> Node:
@@ -548,6 +635,9 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif _page == Page.MODES:
 		_show(Page.MAIN)
+		get_viewport().set_input_as_handled()
+	elif _page == Page.RACES:
+		_show(Page.MODES)
 		get_viewport().set_input_as_handled()
 	elif _page == Page.PAUSE:
 		_emit("resume")

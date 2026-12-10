@@ -657,6 +657,8 @@ func _race_prompt() -> Dictionary:
 	var dist := Vector2(pos3.x, pos3.z).distance_to(xz)
 	if dist > 35.0 or str(_d.get("state", "")) != "sailing":
 		return {}
+	if str(race.get("next_mark", "")).begins_with("Porte"):
+		return {}
 	var up := absf(_f("twa_deg")) < 90.0
 	var txt := ("Virez" if up else "Empannez") + (" MAINTENANT" if dist < 12.0 else " à la bouée")
 	return {"id": "mark_now" if dist < 12.0 else "mark", "action": "manoeuvre", "text": txt,
@@ -760,9 +762,16 @@ func _draw_top_left(_vp: Vector2) -> void:
 	var storming: bool = storm is Dictionary and not storm.is_empty()
 	if storming:
 		y = _draw_storm(Vector2(m, y), storm) + _p(14)
+	# disciplines (vitesse, vague, freestyle) : bloc de manche, voir scripts/game/disciplines.gd
+	var disc = _d.get("disc", {})
+	var in_disc: bool = disc is Dictionary and not disc.is_empty()
+	if in_disc:
+		y = _draw_disc(Vector2(m, y), disc) + _p(14)
 	var sc := _f("score")
 	var combo := int(_f("combo", 1.0))
-	if racing or storming or sc > 0.0 or combo > 1:
+	if in_disc and bool(disc.get("hide_score", false)):
+		pass
+	elif racing or storming or in_disc or sc > 0.0 or combo > 1:
 		_t(Vector2(m, y + _p(12)), "score", 10, WHITE_DIM, -1, 2)
 		var w := _t(Vector2(m, y + _p(38)), _thousands(roundi(_score_shown)), 22, WHITE, -1, 1)
 		var cx := m + w + _p(12)
@@ -800,6 +809,27 @@ func _draw_storm(pos: Vector2, st: Dictionary) -> float:
 	_t(Vector2(x, y + _p(30)), txt, 30, col, -1, 1)
 	_t(Vector2(x, y + _p(50)), "record  " + _thousands(int(st.get("best", 0))) + ("   ·   R pour rejouer" if done else ""), 11, WHITE_DIM, -1, 2)
 	return y + _p(50)
+
+## Disciplines : titre, grand chiffre (chrono, note, vitesse), barre d'avancement, lignes d'infos.
+func _draw_disc(pos: Vector2, st: Dictionary) -> float:
+	var x := pos.x
+	var y := pos.y + _p(12)
+	_t(Vector2(x, y), str(st.get("title", "")), 10, WHITE_DIM, -1, 2)
+	var col := WHITE
+	if bool(st.get("warn", false)):
+		col = WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * absf(sin(_time * 6.0)))
+	_t(Vector2(x, y + _p(30)), str(st.get("big", "")), 30, col, -1, 1)
+	y += _p(30)
+	if st.has("bar"):
+		var bw := _p(220)
+		var by := y + _p(8)
+		_ln(Vector2(x, by), Vector2(x + bw, by), WHITE_FAINT, 1.0)
+		draw_line(Vector2(x, by), Vector2(x + bw * clampf(float(st.bar), 0.0, 1.0), by), WHITE, maxf(1.0, _p(3)), true)
+		y += _p(8)
+	for l in st.get("lines", []):
+		y += _p(20)
+		_t(Vector2(x, y), str(l), 11, WHITE_DIM, -1, 2)
+	return y
 
 func _thousands(n: int) -> String:
 	var t := str(absi(n))

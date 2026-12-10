@@ -31,10 +31,24 @@ const YELLOW_LINE := Color(1.0, 0.55, 0.1)
 ## chaque empannage. Le premier bord est le départ au travers.
 const LEGS := [[100.0, 260.0], [130.0, 230.0], [135.0, 230.0], [125.0, 210.0]]
 const SCALES := [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+## Formats : "downwind" = Downwind Slalom (bouées en zigzag qui descendent sous le vent),
+## "fig8" = Figure 8 Slalom (deux bouées alignées en travers du vent, on enchaîne des huit
+## en empannant autour de chacune, départ et arrivée sur la ligne entre les deux).
+## "classic" = régate classique (parcours banane) : départ en bas, une bouée au vent à
+## contourner, une porte sous le vent (deux bouées, on passe entre), re-bouée au vent, arrivée
+## au portant sur la ligne de départ.
+const FORMATS := {"classic": "Régate classique", "downwind": "Downwind Slalom", "fig8": "Figure 8 Slalom"}
+const CLASSIC_LEN := 340.0    # ligne de départ -> bouée au vent (m)
+const GATE_UP := 70.0         # porte sous le vent : à 70 m au-dessus de la ligne
+const GATE_HALF := 20.0       # porte de 40 m
+const ROUND_RADIUS := 45.0
+const FIG8_GAP := 300.0       # distance entre les deux bouées du huit (m)
+const FIG8_LAPS := 2          # tours (un tour = bouée B puis bouée A)
 ## Récifs de secours si main ne les expose pas : [x, z, rayon].
 const REEFS_FALLBACK := [[-330.0, -400.0, 55.0], [190.0, -470.0, 50.0], [650.0, -1020.0, 60.0]]
 
 var main = null
+var format := "downwind"
 var active := false
 var phase := ""
 var _line_side := 0.0      # distance signée à la ligne active (> 0 : au-delà)
@@ -51,6 +65,7 @@ var leg_best: Array = []
 var start_c := Vector2(0.0, -500.0)    # centre de la ligne de départ
 var finish_c := Vector2(0.0, -700.0)   # centre de la ligne d'arrivée
 var gybe_marks: Array = []             # Vector2 des bouées d'empannage
+var mark_kinds: Array = []             # "gybe" (empannage), "round" (bouée au vent), "gate" (porte)
 var headings: Array = []               # Vector2 : cap de chaque bord
 var leg_lens: Array = []
 var course_len := 0.0
@@ -83,7 +98,10 @@ func setup(m) -> void:
 	_show_buoys(false)
 
 
-func start() -> void:
+func start(fmt: String = "") -> void:
+	if FORMATS.has(fmt):
+		format = fmt
+	_placed = false
 	_place_course()
 	_load_best()
 	active = true
@@ -101,7 +119,12 @@ func start() -> void:
 	_show_buoys(true)
 	_update_buoys(0.0, true)
 	sound.emit("horn")
-	message.emit("Slalom : départ dans 45 s. Restez derrière la ligne.", "info")
+	var how := "empannez à chaque bouée en descendant sous le vent"
+	if format == "fig8":
+		how = "%d tours en huit autour des deux bouées" % FIG8_LAPS
+	elif format == "classic":
+		how = "bouée au vent, porte sous le vent, bouée au vent, arrivée au portant"
+	message.emit("%s : départ dans 45 s, %s. Restez derrière la ligne." % [FORMATS[format], how], "info")
 
 
 func stop() -> void:
@@ -173,7 +196,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 					splits.append(elapsed)
 					message.emit("Départ ! Cap sur la bouée 1", "good")
 			elif leg < n_legs:
-				_track_gybe(pp)
+				_track_mark(pp)
 			elif _crossed(side, lat):
 				_finish()
 		"finished":
@@ -204,7 +227,13 @@ func hud_data() -> Dictionary:
 	elif phase == "finished":
 		label = "Arrivée"
 	elif phase == "racing" and leg >= 1 and leg < n_legs:
-		label = "Bouée %d (empannez)" % leg
+		match _kind(leg - 1):
+			"round":
+				label = "Bouée au vent (contournez-la)"
+			"gate":
+				label = "Porte sous le vent (passez entre les deux)"
+			_:
+				label = "Bouée %d (empannez)" % leg
 	elif phase == "racing" and leg == n_legs:
 		label = "Ligne d'arrivée"
 	return {
@@ -266,19 +295,10 @@ func _place_course() -> void:
 	var found := false
 	for sc in SCALES:
 		for s0 in [1.0, -1.0]:
-			var hs: Array = []
-			var ls: Array = []
-			var side: float = s0
-			for lg in LEGS:
-				hs.append(_heading(_t, lg[0], side))
-				ls.append(lg[1] * sc)
-				side = -side
-			# Décalage des points du parcours par rapport au départ.
-			var offs: Array = [Vector2.ZERO]
-			var acc := Vector2.ZERO
-			for k in hs.size():
-				acc += hs[k] * ls[k]
-				offs.append(acc)
+			var shp := _shape(sc, s0)
+			var hs: Array = shp[0]
+			var ls: Array = shp[1]
+			var offs: Array = shp[2]
 			var centroid := Vector2.ZERO
 			for o in offs:
 				centroid += o
@@ -296,18 +316,61 @@ func _place_course() -> void:
 		if found:
 			break
 	if not found:
-		var hs: Array = []
-		var ls: Array = []
-		var offs: Array = [Vector2.ZERO]
-		var side := 1.0
-		for lg in LEGS:
-			hs.append(_heading(_t, lg[0], side))
-			ls.append(lg[1] * 0.5)
-			offs.append(offs[-1] + hs[-1] * ls[-1])
-			side = -side
-		_apply_course(Vector2(0.0, -600.0), hs, ls, offs)
+		var shp := _shape(0.5, 1.0)
+		_apply_course(Vector2(0.0, -600.0), shp[0], shp[1], shp[2])
 		push_warning("Race : aucun parcours de slalom sûr trouvé, placement par défaut")
 	_placed = true
+
+
+## Forme du parcours selon le format : [caps des bords, longueurs, décalages des points depuis
+## le départ]. sc = échelle (on rétrécit si ça ne rentre pas), s0 = côté du premier bord.
+func _shape(sc: float, s0: float) -> Array:
+	var hs: Array = []
+	var ls: Array = []
+	var offs: Array = [Vector2.ZERO]
+	if format == "classic":
+		var up := -_t
+		var w := up * CLASSIC_LEN * maxf(sc, 0.6)
+		var g := up * GATE_UP
+		var pts := [w, g, w, Vector2.ZERO]
+		var prev := Vector2.ZERO
+		for q in pts:
+			var d: Vector2 = q - prev
+			hs.append(d.normalized())
+			ls.append(d.length())
+			offs.append(q)
+			prev = q
+		return [hs, ls, offs]
+	if format == "fig8":
+		# travers pur dans les deux sens ; départ au milieu, cap sur B, puis A, B, A... et
+		# retour sur la ligne du milieu dans le sens du départ
+		var p := _heading(_t, 90.0, s0)
+		var gap := FIG8_GAP * sc
+		var b := p * gap * 0.5
+		var a := -p * gap * 0.5
+		var pts: Array = []
+		for i in FIG8_LAPS:
+			pts.append(b)
+			pts.append(a)
+		pts.append(Vector2.ZERO)
+		var prev := Vector2.ZERO
+		for q in pts:
+			var d: Vector2 = q - prev
+			hs.append(d.normalized())
+			ls.append(d.length())
+			offs.append(q)
+			prev = q
+		return [hs, ls, offs]
+	var side: float = s0
+	for lg in LEGS:
+		hs.append(_heading(_t, lg[0], side))
+		ls.append(lg[1] * sc)
+		side = -side
+	var acc := Vector2.ZERO
+	for k in hs.size():
+		acc += hs[k] * ls[k]
+		offs.append(acc)
+	return [hs, ls, offs]
 
 
 func _apply_course(s: Vector2, hs: Array, ls: Array, offs: Array) -> void:
@@ -318,8 +381,12 @@ func _apply_course(s: Vector2, hs: Array, ls: Array, offs: Array) -> void:
 	for l in ls:
 		course_len += l
 	gybe_marks = []
+	mark_kinds = []
 	for k in range(1, offs.size() - 1):
 		gybe_marks.append(s + offs[k])
+		mark_kinds.append("gybe")
+	if format == "classic":
+		mark_kinds = ["round", "gate", "round"]
 	finish_c = s + offs[-1]
 	_build_buoys()
 
@@ -451,6 +518,51 @@ func _reset_gybe() -> void:
 	_min_dist = 999.0
 
 
+func _kind(k: int) -> String:
+	return str(mark_kinds[k]) if k >= 0 and k < mark_kinds.size() else "gybe"
+
+
+## Bouée au vent : on en fait le tour (90° au moins, dans un sens ou l'autre) en passant au
+## vent d'elle. Porte : on passe entre les deux bouées en descendant sous le vent.
+var _gate_prev := 0.0
+var _gate_have := false
+func _track_mark(pp: Vector2) -> void:
+	var k := leg - 1
+	match _kind(k):
+		"gybe":
+			_track_gybe(pp)
+		"round":
+			var m: Vector2 = gybe_marks[k]
+			var rel := pp - m
+			if rel.length() > ROUND_RADIUS:
+				if _in_zone:
+					_reset_gybe()
+				return
+			var ang := atan2(rel.y, rel.x)
+			if not _in_zone:
+				_reset_gybe()
+				_in_zone = true
+				_prev_ang = ang
+				_entry_speed = _speed
+				return
+			_sweep += wrapf(ang - _prev_ang, -PI, PI)
+			_prev_ang = ang
+			if rel.dot(_t) < 0.0:
+				_downwind_seen = true   # ici : passé au vent de la bouée
+			if absf(_sweep) >= deg_to_rad(90.0) and _downwind_seen:
+				_mark_done(k)
+		"gate":
+			var g: Vector2 = gybe_marks[k]
+			var sd := (pp - g).dot(_t)
+			var lat := (pp - g).dot(Vector2(-_t.y, _t.x))
+			if _gate_have and _gate_prev < 0.0 and sd >= 0.0 and absf(lat) <= GATE_HALF + 3.0:
+				_gate_have = false
+				_mark_done(k)
+				return
+			_gate_prev = sd
+			_gate_have = true
+
+
 ## Empannage autour de la bouée du bord en cours : la planche tourne autour de la bouée
 ## dans le sens de l'empannage (par le vent arrière), balayage d'au moins 90°.
 func _track_gybe(pp: Vector2) -> void:
@@ -505,7 +617,7 @@ func _mark_done(k: int) -> void:
 	sound.emit("beep")
 	# Empannage propre : vitesse gardée, pas d'arrêt, serré à la bouée.
 	var keep := _speed / maxf(_entry_speed, 0.1)
-	if _entry_speed > 5.0 and _min_speed > 3.5 and keep > 0.7:
+	if _kind(k) == "gybe" and _entry_speed > 5.0 and _min_speed > 3.5 and keep > 0.7:
 		var bonus := 100
 		if keep > 0.85:
 			bonus += 50
@@ -515,10 +627,17 @@ func _mark_done(k: int) -> void:
 		message.emit("+%d empannage propre" % bonus, "trick")
 	leg += 1
 	_reset_gybe()
+	_gate_have = false
 	if leg == headings.size():
 		message.emit("Dernier bord : cap sur l'arrivée", "info")
 	else:
-		message.emit("Cap sur la bouée %d" % leg, "info")
+		match _kind(leg - 1):
+			"round":
+				message.emit("Cap sur la bouée au vent : remontez en tirant des bords", "info")
+			"gate":
+				message.emit("Cap sur la porte sous le vent", "info")
+			_:
+				message.emit("Cap sur la bouée %d" % leg, "info")
 
 
 func _finish() -> void:
@@ -554,7 +673,8 @@ static func _fmt_delta(d: float) -> String:
 
 ## Clé de record : les temps ne se comparent que sur un parcours de même longueur.
 func _course_key() -> String:
-	return "slalom_%d" % int(round(course_len / 10.0) * 10.0)
+	var pre: String = {"fig8": "fig8", "classic": "banane"}.get(format, "slalom")
+	return "%s_%d" % [pre, int(round(course_len / 10.0) * 10.0)]
 
 
 func _load_best() -> void:
@@ -660,7 +780,12 @@ func _build_buoys() -> void:
 	_make_meshes()
 	var want: Array = []   # [nom, cylindre?, pos]
 	for k in gybe_marks.size():
-		want.append(["Empannage%d" % (k + 1), true, gybe_marks[k]])
+		if _kind(k) == "gate":
+			var gp := Vector2(-_t.y, _t.x) * GATE_HALF
+			want.append(["PorteA%d" % (k + 1), true, gybe_marks[k] - gp])
+			want.append(["PorteB%d" % (k + 1), true, gybe_marks[k] + gp])
+		else:
+			want.append(["Empannage%d" % (k + 1), true, gybe_marks[k]])
 	if not headings.is_empty():
 		var h0: Vector2 = headings[0]
 		var hl: Vector2 = headings[-1]

@@ -35,6 +35,7 @@ var mode := "menu"       # menu, free, race, setup
 var nazare := false      # mode libre avec houle géante (Nazaré)
 var storm := false       # STORM CHALLENGE : tempête au bord de la côte, figures chronométrées
 var challenge: StormChallenge
+var disc: Disciplines     # VITESSE, VAGUE, FREESTYLE (scripts/game/disciplines.gd)
 const STORM_SAIL_M2 := 5.0
 var hour := 14.0         # horloge de la journée de navigation (9 h → 19 h, 1 h de jeu = 6 min réelles)
 var paused := false
@@ -218,6 +219,10 @@ func _build() -> void:
 	challenge.terrain = terrain
 	add_child(challenge)
 	challenge.message.connect(_on_notify)
+	disc = Disciplines.new()
+	add_child(disc)
+	disc.setup(self)
+	disc.message.connect(_on_notify)
 
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -307,6 +312,8 @@ func free_spawn() -> Dictionary:
 	# un peu abattu pour partir au planing
 	p = (p + d * 0.35).normalized()
 	var spawn := Vector3(-96.0, 0.0, -95.0)
+	if disc != null and disc.is_active():
+		return disc.spawn()
 	if storm:
 		spawn = StormChallenge.SPAWN
 	elif nazare:
@@ -316,6 +323,7 @@ func free_spawn() -> Dictionary:
 
 ## FREE : balade libre sur la Baie du Phare, météo tirée au hasard (de petit temps à grand frais).
 func start_free(level: int = -1) -> void:
+	disc.stop()
 	_set_storm(false)
 	_set_nazare(false)
 	race.stop()
@@ -328,6 +336,7 @@ func start_free(level: int = -1) -> void:
 
 ## Mode Nazaré : mode libre sur une houle géante qui arrive en séries.
 func start_nazare() -> void:
+	disc.stop()
 	_set_storm(false)
 	race.stop()
 	mode = "free"
@@ -350,6 +359,9 @@ func _set_nazare(on: bool) -> void:
 		ocean.update_waves()
 
 func start_race() -> void:
+	if menu and "race_format" in menu:
+		race.format = menu.race_format
+	disc.stop()
 	_set_storm(false)
 	_set_nazare(false)
 	weather.set_level(int(Settings.meteo))
@@ -362,6 +374,7 @@ func start_race() -> void:
 ## STORM CHALLENGE : coup de vent forcé en tempête, grosses vagues de bord, ciel noir et pluie ;
 ## départ devant la plage et 3 minutes pour marquer un maximum de points en figures.
 func start_storm() -> void:
+	disc.stop()
 	race.stop()
 	_set_nazare(false)
 	mode = "free"
@@ -370,6 +383,17 @@ func start_storm() -> void:
 	player.respawn(free_spawn())
 	camera.reset()
 	challenge.start()
+
+## Disciplines de compétition : "speed" (VITESSE), "wave" (VAGUE), "freestyle" (FREESTYLE).
+## Même map pour l'instant ; la discipline règle vent, mer et voile, et place le planchiste.
+func start_discipline(id: String) -> void:
+	race.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	mode = "free"
+	_enter_game()
+	disc.start(id)
+	camera.reset()
 
 func _set_storm(on: bool) -> void:
 	if storm == on:
@@ -416,6 +440,7 @@ func _loading_done() -> void:
 
 func _to_menu_now() -> void:
 	race.stop()
+	disc.stop()
 	_set_storm(false)
 	mode = "menu"
 	paused = false
@@ -488,6 +513,8 @@ func _restart_now() -> void:
 	menu.hide_all()
 	if mode == "race":
 		start_race()
+	elif disc.is_active():
+		start_discipline(disc.id)
 	elif storm:
 		start_storm()
 	elif nazare:
@@ -613,7 +640,7 @@ func _sync_pause() -> void:
 		return
 	_sim_frozen = want
 	var pm := Node.PROCESS_MODE_DISABLED if want else Node.PROCESS_MODE_INHERIT
-	for n: Node in [player, props, weather, race, ocean, challenge]:
+	for n: Node in [player, props, weather, race, ocean, challenge, disc]:
 		if n != null:
 			n.process_mode = pm
 
@@ -696,6 +723,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			_map_from_game = true
 		elif e.is_action_pressed("recommencer") and storm and challenge.done:
 			start_storm()
+		elif e.is_action_pressed("recommencer") and disc.is_active():
+			disc.on_restart()
 		elif e.is_action_pressed("recommencer"):
 			player.respawn(race.get_spawn() if mode == "race" else free_spawn())
 			camera.reset()
@@ -730,6 +759,9 @@ func _process(delta: float) -> void:
 				race.update(dt, player.pos)
 			elif storm:
 				challenge.update(dt, player.score)
+			elif disc.is_active():
+				disc.update(dt)
+				disc.after_player(dt)
 		if not photo.active:
 			camera.follow(dt)
 	if _respawn_t >= 0.0:
@@ -785,6 +817,7 @@ func _process(delta: float) -> void:
 		d["race"] = race.hud_data() if mode == "race" else {}
 		d["marks"] = race.mark_positions() if mode == "race" else []
 		d["storm"] = challenge.hud_data() if storm else {}
+		d["disc"] = disc.hud_data() if disc.is_active() else {}
 		d["fps"] = Engine.get_frames_per_second()
 		d["meteo"] = weather.label()
 		d["meteo_level"] = weather._lvl()

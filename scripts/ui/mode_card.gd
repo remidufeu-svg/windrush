@@ -11,6 +11,7 @@ var subtitle := ""
 var detail := ""
 var preview: Texture2D
 var logo: Texture2D          # remplace le titre texte (STORM CHALLENGE)
+var diagram := ""            # schéma du parcours dessiné en blanc : classic, downwind, fig8
 var skew_k := UITheme.BUTTON_SKEW
 
 var _hot := 0.0
@@ -85,9 +86,13 @@ func _draw() -> void:
 			var q := Vector2(p.x / size.x, (p.y + lift) / size.y)
 			uvs.append(Vector2(0.5 + (q.x - 0.5) * su, 0.5 + (q.y - 0.5) * sv))
 		var tint := Color(1, 1, 1).lerp(Color(0.72, 0.74, 0.78), 1.0 - _hot)
+		if diagram != "":
+			tint = tint * Color(0.6, 0.62, 0.66)
 		draw_polygon(pts, PackedColorArray([tint, tint, tint, tint]), uvs, preview)
 	else:
 		draw_colored_polygon(pts, Color(0.1, 0.13, 0.17))
+	if diagram != "":
+		_draw_diagram(s, lift)
 	# dégradé sombre en bas pour lire le texte
 	var h := size.y
 	var t0 := 0.42
@@ -112,9 +117,19 @@ func _draw() -> void:
 	if logo != null:
 		var lw := minf(dw, 300.0 * s)
 		var lh := lw * float(logo.get_height()) / float(logo.get_width())
+		# vignette basse (deux rangées) : le logo ne dépasse pas la moitié de la hauteur
+		var lmax := size.y * 0.42
+		if lh > lmax:
+			lw *= lmax / lh
+			lh = lmax
 		draw_texture_rect(logo, Rect2(Vector2(x, y - lh), Vector2(lw, lh)), false)
 	elif title != "":
-		UITheme.text(self, UITheme.font_num(), Vector2(x, y), title, int(72 * s), Color.WHITE)
+		# taille réduite si le titre est plus large que la vignette
+		var fs := int(72 * s)
+		var tw := UITheme.font_num().get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		if tw > dw:
+			fs = int(float(fs) * dw / tw)
+		UITheme.text(self, UITheme.font_num(), Vector2(x, y), title, fs, Color.WHITE)
 	# cran blanc sous la vignette au survol / focus
 	if _hot > 0.0:
 		var bh := 6.0 * s
@@ -146,3 +161,65 @@ func _wrap(pos: Vector2, txt: String, width: float, fsize: int, col: Color, _up:
 		UITheme.text(self, f, Vector2(pos.x, y), l, fsize, col)
 		y += lh
 	return pos.y - lh * float(lines.size())
+
+
+## Schéma du parcours en haut de la vignette : flèche du vent, bouées, trajectoire. Blanc simple.
+func _draw_diagram(s: float, lift: float) -> void:
+	var h := size.y
+	var k := _sk()
+	var top := h * 0.1 - lift
+	var bot := h * 0.46 - lift
+	var cx := (size.x - k) * 0.5 + k * (1.0 - 0.28)
+	var w := (size.x - k) * 0.32
+	var col := Color(1, 1, 1, 0.92)
+	var dim := Color(1, 1, 1, 0.55)
+	var lw := maxf(1.5, 2.0 * s)
+	# vent : flèche vers le bas à gauche
+	var ax := cx - w - 34.0 * s
+	draw_line(Vector2(ax, top), Vector2(ax, top + 44.0 * s), dim, lw)
+	draw_colored_polygon(PackedVector2Array([Vector2(ax - 7 * s, top + 40 * s), Vector2(ax + 7 * s, top + 40 * s), Vector2(ax, top + 54 * s)]), dim)
+	UITheme.text(self, UITheme.font_caps(2), Vector2(ax - 10 * s, top - 8 * s), "VENT", int(11 * s), dim)
+	var marks: Array = []
+	var path := PackedVector2Array()
+	match diagram:
+		"classic":
+			var wm := Vector2(cx, top + 8 * s)
+			var g1 := Vector2(cx - 16 * s, bot - 40 * s)
+			var g2 := Vector2(cx + 16 * s, bot - 40 * s)
+			marks = [wm, g1, g2]
+			# ligne de départ en bas (deux petits repères)
+			draw_line(Vector2(cx - 40 * s, bot), Vector2(cx + 40 * s, bot), dim, 1.0)
+			# remontée en bords, puis descente au portant
+			# remontée en 4 bords réguliers, tour de la bouée, descente droite vers la porte
+			path.append(Vector2(cx, bot))
+			var n := 4
+			for i in n:
+				var y := lerpf(bot, wm.y - 8 * s, float(i + 1) / n)
+				var x := cx + (w * 0.45 if i % 2 == 0 else -w * 0.45)
+				if i == n - 1:
+					x = cx - 12 * s
+				path.append(Vector2(x, y))
+			path.append(wm + Vector2(12 * s, -8 * s))
+			path.append(wm + Vector2(14 * s, 10 * s))
+			path.append(Vector2(cx + 2 * s, bot - 34 * s))
+		"downwind":
+			var n := 4
+			for i in n:
+				var t := float(i) / (n - 1)
+				marks.append(Vector2(cx + (w if i % 2 == 0 else -w), lerpf(top + 10 * s, bot - 10 * s, t)))
+			for i in 61:
+				var t := float(i) / 60.0
+				var y := lerpf(top - 4 * s, bot + 6 * s, t)
+				var x := cx + w * 1.12 * cos(t * PI * 3.0)
+				path.append(Vector2(x, y))
+		"fig8":
+			var ym := (top + bot) * 0.5
+			marks = [Vector2(cx - w, ym), Vector2(cx + w, ym)]
+			for i in 81:
+				var t := float(i) / 80.0 * TAU
+				path.append(Vector2(cx + w * 1.25 * sin(t), ym + (bot - top) * 0.32 * sin(t) * cos(t)))
+	if path.size() > 1:
+		draw_polyline(path, col, lw, true)
+	for m in marks:
+		var r := 6.0 * s
+		draw_colored_polygon(PackedVector2Array([m + Vector2(-r * 0.6, -r), m + Vector2(r * 0.6, -r), m + Vector2(r, r), m + Vector2(-r, r)]), Color(1, 1, 1, 1))

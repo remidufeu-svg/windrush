@@ -1,0 +1,163 @@
+class_name Disciplines
+extends Node
+## Disciplines de compétition, choisies dans « Choisir une map » :
+## - VITESSE (SpeedRun) : couloir de 500 m chronométré sur eau plate, au largue ;
+## - VAGUE (WaveContest) : manche notée dans les déferlantes du bord ;
+## - FREESTYLE (FreestyleContest) : figures sur eau plate, score et combos.
+## Ce nœud règle la météo et la mer de chaque discipline, place le planchiste, tient les records
+## (user://disciplines.cfg) et passe les données au HUD (clé "disc").
+
+signal message(text: String, kind: String)
+
+const SAVE_PATH := "user://disciplines.cfg"
+const MS_TO_KTS := 1.0 / 0.514444
+
+## Conditions de chaque discipline : niveau de météo (Weather.LEVELS), vent et houle imposés,
+## vagues de bord, voile imposée (0 = matériel du joueur).
+const ENV := {
+	"speed": {"level": 5, "kts": 27.0, "gust": 12.0, "swell": 0.12, "shore": false, "sail": 0.0},
+	"wave": {"level": 5, "kts": 24.0, "gust": 22.0, "swell": 1.7, "shore": true, "sail": 5.0},
+	"freestyle": {"level": 4, "kts": 19.0, "gust": 14.0, "swell": 0.12, "shore": false, "sail": 0.0},
+}
+const TITLES := {"speed": "VITESSE", "wave": "VAGUE", "freestyle": "FREESTYLE"}
+
+var main: Node
+var id := ""
+var speed: SpeedRun
+var wave: WaveContest
+var freestyle: FreestyleContest
+var hud_overlay: DisciplineHud
+var _cfg := ConfigFile.new()
+
+func setup(p_main: Node) -> void:
+	main = p_main
+	_cfg.load(SAVE_PATH)
+	speed = SpeedRun.new()
+	wave = WaveContest.new()
+	freestyle = FreestyleContest.new()
+	for d in [speed, wave, freestyle]:
+		add_child(d)
+		d.setup(main, self)
+		d.message.connect(func(t: String, k: String) -> void: message.emit(t, k))
+	# jauge de figure et repères (au-dessus du HUD, sous les menus)
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	add_child(layer)
+	hud_overlay = DisciplineHud.new()
+	hud_overlay.disc = self
+	layer.add_child(hud_overlay)
+
+func is_active() -> bool:
+	return id != ""
+
+func current() -> Node:
+	match id:
+		"speed": return speed
+		"wave": return wave
+		"freestyle": return freestyle
+	return null
+
+## Lance une discipline (main a déjà coupé les autres modes et affiché la scène de jeu).
+func start(p_id: String) -> void:
+	if id != "" and id != p_id:
+		stop()
+	id = p_id
+	_apply_env(ENV.get(id, ENV.freestyle))
+	var d := current()
+	if d == null:
+		id = ""
+		return
+	d.start()
+	main.player.score = 0
+	main.player.combo = 1
+	main.player.combo_t = 0.0
+	main.player.respawn(spawn())
+
+func stop() -> void:
+	if id == "":
+		return
+	var d := current()
+	if d != null:
+		d.stop()
+	id = ""
+	# remet la mer et la voile du joueur
+	main.waves.shore_on = Settings.get_q("shore_waves")
+	main.weather.set_level(int(Settings.meteo))
+	if main.player:
+		main.player.apply_gear()
+
+func spawn() -> Dictionary:
+	var d := current()
+	if d != null:
+		return d.spawn()
+	return {}
+
+## R : chaque discipline décide (nouveau run, manche rejouée, simple retour au départ).
+func on_restart() -> void:
+	var d := current()
+	if d != null:
+		d.restart()
+
+func update(dt: float) -> void:
+	var d := current()
+	if d == null:
+		return
+	_hold_env()
+	d.update(dt, main.player)
+
+## Visuel à poser après la physique du planchiste (figures freestyle).
+func after_player(dt: float) -> void:
+	if id == "freestyle":
+		freestyle.after_player(dt, main.player)
+
+func hud_data() -> Dictionary:
+	var d := current()
+	if d == null:
+		return {}
+	var h: Dictionary = d.hud_data()
+	h["id"] = id
+	return h
+
+# --- Records ------------------------------------------------------------------
+
+func rec(key: String, def: Variant = 0.0) -> Variant:
+	return _cfg.get_value("records", key, def)
+
+func set_rec(key: String, v: Variant) -> void:
+	_cfg.set_value("records", key, v)
+	_cfg.save(SAVE_PATH)
+
+# --- Conditions ----------------------------------------------------------------
+
+func _apply_env(e: Dictionary) -> void:
+	var w: Weather = main.weather
+	w.storm = 0.0
+	w.set_level(int(e.level))
+	# vent et houle de la discipline : eau plate pour la vitesse et le freestyle
+	w._custom = {"kts": float(e.kts), "gust": float(e.gust), "swell": float(e.swell)}
+	var t := w._target()
+	for k in w.cur:
+		w.cur[k] = t[k]
+	main.waves.shore_on = bool(e.shore)
+	w._push(true)
+	main.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if main.ocean:
+		main.ocean.update_waves()
+	var sail: float = e.sail
+	if sail > 0.0 and main.player:
+		main.player.area = sail
+		main.player.rig.configure(sail, Settings.outhaul, Settings.sail_model)
+	elif main.player:
+		main.player.apply_gear()
+
+## La météo évolutive ne doit pas changer de niveau pendant une manche (houle, vent imposés).
+func _hold_env() -> void:
+	var w: Weather = main.weather
+	if w._offset != 0:
+		w._offset = 0
+	if w._custom.is_empty():
+		var e: Dictionary = ENV.get(id, ENV.freestyle)
+		w._custom = {"kts": float(e.kts), "gust": float(e.gust), "swell": float(e.swell)}
+
+static func fmt_time(t: float) -> String:
+	return "%d:%02d" % [int(t) / 60, int(t) % 60]
