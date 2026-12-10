@@ -22,9 +22,9 @@ const WRIST_BACK := 0.08                               # poignet en retrait du t
 const WRIST_UP := 0.04                                 # poignet au-dessus de l'axe du tube (paume sur le tube)
 const ARM_EXT := 0.93                                  # bras quasi tendus au planing
 const FRONT_LEG := 0.92                                # extension de la jambe avant au planing
-const HIP_SIT := 0.77                                  # hauteur du bassin au planing (part de la jambe)
+const HIP_SIT := 0.66                                  # hauteur du bassin au planing (part de la jambe)
 const TORSO_MAX := 0.8                                 # inclinaison maxi du buste au harnais (rad)
-const HIP_OUT := 0.46                                  # bassin au vent des pieds au planing (m)
+const HIP_OUT := 0.58                                  # bassin au vent des pieds au planing (m)
 const HIPS_TO_CHEST := 0.7                             # bassin aligné sur le buste (dos moins creusé)
 
 var _sk: Skeleton3D

@@ -76,6 +76,7 @@ var lean := 0.0
 var force_ratio := 0.0
 var planing := 0.0
 var hooked := false
+var _seat := 0.0             # assise au harnais pilotée par le planing
 var _hook_manual_off := false   # le joueur a décroché exprès : pas d'accroche auto
 var in_straps := 0.0
 var stamina := 1.0
@@ -1277,6 +1278,7 @@ func _fall(kind: String, msg: String) -> void:
 		_splash_at(pos + Vector3(-sin(yaw), 0, -cos(yaw)) * 1.0, clampf(pre_speed / 12.0, 0.3, 0.9))
 
 var _sail_splash_cd := 0.0
+var _jibe_dip_cd := 0.4       # pas de chute voile plantée juste en entrant dans l'empannage
 
 ## Part de la voile sous la surface (0..1) et point moyen du contact : Vector3(part, x, z).
 func _sail_wet(t: float) -> Vector3:
@@ -1662,6 +1664,25 @@ func _update_visuals(dt: float) -> void:
 	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-(5.0 if state != S.FALL else 3.0) * (2.0 if state == S.WATER else 1.0) * dt))
 	# le gréement compense le petit tangage du planing : il reste stable dans l'espace
 	rig.transform = Transform3D(Basis(Vector3.RIGHT, -(_bob + _chop_p) * 0.85) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos())
+	if state == S.JIBE:
+		# empannage : la voile frôle ou claque à plat sur l'eau mais ne la traverse jamais.
+		# Si le virage est trop serré et qu'elle plonge franchement, elle accroche : chute.
+		var wt := _sail_wet(main.time_s)
+		if wt.x > 0.22 and absf(yaw_rate) > 1.25 and _jibe_dip_cd <= 0.0:
+			_fall("catapult", "Virage trop serré : la voile a planté dans l'eau")
+		_sail_splash_cd -= dt
+		var it := 0
+		while state == S.JIBE and wt.x > 0.0 and it < 5:
+			_rig_tilt = lerpf(_rig_tilt, 0.15, 0.22)
+			rig.transform = Transform3D(Basis(Vector3.RIGHT, -(_bob + _chop_p) * 0.85) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos())
+			if it == 0 and _sail_splash_cd <= 0.0:
+				_sail_splash_cd = 0.3
+				_splash_at(Vector3(wt.y, 0.0, wt.z), clampf(wt.x * 3.0, 0.2, 0.5))
+			wt = _sail_wet(main.time_s)
+			it += 1
+		_jibe_dip_cd = maxf(_jibe_dip_cd - dt, 0.0)
+	else:
+		_jibe_dip_cd = 0.4
 	var tw := clampf(0.3 + 0.5 * (1.0 - sheet) + 0.3 * (gust - 1.0), 0.1, 1.0)
 	# voile lattée : profil tenu, seule la chute vibre un peu
 	# haut de chute sans latte : gigote selon le vent apparent
@@ -1710,6 +1731,11 @@ func _update_visuals(dt: float) -> void:
 			var d_amt := clampf((speed - 3.5) / 9.0, 0.05, 1.0) * puff
 			if state == S.JIBE and not jibe_flipped and planing > 0.4:
 				d_amt = clampf(0.7 + absf(yaw_rate) * 0.5, 0.7, 1.0)
+			# rail qui frotte (planche gîtée, carre enfoncée) : gerbes par à-coups de ce côté
+			var rub := smoothstep(0.1, 0.28, absf(roll)) * clampf((speed - 4.0) / 6.0, 0.0, 1.0)
+			if rub > 0.0 and sin(main.time_s * 7.3) + 0.6 * sin(main.time_s * 13.1 + 1.7) > 0.4:
+				d_amt = maxf(d_amt, 0.55 + 0.45 * rub)
+				d_on = d_on or (on_water and speed > 4.0)
 			drops.set_rail(d_on, Vector3(-vis_side * 0.3, 0.05, -0.1), Vector3(-vis_side, 0.85, 0.55), d_amt, 3.0 + 4.0 * puff + 2.0 * chatter)
 	_cast_shadow()
 	if wake:
@@ -1861,13 +1887,18 @@ func _pose_rider(vis_side: float) -> void:
 			bf = bf.lerp(bf + Vector3(s * 0.45, 0.5, 0.25), _fo1)
 			ff = ff.lerp(ff + Vector3(s * 0.4, 0.45, -0.1), _fo2)
 			crouch = lerpf(crouch, 0.35, maxf(_fo1, _fo2))
+	# assis au harnais dès qu'on planche crocheté, même si la force est modérée
+	var seat_t := 0.0
+	if state == S.SAILING:
+		seat_t = smoothstep(0.2, 0.7, planing) * (0.85 if hooked else 0.5)
+	_seat += (seat_t - _seat) * clampf(get_physics_process_delta_time() * 1.5, 0.0, 1.0)
 	rider.update_pose({
 		"side": s,
 		"front_foot": ff,
 		"back_foot": bf,
 		"front_hand": _vfh,
 		"back_hand": _vbh,
-		"hip_out": clampf(lean, 0.0, 1.0),
+		"hip_out": clampf(maxf(lean, _seat), 0.0, 1.0),
 		"hang": _speed_hang,
 		"pump": _pump_e(),
 		"hooked": hooked,

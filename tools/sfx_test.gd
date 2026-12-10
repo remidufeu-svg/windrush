@@ -1,0 +1,131 @@
+extends Node
+## Test du mix audio : scénario scripté, enregistrement du bus Master dans user://mix_test.wav
+## et journal des niveaux par couche.
+
+class FakePlayer:
+	extends Node
+	var pos := Vector3(0, 0, -900)
+	var state := 0
+	var side := 1.0
+	var sheet := 0.5
+	var force_ratio := 0.3
+	var app_wind := Vector3(6, 0, 0)
+	var true_wind := Vector3(5, 0, 0)
+
+class FakeMain:
+	extends Node
+	var terrain: Terrain
+	var waves = null
+	var weather = null
+	var forecast = null
+	var menu = null
+	var paused := false
+	var mode := "menu"
+	var player
+
+var m: FakeMain
+var pl: FakePlayer
+var sfx: Sfx
+var rec: AudioEffectRecord
+var t := 0.0
+var cam: Camera3D
+var _ev := {}
+var _log_t := 0.0
+
+func _ready() -> void:
+	rec = AudioEffectRecord.new()
+	AudioServer.add_bus_effect(0, rec)
+	rec.set_recording_active(true)
+	m = FakeMain.new()
+	m.terrain = Terrain.new()
+	pl = FakePlayer.new()
+	m.player = pl
+	add_child(m)
+	cam = Camera3D.new()
+	add_child(cam)
+	cam.current = true
+	sfx = Sfx.new()
+	m.add_child(sfx)
+	sfx.setup(m)
+	print("gen_ms ", sfx.gen_ms, " streams ", sfx.streams.size(), " variants ", sfx.variants.keys())
+
+func _once(k: String) -> bool:
+	if _ev.has(k):
+		return false
+	_ev[k] = true
+	return true
+
+func _process(dt: float) -> void:
+	t += dt
+	var speed := 2.0
+	var planing := 0.0
+	var tw := 5.0
+	# 0-8 s : au large, vent faible ; 8-16 : vent fort, planing ; 16-24 : saut, chute, waterstart
+	# 24-31 : zone de vagues de bord ; 31-36 : près des rochers (phare) ; 36 : corne
+	m.mode = "menu" if t < 4.0 else "free"
+	m.paused = t > 2.0 and t < 3.0
+	if t < 8.0:
+		pl.pos = Vector3(0, 0, -900)
+	elif t < 16.0:
+		tw = 11.0
+		speed = 12.0
+		planing = 1.0
+		pl.force_ratio = 0.9
+		pl.sheet = 0.5 + 0.35 * sin((t - 8.0) * 1.6)
+		if t > 12.0 and _once("jibe"):
+			pl.state = Windsurfer.S.JIBE
+			pl.side = -1.0
+		if t > 13.0:
+			pl.state = Windsurfer.S.SAILING
+	elif t < 24.0:
+		tw = 11.0
+		speed = 10.0
+		if t > 16.0 and _once("air"):
+			pl.state = Windsurfer.S.AIR
+		if t > 17.2 and _once("land"):
+			pl.state = Windsurfer.S.SAILING
+			sfx.play("land")
+		if t > 19.0 and _once("fall"):
+			pl.state = Windsurfer.S.FALL
+			sfx.play("catapult")
+			sfx.play("sail_flap")
+		if t > 19.5 and _once("water"):
+			pl.state = Windsurfer.S.WATER
+		if t > 22.0 and _once("ws"):
+			pl.state = Windsurfer.S.WATERSTART
+		if t > 23.5 and _once("go"):
+			pl.state = Windsurfer.S.SAILING
+			sfx.play("pump")
+	elif t < 31.0:
+		tw = 7.0
+		speed = 6.0
+		pl.pos = Vector3(0, 0, -150)
+	elif t < 36.0:
+		pl.pos = Vector3(420, 0, -690)
+	else:
+		if _once("horn"):
+			sfx.play("horn")
+	pl.true_wind = Vector3(tw, 0, 0)
+	pl.app_wind = Vector3(tw, 0, -speed * 0.6)
+	cam.global_position = pl.pos + Vector3(0, 2.5, 6)
+	sfx.update({"speed_ms": speed, "planing": planing, "flutter": 0.0,
+		"app_wind_ms": pl.app_wind.length(), "in_air": pl.state == Windsurfer.S.AIR,
+		"on_water": true, "cam_pos": cam.global_position})
+	_log_t -= dt
+	if _log_t <= 0.0:
+		_log_t = 1.0
+		var s := "t=%4.1f " % t
+		for n in sfx._amb:
+			var g: float = sfx._amb_gain[n]
+			if g > 0.02:
+				s += "%s:%.2f " % [n.replace("_loop", ""), g]
+		if sfx._music:
+			s += "| music %.2f cut %d " % [sfx._music_gain, int(sfx._music_cut)]
+		print(s)
+	if t > 39.0:
+		rec.set_recording_active(false)
+		var w := rec.get_recording()
+		if w:
+			w.save_to_wav("/tmp/mix_test.wav")
+			print("saved")
+		get_tree().quit()

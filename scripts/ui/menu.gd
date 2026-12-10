@@ -12,6 +12,9 @@ signal quit_to_menu
 signal open_setup
 signal open_photo
 
+## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
+const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+
 enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES, RACES }
 
 ## Liste des commandes affichée à droite, selon le schéma choisi et la disposition du clavier.
@@ -95,7 +98,7 @@ func show_main() -> void:
 	_show(Page.MAIN)
 
 func show_pause() -> void:
-	UiSfx.play("open")
+	UI_SFX.play("open")
 	if _pause_tag != null:
 		_pause_tag.text = _session_name()
 	_show(Page.PAUSE)
@@ -602,7 +605,7 @@ func _emit(sig: String) -> void:
 		return
 	# Les prévisions et le lancement de session prennent la main : le menu s'efface.
 	if sig == "resume":
-		UiSfx.play("close")
+		UI_SFX.play("close")
 	if sig == "open_forecast":
 		# la carte a sa propre ouverture (même balayage)
 		_emit_now(sig)
@@ -673,7 +676,7 @@ func _input(e: InputEvent) -> void:
 	if not esc or e.is_echo():
 		return
 	if _page in [Page.SETTINGS, Page.MODES, Page.RACES]:
-		UiSfx.play("back")
+		UI_SFX.play("back")
 	if _page == Page.SETTINGS:
 		_close_settings()
 		get_viewport().set_input_as_handled()

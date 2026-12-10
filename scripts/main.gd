@@ -584,11 +584,11 @@ func _on_notify(text: String, kind: String) -> void:
 func _on_sound(snd: String) -> void:
 	if sfx:
 		sfx.play(snd)
-	if name == "land":
+	if snd == "land":
 		camera.impulse(0.7)
 		if weather and camera.mode >= 3:
 			weather.splash_wet(0.5)
-	elif name == "catapult" or name == "splash_big":
+	elif snd == "catapult" or snd == "splash_big":
 		camera.impulse(1.0)
 		if weather:
 			weather.splash_wet(0.9)

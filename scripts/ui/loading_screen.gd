@@ -1,6 +1,7 @@
 class_name LoadingScreen
 extends Control
-## Écran de chargement : fond bleu uni, logo et barre de progression en bas à droite.
+## Écran de chargement : photo plein écran (assets/ui/loading_bg.jpg), logo et barre de
+## progression en bas à droite sur un léger dégradé sombre.
 ## Barre blanche épaisse découpée en crans en parallélogrammes penchés. Angles droits partout.
 
 const BG_PATH := "res://assets/ui/loading_bg.jpg"
@@ -20,23 +21,30 @@ var _logo: Texture2D
 
 const GRAIN_SHADER := """
 shader_type canvas_item;
+// Filtres légers sur la photo : aberration chromatique fine, étalonnage un peu désaturé et froid,
+// vignettage doux, dégradé sombre sous le logo et la barre, grain fin animé.
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
 uniform float time = 0.0;
 float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void fragment() {
 	vec2 uv = SCREEN_UV;
-	// grain fin qui change à chaque image (12 fois par seconde)
-	float g = h(floor(FRAGCOORD.xy) + floor(time * 12.0) * 17.31) - 0.5;
-	// vignettage et assombrissement en bas à droite pour lire le titre
 	vec2 c = uv - 0.5;
-	float vig = smoothstep(0.35, 0.85, length(c * vec2(1.1, 1.0)));
-	float br = smoothstep(0.35, 1.0, uv.x * 0.55 + uv.y * 0.75);
-	float dark = clamp(vig * 0.55 + br * 0.5, 0.0, 0.85);
-	// calque sombre (lisibilité) puis grain léger par-dessus, composés en un seul « over »
-	float da = clamp(dark + 0.06, 0.0, 0.88);
-	float ga = abs(g) * 0.11;
-	vec3 gc = vec3(step(0.0, g));
-	float a = ga + da * (1.0 - ga);
-	COLOR = vec4(gc * ga / max(a, 1e-4), a);
+	vec2 ca = c * 0.0025;
+	vec3 col;
+	col.r = texture(screen_tex, uv + ca).r;
+	col.g = texture(screen_tex, uv).g;
+	col.b = texture(screen_tex, uv - ca).b;
+	float l = dot(col, vec3(0.299, 0.587, 0.114));
+	col = mix(col, vec3(l), 0.18);
+	col *= vec3(0.96, 0.99, 1.04);
+	col = mix(col, col * col * (3.0 - 2.0 * col), 0.25);
+	float vig = smoothstep(0.38, 0.9, length(c * vec2(1.15, 1.0)));
+	col *= 1.0 - vig * 0.38;
+	float br = smoothstep(0.45, 1.25, uv.x * 0.6 + uv.y * 0.8);
+	col *= 1.0 - br * 0.6;
+	float g = h(floor(FRAGCOORD.xy) + floor(time * 12.0) * 17.31) - 0.5;
+	col += g * 0.045;
+	COLOR = vec4(col, 1.0);
 }
 """
 
@@ -50,6 +58,8 @@ func _ready() -> void:
 	_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists(BG_PATH):
+		_bg.texture = load(BG_PATH)
 	if ResourceLoader.exists(LOGO_PATH):
 		_logo = load(LOGO_PATH)
 	add_child(_bg)
@@ -60,7 +70,6 @@ func _ready() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
 	_fx.material = mat
-	_fx.visible = false
 	add_child(_fx)
 	_fg = Control.new()
 	_fg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -101,7 +110,7 @@ func _process(dt: float) -> void:
 		(_fx.material as ShaderMaterial).set_shader_parameter("time", _t)
 	if _bg != null:
 		# très léger zoom lent sur la photo
-		var z := 1.0 + 0.03 * clampf(_t / 8.0, 0.0, 1.0)
+		var z := 1.0 + 0.06 * clampf(_t / 20.0, 0.0, 1.0)
 		_bg.pivot_offset = size * 0.5
 		_bg.scale = Vector2(z, z)
 	if _fg != null:

@@ -9,6 +9,9 @@ extends CanvasLayer
 ## ScreenTransition.stagger([boutons...])
 ## Au repos : calque caché, aucun traitement par image.
 
+## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
+const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+
 const OUT_S := 0.30        # sortie (on couvre)
 const IN_S := 0.55         # entrée (balayage)
 const LIGHT_OUT_S := 0.14
@@ -71,8 +74,8 @@ func _ready() -> void:
 	visible = false
 	set_process(false)
 	# sons d'interface : un seul nœud pour tout le jeu, posé avec la transition commune
-	if UiSfx._inst == null:
-		add_sibling.call_deferred(UiSfx.new())
+	if UI_SFX._inst == null:
+		add_sibling.call_deferred(UI_SFX.new())
 
 func _start(change: Callable, opts: Dictionary) -> void:
 	if _phase == 1:
@@ -99,7 +102,7 @@ func _process(delta: float) -> void:
 		_cover = minf(1.0, _cover + dt / (LIGHT_OUT_S if _light else OUT_S))
 		if _cover >= 1.0:
 			if not _light:
-				UiSfx.play("open")
+				UI_SFX.play("open")
 			_do_changes()
 			_phase = 2
 			_reveal = 0.0

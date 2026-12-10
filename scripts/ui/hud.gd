@@ -268,15 +268,14 @@ func _arrow(c: Vector2, dir: Vector2, length: float, width: float, color: Color 
 func _draw() -> void:
 	_s = UITheme.ui_scale(self)
 	var vp := size
-	if _mm != null:
-		_mm.visible = not _d.is_empty()
 	if not _d.is_empty():
 		_draw_bottom_left(vp)
 		_draw_power(vp)
 		_draw_wind(vp)
 		_draw_edge_wind(vp)
 		_draw_top_left(vp)
-		_draw_minimap(vp)
+		if _mm != null:
+			_mm.visible = false
 		_draw_hints(vp)
 		_draw_gust(vp)
 		_draw_mark_pointer()
@@ -334,16 +333,15 @@ func _draw_bottom_left(vp: Vector2) -> void:
 	var plc := WHITE_FAINT
 	if _planing_glow > 0.01:
 		plc = Color(UITheme.TURQ, 0.4 + 0.6 * _planing_glow)
-	_t(c + Vector2(0, R * 0.78 + _p(6)), "max " + UITheme.fr(vmax), 12, plc, 0, 2)
 
 	# À droite du compteur : harnais, straps, énergie (grossis)
-	# au-dessus du compteur, pour laisser la jauge de puissance seule au centre
-	var gx := m + _p(26)
-	var iy := c.y - R - _p(62)
+	# petits pictos en colonne à droite du compteur, en miroir des chiffres de la rose
+	var gx := c.x + R + _p(40)
+	var iy := c.y - _p(18)
 	var icons := [[0, bool(_d.get("hooked", false))], [1, clampf(_f("in_straps"), 0.0, 1.0)], [2, clampf(_f("stamina", 1.0), 0.0, 1.0)]]
 	for i in icons.size():
-		var ic := Vector2(gx + _p(78) * float(i), iy)
-		draw_set_transform(ic, 0.0, Vector2(1.6, 1.6))
+		var ic := Vector2(gx, iy + _p(40) * float(i))
+		draw_set_transform(ic, 0.0, Vector2(1.3, 1.3))
 		match int(icons[i][0]):
 			0:
 				_icon_harness(Vector2.ZERO, icons[i][1])
@@ -354,7 +352,7 @@ func _draw_bottom_left(vp: Vector2) -> void:
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# Au-dessus des pictos : infos courtes (les risques passent par le cercle d'action)
-	var y := c.y - R - _p(120)
+	var y := c.y - R - _p(30)
 	if _f("chatter") > 0.35:
 		_t(Vector2(m, y), "Le nez broute", 16, WHITE_DIM, -1, 1)
 		y -= _p(24)
@@ -377,40 +375,21 @@ func _draw_power(vp: Vector2) -> void:
 	if not (st in ["sailing", "tack", "jibe", "air"]):
 		return
 	var bal := clampf((_f("force_ratio", 1.0) - 1.0) / 0.6, -1.0, 1.0)
-	var sheet := clampf(_f("sheet"), 0.0, 1.0)
-	var gw := minf(_p(560), vp.x * 0.42)
-	var th := _p(12)
+	var gw := minf(_p(420), vp.x * 0.32)
+	var th := _p(4)
 	var x0 := vp.x * 0.5 - gw * 0.5
-	var y := vp.y - _p(MARGIN) - _p(30)
-	# texte au-dessus : état de la voile au centre, extrémités
-	var pc := WHITE
-	if _d.has("power") and clampf(_f("power"), -1.0, 1.0) > 0.33:
-		pc = WHITE.lerp(UITheme.CORAL, 0.6)
-	_t(Vector2(vp.x * 0.5, y - th - _p(10)), str(_d.get("power_label", "puissance")), 20, pc, 0, 2)
-	_t(Vector2(x0, y - th - _p(10)), "dévent", 12, WHITE_DIM, -1, 2)
-	_t(Vector2(x0 + gw, y - th - _p(10)), "catapulte", 12, WHITE_DIM, 1, 2)
-	# barre : fond sombre, zones rouges aux deux bouts, repère central
-	var r := Rect2(x0, y - th, gw, th)
-	draw_rect(r.grow(_p(2)), Color(SHADE, 0.45))
-	draw_rect(r, Color(1, 1, 1, 0.14))
-	draw_rect(Rect2(x0, y - th, gw * 0.18, th), Color(UITheme.CORAL, 0.75))
-	draw_rect(Rect2(x0 + gw * 0.82, y - th, gw * 0.18, th), Color(UITheme.CORAL, 0.75))
-	draw_rect(Rect2(x0 + gw * 0.18, y - th, gw * 0.64, th), Color(UITheme.TURQ, 0.28))
-	draw_rect(Rect2(x0 + gw * 0.5 - _p(1), y - th - _p(3), _p(2), th + _p(6)), WHITE_DIM)
-	# curseur d'équilibre
+	var y := vp.y - _p(MARGIN) - _p(18)
+	var warn := absf(bal) > 0.62
+	_t(Vector2(vp.x * 0.5, y - th - _p(10)), str(_d.get("power_label", "")), 13, WHITE_DIM, 0, 2)
+	draw_rect(Rect2(x0, y - th, gw, th), Color(1, 1, 1, 0.18))
+	draw_rect(Rect2(x0, y - th, gw * 0.15, th), Color(UITheme.CORAL, 0.35))
+	draw_rect(Rect2(x0 + gw * 0.85, y - th, gw * 0.15, th), Color(UITheme.CORAL, 0.35))
 	var bx := x0 + gw * (0.5 + 0.5 * bal)
-	var mc := WHITE if absf(bal) <= 0.62 else WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * sin(_time * 14.0))
-	draw_rect(Rect2(bx - _p(4), y - th - _p(7), _p(8), th + _p(14)), Color(SHADE, 0.6))
-	draw_rect(Rect2(bx - _p(2.5), y - th - _p(5), _p(5), th + _p(10)), mc)
-	# bordé : trait épais sous la jauge
-	var sy := y + _p(8)
-	draw_rect(Rect2(x0, sy, gw, _p(4)), Color(SHADE, 0.35))
-	draw_rect(Rect2(x0, sy, gw * sheet, _p(4)), WHITE_DIM)
+	var mc := WHITE if not warn else WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * sin(_time * 14.0))
+	draw_rect(Rect2(bx - _p(1.5), y - th - _p(5), _p(3), th + _p(10)), mc)
 	var smax := clampf(_f("sheet_max", 1.0), 0.0, 1.0)
 	if smax < 0.97:
-		var bl := 0.6 + 0.4 * sin(_time * 8.0)
-		draw_rect(Rect2(x0 + gw * smax, sy, gw * (1.0 - smax), _p(4)), Color(UITheme.CORAL, 0.6))
-		_t(Vector2(vp.x * 0.5, y - th - _p(40)), "surtoilé · impossible de border, choquez", 16, Color(WHITE.lerp(UITheme.CORAL, 0.5), 0.85 + 0.15 * bl), 0, 2)
+		_t(Vector2(vp.x * 0.5, y - th - _p(32)), "surtoilé : choquez", 14, Color(WHITE.lerp(UITheme.CORAL, 0.4), 0.95), 0, 2)
 
 func _icon_harness(c: Vector2, hooked: bool) -> void:
 	var col := WHITE if hooked else WHITE_FAINT
@@ -418,13 +397,11 @@ func _icon_harness(c: Vector2, hooked: bool) -> void:
 	_ln(c + Vector2(_p(9), -_p(10)), c + Vector2(0, -_p(2)), col, 1.6)
 	_ln(c + Vector2(0, _p(9)), c + Vector2(0, _p(2)), col, 1.6)
 	_arc(c + Vector2(_p(3), _p(2)), _p(3), PI, TAU, col, 1.6)
-	_t(Vector2(c.x, c.y + _p(24)), "harnais", 8, col, 0, 2)
 
 func _icon_straps(c: Vector2, v: float) -> void:
 	_arc(c + Vector2(-_p(6), _p(3)), _p(5), PI, TAU, WHITE if v > 0.25 else WHITE_FAINT, 1.6)
 	_arc(c + Vector2(_p(6), _p(3)), _p(5), PI, TAU, WHITE if v > 0.75 else WHITE_FAINT, 1.6)
 	_ln(c + Vector2(-_p(13), _p(4)), c + Vector2(_p(13), _p(4)), WHITE_DIM, 1.2)
-	_t(Vector2(c.x, c.y + _p(24)), "straps", 8, WHITE if v > 0.5 else WHITE_FAINT, 0, 2)
 
 func _icon_stamina(c: Vector2, v: float) -> void:
 	var col := WHITE
@@ -433,7 +410,6 @@ func _icon_stamina(c: Vector2, v: float) -> void:
 	_arc(c, _p(10), 0.0, TAU, WHITE_FAINT, 1.0)
 	if v > 0.005:
 		_arc(c, _p(10), -PI * 0.5, -PI * 0.5 + TAU * v, col, 2.0)
-	_t(Vector2(c.x, c.y + _p(24)), "énergie", 8, col if v < 0.25 else WHITE_DIM, 0, 2)
 
 func _draw_jibe(pos: Vector2, j: Dictionary) -> float:
 	var phi := float(j.get("phi", 0.0))
@@ -563,14 +539,12 @@ func _draw_wind(vp: Vector2) -> void:
 	var gcol := WHITE
 	if gust > 1.12:
 		gcol = WHITE.lerp(UITheme.CORAL, 0.5)
-	var infos := [["vent", "%d" % roundi(tw), "nds", gcol], ["cap", "%03d" % posmod(roundi(heading), 360), "°", WHITE],
-			["vitesse", "%d" % roundi(spd), "nds", WHITE]]
-	var y := c.y - _p(58)
+	var infos := [["%d" % roundi(tw), "nds", gcol], ["%03d" % posmod(roundi(heading), 360), "°", WHITE]]
+	var y := c.y + _p(6)
 	for inf in infos:
-		var uw := _t(Vector2(x, y), str(inf[2]), 13, WHITE_DIM, 1, 2)
-		_t(Vector2(x - uw - _p(6), y), str(inf[1]), 32, inf[3], 1, 3)
-		_t(Vector2(x, y - _p(32)), str(inf[0]), 11, WHITE_FAINT, 1, 2)
-		y += _p(58)
+		var uw := _t(Vector2(x, y), str(inf[1]), 13, WHITE_DIM, 1, 2)
+		_t(Vector2(x - uw - _p(6), y), str(inf[0]), 30, inf[2], 1, 3)
+		y += _p(44)
 	_wind_bottom = c.y - R - _p(56)
 
 ## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « OCS ».
@@ -756,9 +730,10 @@ func _draw_top_left(_vp: Vector2) -> void:
 			cx += cw + _p(10)
 		if _gain_t < 1.6 and _gain > 0:
 			var ga := clampf((1.6 - _gain_t) / 0.5, 0.0, 1.0)
-			_t(Vector2(cx, y + _p(38) - _p(10) * _gain_t), "+" + _thousands(_gain), 14, Color(WHITE.lerp(UITheme.TURQ, 0.4), ga), -1, 1)
+			_t(Vector2(cx, y + _p(38) - _p(10) * _gain_t), "+" + _thousands(_gain), 14, Color(WHITE, ga), -1, 1)
 		y += _p(54)
-	if UITheme.qget("show_fps", false):
+	var dbg = _main.get("debug_menu") if _main != null else null
+	if dbg is Control and dbg.visible:
 		_draw_fps(Vector2(m, y))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -783,7 +758,6 @@ func _draw_storm(pos: Vector2, st: Dictionary) -> float:
 func _draw_disc(pos: Vector2, st: Dictionary) -> float:
 	var x := pos.x
 	var y := pos.y + _p(12)
-	_t(Vector2(x, y), str(st.get("title", "")), 10, WHITE_DIM, -1, 2)
 	var col := WHITE
 	if bool(st.get("warn", false)):
 		col = WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * absf(sin(_time * 6.0)))
@@ -795,9 +769,6 @@ func _draw_disc(pos: Vector2, st: Dictionary) -> float:
 		_ln(Vector2(x, by), Vector2(x + bw, by), WHITE_FAINT, 1.0)
 		draw_line(Vector2(x, by), Vector2(x + bw * clampf(float(st.bar), 0.0, 1.0), by), WHITE, maxf(1.0, _p(3)), true)
 		y += _p(8)
-	for l in st.get("lines", []):
-		y += _p(20)
-		_t(Vector2(x, y), str(l), 11, WHITE_DIM, -1, 2)
 	return y
 
 func _thousands(n: int) -> String:
@@ -1090,7 +1061,7 @@ func _draw_notifs(vp: Vector2) -> void:
 		var style := 1
 		match kind:
 			"good":
-				col = Color(WHITE.lerp(UITheme.TURQ, 0.35), a)
+				col = Color(WHITE, a)
 			"warn", "bad":
 				col = Color(WHITE.lerp(UITheme.CORAL, 0.45), a)
 			"trick":
@@ -1248,7 +1219,7 @@ func _draw_gust(vp: Vector2) -> void:
 	var a := clampf(t / 0.3, 0.0, 1.0) * clampf((GUST_LIFE - t) / 0.6, 0.0, 1.0)
 	var x := vp.x - _p(MARGIN)
 	var y := _wind_bottom
-	var col := Color(WHITE.lerp(UITheme.TURQ, 0.45), a)
+	var col := Color(WHITE, a)
 	var w := _t(Vector2(x, y), str(_gust.text), 13, col, 1, 0)
 	# petit picto de vent : trois traits ondulés, le plus court en bas
 	var ix := x - w - _p(30)
@@ -1275,13 +1246,13 @@ func _draw_planing(vp: Vector2) -> void:
 		var a := clampf(k / 0.12, 0.0, 1.0) * clampf((1.6 - k) / 0.5, 0.0, 1.0)
 		var y := vp.y * 0.3
 		var slide := (1.0 - ease(clampf(k / 0.35, 0.0, 1.0), 0.25)) * _p(90)
-		var col := Color(WHITE.lerp(UITheme.TURQ, 0.25), a)
+		var col := Color(WHITE, a)
 		var w := _t(Vector2(cx - slide, y), "PLANING", 46.0, col, 0, 3)
 		for i in 5:
 			var ly := y - _p(30) + _p(9) * i
 			var len := _p(40 + 26 * ((i * 37) % 5))
 			var run := ease(clampf(k / 0.5, 0.0, 1.0), 0.3) * _p(60)
 			var x0 := cx - w * 0.5 - _p(18) - run
-			draw_line(Vector2(x0 - len, ly), Vector2(x0, ly), Color(UITheme.TURQ, 0.55 * a), maxf(1.5, _p(2)), true)
+			draw_line(Vector2(x0 - len, ly), Vector2(x0, ly), Color(WHITE, 0.45 * a), maxf(1.5, _p(2)), true)
 			var x1 := cx + w * 0.5 + _p(18) + run
-			draw_line(Vector2(x1, ly), Vector2(x1 + len * 0.6, ly), Color(UITheme.TURQ, 0.3 * a), maxf(1.0, _p(1.5)), true)
+			draw_line(Vector2(x1, ly), Vector2(x1 + len * 0.6, ly), Color(WHITE, 0.25 * a), maxf(1.0, _p(1.5)), true)

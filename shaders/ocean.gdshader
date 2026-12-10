@@ -207,15 +207,15 @@ vec2 wake_at(vec2 p) {
 	float ad = best;
 	// écartement lent et irrégulier (pas un V tiré à la règle)
 	// étroit sous la planche, puis le V s'ouvre franchement en vieillissant, avec des bords qui ondulent
-	float off = 0.05 + bage * (0.22 + 0.75 * bstr) * (0.6 + 0.4 * min(bage, 1.0)) + (n3 - 0.5) * 0.9 * min(bage, 2.0);
-	float wdt = 0.16 + bage * 0.2;
+	float off = 0.14 + (0.8 + 1.5 * bstr) * sqrt(bage) + (n3 - 0.5) * 1.0 * min(bage, 2.0);
+	float wdt = 0.2 + sqrt(bage) * 0.3;
 	float x = (ad - off) / wdt;
 	float ridge = exp(-x * x);
 	float hfade = exp(-bage / 2.6);
 	float trough = exp(-pow(ad / max(off * 0.8, 0.2), 2.0)) * exp(-bage / 1.4);
 	float h = bstr * (0.1 * ridge * hfade * lee - 0.05 * trough) * smoothstep(0.0, 0.09, bage);
 	// écume : étroite, cassée par le bruit, dissipée en ~2 s
-	float wf = 0.05 + bage * 0.16 + n1 * 0.14 * min(bage, 1.5);
+	float wf = 0.1 + sqrt(bage) * 0.2 + n1 * 0.18 * min(bage, 1.5);
 	float band = exp(-pow((ad - off) / wf, 2.0));
 	float broken = smoothstep(0.25 + bage * 0.18, 0.7 + bage * 0.1, n2 * 0.6 + n1 * 0.6);
 	float ffade = exp(-bage / 1.25);
@@ -224,10 +224,10 @@ vec2 wake_at(vec2 p) {
 	float burst = texture(smooth_tex, vec2(along * 0.45, 0.13 + sign(sd) * 0.3)).r;
 	foam *= mix(0.4, 1.35, smoothstep(0.25, 0.75, burst));
 	// gerbe à la poupe : eau blanche brassée, large et éclatée, très courte
-	float churn = exp(-pow(ad / ((0.12 + bage * 0.3) * (0.7 + 0.6 * n1)), 2.0)) * exp(-bage / 0.45);
+	float churn = exp(-pow(ad / ((0.2 + sqrt(bage) * 0.7) * (0.6 + 0.8 * n1)), 2.0)) * exp(-bage / 0.6);
 	foam = max(foam, bstr * churn * (0.35 + 0.9 * n2) * 1.4);
 	// mousse éparse qui reste un peu plus longtemps autour de la trace
-	float resid = smoothstep(0.55, 0.85, n2) * exp(-pow((ad - off) / (wf * 2.5), 2.0)) * exp(-bage / 3.5) * 0.5;
+	float resid = smoothstep(0.45, 0.8, n2) * exp(-pow((ad - off) / (wf * 3.0), 2.0)) * exp(-bage / 3.0) * 0.7;
 	foam = max(foam, bstr * resid * lee);
 	return vec2(h, foam);
 }

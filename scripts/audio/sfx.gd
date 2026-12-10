@@ -1,28 +1,56 @@
 class_name Sfx
 extends Node
-## Sons du jeu, générés par code (AudioStreamWAV 22 050 Hz, mono, 16 bits).
+## Sons du jeu : enregistrements de res://assets/sounds/ mixés en couches, et sons générés
+## par code (AudioStreamWAV 22 050 Hz) pour tout ce qui n'a pas de fichier.
 ##
-## Inspiré de la synthèse procédurale d'A. Farnell (« Designing Sound ») :
-## - vent : bruit blanc filtré passe-bas (grondement < 200 Hz) + bande médium dont la
-##   coupure suit les rafales ; vent fort = résonateur étroit qui siffle (700-1400 Hz) ;
-## - eau : bruit filtré enveloppé par impulsions (clapot), bruit aigu pour le planing ;
-## - éclaboussures : impact grave + bruit dont la coupure descend + gouttelettes
-##   (petits « pings » sinusoïdaux qui montent, comme des bulles qui se referment) ;
-## - ressac : grondement qui monte, déferlement large bande, puis nappe d'écume aiguë ;
-## - goéland : son tonal saturé à contour de hauteur montant puis descendant (« kii-ow ») ;
-## - corne : deux anches légèrement désaccordées, saturées, vers 415 Hz.
-## Les boucles sont rendues sans couture par fondu enchaîné à puissance constante.
+## Mix (couches qui se croisent selon la situation) :
+## - VENT : souffle grave + souffle fort qui siffle (générés), placés en 3D du côté d'où
+##   vient le vent apparent (le son tourne quand on change de cap) ; une deuxième couche
+##   décalée, plus faible, de l'autre côté pour l'ampleur stéréo ; enregistrement mer + vent
+##   (stéréo large) qui monte avec la force du vent ;
+## - MER : nappe du large (stéréo) qui grandit loin de la côte, vagues à mi-distance,
+##   nappe de déferlantes quand on est dans la zone de vagues de bord, ressac 3D qui suit le trait de
+##   côte le plus proche (trois sources étalées gauche/droite), mer sur les rochers près des
+##   falaises, aiguilles et récifs, déferlantes ponctuelles autour du joueur dans la zone de
+##   vagues de bord ;
+## - CARÈNE : clapot lent, planing (généré + chuintement enregistré), nage quand on est à l'eau ;
+## - ÉVÉNEMENTS : éclaboussures 3D au niveau de la planche (appel, réception, chute,
+##   catapulte, waterstart), claquement de voile (empannage, virement, pumping, catapulte),
+##   corne de départ, tempête (météo forte et Storm Challenge), cliquet d'écoute.
 ##
-## Si res://assets/sounds/<nom>.ogg|.wav|.mp3 existe, il remplace le son généré.
+## Fichiers : res://assets/sounds/<nom>.ogg|.wav|.mp3 remplace le son généré ; <nom>_1,
+## <nom>_2... (jusqu'à _12, trous permis) sont des variantes tirées au hasard.
 
 const RATE := 22050
 const SOUND_DIR := "res://assets/sounds/"
 const LOOPS := ["wind_loop", "wind_strong_loop", "water_slow_loop", "planing_loop",
-	"shore_waves_loop", "sail_flutter_loop", "board_whistle_loop"]
+	"shore_waves_loop", "sail_flutter_loop", "board_whistle_loop",
+	"sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop", "swim_loop",
+	"sea_mid_loop", "surf_zone_loop", "sea_wind_strong_loop", "storm_loop", "shore_near_loop",
+	"coast_wind_loop", "reef_loop", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop"]
 const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gulls", "horn",
-	"beep", "land", "catapult", "flip", "planing_on"]
-const SHORE_X := [-240.0, -120.0, 0.0, 120.0, 240.0]
-const POOL_SIZE := 6
+	"beep", "ratchet", "land", "catapult", "flip", "planing_on", "takeoff", "waterstart", "pump",
+	"horn_long", "sail_flap_burst"]
+## Sons sans générateur : seulement si le fichier existe.
+const FILE_ONLY := ["sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop",
+	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "sea_mid_loop",
+	"surf_zone_loop", "sea_wind_strong_loop", "storm_loop", "shore_near_loop", "coast_wind_loop",
+	"reef_loop", "sail_flap_burst", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop"]
+## Sons joués en 3D au niveau de la planche (les autres : 2D, interface et corne).
+const WORLD := ["sail_flap", "splash_small", "splash_big", "land", "catapult", "flip",
+	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst"]
+const MAX_VARIANTS := 12
+## Correction de niveau par son (dB), ajoutée au volume demandé (prises très fortes).
+const GAIN := {"horn": -9.0, "horn_long": -9.0, "beep": -4.0, "catapult": -1.0,
+	"sail_flap_burst": -2.0, "wave_break": -7.0}
+const POOL_SIZE := 4
+const POOL3D_SIZE := 8
+const SHORE_SPREAD := [-110.0, 0.0, 110.0]
+const SHORE_DB := -9.0     # ressac (sources 3D le long de la côte)
+const ROCK_DB := -7.0      # récifs et falaises
+## Atténuation de toute l'ambiance quand la musique des menus joue (dB à plein volume).
+const MENU_DUCK_DB := -16.0
+const AMB_BUS_DB := -3.0
 
 ## Génération sur plusieurs cœurs (WorkerThreadPool). Désactivable en cas de souci.
 var use_threads := true
@@ -34,22 +62,43 @@ var streams := {}
 
 var _mutex := Mutex.new()
 var _gen_names: Array = []
-var _amb := {}        # nom -> AudioStreamPlayer (boucles 2D du planchiste)
+var _amb := {}        # nom -> AudioStreamPlayer ou AudioStreamPlayer3D (couches en boucle)
 var _amb_gain := {}   # nom -> gain linéaire lissé
-var _amb_base := {"wind_loop": -5.0, "wind_strong_loop": -7.0, "water_slow_loop": -4.0,
-	"planing_loop": -8.0, "sail_flutter_loop": -6.0, "board_whistle_loop": -11.0}
+## Niveau de base de chaque couche (dB), avant le gain dynamique.
+var _amb_base := {"wind_loop": -4.0, "wind_lee": -11.0, "wind_strong_loop": -6.0,
+	"sea_wind_loop": -13.0, "sea_wind_strong_loop": -12.0, "sea_open_loop": -16.0,
+	"sea_mid_loop": -15.0, "surf_zone_loop": -12.0, "coast_wind_loop": -14.0, "storm_loop": -5.0,
+	"storm_surge_loop": -12.0, "gurgle_loop": -13.0, "water_slow_loop": -10.0,
+	"planing_loop": -11.0, "planing_hiss_loop": -15.0, "sail_flutter_loop": -6.0,
+	"board_whistle_loop": -5.0, "swim_loop": -8.0}
 var _pool: Array = []
 var _pool_i := 0
-var _shore: Array = []
+var _pool3d: Array = []
+var _pool3d_i := 0
+var _shore: Array = []     # sources 3D de ressac qui suivent la côte
+var _rocks: AudioStreamPlayer3D = null   # vagues sur les rochers et récifs du large
+var _cliff: AudioStreamPlayer3D = null   # mer au pied des falaises
+var _cliff_pts := PackedVector2Array()
 var _gulls: Array = []     # [{player, next}]
 var _flutter_prev := 0.0
 var _flap_cd := 0.0
 var _cam := Vector3.ZERO
 var _warned := {}
-## Variantes générées (grains et bulles tirés autrement) : nom -> Array d'AudioStream.
+var _state_prev := -1
+var _side_prev := 0.0
+var _surf_next := 2.0
+var _rock_t := 0.0
+var _rock_pts := PackedVector2Array()
+var _place_t := 0.0
+var _wind_lp: AudioEffectLowPassFilter = null
+var _sheet_prev := -1.0
+var _sheet_acc := 0.0
+var _tick_cd := 0.0
+## Variantes (fichiers <nom>_k ou générées avec d'autres tirages) : nom -> Array d'AudioStream.
 var variants := {}
 const VARIANTS := {"splash_big": 3, "catapult": 3}
-const PITCH_VAR := {"splash_big": 0.08, "catapult": 0.08}
+const PITCH_VAR := {"splash_big": 0.08, "catapult": 0.08, "wave_break": 0.1, "sail_flap": 0.1,
+	"pump": 0.08, "ratchet": 0.0, "horn": 0.0, "horn_long": 0.0, "beep": 0.0}
 
 
 # --- API --------------------------------------------------------------------
@@ -58,8 +107,10 @@ func setup(m) -> void:
 	main = m
 	_ensure_bus("Ambiance")
 	_ensure_bus("Effets")
+	_ensure_bus("Vent")
 	generate_all()
 	_build_players()
+	_build_music()
 	_start_loops()
 
 
@@ -74,18 +125,74 @@ func update(d: Dictionary) -> void:
 	var in_air: bool = d.get("in_air", false)
 	var on_water: bool = d.get("on_water", true)
 	_cam = d.get("cam_pos", _cam)
+	var pl = main.get("player") if main != null else null
+	var ppos: Vector3 = pl.pos if pl != null else _cam
+	var tw := Settings.wind_ms() if pl == null else (pl.true_wind as Vector3).length()
+	var st: int = pl.state if pl != null else 0
+	var swimming := st == Windsurfer.S.WATER or st == Windsurfer.S.FALL
+	var active := on_water or in_air   # faux dans le menu, l'écran Matériel et la pause
 
+	# --- vent : deux couches, placées du côté d'où vient le vent apparent ---------
 	var wet := on_water and not in_air
-	_amb_set("wind_loop", clampf(0.12 + app / 13.0, 0.12, 1.25),
-		clampf(0.82 + app * 0.016, 0.8, 1.3), dt, 3.0)
-	_amb_set("wind_strong_loop", smoothstep(6.5, 14.0, app) * 1.1,
-		clampf(0.88 + app * 0.01, 0.85, 1.2), dt, 2.0)
+	# la vitesse se sent au vent apparent : plus fort, plus aigu (hauteur + passe-bas qui
+	# s'ouvre), et la part due à la vitesse propre de la planche pousse encore plus
+	var rush := smoothstep(3.0, 16.0, speed)
+	_amb_set("wind_loop", clampf(0.12 + app / 11.0, 0.12, 1.6),
+		clampf(0.78 + app * 0.022 + rush * 0.12, 0.78, 1.55), dt, 3.0)
+	_amb_set("wind_lee", clampf(0.1 + app / 14.0, 0.1, 1.3),
+		clampf(0.86 + app * 0.018 + rush * 0.1, 0.85, 1.45), dt, 3.0)
+	_amb_set("wind_strong_loop", smoothstep(5.5, 13.0, app) * (1.0 + 0.6 * rush),
+		clampf(0.85 + app * 0.016 + rush * 0.15, 0.85, 1.5), dt, 2.0)
+	if _wind_lp != null:
+		var fc := 500.0 * pow(2.0, clampf((app - 2.0) / 3.2, 0.0, 5.0))   # 500 Hz -> 16 kHz
+		_wind_lp.cutoff_hz = lerpf(_wind_lp.cutoff_hz, fc, clampf(dt * 4.0, 0.0, 1.0))
+	_place_wind(pl, dt)
+
+	# --- mer : large / côte / rochers / déferlantes selon la position -------------
+	var co := Vector3(-1000.0, 0.0, 0.0)
+	var terrain = main.get("terrain") if main != null else null
+	if terrain != null and terrain.has_method("coast_at"):
+		co = terrain.coast_at(ppos.x, ppos.z)
+	var offshore := smoothstep(60.0, 550.0, -co.x)
+	var seaf := clampf(0.45 + tw / 12.0, 0.45, 1.25)
+	_amb_set("sea_open_loop", (0.3 + 0.7 * offshore) * seaf, 1.0, dt, 1.0)
+	var mid := smoothstep(25.0, 140.0, -co.x) * (1.0 - smoothstep(300.0, 750.0, -co.x))
+	_amb_set("sea_mid_loop", mid * seaf, 1.0, dt, 1.0)
+	var surf_k := 1.0
+	var wv = main.get("waves") if main != null else null
+	if wv != null:
+		surf_k = 0.0 if not wv.shore_on else clampf(float(wv.surf), 0.3, 2.0)
+	_amb_set("surf_zone_loop", clampf(co.z, 0.0, 1.0) * surf_k, 1.0, dt, 1.0)
+	# mer + vent : prise de son modérée jusqu'à ~18 nœuds, puis prise de son plus ventée
+	var strong := smoothstep(8.0, 14.0, tw)
+	var breeze := smoothstep(2.5, 9.0, tw) * (1.0 - 0.7 * strong)
+	_amb_set("sea_wind_loop", breeze * (0.25 + 0.75 * offshore), 1.0, dt, 1.0)
+	_amb_set("coast_wind_loop", breeze * (1.0 - offshore), 1.0, dt, 1.0)
+	var weather = main.get("weather") if main != null else null
+	var storm := smoothstep(14.0, 21.0, tw)
+	if weather != null:
+		storm = maxf(storm, maxf(float(weather.storm), float(weather.grain_k) * 0.6))
+	_amb_set("storm_loop", storm, 1.0, dt, 0.5)
+	_amb_set("storm_surge_loop", storm, 1.0, dt, 0.5)
+	_amb_set("sea_wind_strong_loop", strong * (0.6 + 0.4 * offshore), 1.0, dt, 1.0)
+	_place_shore(terrain, ppos, dt)
+	_place_rocks(terrain, ppos, dt)
+	if active:
+		_surf_breaks(terrain, ppos, co, dt)
+
+	# --- carène et nage ----------------------------------------------------------
 	var slow := (1.0 - 0.75 * planing) * clampf(0.35 + speed / 4.0, 0.35, 1.0)
-	_amb_set("water_slow_loop", slow if wet else 0.0,
+	_amb_set("water_slow_loop", slow if wet and not swimming else 0.0,
 		clampf(0.9 + speed * 0.03, 0.9, 1.2), dt, 20.0 if in_air else 4.0)
 	var plane := planing * clampf(speed / 11.0, 0.35, 1.25)
 	_amb_set("planing_loop", plane if wet else 0.0,
 		clampf(0.8 + speed * 0.025, 0.8, 1.5), dt, 25.0 if in_air else 5.0)
+	_amb_set("planing_hiss_loop", plane * smoothstep(5.0, 12.0, speed) if wet else 0.0,
+		clampf(0.85 + speed * 0.02, 0.85, 1.4), dt, 25.0 if in_air else 5.0)
+	_amb_set("swim_loop", 0.8 if swimming and active else 0.0, 1.0, dt, 1.5)
+	# gargouillis sous la coque : planche lente ou arrêtée, et quand on est à l'eau
+	var gurgle := (1.0 - planing) * (1.0 - smoothstep(2.0, 6.0, speed)) if wet else 0.0
+	_amb_set("gurgle_loop", maxf(gurgle, 0.7 if swimming else 0.0) if active else 0.0, 1.0, dt, 2.0)
 	# sifflement d'aileron continu, façon foil : naît doucement au planing vers 14 nœuds,
 	# monte en force et en hauteur avec la vitesse (en l'air il s'éteint en douceur)
 	var wh := smoothstep(7.0, 15.0, speed) * smoothstep(0.5, 0.9, planing)
@@ -101,67 +208,417 @@ func update(d: Dictionary) -> void:
 		_flap_cd = 1.5
 	_flutter_prev = flutter
 
+	if pl != null and active:
+		_watch_player(pl, speed, app)
+	_music_update(dt)
+
 	# Goélands : cris de temps en temps, seulement si la caméra n'est pas trop loin.
 	for g in _gulls:
 		g.next -= dt
 		if g.next <= 0.0:
 			g.next = randf_range(5.0, 16.0)
-			var pl: AudioStreamPlayer3D = g.player
-			if pl.is_inside_tree() and pl.position.distance_to(_cam) < 700.0:
-				pl.pitch_scale = randf_range(0.85, 1.2)
-				pl.volume_db = randf_range(-6.0, 0.0)
-				pl.play()
+			var gp: AudioStreamPlayer3D = g.player
+			if g.follow:
+				if not active or _shore.size() < 2:
+					continue
+				gp.position = (_shore[1] as Node3D).position + Vector3(randf_range(-80.0, 80.0), 25.0, 30.0)
+			var gs := _pick("gulls")
+			if gs != null:
+				gp.stream = gs
+			if gp.is_inside_tree() and gp.position.distance_to(_cam) < 700.0:
+				gp.pitch_scale = randf_range(0.85, 1.2)
+				gp.volume_db = randf_range(-6.0, 0.0)
+				gp.play()
 
 
+## Joue un son. Les sons « du monde » (éclaboussures, voile) partent en 3D de la planche,
+## les autres (corne, bips) en 2D.
 func play(sound_name: String, volume_db := 0.0) -> void:
-	var st: AudioStream = streams.get(sound_name)
+	if sound_name == "catapult" and is_inside_tree():
+		# la voile part en vrac : rafale de claquements juste après le plongeon
+		get_tree().create_timer(0.12).timeout.connect(play.bind("sail_flap_burst", volume_db - 3.0))
+	if sound_name in WORLD and not _pool3d.is_empty():
+		var at: Vector3 = _cam
+		var pl = main.get("player") if main != null else null
+		if pl != null:
+			at = pl.pos + Vector3(0.0, 0.6, 0.0)
+		play_at(sound_name, at, volume_db)
+		return
+	var st := _pick(sound_name)
 	if st == null or _pool.is_empty() or not is_inside_tree():
+		return
+	var p := _free_player(_pool, _pool_i) as AudioStreamPlayer
+	_pool_i = (_pool_i + 1) % _pool.size()
+	p.stream = st
+	p.volume_db = volume_db + GAIN.get(sound_name, 0.0)
+	p.pitch_scale = _pitch(sound_name)
+	p.play()
+
+
+## Joue un son en 3D à une position du monde.
+func play_at(sound_name: String, at: Vector3, volume_db := 0.0) -> void:
+	var st := _pick(sound_name)
+	if st == null or _pool3d.is_empty() or not is_inside_tree():
+		return
+	var p := _free_player(_pool3d, _pool3d_i) as AudioStreamPlayer3D
+	_pool3d_i = (_pool3d_i + 1) % _pool3d.size()
+	p.stream = st
+	p.position = at
+	p.volume_db = volume_db + GAIN.get(sound_name, 0.0)
+	p.pitch_scale = _pitch(sound_name)
+	p.play()
+
+
+func _pick(sound_name: String) -> AudioStream:
+	var st: AudioStream = streams.get(sound_name)
+	if st == null:
 		if not _warned.has(sound_name):
 			_warned[sound_name] = true
 			push_warning("Sfx : son inconnu « %s »" % sound_name)
-		return
-	var p: AudioStreamPlayer = null
-	for k in _pool.size():
-		var c: AudioStreamPlayer = _pool[(_pool_i + k) % _pool.size()]
-		if not c.playing:
-			p = c
-			break
-	if p == null:
-		p = _pool[_pool_i]
-	_pool_i = (_pool_i + 1) % _pool.size()
+		return null
 	var vs: Array = variants.get(sound_name, [])
 	if vs.size() > 1:
 		st = vs[randi() % vs.size()]
+	return st
+
+
+func _pitch(sound_name: String) -> float:
+	var pv: float = PITCH_VAR.get(sound_name, 0.06)
+	return randf_range(1.0 - pv, 1.0 + pv) if pv > 0.0 else 1.0
+
+
+func _free_player(pool: Array, start: int) -> Node:
+	for k in pool.size():
+		var c = pool[(start + k) % pool.size()]
+		if not c.playing:
+			return c
+	return pool[start]
+
+
+# --- Musique des menus --------------------------------------------------------------
+
+const MUSIC_PATH := "res://assets/music/menu_music.ogg"
+## Volume du bus Musique (dB), réglable : Sfx.set_music_db().
+var music_db := -2.0
+var _music: AudioStreamPlayer = null
+var _music_lp: AudioEffectLowPassFilter = null
+var _music_cut := 20000.0
+var _music_gain := 0.0
+
+
+func set_music_db(db: float) -> void:
+	music_db = db
+	var i := AudioServer.get_bus_index("Musique")
+	if i != -1:
+		AudioServer.set_bus_volume_db(i, db)
+
+
+func _build_music() -> void:
+	var st: AudioStream = null
+	if ResourceLoader.exists(MUSIC_PATH):
+		st = load(MUSIC_PATH) as AudioStream
+	elif FileAccess.file_exists(MUSIC_PATH):
+		st = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(MUSIC_PATH))
+	if st == null:
+		return
+	if st is AudioStreamOggVorbis or st is AudioStreamMP3:
+		st.loop = true
+	if AudioServer.get_bus_index("Musique") == -1:
+		AudioServer.add_bus()
+		var i := AudioServer.bus_count - 1
+		AudioServer.set_bus_name(i, "Musique")
+		AudioServer.set_bus_send(i, "Master")
+		_music_lp = AudioEffectLowPassFilter.new()
+		_music_lp.cutoff_hz = 20000.0
+		_music_lp.resonance = 0.6
+		AudioServer.add_bus_effect(i, _music_lp)
+	else:
+		var i := AudioServer.get_bus_index("Musique")
+		for k in AudioServer.get_bus_effect_count(i):
+			if AudioServer.get_bus_effect(i, k) is AudioEffectLowPassFilter:
+				_music_lp = AudioServer.get_bus_effect(i, k)
+	set_music_db(music_db)
+	_music = AudioStreamPlayer.new()
+	_music.name = "MusiqueMenu"
+	_music.stream = st
+	_music.bus = "Musique"
+	_music.volume_db = -80.0
+	add_child(_music)
+
+
+## Musique des menus : passe-bas selon l'écran (ouverte sur l'accueil, étouffée dans les
+## sous-menus, Matériel et la carte, très étouffée en pause), fondu de sortie en jeu.
+func _music_update(dt: float) -> void:
+	if _music == null or not is_inside_tree():
+		return
+	var mode: String = str(main.get("mode")) if main != null else "menu"
+	var paused: bool = bool(main.get("paused")) if main != null else false
+	var fc = main.get("forecast") if main != null else null
+	var map_open: bool = fc != null and fc.visible
+	var cut := 20000.0
+	var gain := 1.0
+	if paused:
+		cut = 650.0
+		gain = 0.7
+	elif map_open:
+		cut = 1500.0
+	elif mode == "setup":
+		cut = 2200.0
+	elif mode == "menu":
+		var mn = main.get("menu") if main != null else null
+		var pg: int = int(mn.get("_page")) if mn != null and mn.get("_page") != null else 1
+		cut = 20000.0 if pg <= 1 else 6000.0
+	else:
+		gain = 0.0
+	# coupure lissée en échelle log ; fondu d'entrée 1,5 s, de sortie 2,5 s
+	_music_cut = exp(lerpf(log(_music_cut), log(cut), clampf(dt * 2.5, 0.0, 1.0)))
+	if _music_lp != null:
+		_music_lp.cutoff_hz = _music_cut
+	_music_gain = move_toward(_music_gain, gain, dt / (1.5 if gain > _music_gain else 2.5))
+	_music.volume_db = linear_to_db(maxf(_music_gain, 0.0001))
+	# la musique domine : l'ambiance (mer, vent) passe loin derrière dans les menus
+	var ai := AudioServer.get_bus_index("Ambiance")
+	if ai != -1:
+		AudioServer.set_bus_volume_db(ai, AMB_BUS_DB + MENU_DUCK_DB * _music_gain)
+	if _music_gain > 0.001 and not _music.playing:
+		_music.play()
+	elif _music_gain <= 0.001 and _music.playing and gain == 0.0:
+		_music.stop()
+
+
+# --- Réactions à l'état du planchiste ------------------------------------------
+
+## Sons déduits des changements d'état (sans toucher à windsurfer.gd) : appel du saut,
+## sortie de l'eau, voile qui passe de bord (empannage, virement).
+func _watch_player(pl, speed: float, app: float) -> void:
+	var st: int = pl.state
+	var sd: float = pl.side
+	if _state_prev >= 0 and st != _state_prev:
+		if st == Windsurfer.S.AIR:
+			play("takeoff", -6.0 + 5.0 * clampf(speed / 12.0, 0.0, 1.0))
+		elif st == Windsurfer.S.WATERSTART and _state_prev == Windsurfer.S.WATER:
+			play("waterstart", -3.0)
+		elif st == Windsurfer.S.SAILING and _state_prev == Windsurfer.S.WATERSTART:
+			play("splash_small", -8.0)
+	if _side_prev != 0.0 and signf(sd) != signf(_side_prev):
+		# la voile change de bord : claque (plus fort à l'empannage, vent apparent)
+		var jibe := st == Windsurfer.S.JIBE or _state_prev == Windsurfer.S.JIBE
+		play("sail_flap", (-2.0 if jibe else -7.0) + 3.0 * clampf(app / 10.0, 0.0, 1.0))
+	_state_prev = st
+	_side_prev = sd
+	_ratchet(pl)
+
+
+## Cliquet d'écoute : quand on borde ou qu'on choque, petits clics de poulie dont la
+## cadence et la hauteur montent avec la force dans la voile (retour « haptique »), plus une
+## courte vibration de la manette.
+func _ratchet(pl) -> void:
+	var sh: float = pl.sheet
+	var dt := get_process_delta_time()
+	_tick_cd -= dt
+	if _sheet_prev < 0.0 or pl.state != Windsurfer.S.SAILING:
+		_sheet_prev = sh
+		_sheet_acc = 0.0
+		return
+	_sheet_acc += sh - _sheet_prev
+	_sheet_prev = sh
+	var f := clampf(float(pl.force_ratio), 0.0, 1.5)
+	var step := lerpf(0.05, 0.022, clampf(f, 0.0, 1.0))   # plus de force : clics plus serrés
+	if absf(_sheet_acc) < step or _tick_cd > 0.0:
+		return
+	var bordering := _sheet_acc > 0.0
+	_sheet_acc -= step * signf(_sheet_acc)
+	if absf(_sheet_acc) > step * 3.0:
+		_sheet_acc = step * signf(_sheet_acc)
+	_tick_cd = 0.028
+	var st := _pick("ratchet")
+	if st == null or _pool.is_empty():
+		return
+	var p := _free_player(_pool, _pool_i) as AudioStreamPlayer
+	_pool_i = (_pool_i + 1) % _pool.size()
 	p.stream = st
-	p.volume_db = volume_db
-	var pv: float = PITCH_VAR.get(sound_name, 0.07)
-	p.pitch_scale = 1.0 if sound_name in ["horn", "beep"] else randf_range(1.0 - pv, 1.0 + pv)
+	# on borde : clic plus aigu et plus sec ; on choque : un peu plus grave
+	p.pitch_scale = (1.0 if bordering else 0.86) * (0.9 + 0.35 * f) * randf_range(0.97, 1.03)
+	p.volume_db = -15.0 + 7.0 * clampf(f, 0.0, 1.2)
 	p.play()
+	for j in Input.get_connected_joypads():
+		Input.start_joy_vibration(j, 0.08 + 0.3 * clampf(f, 0.0, 1.0), 0.0, 0.035)
+
+
+# --- Spatialisation des couches -------------------------------------------------
+
+## Vent : la couche principale vient du côté d'où souffle le vent apparent, à 6 m de la
+## caméra ; la couche « sous le vent » part de l'autre côté, décalée vers l'arrière.
+func _place_wind(pl, _dt: float) -> void:
+	var from := Vector3(0.0, 0.0, -1.0)
+	if pl != null:
+		var aw: Vector3 = pl.app_wind
+		aw.y = 0.0
+		if aw.length() > 0.3:
+			from = -aw.normalized()
+	var side := from.cross(Vector3.UP)
+	for n in ["wind_loop", "wind_strong_loop"]:
+		var p = _amb.get(n)
+		if p is AudioStreamPlayer3D:
+			p.position = _cam + from * 6.0 + side * (1.5 if n == "wind_loop" else -1.5) + Vector3.UP
+	var lee = _amb.get("wind_lee")
+	if lee is AudioStreamPlayer3D:
+		lee.position = _cam - from * 5.0 - side * 3.0
+
+
+## Ressac : trois sources sur le trait de côte, au droit du joueur et à ±110 m.
+func _place_shore(terrain, ppos: Vector3, dt: float) -> void:
+	_place_t -= dt
+	if _place_t > 0.0 or _shore.is_empty():
+		return
+	_place_t = 0.25
+	var surf := 1.0
+	var waves = main.get("waves") if main != null else null
+	if waves != null:
+		surf = 0.0 if not waves.shore_on else clampf(0.55 + 0.45 * float(waves.surf), 0.5, 1.6)
+	for i in _shore.size():
+		var x: float = ppos.x + SHORE_SPREAD[i]
+		var z := 0.0
+		if terrain != null and terrain.has_method("shore_z"):
+			z = terrain.shore_z(x)
+		var p: AudioStreamPlayer3D = _shore[i]
+		p.position = Vector3(x, 0.6, z)
+		p.volume_db = SHORE_DB + linear_to_db(maxf(surf, 0.0001))
+
+
+## Mer sur les rochers : une source 3D sur le rocher ou la tête de récif la plus proche,
+## une autre sur le pied de falaise le plus proche.
+func _place_rocks(terrain, ppos: Vector3, dt: float) -> void:
+	_rock_t -= dt
+	if _rock_t > 0.0:
+		return
+	_rock_t = 0.5
+	if _rock_pts.is_empty():
+		_build_rock_points(terrain)
+	var p2 := Vector2(ppos.x, ppos.z)
+	if _rocks != null:
+		var q := _nearest(_rock_pts, p2)
+		_rocks.position = Vector3(q.x, 1.0, q.y)
+	if _cliff != null:
+		var q := _nearest(_cliff_pts, p2)
+		_cliff.position = Vector3(q.x, 2.0, q.y)
+
+
+func _nearest(pts: PackedVector2Array, p2: Vector2) -> Vector2:
+	var best := Vector2(1e6, 1e6)
+	var bd := INF
+	for q in pts:
+		var dd := p2.distance_squared_to(q)
+		if dd < bd:
+			bd = dd
+			best = q
+	return best
+
+
+func _build_rock_points(terrain) -> void:
+	for r in Terrain.ROCKS:
+		_rock_pts.append(Vector2(r.x, r.y))
+	for r in Terrain.REEF_HEADS:
+		_rock_pts.append(Vector2(r.x, r.y))
+	if terrain != null:
+		var cf: PackedVector3Array = terrain.cliff_foot
+		var step := maxi(1, cf.size() / 150)
+		for i in range(0, cf.size(), step):
+			_cliff_pts.append(Vector2(cf[i].x, cf[i].z))
+	if _cliff_pts.is_empty():
+		_cliff_pts.append(Vector2(1e6, 1e6))
+
+
+## Déferlantes : dans la zone de vagues de bord, des vagues cassent autour du joueur
+## (devant lui vers la côte, à gauche, à droite), plus souvent quand la zone est forte.
+func _surf_breaks(_terrain, ppos: Vector3, co: Vector3, dt: float) -> void:
+	var band := co.z
+	var waves = main.get("waves") if main != null else null
+	var surf := 1.0
+	if waves != null:
+		if not waves.shore_on:
+			return
+		surf = clampf(float(waves.surf), 0.3, 2.5)
+	_surf_next -= dt * band * surf
+	if band < 0.12 or _surf_next > 0.0:
+		return
+	_surf_next = randf_range(2.5, 6.5)
+	# la côte est vers +Z (distance à la côte < 0 en mer)
+	var to_land := Vector3(0.0, 0.0, 1.0)
+	var lat := to_land.cross(Vector3.UP)
+	var at := ppos + to_land * randf_range(-15.0, 70.0) + lat * randf_range(-70.0, 70.0)
+	at.y = 0.5
+	play_at("wave_break", at, -3.0 + 4.0 * clampf(band, 0.0, 1.0))
 
 
 # --- Lecteurs -----------------------------------------------------------------
 
 func _ensure_bus(bus_name: String) -> void:
-	if AudioServer.get_bus_index(bus_name) != -1:
+	var have := AudioServer.get_bus_index(bus_name)
+	if have != -1:
+		if bus_name == "Vent":
+			for k in AudioServer.get_bus_effect_count(have):
+				if AudioServer.get_bus_effect(have, k) is AudioEffectLowPassFilter:
+					_wind_lp = AudioServer.get_bus_effect(have, k)
 		return
 	AudioServer.add_bus()
 	var i := AudioServer.bus_count - 1
 	AudioServer.set_bus_name(i, bus_name)
-	AudioServer.set_bus_send(i, "Master")
+	AudioServer.set_bus_send(i, "Ambiance" if bus_name == "Vent" else "Master")
+	if bus_name == "Vent":
+		# le vent s'éclaircit avec la vitesse (coupure pilotée dans update)
+		var lp := AudioEffectLowPassFilter.new()
+		lp.cutoff_hz = 1500.0
+		lp.resonance = 0.5
+		AudioServer.add_bus_effect(i, lp)
+		_wind_lp = lp
+		return
+	if bus_name == "Ambiance":
+		AudioServer.set_bus_volume_db(i, AMB_BUS_DB)
+	# plusieurs couches ou éclaboussures en même temps : on écrête en douceur
+	if true:
+		var lim := AudioEffectHardLimiter.new()
+		lim.ceiling_db = -0.5
+		AudioServer.add_bus_effect(i, lim)
+
+
+func _amb2d(n: String, src: String) -> void:
+	if not streams.has(src):
+		return
+	var p := AudioStreamPlayer.new()
+	p.name = "Amb_" + n
+	p.stream = streams[src]
+	p.bus = "Ambiance"
+	p.volume_db = -80.0
+	add_child(p)
+	_amb[n] = p
+	_amb_gain[n] = 0.0
+
+
+## Couche 3D sans atténuation : seule la direction compte (panoramique stéréo).
+func _amb3d(n: String, src: String) -> void:
+	if not streams.has(src):
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.name = "Amb3D_" + n
+	p.stream = streams[src]
+	p.bus = "Vent"
+	p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+	p.panning_strength = 0.8
+	p.volume_db = -80.0
+	add_child(p)
+	_amb[n] = p
+	_amb_gain[n] = 0.0
 
 
 func _build_players() -> void:
-	for n in _amb_base:
-		if not streams.has(n):
-			continue
-		var p := AudioStreamPlayer.new()
-		p.name = "Amb_" + n
-		p.stream = streams[n]
-		p.bus = "Ambiance"
-		p.volume_db = -80.0
-		add_child(p)
-		_amb[n] = p
-		_amb_gain[n] = 0.0
+	_amb3d("wind_loop", "wind_loop")
+	_amb3d("wind_lee", "wind_loop")
+	_amb3d("wind_strong_loop", "wind_strong_loop")
+	for n in ["sea_wind_loop", "sea_wind_strong_loop", "coast_wind_loop", "storm_loop",
+			"storm_surge_loop", "gurgle_loop", "sea_open_loop", "sea_mid_loop", "surf_zone_loop", "water_slow_loop", "planing_loop",
+			"planing_hiss_loop", "sail_flutter_loop", "board_whistle_loop", "swim_loop"]:
+		_amb2d(n, n)
 
 	for i in POOL_SIZE:
 		var p := AudioStreamPlayer.new()
@@ -169,29 +626,42 @@ func _build_players() -> void:
 		p.bus = "Effets"
 		add_child(p)
 		_pool.append(p)
+	for i in POOL3D_SIZE:
+		var p := AudioStreamPlayer3D.new()
+		p.name = "Fx3D%d" % i
+		p.bus = "Effets"
+		p.unit_size = 14.0
+		p.max_distance = 400.0
+		p.panning_strength = 0.9
+		p.attenuation_filter_cutoff_hz = 9000.0
+		add_child(p)
+		_pool3d.append(p)
 
 	var terrain = null
 	if main != null:
 		terrain = main.get("terrain")
 
-	# Ressac le long de la plage.
+	# Ressac : trois sources qui suivent la côte au droit du joueur.
 	if streams.has("shore_waves_loop"):
-		for x in SHORE_X:
-			var z := 0.0
-			if terrain != null and terrain.has_method("shore_z"):
-				z = terrain.shore_z(x)
+		for i in SHORE_SPREAD.size():
 			var p := AudioStreamPlayer3D.new()
-			p.name = "Ressac%d" % int(x)
-			p.stream = streams["shore_waves_loop"]
+			p.name = "Ressac%d" % i
+			# au centre la mer de Normandie (plus proche, plus riche), sur les côtés le ressac
+			var src: String = ["shore_waves_loop", "shore_near_loop", "shore_sunset_loop"][i]
+			p.stream = streams[src] if streams.has(src) else streams["shore_waves_loop"]
 			p.bus = "Ambiance"
-			p.unit_size = 22.0
-			p.max_distance = 380.0
-			p.volume_db = 2.0
-			p.pitch_scale = randf_range(0.9, 1.08)
-			p.attenuation_filter_cutoff_hz = 4000.0
-			p.position = Vector3(x, 0.6, z)   # parent = Node : position = globale
+			p.unit_size = 45.0
+			p.max_distance = 900.0
+			p.volume_db = SHORE_DB
+			p.pitch_scale = [0.94, 1.0, 1.06][i]
+			p.attenuation_filter_cutoff_hz = 3500.0
+			p.position = Vector3(SHORE_SPREAD[i], 0.6, 0.0)   # parent = Node : position = globale
 			add_child(p)
 			_shore.append(p)
+
+	# Mer sur les rochers : récifs et aiguilles du large, et pied des falaises.
+	_rocks = _rock_player("Recifs", "reef_loop" if streams.has("reef_loop") else "rocks_loop", 30.0, 420.0)
+	_cliff = _rock_player("Falaises", "rocks_loop", 40.0, 500.0)
 
 	# Goélands : falaise est et phare.
 	if streams.has("gulls"):
@@ -205,6 +675,7 @@ func _build_players() -> void:
 				y = maxf(terrain.height(x, z), 0.0) + 15.0
 			spots.append(Vector3(x, y, z))
 		spots.append(Vector3(430.0, 22.0, -720.0))
+		spots.append(Vector3.ZERO)   # dernier : suit la côte au droit du joueur
 		for i in spots.size():
 			var p := AudioStreamPlayer3D.new()
 			p.name = "Goelands%d" % i
@@ -214,7 +685,23 @@ func _build_players() -> void:
 			p.max_distance = 650.0
 			p.position = spots[i]
 			add_child(p)
-			_gulls.append({"player": p, "next": randf_range(1.0, 10.0)})
+			_gulls.append({"player": p, "next": randf_range(1.0, 10.0), "follow": i == spots.size() - 1})
+
+
+func _rock_player(nm: String, src: String, unit: float, maxd: float) -> AudioStreamPlayer3D:
+	if not streams.has(src):
+		return null
+	var p := AudioStreamPlayer3D.new()
+	p.name = nm
+	p.stream = streams[src]
+	p.bus = "Ambiance"
+	p.unit_size = unit
+	p.max_distance = maxd
+	p.attenuation_filter_cutoff_hz = 5000.0
+	p.volume_db = ROCK_DB
+	p.position = Vector3(1e6, 0.0, 1e6)
+	add_child(p)
+	return p
 
 
 ## Lance les boucles à une position aléatoire (dès que le nœud est dans l'arbre).
@@ -223,19 +710,23 @@ func _start_loops() -> void:
 		if not tree_entered.is_connected(_start_loops):
 			tree_entered.connect(_start_loops, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 		return
-	for p in _amb.values() + _shore:
+	var all: Array = _amb.values() + _shore
+	for rp in [_rocks, _cliff]:
+		if rp != null:
+			all.append(rp)
+	for p in all:
 		if not p.playing:
 			p.play(randf() * _length(p.stream) * 0.9)
 
 
 func _amb_set(n: String, target: float, pitch: float, dt: float, rate: float, up := 2.5) -> void:
-	var p: AudioStreamPlayer = _amb.get(n)
+	var p = _amb.get(n)
 	if p == null:
 		return
 	var g: float = _amb_gain[n]
 	g = move_toward(g, target, rate * dt) if target < g else move_toward(g, target, up * dt)
 	_amb_gain[n] = g
-	p.volume_db = _amb_base[n] + linear_to_db(maxf(g, 0.0001))
+	p.volume_db = _amb_base.get(n, 0.0) + linear_to_db(maxf(g, 0.0001))
 	p.pitch_scale = lerpf(p.pitch_scale, pitch, clampf(dt * 3.0, 0.0, 1.0))
 
 
@@ -249,10 +740,18 @@ func generate_all() -> void:
 	var t0 := Time.get_ticks_usec()
 	_gen_names.clear()
 	for n in LOOPS + ONESHOTS:
-		var f := _load_file(n, n in LOOPS)
+		var loop: bool = n in LOOPS
+		var f := _load_file(n, loop)
 		if f != null:
 			streams[n] = f
-		else:
+			var vs: Array = [f]
+			for k in range(1, MAX_VARIANTS + 1):
+				var v := _load_file("%s_%d" % [n, k], loop)
+				if v != null:
+					vs.append(v)
+			if vs.size() > 1:
+				variants[n] = vs
+		elif not n in FILE_ONLY:
 			_gen_names.append(n)
 			for v in range(1, VARIANTS.get(n, 1)):
 				_gen_names.append("%s#%d" % [n, v])
@@ -265,33 +764,33 @@ func generate_all() -> void:
 	gen_ms = (Time.get_ticks_usec() - t0) / 1000.0
 
 
+## Charge res://assets/sounds/<n>.ogg|.wav|.mp3 : ressource importée par Godot si elle
+## existe (jeu exporté), sinon lecture directe du fichier.
 func _load_file(n: String, loop: bool) -> AudioStream:
 	for ext in ["ogg", "wav", "mp3"]:
 		var path: String = SOUND_DIR + n + "." + ext
-		if not FileAccess.file_exists(path):
-			continue
-		var g := ProjectSettings.globalize_path(path)
 		var st: AudioStream = null
-		match ext:
-			"ogg":
-				var o := AudioStreamOggVorbis.load_from_file(g)
-				if o != null:
-					o.loop = loop
-				st = o
-			"wav":
-				var w := AudioStreamWAV.load_from_file(g)
-				if w != null and loop:
-					w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-					w.loop_begin = 0
-					w.loop_end = int(w.get_length() * w.mix_rate)
-				st = w
-			"mp3":
-				var m := AudioStreamMP3.load_from_file(g)
-				if m != null:
-					m.loop = loop
-				st = m
-		if st != null:
-			return st
+		if ResourceLoader.exists(path):
+			st = load(path) as AudioStream
+		elif FileAccess.file_exists(path):
+			var g := ProjectSettings.globalize_path(path)
+			match ext:
+				"ogg": st = AudioStreamOggVorbis.load_from_file(g)
+				"wav": st = AudioStreamWAV.load_from_file(g)
+				"mp3": st = AudioStreamMP3.load_from_file(g)
+		if st == null:
+			continue
+		if st is AudioStreamOggVorbis or st is AudioStreamMP3:
+			st.loop = loop
+		elif st is AudioStreamWAV:
+			var w := st as AudioStreamWAV
+			if loop:
+				w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+				w.loop_begin = 0
+				w.loop_end = int(w.get_length() * w.mix_rate)
+			else:
+				w.loop_mode = AudioStreamWAV.LOOP_DISABLED
+		return st
 	return null
 
 
@@ -322,6 +821,7 @@ func _gen_task(i: int) -> void:
 		"gulls": st = _gen_gulls(r)
 		"horn": st = _gen_horn()
 		"beep": st = _gen_beep()
+		"ratchet": st = _gen_ratchet(r)
 		"land":
 			var b := _alloc(0.45)
 			_add_splash(b, r, 0.0, 0.45, 0.09, 58.0, 1.6, 8, 1.0)
@@ -844,6 +1344,28 @@ func _gen_beep() -> AudioStreamWAV:
 		var env := minf(1.0, minf(i / ramp, (n - i) / ramp))
 		b[i] = (sin(w * i) + 0.15 * sin(3.0 * w * i)) * env
 	return _finish(b, 0, 0.6)
+
+
+## Clic de cliquet (poulie d'écoute) : choc métallique très court (deux modes à 2,4 et
+## 3,9 kHz) + grain de bruit aigu, 25 ms.
+func _gen_ratchet(r: RandomNumberGenerator) -> AudioStreamWAV:
+	var b := _alloc(0.03)
+	var n := b.size()
+	var w1 := TAU * 2400.0 / RATE
+	var w2 := TAU * 3900.0 / RATE
+	var dec := _dec(0.0035)
+	var dec2 := _dec(0.0012)
+	var e := 1.0
+	var e2 := 1.0
+	var a_hi := _lpa(1800.0)
+	var lo := 0.0
+	for i in n:
+		var x := r.randf() * 2.0 - 1.0
+		lo += a_hi * (x - lo)
+		e *= dec
+		e2 *= dec2
+		b[i] = (sin(w1 * i) * 0.6 + sin(w2 * i + 0.7) * 0.35) * e + (x - lo) * e2 * 0.9
+	return _finish(b, 0, 0.8)
 
 
 ## Catapulte : souffle d'air qui monte, gros plongeon, puis la voile qui gifle l'eau.
