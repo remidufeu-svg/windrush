@@ -24,6 +24,7 @@ var _time := 0.0
 var _planing_glow := 0.0
 var _plane_flash := -1.0   # temps depuis le passage au planing (-1 : rien)
 var _was_plane := false
+var _plane_armed := true       # bandeau PLANING : au départ, puis seulement après une chute ou un arrêt
 var _fps_smooth := 0.0
 var _map_white: ImageTexture = null
 var _lighthouse := Vector2.INF
@@ -191,8 +192,12 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	_planing_glow = move_toward(_planing_glow, 1.0 if _f("planing") > 0.6 else 0.0, delta * 4.0)
 	var on_plane := _f("planing") > 0.6 and str(_d.get("state", "")) == "sailing"
-	if on_plane and not _was_plane:
+	var st_p := str(_d.get("state", ""))
+	if st_p in ["fall", "water", "waterstart"] or _f("speed_kts") < 4.0:
+		_plane_armed = true
+	if on_plane and not _was_plane and _plane_armed:
 		_plane_flash = 0.0
+		_plane_armed = false
 	_was_plane = on_plane
 	if _plane_flash >= 0.0:
 		_plane_flash += delta
@@ -1509,15 +1514,16 @@ func _draw_planing(vp: Vector2) -> void:
 	if _plane_flash >= 0.0:
 		var k := _plane_flash
 		var a := clampf(k / 0.12, 0.0, 1.0) * clampf((1.6 - k) / 0.5, 0.0, 1.0)
-		var y := vp.y * 0.3
-		var slide := (1.0 - ease(clampf(k / 0.35, 0.0, 1.0), 0.25)) * _p(90)
+		# en haut, sous les notifications, en plus petit
+		var y := vp.y * 0.16
+		var slide := (1.0 - ease(clampf(k / 0.35, 0.0, 1.0), 0.25)) * _p(55)
 		var col := Color(WHITE, a)
-		var w := _t(Vector2(cx - slide, y), "PLANING", 46.0, col, 0, 3)
+		var w := _t(Vector2(cx - slide, y), "PLANING", 28.0, col, 0, 3)
 		for i in 5:
-			var ly := y - _p(30) + _p(9) * i
-			var len := _p(40 + 26 * ((i * 37) % 5))
-			var run := ease(clampf(k / 0.5, 0.0, 1.0), 0.3) * _p(60)
-			var x0 := cx - w * 0.5 - _p(18) - run
+			var ly := y - _p(18) + _p(5.5) * i
+			var len := _p(24 + 16 * ((i * 37) % 5))
+			var run := ease(clampf(k / 0.5, 0.0, 1.0), 0.3) * _p(36)
+			var x0 := cx - w * 0.5 - _p(11) - run
 			draw_line(Vector2(x0 - len, ly), Vector2(x0, ly), Color(WHITE, 0.45 * a), maxf(1.5, _p(2)), true)
-			var x1 := cx + w * 0.5 + _p(18) + run
+			var x1 := cx + w * 0.5 + _p(11) + run
 			draw_line(Vector2(x1, ly), Vector2(x1 + len * 0.6, ly), Color(WHITE, 0.25 * a), maxf(1.0, _p(1.5)), true)
