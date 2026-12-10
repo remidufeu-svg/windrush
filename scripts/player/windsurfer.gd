@@ -155,6 +155,8 @@ var _wave_paid := false
 var _spd_rec := 0.0
 var _spd_rec_cd := 0.0
 var _crash_t := -1.0
+var _land_soft := 0.0     # après un salto / une réception de travers : redressement lent, sans à-coup
+var _loop_k := 0.0        # pivot de looping lissé (ne disparaît pas d'un coup à la réception)
 var _skid := 0.0          # réception en biais : écart nez / trajectoire qui se résorbe (rad)
 var _stumble := 0.0       # réception imparfaite : le rider plie et se rattrape (0..1)
 var _shk_lp_p := 0.0
@@ -1123,6 +1125,8 @@ var _fall_fading := false
 ## Après une chute (à couvert du fondu) : rider dans l'eau en position de waterstart,
 ## planche en travers du vent, voile déjà dégagée et à plat de son côté.
 func _fall_reset() -> void:
+	_loop_k = 0.0
+	_land_soft = 0.0
 	_sink = 0.0
 	_fall_fading = false
 	_tumble_reset()
@@ -1705,6 +1709,9 @@ func _land(ws: Vector4) -> void:
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	var surf_pitch := atan(ws.y * fwd.x + ws.z * fwd.z)
 	var e := wrapf(pitch - surf_pitch, -PI, PI)
+	# après un salto, pitch vaut 2*PI + e : on le ramène au même angle visuel, sinon le
+	# clamp de l'assiette le recale d'un coup (téléportation à l'endroit)
+	pitch = surf_pitch + e
 	var impact := -vy
 	var h := max_height
 	# les jambes et la carène encaissent : on garde une partie de la vitesse verticale, le
@@ -1752,6 +1759,9 @@ func _land(ws: Vector4) -> void:
 		spin_err = 0.0
 	if absf(e) < 0.9 and absf(spin_err) < 0.9:
 		state = S.SAILING
+		# réception à peu près bonne : on se redresse progressivement (assiette et cap)
+		if absf(e) > 0.25 or absf(spin_err) > 0.25 or soft_off or absf(air_rot) > 2.5 or spins > 0.8:
+			_land_soft = 1.0
 		var turns := absf(air_rot) / TAU
 		var pts := int(h * 40.0 + air_time * 30.0)
 		var trick := false
@@ -1906,7 +1916,8 @@ func _update_visuals(dt: float) -> void:
 	var vis_full := _vis_n >= vis_every
 	if vis_full:
 		_vis_n = 0
-	_skid = lerp_angle(_skid, 0.0, 1.0 - exp(-2.6 * dt))
+	_land_soft = move_toward(_land_soft, 0.0, dt * 0.9)
+	_skid = lerp_angle(_skid, 0.0, 1.0 - exp(-lerpf(2.6, 1.3, _land_soft) * dt))
 	_stumble = move_toward(_stumble, 0.0, dt * 0.9)
 	rotation = Vector3(0, yaw + (air_spin if state == S.AIR else _skid), 0)
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
@@ -1939,10 +1950,11 @@ func _update_visuals(dt: float) -> void:
 		if state == S.FALL or state == S.WATER:
 			carve = 0.0
 		# ressort sous-amorti : la planche rebondit sur le clapot
-		var w0 := 9.0
+		var w0 := lerpf(9.0, 3.2, _land_soft)
 		var zeta := lerpf(0.75, 0.55, planing) * (0.8 + mf * 0.4)
 		if state != S.SAILING and state != S.JIBE:
 			zeta = 0.9
+		zeta = lerpf(zeta, 1.0, _land_soft)
 		var nose_rise := (hn - _prev_nose) / maxf(dt, 0.001)
 		_prev_nose = hn
 		chatter = lerpf(chatter, 0.0, 1.0 - exp(-4.0 * dt))
@@ -1955,7 +1967,8 @@ func _update_visuals(dt: float) -> void:
 		pitch_v += (w0 * w0 * e - 2.0 * zeta * w0 * pitch_v) * dt
 		pitch_v = clampf(pitch_v, -6.0, 6.0)
 		pitch += pitch_v * dt
-		pitch = clampf(pitch, -1.0, 1.0)
+		var plim := 1.0 + 0.6 * _land_soft
+		pitch = clampf(pitch, -plim, plim)
 		# grande vitesse : la planche clapote en continu, de plus en plus fort et vite
 		var hs := 0.0
 		if on_water and (state == S.SAILING or state == S.JIBE):
@@ -2004,13 +2017,17 @@ func _update_visuals(dt: float) -> void:
 	_tuck = lerpf(_tuck, tuck_t, 1.0 - exp(-12.0 * dt))
 	var hb := Basis(Vector3.UP, -side * 0.5 * _tw) * Basis(Vector3.RIGHT, pitch + _chop_p + _bob - 0.25 * _tw) * Basis(Vector3.BACK, roll)
 	var h_org := Vector3(0, bounce_y + TUCK_LIFT * _tuck, 0)
-	if state == S.AIR:
-		# looping : on tourne autour du centre de masse planchiste + gréement (~1,6 m au-dessus
-		# de la planche), pas autour de la planche ; sinon la voile passe sous l'eau à mi-tour.
-		# Seulement pendant une vraie rotation (air_rot), les sauts simples ne changent pas.
-		var lk := smoothstep(0.4, 1.2, absf(air_rot))
-		if lk > 0.0:
-			h_org += (LOOP_PIVOT - hb * LOOP_PIVOT) * lk
+	# looping : on tourne autour du centre de masse planchiste + gréement (~1,6 m au-dessus
+	# de la planche), pas autour de la planche ; sinon la voile passe sous l'eau à mi-tour.
+	# Seulement pendant une vraie rotation (air_rot), les sauts simples ne changent pas.
+	# À la réception le pivot s'efface en douceur (avant : saut de position d'un coup).
+	var lk := smoothstep(0.4, 1.2, absf(air_rot)) if state == S.AIR else 0.0
+	if lk >= _loop_k:
+		_loop_k = lk
+	else:
+		_loop_k = lerpf(_loop_k, lk, 1.0 - exp(-2.5 * dt))
+	if _loop_k > 0.001:
+		h_org += (LOOP_PIVOT - hb * LOOP_PIVOT) * _loop_k
 	hull.transform = Transform3D(hb, h_org)
 
 	# pieds dans les footstraps dès qu'on approche du planing (vitesse qui monte), en reculant
