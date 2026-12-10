@@ -965,17 +965,17 @@ func _paint_minimap(ci: CanvasItem) -> void:
 
 ## [actions, flèches, texte] selon le schéma de commandes.
 const _HINTS_FLECHES := [
-	[["border", "deborder"], "↑/↓", "Border · Choquer"],
+	[["border", "deborder"], "↑/↓", "Border / choquer"],
 	[["gauche", "droite"], "←/→", "Tourner"],
 ]
 const _HINTS_CLASSIQUE := [
-	[["abattre", "lofer"], "↑/↓", "Abattre · Lofer"],
-	[["deborder", "border"], "←/→", "Choquer · Border"],
+	[["abattre", "lofer"], "↑/↓", "Abattre / lofer"],
+	[["deborder", "border"], "←/→", "Choquer / border"],
 ]
 const _HINTS_COMMON := [
-	[["saut"], "", "Saut (lâcher dans le rouge)"],
-	[["manoeuvre"], "", "Manœuvre · en l'air : table top"],
-	[["harnais"], "", "Harnais · en l'air : one-footer"],
+	[["saut"], "", "Saut"],
+	[["manoeuvre"], "", "Manœuvre"],
+	[["harnais"], "", "Harnais"],
 	[["vue"], "", "Vue"],
 	[["carte"], "", "Carte"],
 	[["pause"], "", "Pause"],
@@ -1009,13 +1009,25 @@ func _draw_hints(vp: Vector2) -> void:
 		return
 	if _hints.is_empty():
 		_build_hints()
-	# commandes : colonne alignée sur le bord droit, texte blanc, sans fond ni touches encadrées
-	var x := vp.x - _p(MARGIN)
-	var y := vp.y * 0.4
+	# commandes : discrètes, au-dessus de la rose ; touches dans de petits parallélogrammes
+	# blancs semi-transparents, libellés courts, le tout peu opaque
+	a *= 0.55
+	var x := vp.x - _p(MARGIN) - _p(10)
+	var row := _p(21)
+	var y := (_wind_bottom if _wind_bottom > 0.0 else vp.y * 0.6) - _p(14) - row * float(_hints.size() - 1)
+	var sk := _p(4)
 	for h in _hints:
-		var kw := _t(Vector2(x, y), str(h[0]), 13, Color(WHITE, a), 1, 1)
-		_t(Vector2(x - kw - _p(12), y), str(h[1]), 13, Color(WHITE, 0.85 * a), 1)
-		y += _p(22)
+		var key := str(h[0])
+		var kw := UITheme.font_hud().get_string_size(key.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(11)).x + _p(12)
+		var x1 := x
+		var x0 := x - kw
+		var y0 := y - _p(13)
+		var y1 := y + _p(4)
+		var box := PackedVector2Array([Vector2(x0 + sk, y0), Vector2(x1 + sk, y0), Vector2(x1 - sk, y1), Vector2(x0 - sk, y1), Vector2(x0 + sk, y0)])
+		draw_polyline(box, Color(1, 1, 1, 0.5 * a), maxf(1.0, _p(1.0)), true)
+		_t(Vector2((x0 + x1) * 0.5, y), key, 11, Color(WHITE, 0.9 * a), 0, 0)
+		_t(Vector2(x0 - _p(10), y), str(h[1]), 12, Color(WHITE, 0.75 * a), 1, 0)
+		y += row
 
 ## Compteur d'images par seconde, lisible, en haut à gauche (sous le score s'il est affiché).
 func _draw_fps(pos: Vector2) -> void:

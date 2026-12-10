@@ -69,15 +69,15 @@ func _make(streak: bool, amount: int, life: float, one_shot: bool) -> GPUParticl
 		pm.scale_max = 0.26
 		pm.scale_curve = _scale_curve([Vector2(0, 0.6), Vector2(0.25, 1.0), Vector2(1, 0.15)])
 	else:
-		pm.scale_min = 0.008
-		pm.scale_max = 0.05
+		pm.scale_min = 0.013
+		pm.scale_max = 0.075
 		pm.scale_curve = _scale_curve([Vector2(0, 0.7), Vector2(0.2, 1.0), Vector2(1, 0.5)])
 	p.process_material = pm
 	return p
 
 func _ready() -> void:
-	rail_drops = _make(false, 140, 0.85, false)
-	rail_streaks = _make(true, 26, 0.45, false)
+	rail_drops = _make(false, 260, 0.85, false)
+	rail_streaks = _make(true, 44, 0.45, false)
 	for e in [rail_drops, rail_streaks]:
 		var pm := e.process_material as ParticleProcessMaterial
 		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX

@@ -125,12 +125,15 @@ func _detail_materials(sc: Node) -> void:
 
 var _pump := 0.0
 # lissage de la pose (ressorts amortis critiques, indépendants du framerate)
-const SM_PARAM := 4.0      # assis/debout, accroupi, couché : transitions douces
-const SM_PELVIS := 11.0    # bassin
-const SM_TORSO := 9.0      # buste
+const SM_PARAM := 2.6      # assis/debout, accroupi, couché : transitions douces
+const SM_PELVIS := 7.0    # bassin
+const SM_TORSO := 6.0      # buste
 var _sm := {}
 var _shake_y := 0.0      # secousse verticale de la planche, absorbée par les jambes
-var hide_head := false   # vue POV : tête masquée (échelle quasi nulle)
+var hide_head := false
+var flail := 0.0          # chute en vol (0..1) : bras en moulinets, jambes qui battent
+var _flail_k := 0.0
+var _flail_t := 0.0   # vue POV : tête masquée (échelle quasi nulle)
 var _sm_us := 0
 var _sm_dt := 0.0
 var _sm_pel := Vector3.ZERO
@@ -291,6 +294,26 @@ func _drive() -> void:
 			var e0 := epole[0]
 			epole[0] = epole[1]
 			epole[1] = e0
+	# chute : le corps part dans tous les sens, bras en moulinets pour se rattraper,
+	# jambes qui battent (le tout autour du bassin, mêlé à la pose de chute)
+	_flail_k = move_toward(_flail_k, flail, maxf(_sm_dt, 0.0) * 4.0)
+	if _flail_k > 0.01 and _fall_kind != "" and _fall_kind != "water" and _fall_kind != "waterstart":
+		_flail_t += maxf(_sm_dt, 0.0)
+		var up := tup
+		var fw := fwd - up * fwd.dot(up)
+		fw = fw.normalized() if fw.length_squared() > 1e-6 else Vector3.FORWARD
+		var lat := up.cross(fw).normalized()
+		for i in 2:
+			var sgn := 1.0 if i == 0 else -1.0
+			var sh := pelvis + up * 0.45 + lat * sgn * 0.2
+			var ph := _flail_t * (10.5 + 1.7 * float(i)) + float(i) * 2.1
+			var arm_p := sh + lat * sgn * 0.25 + (up * cos(ph) + fw * sin(ph)) * 0.5
+			grip[i] = grip[i].lerp(arm_p, _flail_k)
+			var lp := _flail_t * (7.3 + 1.9 * float(i)) + float(i) * 1.4
+			var leg_p := pelvis + lat * sgn * (0.16 + 0.12 * sin(lp * 0.7)) - up * (0.62 + 0.12 * cos(lp)) + fw * 0.35 * sin(lp)
+			ank[i] = ank[i].lerp(leg_p, _flail_k * 0.85)
+	else:
+		_flail_t = 0.0
 	var tube := grip[0] - grip[1]
 	tube = tube.normalized() if tube.length_squared() > 1e-6 else Vector3.FORWARD
 	var hdir: Array[Vector3] = [Vector3.FORWARD, Vector3.FORWARD]

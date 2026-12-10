@@ -136,7 +136,10 @@ func cycle() -> void:
 	var i := MODES.find(mode)
 	mode = MODES[(i + 1) % MODES.size()]
 
+var _side_s := 1.0
+
 func reset() -> void:
+	_side_s = player.side
 	_yaw_s = player.yaw
 	_pos = player.global_position + Vector3(sin(player.yaw), 0.4, cos(player.yaw)) * 8.0 + Vector3(0, 2.5, 0)
 	orbit = Vector2.ZERO
@@ -198,6 +201,8 @@ func follow(dt: float) -> void:
 	var back := Vector3(sin(yaw), 0, cos(yaw))
 	var side_dir := Vector3(cos(yaw), 0, -sin(yaw))
 	var target := player.global_position + Vector3(0, 1.6, 0)
+	# côté au vent (côté du rider), avec une bascule douce à l'empannage et au virement
+	_side_s = lerpf(_side_s, player.side, 1.0 - exp(-1.2 * dt))
 	var desired: Vector3
 	match mode:
 		0:
@@ -206,11 +211,11 @@ func follow(dt: float) -> void:
 			# légèrement au vent pour voir la voile de trois quarts
 			# en saut : recul et hauteur pour garder rider, voile et réception dans le cadre
 			dist += 3.2 * _air
-			desired = target + back * dist + side_dir * (player.side * 1.3 - _turn_lag) + Vector3(0, -0.45 + orbit.y * 4.0 + s01 * 0.15 + 1.9 * _air, 0)
+			desired = target + back * dist + side_dir * (_side_s * 1.9 - _turn_lag) + Vector3(0, -0.45 + orbit.y * 4.0 + s01 * 0.15 + 1.9 * _air, 0)
 		1:
 			# 3e personne rapprochée : même cadrage que la poursuite, plus près du rider
 			var dist1 := 2.9 + s01 * 0.25 + 2.4 * _air
-			desired = target + back * dist1 + side_dir * (player.side * 0.95 - _turn_lag * 0.7) + Vector3(0, -0.55 + orbit.y * 3.0 + s01 * 0.1 + 1.4 * _air, 0)
+			desired = target + back * dist1 + side_dir * (_side_s * 1.4 - _turn_lag * 0.7) + Vector3(0, -0.55 + orbit.y * 3.0 + s01 * 0.1 + 1.4 * _air, 0)
 		2:
 			desired = target + side_dir * player.side * 9.0 + back * 2.0 + Vector3(0, 1.2 + orbit.y * 5.0, 0)
 		_:
@@ -234,7 +239,7 @@ func follow(dt: float) -> void:
 		_pos = desired
 	else:
 		# suivi souple : la caméra traîne un peu derrière la planche (inertie)
-		_pos = _pos.lerp(desired, 1.0 - exp(-(5.0 if mode != 1 else 6.0) * dt))
+		_pos = _pos.lerp(desired, 1.0 - exp(-(3.6 if mode != 1 else 4.2) * dt))
 	var wh := waves.sample(_pos.x, _pos.z, main.time_s).x
 	_pos.y = maxf(_pos.y, wh + 0.55)
 	# --- chute : départ de la vrille ---
@@ -316,7 +321,7 @@ func follow(dt: float) -> void:
 	if mode < 3:
 		if _look_s == Vector3.INF or _look_s.distance_to(look) > 30.0:
 			_look_s = look
-		_look_s = _look_s.lerp(look, 1.0 - exp(-4.0 * dt))
+		_look_s = _look_s.lerp(look, 1.0 - exp(-3.0 * dt))
 		look = _look_s
 	look_at(look, Vector3.UP)
 	if mode >= 3:

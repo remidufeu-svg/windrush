@@ -170,7 +170,7 @@ func _build() -> void:
 	add_child(ocean)
 	ocean.setup(waves, terrain, wind)
 
-	await _step(0.68, "Phare, club et blocs de granit")
+	await _step(0.68, "Phare et blocs de granit")
 	props = Props.new()
 	add_child(props)
 	props.build(terrain)
@@ -380,11 +380,22 @@ func start_storm() -> void:
 	race.stop()
 	_set_nazare(false)
 	mode = "free"
-	_enter_game()
+	_enter_game(false)
 	_set_storm(true)
 	player.respawn(free_spawn())
 	camera.reset()
 	challenge.start()
+	if not _shot_mode:
+		_storm_intro()
+
+## Intro du Storm : fond noir, logo, zoom plein écran puis fondu. Le jeu reste figé derrière.
+func _storm_intro() -> void:
+	paused = true
+	var it: CanvasLayer = preload("res://scripts/ui/storm_intro.gd").new()
+	it.finished.connect(func() -> void:
+		if mode == "free" and storm and not menu.is_open():
+			paused = false)
+	add_child(it)
 
 ## Disciplines de compétition : "speed" (VITESSE), "wave" (VAGUE), "freestyle" (FREESTYLE).
 ## Même map pour l'instant ; la discipline règle vent, mer et voile, et place le planchiste.
@@ -423,7 +434,7 @@ func _set_storm(on: bool) -> void:
 		else:
 			player.apply_gear()
 
-func _enter_game() -> void:
+func _enter_game(intro: bool = true) -> void:
 	paused = false
 	menu.hide_all()
 	forecast.visible = false
@@ -431,7 +442,7 @@ func _enter_game() -> void:
 	player.visible = true
 	player.score = 0
 	player.max_speed = 0.0
-	if not _shot_mode:
+	if not _shot_mode and intro:
 		camera.play_intro(hud)
 
 func to_menu() -> void:
@@ -564,6 +575,23 @@ func _forecast_rows() -> Dictionary:
 		return {}
 	forecast._generate()
 	return {"rows": forecast._rows, "now": forecast._now_i}
+
+## Fond de l'accueil : la planche et la voile sur leurs tréteaux, plan large et lent travelling
+## latéral (le menu est à gauche : le matériel est cadré à droite).
+var _menu_cam_t := 0.0
+func _menu_scene(dt: float) -> void:
+	if not stage.visible:
+		stage.sail_lock = 0.0
+		stage.visible = true
+	stage.tick(dt)
+	_menu_cam_t += dt
+	var f := stage.focus("")
+	f["yaw"] = float(f["yaw"]) + 0.42 + 0.16 * sin(_menu_cam_t * 0.08)
+	f["dist"] = 7.6
+	f["pitch"] = 0.1
+	f["target"] = (f["target"] as Vector3) + Vector3(0, 0.6, 0)
+	camera.focus_orbit(f, dt)
+	camera.h_offset = lerpf(camera.h_offset, -7.6 * 0.34, 1.0 - exp(-2.0 * dt))
 
 func _close_setup() -> void:
 	setup_panel.visible = false
@@ -938,7 +966,7 @@ func _process(delta: float) -> void:
 		time_s += dt
 		wind.t = time_s
 	if mode == "menu":
-		camera.menu_orbit(dt)
+		_menu_scene(dt)
 	elif mode == "setup":
 		stage.tick(dt)
 		var f := stage.focus(_focus)

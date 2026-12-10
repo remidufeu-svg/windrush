@@ -272,21 +272,23 @@ func _build() -> void:
 	_stat_meter(right, "upwind", "Remontée au vent")
 	_stat_meter(right, "control", "Contrôle")
 
+	# actions en bas à droite : RETOUR (gris) puis NAVIGUER (bleu) tout à droite
 	var foot := HBoxContainer.new()
+	foot.alignment = BoxContainer.ALIGNMENT_END
 	foot.add_theme_constant_override("separation", roundi(_p(12)))
 	v.add_child(foot)
-	var go := Button.new()
-	go.text = "Naviguer"
-	go.theme_type_variation = "AccentButton"
-	go.custom_minimum_size = Vector2(_p(220), _p(52))
-	go.pressed.connect(func() -> void: done.emit())
-	foot.add_child(go)
 	var bk := Button.new()
-	bk.text = "Retour"
+	bk.text = "RETOUR"
 	bk.theme_type_variation = "BigButton"
-	bk.custom_minimum_size = Vector2(_p(160), _p(52))
+	bk.custom_minimum_size = Vector2(_p(180), _p(54))
 	bk.pressed.connect(func() -> void: back.emit())
 	foot.add_child(bk)
+	var go := Button.new()
+	go.text = "NAVIGUER"
+	go.theme_type_variation = "AccentButton"
+	go.custom_minimum_size = Vector2(_p(260), _p(54))
+	go.pressed.connect(func() -> void: done.emit())
+	foot.add_child(go)
 
 ## Écran Matériel : tout en blanc (boutons, textes, curseurs) et police du titre
 ## (Barlow Condensed gras italique) pour les titres et les boutons. Angles vifs, penchés.
@@ -305,36 +307,89 @@ static func _whiten(t: Theme, s: float) -> void:
 	t.set_font("font", "SubHeader", title)
 	t.set_font_size("font_size", "SubHeader", UITheme.px(28, s))
 	t.set_color("font_color", "SubHeader", Color.WHITE)
-	var ink := Color(0.04, 0.06, 0.1)
+	style_buttons(t, s, ["Button", "BigButton", "AccentButton"])
 	for typ in ["Button", "BigButton", "AccentButton"]:
-		var mh: float = 16.0 if typ == "Button" else 26.0
-		var mv: float = 8.0 if typ == "Button" else 13.0
-		var accent: bool = typ == "AccentButton"
-		var n := UITheme._flat(Color(1, 1, 1, 0.92 if accent else 0.07), Color(0, 0, 0, 0), s, 0.0, 0.0, mh, mv)
-		var h := UITheme._flat(Color(1, 1, 1, 1.0 if accent else 0.18), Color(0, 0, 0, 0), s, 0.0, 0.0, mh, mv)
-		var pr := UITheme._flat(Color(1, 1, 1, 0.92), Color(0, 0, 0, 0), s, 0.0, 0.0, mh, mv)
-		var f := UITheme._flat(Color(0, 0, 0, 0), Color(1, 1, 1, 0.85), s, 1.0, 0.0, mh, mv)
-		f.draw_center = false
-		for b in [n, h, pr, f]:
-			UITheme._slant(b, s)
-		t.set_stylebox("normal", typ, n)
-		t.set_stylebox("hover", typ, h)
-		t.set_stylebox("pressed", typ, pr)
-		t.set_stylebox("hover_pressed", typ, pr)
-		t.set_stylebox("focus", typ, f)
 		t.set_font("font", typ, title)
 		t.set_font_size("font_size", typ, UITheme.px(22 if typ != "Button" else 19, s))
-		var fc: Color = ink if accent else Color.WHITE
-		t.set_color("font_color", typ, fc)
-		t.set_color("font_focus_color", typ, fc)
-		t.set_color("font_hover_color", typ, ink if accent else Color.WHITE)
-		# choix sélectionné : fond blanc, texte sombre
-		t.set_color("font_pressed_color", typ, ink)
-		t.set_color("font_hover_pressed_color", typ, ink)
 	var fill := UITheme._flat(Color(1, 1, 1, 0.9), Color(0, 0, 0, 0), s, 0.0, 0.0, 0.0, 2.0)
 	t.set_stylebox("grabber_area", "HSlider", fill)
 	t.set_stylebox("grabber_area_highlight", "HSlider", fill)
 	t.set_stylebox("separator", "HSeparator", UITheme._line_box(Color(1, 1, 1, 0.22), 1.0, s))
+	style_sliders(t, s)
+
+const BLUE := Color(0.08, 0.47, 1.0)
+
+## Boutons sans bordure : fond en dégradé léger (blanc translucide vers transparent),
+## principal / sélectionné / focus en bleu électrique, texte blanc. Parallélogrammes penchés.
+static func style_buttons(t: Theme, s: float, typs: Array) -> void:
+	for typ in typs:
+		var big: bool = typ != "Button"
+		var mh: float = 26.0 if big else 16.0
+		var mv: float = 13.0 if big else 8.0
+		var accent: bool = typ == "AccentButton"
+		var n := _GradBox.make(Color(1, 1, 1, 0.13), Color(1, 1, 1, 0.03), s, mh, mv)
+		var h := _GradBox.make(Color(1, 1, 1, 0.26), Color(1, 1, 1, 0.08), s, mh, mv)
+		var on := _GradBox.make(BLUE, Color(BLUE.r, BLUE.g, BLUE.b, 0.78), s, mh, mv)
+		var on_h := _GradBox.make(BLUE.lightened(0.15), Color(BLUE.r, BLUE.g, BLUE.b, 0.9), s, mh, mv)
+		t.set_stylebox("normal", typ, on if accent else n)
+		t.set_stylebox("hover", typ, on_h if accent else h)
+		t.set_stylebox("pressed", typ, on)
+		t.set_stylebox("hover_pressed", typ, on_h)
+		t.set_stylebox("focus", typ, on)
+		t.set_stylebox("disabled", typ, _GradBox.make(Color(1, 1, 1, 0.05), Color(1, 1, 1, 0.0), s, mh, mv))
+		for c in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+			t.set_color(c, typ, Color.WHITE)
+		t.set_color("font_disabled_color", typ, Color(1, 1, 1, 0.35))
+
+## Curseurs : poignée en parallélogramme penché, piste fine ; interrupteurs penchés.
+static func style_sliders(t: Theme, s: float) -> void:
+	var g := _para_icon(UITheme.px(13, s), UITheme.px(24, s), Color.WHITE)
+	var gh := _para_icon(UITheme.px(13, s), UITheme.px(24, s), BLUE.lightened(0.2))
+	for typ in ["HSlider"]:
+		t.set_icon("grabber", typ, g)
+		t.set_icon("grabber_highlight", typ, gh)
+		t.set_icon("grabber_disabled", typ, g)
+	t.set_icon("checked", "CheckButton", switch_icon(true, s))
+	t.set_icon("unchecked", "CheckButton", switch_icon(false, s))
+
+## Parallélogramme plein penché vers la droite (même pente que les boutons).
+static func _para_icon(w: int, h: int, col: Color) -> ImageTexture:
+	var k := UITheme.BUTTON_SKEW * h * 0.5
+	var W := w + ceili(k * 2.0)
+	var img := Image.create(W, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for y in h:
+		var sh := k * (1.0 - 2.0 * (y + 0.5) / h) + k
+		for x in W:
+			var a := clampf(minf(x + 0.5 - sh, sh + w - (x + 0.5)) + 0.5, 0.0, 1.0)
+			if a > 0.0:
+				img.set_pixel(x, y, Color(col.r, col.g, col.b, col.a * a))
+	return ImageTexture.create_from_image(img)
+
+## Interrupteur penché : piste en parallélogramme, curseur penché blanc (bleu quand actif).
+static func switch_icon(on: bool, s: float) -> ImageTexture:
+	var w := UITheme.px(40, s)
+	var h := UITheme.px(18, s)
+	var k := UITheme.BUTTON_SKEW * h * 0.5
+	var W := w + ceili(k * 2.0)
+	var img := Image.create(W, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var m := maxf(2.0, 2.0 * s)
+	var kw := (h - 2.0 * m) * 1.1
+	var x0 := (w - m - kw) if on else m
+	var track := Color(BLUE.r, BLUE.g, BLUE.b, 0.9) if on else Color(1, 1, 1, 0.16)
+	var knob := Color.WHITE if on else Color(1, 1, 1, 0.6)
+	for y in h:
+		var sh := k * (1.0 - 2.0 * (y + 0.5) / h) + k
+		for x in W:
+			var xx := x + 0.5 - sh
+			if xx < 0.0 or xx > w:
+				continue
+			var c := track
+			if y >= m and y < h - m and xx >= x0 and xx <= x0 + kw:
+				c = knob
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
 
 ## Dégradé sombre léger qui fonce vers la droite, sous les réglages.
 func _draw() -> void:
@@ -704,3 +759,25 @@ class _ForecastStrip extends Control:
 			if i == now:
 				UITheme.text(self, num, Vector2(x + bw * 0.5, base - hg - 6.0 * s), "%d" % roundi(float(r.get("wind", 0.0))), UITheme.px(14, s), Color.WHITE, 0)
 			UITheme.text(self, caps, Vector2(x + bw * 0.5, size.y - 4.0 * s), "%dh" % int(r.get("hour", 0)), UITheme.px(10, s), Color(1, 1, 1, 0.9 if i == now else 0.5), 0)
+
+## Fond de bouton en parallélogramme penché, dégradé horizontal (gauche -> droite), sans bordure.
+class _GradBox extends StyleBox:
+	var c0 := Color.WHITE
+	var c1 := Color.WHITE
+
+	static func make(a: Color, b: Color, s: float, mh: float, mv: float) -> _GradBox:
+		var g := _GradBox.new()
+		g.c0 = a
+		g.c1 = b
+		g.content_margin_left = (mh + 8.0) * s
+		g.content_margin_right = (mh + 8.0) * s
+		g.content_margin_top = mv * s
+		g.content_margin_bottom = mv * s
+		return g
+
+	func _draw(to_canvas_item: RID, rect: Rect2) -> void:
+		var k := UITheme.BUTTON_SKEW * rect.size.y * 0.5
+		var p := rect.position
+		var sz := rect.size
+		var pts := PackedVector2Array([p + Vector2(k, 0), p + Vector2(sz.x + k, 0), p + Vector2(sz.x - k, sz.y), p + Vector2(-k, sz.y)])
+		RenderingServer.canvas_item_add_polygon(to_canvas_item, pts, PackedColorArray([c0, c1, c1, c0]))

@@ -1,9 +1,9 @@
 class_name ForecastPanel
 extends Control
-## Carte plein écran façon carte météo : plan d'eau coloré par la force du vent, filets de vent
-## animés, côte en relief, bouées et parcours, planchiste. Navigable (glisser, molette, clavier,
-## manette). En haut à gauche le nom du plan d'eau et le mode ; en bas à gauche les prévisions
-## WindProphet (tableau horaire façon Windguru) ; en bas à droite la frise des heures.
+## Carte plein écran façon carte marine de nuit : relief et profondeur, petits triangles de vent,
+## parcours en mode course, planchiste. Navigable (glisser, molette, clavier, manette). En haut à
+## gauche le nom du plan d'eau et le mode, en haut à droite la légende ; en bas à gauche les
+## prévisions WindProphet (tableau horaire façon Windguru).
 ## Survoler ou cliquer une heure prévisualise son vent sur la carte ; double-clic ou Entrée
 ## applique ces conditions (signal apply_conditions, contrat inchangé).
 
@@ -55,7 +55,7 @@ var _rows: Array = []
 var _signature := ""
 var _applied_sig := ""
 var _now_i := 0
-var _hover := -1               # heure survolée (tableau ou frise)
+var _hover := -1               # heure survolée dans le tableau
 var _pin := -1                 # heure épinglée par un clic
 var _selected := -1            # heure appliquée
 var _main: Node = null
@@ -111,7 +111,6 @@ var _label_w := 0.0
 var _cell_w := 0.0
 var _head_h := 0.0
 var _row_h := 0.0
-var _frise_r := Rect2()
 
 const LOGO_PATH := "res://assets/ui/windprophet_logo.png"
 var _logo_tex: Texture2D = null
@@ -932,7 +931,6 @@ func _paint_ui(ci: CanvasItem) -> void:
 	_paint_title(ci, Vector2(m, m), _slide(0.25))
 	_paint_legend(ci, _slide(0.35))
 	_paint_prophet(ci, _slide(0.3))
-	_paint_frise(ci, _slide(0.45))
 
 ## Dégradé noir sur toute la largeur du haut de l'écran (comme l'écran Matériel) : titre, mode et
 ## légende posés dessus, sans boîte.
@@ -1076,54 +1074,6 @@ func _draw_cell(ci: CanvasItem, r: Rect2, key: String, d: Dictionary, a: float) 
 			var t: float = d.temp
 			UITheme.text_mid(ci, fb, c, str(roundi(t)) + "°", _fs(16), Color(1, 1, 1, a), 0)
 
-## Bas droite : frise des heures à traits épais, repère orange carré sur l'heure actuelle.
-func _paint_frise(ci: CanvasItem, e: float) -> void:
-	var m := 40.0 * _s
-	var x0 := _wp_r.end.x + 44.0 * _s
-	var x1 := size.x - m
-	if x1 - x0 < 200.0 * _s:
-		x0 = x1 - 200.0 * _s
-	var y := size.y - m - 26.0 * _s + 60.0 * _s * (1.0 - e)
-	_frise_r = Rect2(Vector2(x0, y - 30.0 * _s), Vector2(x1 - x0, 60.0 * _s))
-	var a := e
-	_soft_box(ci, Rect2(Vector2(x0 - 16.0 * _s, y - 84.0 * _s), Vector2(x1 - x0 + 32.0 * _s, 130.0 * _s)), a)
-	var caps := UITheme.font()
-	# rappel des commandes au-dessus de la frise
-	var hints := ["Glisser : déplacer", "Molette : zoom", "Espace : recentrer", "Pg↑/Pg↓ : heure", UITheme.keys_label(["carte"]) + " : fermer"]
-	var hy := y - 54.0 * _s
-	var hx := x1
-	for i in range(hints.size() - 1, -1, -1):
-		var tw := UITheme.text(ci, caps, Vector2(hx, hy), hints[i], _fs(16), Color(1, 1, 1, 0.85 * a), 1)
-		hx -= tw + 22.0 * _s
-	var h0 := float(HOURS[0])
-	var h1 := float(HOURS[HOURS.size() - 1])
-	var to_x := func(h: float) -> float:
-		return lerpf(x0 + 12.0 * _s, x1 - 12.0 * _s, (h - h0) / (h1 - h0))
-	ci.draw_line(Vector2(x0, y), Vector2(x1, y), Color(1, 1, 1, 0.75 * a), maxf(2.0, 4.0 * _s))
-	for i in HOURS.size():
-		var hx2: float = to_x.call(float(HOURS[i]))
-		var hot := i == _shown()
-		ci.draw_line(Vector2(hx2, y - 9.0 * _s), Vector2(hx2, y + 9.0 * _s), Color(1, 1, 1, (1.0 if hot else 0.85) * a), maxf(2.0, (4.0 if hot else 3.0) * _s))
-		if i < _rows.size():
-			# pastille de couleur du vent prévu
-			var wc := _windy(float(_rows[i].wind))
-			ci.draw_rect(Rect2(Vector2(hx2 - 11.0 * _s, y + 12.0 * _s), Vector2(22.0 * _s, 6.0 * _s)), Color(wc, a))
-		UITheme.text(ci, UITheme.font_bold(), Vector2(hx2, y + 38.0 * _s), "%dh" % HOURS[i], _fs(17), Color(1, 1, 1, (1.0 if hot else 0.85) * a), 0)
-	# curseur de l'heure actuelle
-	var gh := clampf(_game_hour(), h0, h1)
-	var cx: float = to_x.call(gh)
-	var lbl := "%d:%02d" % [int(gh), int(fposmod(gh, 1.0) * 60.0)]
-	var bf := UITheme.font_bold()
-	var bfs := _fs(14)
-	var bw := bf.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x + 18.0 * _s
-	var bh := 22.0 * _s
-	var pill := Rect2(Vector2(cx - bw * 0.5, y - bh * 0.5 - 26.0 * _s), Vector2(bw, bh))
-	var orange := Color(ACCENT, a)
-	ci.draw_rect(pill, orange)
-	UITheme.text_mid(ci, bf, pill.get_center(), lbl, bfs, Color(0.08, 0.05, 0.02, a), 0)
-	ci.draw_line(Vector2(cx, pill.end.y), Vector2(cx, y + 9.0 * _s), orange, maxf(2.0, 4.0 * _s))
-	ci.draw_rect(Rect2(Vector2(cx - 5.0 * _s, y - 5.0 * _s), Vector2(10.0 * _s, 10.0 * _s)), orange)
-
 # --- Entrées ------------------------------------------------------------------------
 
 func _col_at(p: Vector2) -> int:
@@ -1132,14 +1082,8 @@ func _col_at(p: Vector2) -> int:
 		return -1
 	return clampi(int((p.x - r.position.x) / _cell_w), 0, _rows.size() - 1)
 
-func _frise_at(p: Vector2) -> int:
-	if not _frise_r.has_point(p):
-		return -1
-	var u := (p.x - _frise_r.position.x - 12.0 * _s) / maxf(1.0, _frise_r.size.x - 24.0 * _s)
-	return clampi(roundi(u * (HOURS.size() - 1)), 0, _rows.size() - 1)
-
 func _over_panel(p: Vector2) -> bool:
-	return _wp_r.has_point(p) or _frise_r.has_point(p)
+	return _wp_r.has_point(p)
 
 func _gui_input(e: InputEvent) -> void:
 	if _closing or not visible:
@@ -1150,8 +1094,6 @@ func _gui_input(e: InputEvent) -> void:
 			_tc = _clamp_center(_tc - mm.relative / _view_z(), _tz)
 			_cam_c = _tc
 		var h := _col_at(mm.position)
-		if h < 0:
-			h = _frise_at(mm.position)
 		if h != _hover:
 			_hover = h
 		accept_event()
@@ -1163,12 +1105,9 @@ func _gui_input(e: InputEvent) -> void:
 			_zoom_at(mb.position, 1.0 / 1.18)
 		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and _over_panel(mb.position):
 			var c := _col_at(mb.position)
-			var from_frise := c < 0
-			if from_frise:
-				c = _frise_at(mb.position)
 			if c >= 0:
 				var now := Time.get_ticks_msec()
-				if not from_frise and (mb.double_click or (c == _last_click_i and now - _last_click_ms < 400)):
+				if (mb.double_click or (c == _last_click_i and now - _last_click_ms < 400)):
 					_apply(c)
 				else:
 					_pin = -1 if _pin == c else c

@@ -207,15 +207,19 @@ vec2 wake_at(vec2 p) {
 	float ad = best;
 	// écartement lent et irrégulier (pas un V tiré à la règle)
 	// étroit sous la planche, puis le V s'ouvre franchement en vieillissant, avec des bords qui ondulent
-	float off = 0.14 + (0.8 + 1.5 * bstr) * sqrt(bage) + (n3 - 0.5) * 1.0 * min(bage, 2.0);
-	float wdt = 0.2 + sqrt(bage) * 0.3;
+	// comme derrière un bateau : le V s'ouvre lentement et régulièrement (linéaire avec l'âge),
+	// creux marqué dans l'axe juste derrière la planche, puis deux bourrelets qui remontent
+	float off = 0.16 + (0.3 + 0.45 * bstr) * bage + (n3 - 0.5) * 0.55 * min(bage, 2.0);
+	float wdt = 0.22 + bage * 0.14;
 	float x = (ad - off) / wdt;
 	float ridge = exp(-x * x);
-	float hfade = exp(-bage / 2.6);
-	float trough = exp(-pow(ad / max(off * 0.8, 0.2), 2.0)) * exp(-bage / 1.4);
-	float h = bstr * (0.1 * ridge * hfade * lee - 0.05 * trough) * smoothstep(0.0, 0.09, bage);
+	float hfade = exp(-bage / 3.2);
+	float trough = exp(-pow(ad / max(off * 0.65, 0.22), 2.0)) * exp(-bage / 2.0);
+	// turbulence dans l'axe : l'eau brassée bouillonne dans le creux
+	float boil = (n2 - 0.5) * exp(-pow(ad / max(off * 0.7, 0.25), 2.0)) * exp(-bage / 1.6);
+	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) - 0.11 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage);
 	// écume : étroite, cassée par le bruit, dissipée en ~2 s
-	float wf = 0.1 + sqrt(bage) * 0.2 + n1 * 0.18 * min(bage, 1.5);
+	float wf = 0.1 + bage * 0.1 + n1 * 0.18 * min(bage, 1.5);
 	float band = exp(-pow((ad - off) / wf, 2.0));
 	float broken = smoothstep(0.25 + bage * 0.18, 0.7 + bage * 0.1, n2 * 0.6 + n1 * 0.6);
 	float ffade = exp(-bage / 1.25);
@@ -224,7 +228,7 @@ vec2 wake_at(vec2 p) {
 	float burst = texture(smooth_tex, vec2(along * 0.45, 0.13 + sign(sd) * 0.3)).r;
 	foam *= mix(0.4, 1.35, smoothstep(0.25, 0.75, burst));
 	// gerbe à la poupe : eau blanche brassée, large et éclatée, très courte
-	float churn = exp(-pow(ad / ((0.2 + sqrt(bage) * 0.7) * (0.6 + 0.8 * n1)), 2.0)) * exp(-bage / 0.6);
+	float churn = exp(-pow(ad / ((0.2 + bage * 0.35) * (0.6 + 0.8 * n1)), 2.0)) * exp(-bage / 0.8);
 	foam = max(foam, bstr * churn * (0.35 + 0.9 * n2) * 1.4);
 	// mousse éparse qui reste un peu plus longtemps autour de la trace
 	float resid = smoothstep(0.45, 0.8, n2) * exp(-pow((ad - off) / (wf * 3.0), 2.0)) * exp(-bage / 3.0) * 0.7;
@@ -408,12 +412,17 @@ void fragment() {
 
 	// risées : plaques de rides plus serrées et plus sombres qui avancent avec le vent
 	float g = gust_at(p);
-	// bord irrégulier et texture interne des risées (pas de plaques lisses)
-	{
-		vec2 gq = p * 0.011 - wind_dir * time_s * 0.004;
-		float gd = texture(smooth_tex, gq).r * 0.6 + texture(smooth_tex, gq * 2.7 + vec2(0.41, 0.13)).r * 0.4;
-		g = clamp(g + (gd - 0.5) * 0.45 * smoothstep(0.15, 0.6, g), 0.0, 1.0);
-	}
+	// zones de rafales : masque à grande échelle qui dérive avec le vent (beaucoup de risées
+	// à certains endroits, presque rien ailleurs)
+	vec2 wdr = normalize(wind_dir);
+	vec2 zq = p * 0.0016 - wdr * time_s * 0.004;
+	float zone = texture(smooth_tex, zq).r * 0.65 + texture(smooth_tex, zq * 2.1 + vec2(0.3, 0.7) - wdr * time_s * 0.003).r * 0.35;
+	g = clamp(g * 0.5 + smoothstep(0.45, 0.72, zone) * 0.65 - 0.08, 0.0, 1.0);
+	// dans la risée : rides fines et serrées, régulières, en travers du vent, qui défilent
+	vec2 rp2 = vec2(dot(p, wdr), dot(p, vec2(-wdr.y, wdr.x)));
+	float rip = texture(smooth_tex, rp2 * vec2(0.85, 0.2) - vec2(time_s * 0.9, 0.0)).r * 0.6
+			+ texture(smooth_tex, rp2 * vec2(1.7, 0.45) + vec2(0.5, 0.2) - vec2(time_s * 1.4, 0.0)).r * 0.4;
+	float risee = smoothstep(0.5, 0.82, g) * gust_on;
 	float gust = mix(0.5, g, gust_on);
 	float wind01 = clamp(wind_ms / 14.0, 0.0, 1.6);
 	// mer calme : presque plus de rides, la surface devient un miroir qui ondule doucement
@@ -442,6 +451,7 @@ void fragment() {
 		// moins marqués dans les risées, où la surface est hachée
 		slick *= mix(1.0, 0.55, gust);
 	}
+	slick *= 0.6;
 	ripple *= 1.0 - 0.6 * slick;
 
 	// rides fines (capillaires) : deux couches qui défilent dans le sens du vent
@@ -487,7 +497,9 @@ void fragment() {
 	vec3 water = mix(shallow_col, mid_col, smoothstep(0.5, 7.0, dcol));
 	water = mix(water, deep_col, smoothstep(8.0, 28.0, dcol));
 	// les risées assombrissent la surface (moins de reflet du ciel clair)
-	water *= mix(1.0, mix(1.08, 0.78, gust), gust_on * clamp(wind01 * 1.2, 0.3, 1.0));
+	water *= mix(1.0, mix(1.05, 0.9, gust), gust_on * clamp(wind01 * 1.2, 0.3, 1.0));
+	// risées : eau assombrie par les petites rides serrées, plus ou moins marquées
+	water *= mix(1.0, 0.74 + 0.16 * rip, risee * clamp(wind01 * 1.3, 0.3, 1.0));
 
 	vec3 view_w = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
 	vec3 emit = vec3(0.0);

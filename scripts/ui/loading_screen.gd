@@ -1,7 +1,7 @@
 class_name LoadingScreen
 extends Control
 ## Écran de chargement : photo plein écran (assets/ui/loading_bg.jpg), logo et barre de
-## progression en bas à droite sur un léger dégradé sombre.
+## progression en bas à droite sur un léger dégradé sombre. Photo nette, sans filtre ni zoom.
 ## Barre blanche épaisse découpée en crans en parallélogrammes penchés. Angles droits partout.
 
 const BG_PATH := "res://assets/ui/loading_bg.jpg"
@@ -21,30 +21,11 @@ var _logo: Texture2D
 
 const GRAIN_SHADER := """
 shader_type canvas_item;
-// Filtres légers sur la photo : aberration chromatique fine, étalonnage un peu désaturé et froid,
-// vignettage doux, dégradé sombre sous le logo et la barre, grain fin animé.
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
-uniform float time = 0.0;
-float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Photo nette telle quelle : seulement un léger dégradé sombre sous le logo et la barre (lisibilité).
 void fragment() {
 	vec2 uv = SCREEN_UV;
-	vec2 c = uv - 0.5;
-	vec2 ca = c * 0.0025;
-	vec3 col;
-	col.r = texture(screen_tex, uv + ca).r;
-	col.g = texture(screen_tex, uv).g;
-	col.b = texture(screen_tex, uv - ca).b;
-	float l = dot(col, vec3(0.299, 0.587, 0.114));
-	col = mix(col, vec3(l), 0.18);
-	col *= vec3(0.96, 0.99, 1.04);
-	col = mix(col, col * col * (3.0 - 2.0 * col), 0.25);
-	float vig = smoothstep(0.38, 0.9, length(c * vec2(1.15, 1.0)));
-	col *= 1.0 - vig * 0.38;
-	float br = smoothstep(0.45, 1.25, uv.x * 0.6 + uv.y * 0.8);
-	col *= 1.0 - br * 0.6;
-	float g = h(floor(FRAGCOORD.xy) + floor(time * 12.0) * 17.31) - 0.5;
-	col += g * 0.045;
-	COLOR = vec4(col, 1.0);
+	float br = smoothstep(0.55, 1.3, uv.x * 0.6 + uv.y * 0.8);
+	COLOR = vec4(0.0, 0.0, 0.0, br * 0.5);
 }
 """
 
@@ -106,13 +87,6 @@ func _process(dt: float) -> void:
 		modulate.a = clampf(1.0 - _fade_out / 0.6, 0.0, 1.0)
 		if _fade_out > 0.6:
 			queue_free()
-	if _fx != null:
-		(_fx.material as ShaderMaterial).set_shader_parameter("time", _t)
-	if _bg != null:
-		# très léger zoom lent sur la photo
-		var z := 1.0 + 0.06 * clampf(_t / 20.0, 0.0, 1.0)
-		_bg.pivot_offset = size * 0.5
-		_bg.scale = Vector2(z, z)
 	if _fg != null:
 		_fg.queue_redraw()
 

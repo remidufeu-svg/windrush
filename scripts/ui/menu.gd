@@ -144,6 +144,9 @@ func _build() -> void:
 	_s = UITheme.ui_scale(self)
 	_built_h = size.y
 	theme = UITheme.make(_s)
+	# boutons sans bordure, dégradé léger, principal / focus en bleu électrique
+	SetupPanel.style_buttons(theme, _s, ["BigButton", "AccentButton"])
+	SetupPanel.style_sliders(theme, _s)
 
 	_main_box = _make_main()
 	_pause_box = _make_pause()
@@ -465,12 +468,10 @@ func _scheme_row(v: VBoxContainer) -> void:
 ## Listes déroulantes et interrupteurs en blanc, angles vifs (en plus de SetupPanel._whiten).
 static func _whiten_menu(t: Theme, s: float) -> void:
 	var title := UITheme.font_num()
-	var n := UITheme._flat(Color(1, 1, 1, 0.07), Color(0, 0, 0, 0), s, 0.0, 0.0, 16.0, 8.0)
-	var h := UITheme._flat(Color(1, 1, 1, 0.18), Color(0, 0, 0, 0), s, 0.0, 0.0, 16.0, 8.0)
-	var f := UITheme._flat(Color(0, 0, 0, 0), Color(1, 1, 1, 0.85), s, 1.0, 0.0, 16.0, 8.0)
-	f.draw_center = false
-	for b in [n, h, f]:
-		UITheme._slant(b, s)
+	# sans bordure : dégradé léger, un peu plus clair au survol et au focus
+	var n := SetupPanel._GradBox.make(Color(1, 1, 1, 0.13), Color(1, 1, 1, 0.03), s, 16.0, 8.0)
+	var h := SetupPanel._GradBox.make(Color(1, 1, 1, 0.26), Color(1, 1, 1, 0.08), s, 16.0, 8.0)
+	var f := SetupPanel._GradBox.make(Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0), s, 16.0, 8.0)
 	for typ in ["OptionButton", "CheckButton"]:
 		t.set_stylebox("normal", typ, n)
 		t.set_stylebox("hover", typ, h)
@@ -491,20 +492,7 @@ static func _whiten_menu(t: Theme, s: float) -> void:
 	t.set_font("font", "PopupMenu", title)
 	t.set_color("font_color", "PopupMenu", Color.WHITE)
 	t.set_color("font_hover_color", "PopupMenu", Color.WHITE)
-	t.set_icon("checked", "CheckButton", _white_switch(true, s))
-	t.set_icon("unchecked", "CheckButton", _white_switch(false, s))
-
-## Interrupteur blanc à angles droits (pas de couleur).
-static func _white_switch(on: bool, s: float) -> ImageTexture:
-	var w := UITheme.px(36, s)
-	var h := UITheme.px(18, s)
-	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	img.fill(Color(1, 1, 1, 0.5 if on else 0.14))
-	var m := maxi(1, roundi(2.0 * s))
-	var kw := h - 2 * m
-	var x0 := (w - m - kw) if on else m
-	img.fill_rect(Rect2i(x0, m, kw, kw), Color.WHITE if on else Color(1, 1, 1, 0.55))
-	return ImageTexture.create_from_image(img)
+	SetupPanel.style_sliders(t, s)
 
 ## Section météo : niveau de 0 à 8 et option « évolutive ».
 func _make_weather(v: VBoxContainer) -> void:
@@ -535,21 +523,22 @@ func _make_weather(v: VBoxContainer) -> void:
 	v.add_child(_meteo_auto)
 
 func _make_controls() -> Control:
-	# Commandes : texte blanc, sans fond ni touches encadrées, aligné sur le bord droit.
+	# Commandes : discrètes, en bas à droite, texte blanc translucide, sans fond ni cadre.
 	var v := VBoxContainer.new()
 	v.anchor_left = 1.0
 	v.anchor_right = 1.0
-	v.anchor_top = 0.5
-	v.anchor_bottom = 0.5
-	v.offset_right = -_p(80)
-	v.offset_left = -_p(80) - _p(520)
-	v.offset_top = -_p(330)
-	v.offset_bottom = _p(330)
+	v.anchor_top = 1.0
+	v.anchor_bottom = 1.0
+	v.offset_right = -_p(64)
+	v.offset_left = -_p(64) - _p(420)
+	v.offset_top = -_p(48) - _p(520)
+	v.offset_bottom = -_p(48)
 	v.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	v.grow_vertical = Control.GROW_DIRECTION_BOTH
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	v.alignment = BoxContainer.ALIGNMENT_END
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_theme_constant_override("separation", roundi(_p(8)))
+	v.modulate = Color(1, 1, 1, 0.5)
+	v.add_theme_constant_override("separation", roundi(_p(3)))
 	var title := _label("COMMANDES", "CapsLabel")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	title.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
@@ -560,14 +549,16 @@ func _make_controls() -> Control:
 		row.add_theme_constant_override("separation", roundi(_p(14)))
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var dl := _label(str(c[1]))
-		dl.add_theme_font_size_override("font_size", UITheme.px(16, _s))
+		dl.add_theme_font_size_override("font_size", UITheme.px(15, _s))
 		dl.add_theme_color_override("font_color", Color(1, 1, 1, 0.88))
 		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		row.add_child(dl)
 		var kl := _label(str(c[0]), "KeyLabel")
 		kl.add_theme_color_override("font_color", Color.WHITE)
 		kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		kl.custom_minimum_size = Vector2(_p(70), 0)
+		kl.custom_minimum_size = Vector2(_p(64), 0)
+		kl.add_theme_font_override("font", UITheme.font_num())
+		kl.add_theme_font_size_override("font_size", UITheme.px(16, _s))
 		row.add_child(kl)
 		v.add_child(row)
 	v.add_child(_spacer(4))
@@ -615,7 +606,7 @@ func _apply_page() -> void:
 	_settings_box.visible = _page == Page.SETTINGS
 	_modes_box.visible = _page == Page.MODES
 	_races_box.visible = _page == Page.RACES
-	_controls_box.visible = _page != Page.NONE and _page != Page.MODES and _page != Page.RACES and _page != Page.SETTINGS
+	_controls_box.visible = _page == Page.PAUSE
 	queue_redraw()
 	var first: Control = null
 	match _page:

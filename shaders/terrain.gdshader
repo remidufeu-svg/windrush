@@ -123,7 +123,9 @@ void fragment() {
 	rock = max(rock, COLOR.r * (1.0 - smoothstep(3.0, 5.0, h + (n - 0.5) * 2.0)));
 	float cliff = smoothstep(0.5, 0.75, slope) * rock;
 	float sand_zone = 1.0 - smoothstep(3.2, 5.0, h + (n - 0.5) * 2.5);
-	float wet = 1.0 - smoothstep(0.05, 0.9, h + (n2 - 0.5) * 0.25);
+	float wet = 1.0 - smoothstep(0.1, 1.5, h + (n2 - 0.5) * 0.35);
+	// bande la plus mouillée au ras de l'eau : sable sombre et brillant
+	float soak = 1.0 - smoothstep(-0.1, 0.6, h + (n2 - 0.5) * 0.2);
 	// cordon de galets en haut de plage, plus marqué vers les rochers
 	float gravel = smoothstep(1.7, 2.3, h + (n2 - 0.5) * 0.6) * (1.0 - smoothstep(2.8, 3.6, h + (n - 0.5))) * sand_zone * (0.45 + 0.55 * COLOR.r);
 
@@ -142,6 +144,9 @@ void fragment() {
 		nd += nrm2(nrm_wet, uv * 0.3, mixn) * wet * sand_zone * 0.5;
 	}
 	sand = mix(sand, wetc, wet);
+	sand = mix(sand, sand * vec3(0.62, 0.62, 0.64), soak);
+	// petites ondulations et rigoles de sable plus contrastées sur l'estran
+	sand *= 0.9 + 0.2 * smoothstep(0.3, 0.7, vnoise(vec2(wp.x * 0.35 + n * 4.0, wp.z * 1.6)));
 	if (use_gravel) {
 		vec3 gv = grade_to(tex2(tex_gravel, uv * 0.5, mixn), mix(rock_col, sand_col, 0.4));
 		sand = mix(sand, gv, gravel);
@@ -155,6 +160,13 @@ void fragment() {
 	veg = mix(veg, bracken_col, smoothstep(0.66, 0.76, fbm(wp.xz * 0.03 + 29.0)) * 0.55);
 	veg = mix(veg, gorse_col, smoothstep(0.68, 0.8, fbm(wp.xz * 0.04 + 7.0)) * 0.6);
 	veg *= 0.84 + 0.28 * n2;
+	// grandes plaques claires/sombres et herbe sèche ocre : la lande n'est plus un aplat
+	float pat = fbm(wp.xz * 0.007 + 55.0);
+	veg *= 0.72 + 0.6 * smoothstep(0.25, 0.75, pat);
+	veg = mix(veg, vec3(0.5, 0.44, 0.28), smoothstep(0.58, 0.72, fbm(wp.xz * 0.011 + 91.0)) * 0.45);
+	veg *= 0.86 + 0.28 * fbm(wp.xz * 0.12 + 61.0);
+	// creux et pentes des collines plus sombres (occlusion à bon marché)
+	veg *= 1.0 - 0.3 * smoothstep(0.08, 0.35, slope);
 	// lande côtière délavée : désaturée vers le gris
 	veg = mix(veg, vec3(dot(veg, vec3(0.3, 0.55, 0.15))), veg_grey);
 	if (use_soil) {
@@ -195,9 +207,41 @@ void fragment() {
 		face = mix(face, face_tint * clamp(dot(t, vec3(0.299, 0.587, 0.114)) / 0.42, 0.4, 1.6), 0.35);
 		nd += (nrm_tri(nrm_cliff, wp, bw, 0.09) * 0.9) * cliff;
 	}
+	// strates et fissures procédurales : lisibles de loin, sans géométrie en plus
+	float sw = fbm(pw * vec2(0.01, 0.02) + 71.0) * 6.0 + fbm(pw * 0.06 + 2.0) * 1.2;
+	// épaisseur des couches qui change le long de la côte (bandes qui s'écartent ou se resserrent)
+	float thick = mix(0.16, 0.5, smoothstep(0.25, 0.75, fbm(vec2(pw.x * 0.004, 0.0) + 47.0)));
+	float sy = wp.y * thick + sw + fbm(vec2(pw.x * 0.009, wp.y * 0.04) + 19.0) * 2.2;
+	float layer = floor(sy);
+	float lt = fract(sy);
+	float fw = clamp(fwidth(sy) * 1.5, 0.002, 0.3);
+	// chaque joint de couche apparaît, s'efface et reprend le long de la paroi
+	float joint = smoothstep(0.35, 0.65, vnoise(vec2(pw.x * 0.018, layer * 1.73 + 5.0)));
+	float ledge = smoothstep(1.0 - 0.14 - fw, 1.0 - fw * 0.5, lt) * joint;  // ombre sous la corniche
+	float lip = (1.0 - smoothstep(0.0, 0.05 + fw, lt)) * joint;             // arête éclairée
+	float lay_h = hash(vec2(layer, floor(pw.x * 0.004)));
+	vec3 lay_tint = mix(vec3(0.95, 0.96, 0.98), vec3(1.06, 1.0, 0.92), smoothstep(0.3, 0.9, lay_h));
+	lay_tint *= 0.93 + 0.12 * hash(vec2(layer, 3.7));
+	float fx = pw.x * 0.07 + fbm(vec2(pw.x * 0.03, wp.y * 0.05) + 8.0) * 1.6;
+	float cf = abs(fract(fx) - 0.5);
+	float cfw = clamp(fwidth(fx) * 1.5, 0.002, 0.25);
+	float crack = (1.0 - smoothstep(0.0, 0.035 + cfw, cf)) * smoothstep(0.35, 0.6, fbm(vec2(fx * 3.0, wp.y * 0.08)));
+	float fx2 = pw.x * 0.31 + fbm(vec2(pw.x * 0.1, wp.y * 0.2) + 3.0) * 1.2;
+	float cf2 = abs(fract(fx2) - 0.5);
+	float crack2 = (1.0 - smoothstep(0.0, 0.05 + clamp(fwidth(fx2) * 1.5, 0.0, 0.4), cf2)) * (1.0 - smoothstep(0.2, 0.45, fwidth(fx2))) * 0.6;
+	float strata_k = smoothstep(0.45, 0.75, slope);
+	face *= mix(vec3(1.0), lay_tint, strata_k);
+	float ao = 1.0 - 0.2 * ledge * (0.4 + hash(vec2(layer, 9.1))) - 0.4 * max(crack, crack2 * 0.6);
+	face *= mix(1.0, ao, strata_k);
+	face *= 1.0 + 0.1 * lip * strata_k;
+	// relief des strates et fissures pour la lumière
+	float bump_h = (lip * 0.3 - ledge * 0.4 - crack * 1.0 - crack2 * 0.5) * strata_k * cliff;
 	// traînées d'eau sombres le long des parois
 	float streak = smoothstep(0.55, 0.8, fbm(vec2(pw.x * 0.5, pw.y * 0.03) + 4.0)) * smoothstep(0.4, 0.7, 1.0 - wn.y);
 	face *= 1.0 - 0.3 * streak;
+	// plus de contraste sur les parois (les photos ramenées vers la palette étaient trop plates)
+	float fl = dot(face, vec3(0.299, 0.587, 0.114));
+	face = max(vec3(0.0), fl + (face - fl) * 1.2) * pow(max(fl, 0.001) / 0.3, 0.3);
 	rk = mix(rk, face, cliff);
 	// lichens : taches jaune-orangé et gris-vert, rares, sur la roche hors d'eau
 	float lich_m = smoothstep(0.7, 0.76, fbm(pw * 0.45 + wp.z * 0.3 + 3.0)) * smoothstep(0.58, 0.68, fbm(pw * 0.06 + 31.0));
@@ -232,7 +276,17 @@ void fragment() {
 	ALBEDO = col;
 	// relief des textures, atténué au loin (moins de scintillement)
 	vec3 pn = normalize(wn + vec3(nd.x, 0.0, -nd.y) * 0.55 * (0.35 + 0.65 * near));
+	// bosselage par dérivées d'écran (strates, fissures) : vaut aussi sur les faces verticales
+	vec3 dpx = dFdx(wp);
+	vec3 dpy = dFdy(wp);
+	vec3 r1 = cross(dpy, pn);
+	vec3 r2 = cross(pn, dpx);
+	float det = dot(dpx, r1);
+	if (abs(det) > 1e-7) {
+		vec3 grad = (dFdx(bump_h) * r1 + dFdy(bump_h) * r2) / det;
+		pn = normalize(pn - grad * 0.6);
+	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(pn, 0.0)).xyz);
-	ROUGHNESS = mix(mix(0.94, 0.32, wet * sand_zone), mix(0.82, 0.4, weed), rock);
+	ROUGHNESS = mix(mix(0.94, mix(0.32, 0.12, soak), wet * sand_zone), mix(0.82, 0.4, weed), rock);
 	SPECULAR = 0.4;
 }

@@ -31,12 +31,12 @@ const LOOPS := ["wind_loop", "wind_strong_loop", "water_slow_loop", "planing_loo
 	"leech_loop"]
 const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gulls", "horn",
 	"beep", "land", "catapult", "flip", "planing_on", "takeoff", "waterstart", "pump",
-	"horn_long", "sail_flap_burst", "sail_load", "rig_creak"]
+	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short"]
 ## Sons sans générateur : seulement si le fichier existe.
 const FILE_ONLY := ["sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "sea_mid_loop",
 	"surf_zone_loop", "sea_wind_strong_loop", "storm_loop", "shore_near_loop", "coast_wind_loop",
-	"reef_loop", "sail_flap_burst", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop"]
+	"reef_loop", "sail_flap_burst", "breath", "breath_short", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop"]
 ## Sons joués en 3D au niveau de la planche (les autres : 2D, interface et corne).
 const WORLD := ["sail_flap", "splash_small", "splash_big", "land", "catapult", "flip",
 	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst"]
@@ -56,6 +56,7 @@ const AMB_BUS_DB := -5.0
 const DUCK := {"land": -6.0, "splash_big": -6.0, "catapult": -7.0, "sail_flap_burst": -4.0,
 	"waterstart": -4.0, "flip": -5.0}
 const DUCK_RECOVER_DB_S := 4.5
+const BREATH_DB := -4.0
 ## Mastering du bus Master : coupe-bas, air, compression douce, limiteur -1 dB.
 const MASTER_PRE_DB := 1.5
 
@@ -109,6 +110,11 @@ var _load_cd := 0.0
 var _creak_cd := 0.0
 var _rumble_cd := 0.0
 var _sheet_rate := 0.0
+## Respiration d'adrénaline (prise de remi) : jamais plus d'une fois toutes les ~10 s.
+const BREATH_CD := 10.0
+var _breath_cd := 0.0
+var _air_t := 0.0
+var _round_ended := false
 ## Variantes (fichiers <nom>_k ou générées avec d'autres tirages) : nom -> Array d'AudioStream.
 var variants := {}
 const VARIANTS := {"splash_big": 3, "catapult": 3, "rig_creak": 5, "sail_load": 3}
@@ -249,6 +255,7 @@ func update(d: Dictionary) -> void:
 
 	if pl != null and active:
 		_watch_player(pl, speed, app)
+	_watch_round_end()
 	_music_update(dt)
 
 	# Goélands : cris de temps en temps, seulement si la caméra n'est pas trop loin.
@@ -293,6 +300,50 @@ func play(sound_name: String, volume_db := 0.0) -> void:
 	p.pitch_scale = _pitch(sound_name)
 	p.play()
 	_duck_on(sound_name, volume_db)
+
+
+## Fin de manche Race ou Storm : on souffle (lecture seule de main.race / main.challenge).
+func _watch_round_end() -> void:
+	if main == null:
+		return
+	var rc = main.get("race")
+	var ended := false
+	if rc != null and is_instance_valid(rc):
+		ended = str(rc.get("phase")) == "finished"
+	var ch = main.get("challenge")
+	if ch != null and is_instance_valid(ch):
+		ended = ended or (bool(ch.get("active")) and bool(ch.get("done")))
+	if ended and not _round_ended:
+		_breath_cd = 0.0
+		breath(true, 0.8, 1.0)
+	_round_ended = ended
+
+
+## Respiration haletante au premier plan (2D, près de l'oreille) : strong = plusieurs souffles,
+## sinon un seul. Appelable d'ailleurs (fin de manche Race/Storm : Sfx.breath(true)).
+func breath(strong := true, delay := 0.0, volume_db := 0.0) -> void:
+	if _breath_cd > 0.0 or not is_inside_tree():
+		return
+	_breath_cd = BREATH_CD * randf_range(0.9, 1.4)
+	var n := "breath" if strong else "breath_short"
+	if not streams.has(n) and not variants.has(n):
+		return
+	if delay > 0.0:
+		get_tree().create_timer(delay).timeout.connect(_breath_now.bind(n, volume_db))
+	else:
+		_breath_now(n, volume_db)
+
+
+func _breath_now(n: String, volume_db: float) -> void:
+	var st := _pick(n)
+	if st == null or _pool.is_empty():
+		return
+	var p := _free_player(_pool, _pool_i) as AudioStreamPlayer
+	_pool_i = (_pool_i + 1) % _pool.size()
+	p.stream = st
+	p.volume_db = volume_db + BREATH_DB + randf_range(-1.5, 1.0)
+	p.pitch_scale = randf_range(0.96, 1.04)
+	p.play()
 
 
 ## L'ambiance respire sous un impact : creux proportionnel à la force du son.
@@ -446,11 +497,20 @@ func _music_update(dt: float) -> void:
 func _watch_player(pl, speed: float, app: float) -> void:
 	var st: int = pl.state
 	var sd: float = pl.side
+	var dt := get_process_delta_time()
+	_breath_cd -= dt
+	_air_t = _air_t + dt if st == Windsurfer.S.AIR else _air_t
 	if _state_prev >= 0 and st != _state_prev:
 		if st == Windsurfer.S.AIR:
+			_air_t = 0.0
 			play("takeoff", -6.0 + 5.0 * clampf(speed / 12.0, 0.0, 1.0))
+		elif _state_prev == Windsurfer.S.AIR and st != Windsurfer.S.FALL and _air_t > 1.1:
+			breath(false, 0.35, -2.0)   # réception d'un gros saut
+		elif st == Windsurfer.S.FALL:
+			breath(true, 1.1)           # grosse chute, catapulte : on reprend son souffle en remontant
 		elif st == Windsurfer.S.WATERSTART and _state_prev == Windsurfer.S.WATER:
 			play("waterstart", -3.0)
+			breath(false, 0.2, -3.0)    # effort du waterstart
 		elif st == Windsurfer.S.SAILING and _state_prev == Windsurfer.S.WATERSTART:
 			play("splash_small", -8.0)
 	if _side_prev != 0.0 and signf(sd) != signf(_side_prev):

@@ -63,7 +63,9 @@ func _process(delta: float) -> void:
 	_t += delta
 	if main.mode != "menu":
 		_autopilot()
-	if OS.get_cmdline_user_args().has("launch"):
+	if OS.get_cmdline_user_args().has("stormintro"):
+		_storm_intro_steps()
+	elif OS.get_cmdline_user_args().has("launch"):
 		_launch_steps()
 	elif OS.get_cmdline_user_args().has("setup"):
 		_setup_steps()
@@ -265,4 +267,40 @@ func _launch_steps() -> void:
 		7:
 			if _t > 3.5:
 				_shot("14_materiel_depuis_pause")
+				get_tree().quit()
+
+## Intro du Storm (noir, logo, zoom, fondu) puis la plage sans club ni banderoles.
+func _storm_intro_steps() -> void:
+	match _step:
+		0:
+			if _t < 5.0:
+				return
+			_shot("1_accueil")
+			if OS.get_cmdline_user_args().has("accueil"):
+				get_tree().quit()
+				return
+			main.open_launch("start_storm")
+			_t = 0.0
+			_step = 1
+		1:
+			if _t > 3.0:
+				_shot("15_storm_materiel_plage")
+				main._setup_done_now()
+				_t = 0.0
+				_step = 2
+		2, 3, 4, 5:
+			var at: float = [0.6, 1.5, 1.85, 3.5][_step - 2]
+			if _t > at:
+				_shot("16_storm_intro_%d" % (_step - 1))
+				_step += 1
+		6:
+			if _t > 5.0:
+				_shot("17_storm_en_jeu")
+				main.paused = true
+				main.menu.show_pause()
+				_t = 0.0
+				_step = 7
+		7:
+			if _t > 1.5:
+				_shot("18_pause")
 				get_tree().quit()

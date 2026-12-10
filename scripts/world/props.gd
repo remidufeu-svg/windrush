@@ -71,10 +71,9 @@ func _cyl(top: float, bottom: float, h: float, pos: Vector3, mat: Material, segs
 func build(p_terrain: Terrain) -> void:
 	terrain = p_terrain
 	_lighthouse()
-	_club()
 	_slipway()
 	_boulders()
-	_flag()
+	# mât de pavillon du club retiré avec le club (update_flag ignore un drapeau absent)
 	_danger_buoys()
 	_swim_buoys()
 	_barges()

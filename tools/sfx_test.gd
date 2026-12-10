@@ -133,6 +133,8 @@ func _process(dt: float) -> void:
 		if sfx._music:
 			s += "| music %.2f cut %d " % [sfx._music_gain, int(sfx._music_cut)]
 		print(s + "| lp %d duck %.1f" % [int(sfx._wind_lp.cutoff_hz if sfx._wind_lp else -1), sfx._duck])
+	if sfx._breath_cd > 0.0 and _once("breath_seen_%d" % int(sfx._breath_cd * 0)):
+		print("BREATH at t=%.1f cd %.1f" % [t, sfx._breath_cd])
 	if t > 39.0:
 		rec.set_recording_active(false)
 		var w := rec.get_recording()
