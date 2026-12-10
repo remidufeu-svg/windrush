@@ -220,7 +220,12 @@ func get_spawn() -> Dictionary:
 		_place_course()
 	var h: Vector2 = headings[0]
 	var s := start_c - h * 60.0
-	return {"pos": Vector3(s.x, 0.0, s.y), "yaw": atan2(-h.x, -h.y)}
+	# premier bord au près (parcours classique) : ne jamais partir face au vent, on se
+	# place au travers, comme demandé par la procédure (« lancez-vous au travers »)
+	var hy := h
+	if h.dot(-_t.normalized()) > cos(deg_to_rad(70.0)):
+		hy = _heading(_t, 90.0, 1.0)
+	return {"pos": Vector3(s.x, 0.0, s.y), "yaw": atan2(-hy.x, -hy.y)}
 
 
 func hud_data() -> Dictionary:
