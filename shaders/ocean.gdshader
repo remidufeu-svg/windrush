@@ -22,6 +22,9 @@ uniform sampler2D smooth_tex : filter_linear_mipmap, repeat_enable;   // bruit d
 uniform vec4 splashes[2];   // chutes du rider : x, z, instant, force
 uniform vec4 wake_pts[24];  // sillage : x, z, âge (s), force ; le plus récent en premier
 uniform int wake_n = 0;
+// traînées des planchistes IA : 5 x 10 points (x, z, âge s, force), boîte (cx, cz, rayon, nb points)
+uniform vec4 ai_tr[50];
+uniform vec4 ai_tr_box[5];
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform sampler2D depth_buf : hint_depth_texture, filter_linear;
 
@@ -285,6 +288,39 @@ float grp(vec2 p, vec4 a, vec4 b, vec3 zn) {
 	float side = clamp((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0);
 	g *= (0.65 + 0.7 * zn.x) * (1.0 + 0.7 * (zn.y * 2.0 - 1.0) * side);
 	return g * (1.0 + 0.6 * gust_amount * (2.0 * zn.z - 1.0));
+}
+
+// Traînée d'écume d'une IA : bande étroite qui s'élargit et se défait en vieillissant.
+// Peinte dans la surface (suit les vagues) ; boîte englobante testée d'abord (presque gratuit).
+float ai_trail(vec2 p) {
+	float cov = 0.0;
+	for (int k = 0; k < 5; k++) {
+		vec4 bx = ai_tr_box[k];
+		if (bx.w < 2.0) continue;
+		vec2 dq = p - bx.xy;
+		if (dot(dq, dq) > bx.z * bx.z) continue;
+		int n = int(bx.w);
+		float best = 1e9;
+		float bage = 0.0, bstr = 0.0;
+		for (int i = 0; i < 9; i++) {
+			if (i + 1 >= n) break;
+			vec4 a = ai_tr[k * 10 + i];
+			vec4 b = ai_tr[k * 10 + i + 1];
+			vec2 ab = b.xy - a.xy;
+			float l2 = max(dot(ab, ab), 1e-4);
+			float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
+			float dd = length(p - (a.xy + ab * t));
+			if (dd < best) {
+				best = dd;
+				bage = mix(a.z, b.z, t);
+				bstr = mix(a.w, b.w, t);
+			}
+		}
+		float wdt = 0.35 + bage * 0.09;
+		float x = best / wdt;
+		cov = max(cov, exp(-x * x) * bstr * exp(-bage * 0.16));
+	}
+	return cov;
 }
 
 void vertex() {
@@ -650,6 +686,7 @@ void fragment() {
 			splash_cov = max(splash_cov, disk * exp(-age * 0.55) * (0.55 + 0.45 * sp4.w));
 		}
 		foam_cov = max(max(max(wc_cov, surf_cov * shore_on), max(edge, shoal)), max(max(giga_cov, reef_cov), max(splash_cov, clamp(wk.y, 0.0, 1.0))));
+		foam_cov = max(foam_cov, ai_trail(p) * 0.85);
 		foam_cov = clamp(foam_cov + streak * (1.0 - foam_cov), 0.0, 1.0);
 		// tempête : mer blanchie partout, nappes et traînées d'écume de tailles variées
 		float sfoam = storm * (0.12 + 0.55 * smoothstep(0.38, 0.78, blob)) * (0.7 + 0.6 * texture(smooth_tex, fp * 0.011 + 0.63).r);

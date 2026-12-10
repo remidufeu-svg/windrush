@@ -19,8 +19,9 @@ const MAX_AI := 12
 const CIRCUIT_LEN := 430.0
 const RIDER_RANGE := 120.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
 const FULL_RANGE := 110.0      # au-delà (ou hors écran), déplacement simplifié seulement
-const TRAIL_STEP := 3.0        # traînées blanches à plat : un point tous les 3 m
-const TRAIL_N := 40
+const TRAIL_STEP := 6.0        # traînées d'écume peintes sur l'eau : un point tous les 6 m
+const TRAIL_N := 9             # + la position courante = 10 points (ocean.gdshader ai_tr)
+const TRAIL_RANGE := 350.0
 const GEAR_RANGE := 900.0
 
 var main: Node
@@ -50,9 +51,8 @@ var _kin_dirty: Array = []
 var _kin_pen: Array = []       # pénalité de vitesse après un changement de bord (s)
 var _kin_cd: Array = []        # sonde de fond / anti-va-et-vient
 var _kin_v: Array = []
-var _trails: Array = []        # PackedVector3Array par IA (le plus récent en dernier)
-var _trail_mi: MeshInstance3D
-var _trail_mesh: ImmediateMesh
+var _trails: Array = []        # PackedVector4Array par IA (x, z, instant, force), le plus récent en dernier
+var _trail_on := false
 
 # course
 var race_order: Array = []     # indices d'IA arrivées, dans l'ordre
@@ -77,19 +77,6 @@ func setup(p_main: Node) -> void:
 		add_child(root)
 		_buoys.append({"node": root, "pos": Vector2.ZERO, "up": Vector3.UP, "spin": randf() * TAU,
 			"off": Vector2.ZERO, "vel": Vector2.ZERO})
-	_trail_mesh = ImmediateMesh.new()
-	_trail_mi = MeshInstance3D.new()
-	_trail_mi.mesh = _trail_mesh
-	_trail_mi.top_level = true
-	_trail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var tm := StandardMaterial3D.new()
-	tm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tm.vertex_color_use_as_albedo = true
-	tm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	tm.no_depth_test = false
-	_trail_mi.material_override = tm
-	add_child(_trail_mi)
 	visible = false
 
 ## Crée les planchistes (une fois, pendant le chargement : ~0,1 s chacun).
@@ -121,7 +108,7 @@ func build(n: int) -> void:
 		_kin_pen.append(0.0)
 		_kin_cd.append(0.0)
 		_kin_v.append(0.0)
-		_trails.append(PackedVector3Array())
+		_trails.append(PackedVector4Array())
 		if w.rig._mat_sail:
 			w.rig._mat_sail.refraction_enabled = false
 		_built += 1
@@ -147,9 +134,8 @@ func stop() -> void:
 		b.node.visible = false
 	race_order.clear()
 	for i in _trails.size():
-		_trails[i] = PackedVector3Array()
-	if _trail_mesh:
-		_trail_mesh.clear_surfaces()
+		_trails[i] = PackedVector4Array()
+	_trail_clear()
 
 func start_free() -> void:
 	stop()
@@ -259,7 +245,7 @@ func _spawn(i: int, p: Vector2, dir: Vector2) -> void:
 	var y := atan2(-dir.x, -dir.y)
 	w.respawn({"pos": Vector3(p.x, 0.0, p.y), "yaw": y})
 	w.visible = true
-	_trails[i] = PackedVector3Array()
+	_trails[i] = PackedVector4Array()
 	_kin[i] = false
 	_tier[i] = -1
 	# départ lancé quand il y a du vent : pas douze planchistes plantés à l'arrêt
@@ -369,61 +355,60 @@ func _kin_step(i: int, dt: float) -> void:
 
 func _trail_drop(i: int) -> void:
 	var w: Windsurfer = riders[i]
-	var tr: PackedVector3Array = _trails[i]
-	var p := Vector3(w.pos.x, w.water_h + 0.12, w.pos.z)
 	if w.state == Windsurfer.S.AIR or w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER:
 		return
-	if tr.is_empty() or tr[tr.size() - 1].distance_to(p) >= TRAIL_STEP:
-		tr.append(p)
+	var tr: PackedVector4Array = _trails[i]
+	var p := Vector2(w.pos.x, w.pos.z)
+	if tr.is_empty() or Vector2(tr[tr.size() - 1].x, tr[tr.size() - 1].y).distance_to(p) >= TRAIL_STEP:
+		tr.append(Vector4(p.x, p.y, main.time_s, clampf((w.vh.length() - 2.0) / 7.0, 0.0, 1.0)))
 		if tr.size() > TRAIL_N:
 			tr.remove_at(0)
 		_trails[i] = tr
 
+func _trail_clear() -> void:
+	if _trail_on and main != null and main.ocean != null:
+		_trail_on = false
+		var pts := PackedVector4Array()
+		pts.resize(50)
+		var box := PackedVector4Array()
+		box.resize(5)
+		main.ocean.set_ai_trails(pts, box)
+
+## Envoie les traînées au shader de la mer (écume peinte dans la surface, suit les vagues).
 func _trail_build(cp: Vector3) -> void:
-	_trail_mesh.clear_surfaces()
-	var any := false
-	for i in _active:
-		if (_trails[i] as PackedVector3Array).size() >= 2:
-			any = true
-	if not any:
+	if main.ocean == null or not main.ocean.has_method("set_ai_trails"):
 		return
-	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in _active:
-		var tr: PackedVector3Array = _trails[i]
-		var n := tr.size()
+	var pts := PackedVector4Array()
+	pts.resize(50)
+	var box := PackedVector4Array()
+	box.resize(5)
+	var now: float = main.time_s
+	for i in mini(_active, 5):
+		var tr: PackedVector4Array = _trails[i]
+		var w: Windsurfer = riders[i]
+		if tr.size() < 1 or cp.distance_to(w.pos) > TRAIL_RANGE + 60.0:
+			continue
+		var c := Vector2.ZERO
+		var n := 0
+		for k in tr.size():
+			var q: Vector4 = tr[k]
+			pts[i * 10 + n] = Vector4(q.x, q.y, now - q.z, q.w)
+			c += Vector2(q.x, q.y)
+			n += 1
+		var head_ok := w.state != Windsurfer.S.AIR and w.state != Windsurfer.S.FALL and w.state != Windsurfer.S.WATER
+		if head_ok:
+			pts[i * 10 + n] = Vector4(w.pos.x, w.pos.z, 0.0, clampf((w.vh.length() - 2.0) / 7.0, 0.0, 1.0))
+			c += Vector2(w.pos.x, w.pos.z)
+			n += 1
 		if n < 2:
 			continue
-		var w: Windsurfer = riders[i]
-		# dernier segment jusqu'à la planche
-		var pts := tr.duplicate()
-		pts.append(Vector3(w.pos.x, w.water_h + 0.12, w.pos.z))
-		var m := pts.size()
-		var scale := maxf(1.0, cp.distance_to(w.pos) / 110.0)
-		for k in range(m - 1):
-			var a: Vector3 = pts[k]
-			var b: Vector3 = pts[k + 1]
-			var dir := Vector3(b.x - a.x, 0.0, b.z - a.z)
-			if dir.length_squared() < 1e-4:
-				continue
-			dir = dir.normalized()
-			var nrm := Vector3(-dir.z, 0.0, dir.x)
-			var fa := float(k) / float(m - 1)          # 0 = bout de la traînée, 1 = planche
-			var fb := float(k + 1) / float(m - 1)
-			var wa := lerpf(1.3, 0.35, fa) * scale
-			var wb := lerpf(1.3, 0.35, fb) * scale
-			var ca := Color(1, 1, 1, 0.5 * fa)
-			var cb := Color(1, 1, 1, 0.5 * fb)
-			_trail_mesh.surface_set_color(ca)
-			_trail_mesh.surface_add_vertex(a + nrm * wa)
-			_trail_mesh.surface_add_vertex(a - nrm * wa)
-			_trail_mesh.surface_set_color(cb)
-			_trail_mesh.surface_add_vertex(b + nrm * wb)
-			_trail_mesh.surface_set_color(ca)
-			_trail_mesh.surface_add_vertex(a - nrm * wa)
-			_trail_mesh.surface_set_color(cb)
-			_trail_mesh.surface_add_vertex(b - nrm * wb)
-			_trail_mesh.surface_add_vertex(b + nrm * wb)
-	_trail_mesh.surface_end()
+		c /= float(n)
+		var r := 0.0
+		for k in n:
+			r = maxf(r, c.distance_to(Vector2(pts[i * 10 + k].x, pts[i * 10 + k].y)))
+		box[i] = Vector4(c.x, c.y, r + 4.0, float(n))
+	main.ocean.set_ai_trails(pts, box)
+	_trail_on = true
 
 ## Point d'eau profonde le plus proche (évite d'apparaître sur un haut-fond).
 func _wet_point(p: Vector2) -> Vector2:

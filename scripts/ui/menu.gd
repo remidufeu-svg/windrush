@@ -11,6 +11,7 @@ signal restart
 signal quit_to_menu
 signal open_setup
 signal open_photo
+signal open_replay
 
 ## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
@@ -39,6 +40,7 @@ func _controls_list() -> Array:
 	out.append([k.call("harnais", "F"), "Harnais"])
 	out.append([k.call("figure", "G"), "Figure freestyle"])
 	out.append([k.call("vue", "C"), "Vue"])
+	out.append([k.call("replay", "B"), "Replay (20 dernières secondes)"])
 	out.append([k.call("derriere", "V"), "Regarder derrière"])
 	out.append([k.call("carte", "M"), "Carte"])
 	out.append([k.call("recommencer", "R"), "Recommencer"])
@@ -390,6 +392,7 @@ func _make_pause() -> Control:
 	v.add_child(_spacer(18))
 	v.add_child(_button("Reprendre", _emit.bind("resume"), "AccentButton"))
 	v.add_child(_button("Recommencer", _restart))
+	v.add_child(_button("Replay", _emit.bind("open_replay")))
 	v.add_child(_button("Mode photo", _emit.bind("open_photo")))
 	v.add_child(_button("Matériel", _emit.bind("open_setup")))
 	v.add_child(_button("Réglages", _open_settings))

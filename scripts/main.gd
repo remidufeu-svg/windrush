@@ -30,6 +30,8 @@ var post: ColorRect
 var post_mat: ShaderMaterial
 var photo: PhotoMode
 var _photo_from_pause := false
+var replay: Replay
+var _replay_from_pause := false
 
 var mode := "menu"       # menu, free, race, setup
 var nazare := false      # mode libre avec houle géante (Nazaré)
@@ -308,6 +310,19 @@ func _build() -> void:
 	photo.camera = camera
 	photo_layer.add_child(photo)
 	photo.closed.connect(_on_photo_closed)
+	# replay : enregistre en continu les dernières secondes (scripts/player/replay.gd)
+	Replay.ensure_action()
+	var replay_layer := CanvasLayer.new()
+	replay_layer.layer = 3
+	add_child(replay_layer)
+	replay = Replay.new()
+	replay.main = self
+	replay.camera = camera
+	replay_layer.add_child(replay)
+	replay.closed.connect(_on_replay_closed)
+	replay.photo_requested.connect(_open_photo_from_replay)
+	if menu.has_signal("open_replay"):
+		menu.open_replay.connect(_open_replay.bind(true))
 
 	add_child(preload("res://scripts/core/perf_log.gd").new())
 	Settings.changed.connect(_on_setting_changed)
@@ -809,10 +824,49 @@ func _on_photo_closed() -> void:
 	ScreenTransition.run(_on_photo_closed_now, {"light": true})
 
 func _on_photo_closed_now() -> void:
+	if replay != null and replay.active:
+		replay.photo_closed()
+		return
 	if _photo_from_pause:
 		menu.show_pause()
 	else:
 		paused = false
+
+# --- Replay -------------------------------------------------------------------------
+
+func _open_replay(from_pause: bool) -> void:
+	if replay.active or photo.active or _respawn_t >= 0.0 or not (mode == "free" or mode == "race"):
+		return
+	if not replay.has_data():
+		_on_notify("Rien à revoir pour l'instant", "warn")
+		return
+	_replay_from_pause = from_pause
+	paused = true
+	ScreenTransition.run(_open_replay_now)
+
+func _open_replay_now() -> void:
+	menu.hide_all()
+	# les particules du décor (pluie, embruns, traits de vent) continuent pendant le replay
+	_freeze_particles(self, false)
+	hud.visible = false
+	if not replay.open():
+		_on_replay_closed_now()
+
+func _on_replay_closed() -> void:
+	ScreenTransition.run(_on_replay_closed_now, {"light": true})
+
+func _on_replay_closed_now() -> void:
+	if _sim_frozen:
+		_freeze_particles(self, true)
+	if _replay_from_pause:
+		post_mat.set_shader_parameter("freeze", 1.0)
+		menu.show_pause()
+	else:
+		paused = false
+
+## Mode photo sur l'image du replay : même caméra libre et mêmes réglages qu'en jeu.
+func _open_photo_from_replay() -> void:
+	photo.open()
 
 func _open_forecast() -> void:
 	_map_from_game = false
@@ -943,6 +997,7 @@ var _sim_frozen := false
 func _sync_pause() -> void:
 	# image figée : seulement pour le menu pause (le mode photo et la carte ont besoin de la 3D)
 	var img_want := paused and mode != "menu" and mode != "setup" and not (photo != null and photo.active) \
+			and not (replay != null and replay.active) \
 			and not (forecast != null and forecast.visible) and not ScreenTransition.busy()
 	if img_want != _img_frozen:
 		_img_frozen = img_want
@@ -1065,6 +1120,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if photo and photo.active:
 		return
+	if replay and replay.active:
+		return
 	if mode == "setup":
 		if e.is_action_pressed("pause"):
 			_setup_back()
@@ -1090,6 +1147,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			camera.cycle()
 		elif e.is_action_pressed("photo"):
 			_open_photo(false)
+		elif e.is_action_pressed("replay"):
+			_open_replay(false)
 
 func _process(delta: float) -> void:
 	if not built:
@@ -1128,7 +1187,7 @@ func _process(delta: float) -> void:
 			elif disc.is_active():
 				disc.update(dt)
 				disc.after_player(dt)
-		if not photo.active:
+		if not photo.active and not replay.active:
 			camera.follow(dt)
 	if _respawn_t >= 0.0:
 		# temps réel (le ralenti ne doit pas rallonger la transition)
@@ -1202,7 +1261,7 @@ func _process(delta: float) -> void:
 ## Recommencer : il faut maintenir R, la bulle de maintien du HUD se remplit.
 func _tick_restart_hold(delta: float) -> void:
 	var held := Input.is_action_pressed("recommencer")
-	var can := mode != "menu" and mode != "setup" and not paused and not photo.active and _respawn_t < 0.0
+	var can := mode != "menu" and mode != "setup" and not paused and not photo.active and not replay.active and _respawn_t < 0.0
 	if not held:
 		_r_lock = false
 	if held and can and not _r_lock:

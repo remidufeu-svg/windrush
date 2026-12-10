@@ -127,6 +127,11 @@ func set_wake(pts: PackedVector4Array) -> void:
 	mat.set_shader_parameter("wake_pts", a)
 	mat.set_shader_parameter("wake_n", n)
 
+## Traînées d'écume des IA : pts = 5 x 10 Vector4 (x, z, âge, force), box = 5 Vector4 (cx, cz, rayon, nb).
+func set_ai_trails(pts: PackedVector4Array, box: PackedVector4Array) -> void:
+	mat.set_shader_parameter("ai_tr", pts)
+	mat.set_shader_parameter("ai_tr_box", box)
+
 func build_mesh(detail: int) -> void:
 	detail = clampi(detail, 0, 2)
 	if detail == _detail:
