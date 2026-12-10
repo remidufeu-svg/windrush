@@ -51,6 +51,7 @@ var main = null
 var format := "downwind"
 var active := false
 var phase := ""
+var fin_t := 0.0           # temps depuis l'arrivée (écran de fin)
 var _line_side := 0.0      # distance signée à la ligne active (> 0 : au-delà)
 var _ocs_t := 0.0          # temps passé en départ volé (rappel sonore)
 var countdown := 0.0
@@ -203,7 +204,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 			elif _crossed(side, lat):
 				_finish()
 		"finished":
-			pass
+			fin_t += dt
 
 	_prev_side = side
 	_prev_lat = lat
@@ -240,7 +241,32 @@ func hud_data() -> Dictionary:
 				label = "Bouée %d (empannez)" % leg
 	elif phase == "racing" and leg == n_legs:
 		label = "Ligne d'arrivée"
+	# type de la prochaine marque et côté où la laisser (-1 gauche, 1 droite, 0 au choix)
+	var nk := "line"
+	var side := 0
+	var ga := Vector2.ZERO
+	var gb := Vector2.ZERO
+	if phase == "racing" and leg >= 1 and leg < n_legs:
+		nk = _kind(leg - 1)
+		if nk == "gybe":
+			# empannage : la bouée est à l'intérieur du virage vers le vent arrière ;
+			# rotation positive dans le plan (x, z) = virage à droite
+			var h_in: Vector2 = headings[leg - 1]
+			side = 1 if h_in.x * _t.y - h_in.y * _t.x > 0.0 else -1
+		elif nk == "gate":
+			var gp := Vector2(-_t.y, _t.x) * GATE_HALF
+			ga = gybe_marks[leg - 1] - gp
+			gb = gybe_marks[leg - 1] + gp
+	elif (phase == "racing" and leg == n_legs) or phase == "finished":
+		nk = "finish"
 	return {
+		"next_kind": nk,
+		"next_side": side,
+		"gate_a": ga,
+		"gate_b": gb,
+		"finish_xz": finish_c,
+		"fin_t": fin_t,
+		"format_name": str(FORMATS.get(format, "")),
 		"active": active,
 		"phase": phase,
 		"countdown_s": countdown,
@@ -646,6 +672,7 @@ func _mark_done(k: int) -> void:
 
 func _finish() -> void:
 	phase = "finished"
+	fin_t = 0.0
 	splits.append(elapsed)
 	leg_times.append(splits[-1] - splits[-2])
 	var k := leg_times.size() - 1

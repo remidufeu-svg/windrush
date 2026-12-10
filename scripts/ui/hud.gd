@@ -37,6 +37,7 @@ const HINT_SHOW := 7.0
 # Pops près du rider (boost, figures), risée annoncée, score et combo
 const POP_LIFE := 1.1
 const GUST_LIFE := 4.5
+const GUST_HIT := 1.4          # "RISÉE !" reste affiché après l'arrivée de la risée
 var _pops: Array = []           # {text, kind, t}
 var _gust := {}                 # {text, t}
 var _wind_bottom := 0.0         # bas du bloc vent, pour placer l'alerte de risée
@@ -86,7 +87,13 @@ func notify(text: String, kind: String = "info") -> void:
 		queue_redraw()
 		return
 	if kind == "gust":
-		_gust = {"text": text, "t": 0.0}
+		# "Risée en approche · du SO · 7 s" : on garde le délai pour le compte à rebours
+		var eta := 4.0
+		var rm := RegEx.create_from_string("(\\d+)\\s*s\\s*$")
+		var mt := rm.search(text)
+		if mt != null:
+			eta = float(mt.get_string(1))
+		_gust = {"text": text, "t": 0.0, "eta": clampf(eta, 1.0, 40.0)}
 		queue_redraw()
 		return
 	for n in _notifs:
@@ -208,7 +215,7 @@ func _process(delta: float) -> void:
 		j -= 1
 	if not _gust.is_empty():
 		_gust.t += delta
-		if _gust.t > GUST_LIFE:
+		if _gust.t > float(_gust.get("eta", 4.0)) + GUST_HIT:
 			_gust = {}
 	# score qui monte en douceur
 	var sc := _f("score")
@@ -404,45 +411,28 @@ func _energy_process(delta: float) -> void:
 	if _en_a > 0.0 or pt < 1.2:
 		queue_redraw()
 
-## Énergie au-dessus de la jauge de puissance : 10 segments en parallélogrammes, blancs ;
-## dessous, la touche de pompage encadrée qui pulse à chaque coup de pompe.
+## Énergie sous le compteur de vitesse : 10 segments en parallélogrammes, blancs ;
+## la touche de pompage pulse dans l'aide d'action (_draw_prompt), une seule fois à l'écran.
 func _draw_energy(vp: Vector2) -> void:
 	var e = _d.get("energy", {})
 	if not (e is Dictionary):
 		return
-	var cx := vp.x * 0.5
-	var base_y := vp.y - _p(MARGIN) - _p(18)
-	var y := base_y - _p(88)
+	# zone à elle : sous le compteur de vitesse (dans l'ouverture de l'arc), loin des aides
+	# de touches du centre et de la jauge de puissance
+	var R := _p(96)
+	var m := _p(MARGIN)
+	var cx := m + R + _p(30)
+	var y := vp.y - m - _p(30) + _p(14)
 	var sk := _p(3)
-	# touche de pompage : visible ~1 s après chaque coup, pulse au moment du coup
-	var pt := float(e.get("pump_t", 9.0))
-	var st := str(_d.get("state", "sailing"))
-	if pt < 1.1 and st in ["sailing", "jibe"]:
-		var a := clampf((1.1 - pt) / 0.35, 0.0, 1.0)
-		var pulse := exp(-pt * 7.0)
-		var key := _action_key("pomper")
-		var sc := 1.0 + 0.28 * pulse
-		var h := _p(26) * sc
-		var w := maxf(_p(30), UITheme.font_hud().get_string_size(key.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(15)).x + _p(16)) * sc
-		var ky := y + _p(9) + _p(13)
-		var x0 := cx - w * 0.5
-		var x1 := cx + w * 0.5
-		var y0 := ky - h * 0.5
-		var y1 := ky + h * 0.5
-		var poly := PackedVector2Array([Vector2(x0 + sk, y0), Vector2(x1 + sk, y0), Vector2(x1 - sk, y1), Vector2(x0 - sk, y1)])
-		draw_colored_polygon(poly, Color(1, 1, 1, 0.22 * pulse * a))
-		poly.append(poly[0])
-		draw_polyline(poly, Color(1, 1, 1, (0.6 + 0.4 * pulse) * a), maxf(1.5, _p(1.5 + pulse)), true)
-		_t(Vector2(cx, ky + _p(6) * sc), key, 15.0 * sc, Color(WHITE, a), 0, 1)
 	if _en_a <= 0.01 or not bool(e.get("on", false)):
 		return
 	var v := clampf(float(e.get("v", 1.0)), 0.0, 1.0)
 	var out := bool(e.get("out", false))
 	var a2 := _en_a
 	var n := 10
-	var gap := _p(4)
-	var sw := _p(17)
-	var sh := _p(7)
+	var gap := _p(3.5)
+	var sw := _p(12)
+	var sh := _p(6)
 	var total := sw * n + gap * (n - 1)
 	var x := cx - total * 0.5
 	var blink := 0.5 + 0.5 * sin(_time * 9.0) if out else 1.0
@@ -456,7 +446,7 @@ func _draw_energy(vp: Vector2) -> void:
 			var fg := PackedVector2Array([Vector2(sx0 + sk, y - sh), Vector2(fx + sk, y - sh), Vector2(fx - sk, y), Vector2(sx0 - sk, y)])
 			draw_colored_polygon(fg, Color(1, 1, 1, (0.85 + 0.15 * _en_flash) * a2))
 	var label := "à bout de souffle" if out else "énergie"
-	_t(Vector2(cx, y - sh - _p(6)), label, 11, Color(WHITE, (0.75 if not out else 0.6 + 0.4 * blink) * a2), 0, 2)
+	_t(Vector2(cx, y - sh - _p(6)), label, 10, Color(WHITE, (0.75 if not out else 0.6 + 0.4 * blink) * a2), 0, 2)
 
 func _icon_harness(c: Vector2, hooked: bool) -> void:
 	var col := WHITE if hooked else WHITE_FAINT
@@ -679,6 +669,12 @@ func _draw_prompt(vp: Vector2) -> void:
 		pr = rp
 	if not hold_override.is_empty():
 		pr = hold_override
+	# coup de pompe sans autre aide affichée : la touche de pompage prend la place de l'aide
+	var en = _d.get("energy", {})
+	var pump_t := float(en.get("pump_t", 9.0)) if en is Dictionary else 9.0
+	var st_now := str(_d.get("state", "sailing"))
+	if (not (pr is Dictionary) or pr.is_empty()) and pump_t < 1.0 and st_now in ["sailing", "jibe"]:
+		pr = {"id": "pumping", "action": "pomper", "text": "", "fill": 0.0, "urgent": false}
 	var id := str(pr.get("id", "")) if pr is Dictionary else ""
 	if id != _prompt_id:
 		if _prompt_id != "" and id == "":
@@ -699,6 +695,9 @@ func _draw_prompt(vp: Vector2) -> void:
 	# entrée avec rebond, sortie en grossissant légèrement
 	var k := clampf(_prompt_t / 0.22, 0.0, 1.0)
 	var sc := (0.55 + 0.45 * k + 0.22 * sin(k * PI)) if id != "" else 1.0 + 0.15 * _prompt_out
+	# pulse à chaque coup de pompe quand l'aide montre la touche de pompage
+	var pulse := exp(-pump_t * 7.0) if str(cur.get("action", "")) == "pomper" and pump_t < 1.0 else 0.0
+	sc *= 1.0 + 0.22 * pulse
 	var R := _p(24) * sc
 	# parallélogramme penché, comme le reste de l'interface ; le maintien le remplit de gauche à droite
 	var hw := _p(34) * sc
@@ -869,6 +868,11 @@ func _draw_race(pos: Vector2, race: Dictionary) -> float:
 	if legs > 0 and phase == "racing" and leg >= 1:
 		head += "  ·  bord %d/%d" % [mini(leg, legs), legs]
 	_t(Vector2(x, y), head, 10, tcol, -1, 2)
+	# classement face aux adversaires IA (s'il y en a)
+	var field := int(race.get("field", 0))
+	if field > 1 and phase != "prep":
+		var rk := int(race.get("rank", 0))
+		_t(Vector2(x + _p(250), y + _p(40)), ("1er" if rk == 1 else "%de" % rk) + " / %d" % field, 22, WHITE, -1, 1)
 	if phase == "ocs":
 		_draw_flag_x(Vector2(get_viewport_rect().size.x * 0.5, _p(MARGIN) + _p(96)))
 	var big: String
@@ -1248,27 +1252,180 @@ func _hud_camera() -> Camera3D:
 		return _main.get("camera")
 	return get_viewport().get_camera_3d()
 
-## Course : petit triangle blanc au-dessus de la prochaine bouée (ou du milieu de la ligne).
+## Course : marqueur de la prochaine marque (chevron + étiquette + côté où la laisser),
+## flèche au bord de l'écran quand elle est hors champ, grande bannière ARRIVÉE dans le ciel
+## au dernier bord, écran de fin après la ligne.
 func _draw_mark_pointer() -> void:
 	var race = _d.get("race", {})
 	if not (race is Dictionary) or not race.get("active", false) or not race.has("next_xz"):
 		return
+	var vp := size
 	if str(race.get("phase", "")) == "finished":
+		_draw_race_end(vp, race)
 		return
 	var cam := _hud_camera()
 	if cam == null:
 		return
-	var xz: Vector2 = race.next_xz
-	var wp := Vector3(xz.x, 3.2, xz.y)
+	var nk := str(race.get("next_kind", ""))
+	var dist := float(race.get("next_dist", 0.0))
+	var dtxt := "%d M" % int(round(dist))
+	match nk:
+		"finish":
+			var fx: Vector2 = race.get("finish_xz", race.next_xz)
+			_draw_finish_banner(cam, vp, fx, dtxt)
+		"gate":
+			var ga: Vector2 = race.gate_a
+			var gb: Vector2 = race.gate_b
+			_draw_mark_tag(cam, vp, ga, "", 0, false)
+			_draw_mark_tag(cam, vp, gb, "", 0, false)
+			_draw_mark_tag(cam, vp, (ga + gb) * 0.5, "PORTE · PASSEZ ENTRE · " + dtxt, 0, true, false)
+		"gybe":
+			var sd := int(race.get("next_side", 0))
+			var lbl := "BOUÉE %d · À %s · %s" % [int(race.get("leg", 0)), "DROITE" if sd > 0 else "GAUCHE", dtxt]
+			_draw_mark_tag(cam, vp, race.next_xz, lbl, sd, true)
+		"round":
+			_draw_mark_tag(cam, vp, race.next_xz, "BOUÉE AU VENT · CONTOURNEZ · " + dtxt, 0, true)
+		_:
+			var ph := str(race.get("phase", ""))
+			var l2 := "DÉPART · " + dtxt
+			if ph == "ocs":
+				l2 = "REPASSEZ DERRIÈRE LA LIGNE"
+			_draw_mark_tag(cam, vp, race.next_xz, l2, 0, true, false)
+
+## Point écran d'un point du monde ; hors champ ou derrière : null.
+func _onscreen(cam: Camera3D, vp: Vector2, wp: Vector3, pad: float) -> Variant:
 	if cam.is_position_behind(wp):
-		return
+		return null
 	var sp := cam.unproject_position(wp)
+	if sp.x < pad or sp.y < pad or sp.x > vp.x - pad or sp.y > vp.y - pad:
+		return null
+	return sp
+
+## Flèche au bord de l'écran vers un point hors champ, avec son étiquette.
+func _draw_edge_arrow(cam: Camera3D, vp: Vector2, wp: Vector3, label: String) -> void:
+	var loc: Vector3 = cam.global_transform.affine_inverse() * wp
+	var dir := Vector2(loc.x, -loc.y)
+	if loc.z > 0.0:
+		dir = Vector2(loc.x, 0.0) if absf(loc.x) > 0.01 else Vector2(1.0, 0.0)   # derrière : sur le côté
+	if dir.length() < 1e-4:
+		return
+	dir = dir.normalized()
+	var c := vp * 0.5
+	var pad := _p(70)
+	var hx := c.x - pad
+	var hy := c.y - pad
+	var k := minf(hx / maxf(absf(dir.x), 1e-4), hy / maxf(absf(dir.y), 1e-4))
+	var at := c + dir * k
+	var pulse := 0.85 + 0.15 * sin(_time * 4.0)
+	var r := _p(16) * pulse
+	var nrm := Vector2(-dir.y, dir.x)
+	var tri := PackedVector2Array([at + dir * r, at - dir * r * 0.6 + nrm * r * 0.8, at - dir * r * 0.6 - nrm * r * 0.8])
+	draw_colored_polygon(tri, Color(SHADE, 0.7))
+	var tri2 := PackedVector2Array([at + dir * r * 0.8, at - dir * r * 0.45 + nrm * r * 0.62, at - dir * r * 0.45 - nrm * r * 0.62])
+	draw_colored_polygon(tri2, WHITE)
+	if label != "":
+		# étiquette sous la flèche (au-dessus si la flèche est en bas), gardée dans l'écran
+		var f: Font = UITheme.font_hud(0)
+		var lw := f.get_string_size(label.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(20)).x
+		var ly := at.y + r + _p(24) if at.y < vp.y * 0.7 else at.y - r - _p(12)
+		var lx := clampf(at.x, _p(MARGIN) + lw * 0.5, vp.x - _p(MARGIN) - lw * 0.5)
+		_t(Vector2(lx, ly), label, 20, WHITE, 0, 0)
+
+## Chevron au-dessus de la bouée, étiquette, flèche courbe du côté où la laisser.
+func _draw_mark_tag(cam: Camera3D, vp: Vector2, xz: Vector2, label: String, side: int, chevron: bool, buoy := true) -> void:
+	var wp := Vector3(xz.x, 3.0, xz.y)
+	var sp = _onscreen(cam, vp, wp, _p(40))
+	if sp == null:
+		if label != "":
+			_draw_edge_arrow(cam, vp, wp, label)
+		return
+	var p: Vector2 = sp
 	var dist := cam.global_position.distance_to(wp)
-	var s := _p(lerpf(11.0, 7.0, clampf(dist / 400.0, 0.0, 1.0)))
-	sp.y -= _p(4) * (0.5 + 0.5 * sin(_time * 3.0))
-	var pts := PackedVector2Array([sp + Vector2(-s, -s * 1.1), sp + Vector2(s, -s * 1.1), sp])
-	draw_colored_polygon(pts, Color(UITheme.CORAL, 0.92))
-	draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[0]]), Color(1, 1, 1, 0.9), _p(1.2), true)
+	var s := _p(lerpf(17.0, 10.0, clampf(dist / 350.0, 0.0, 1.0)))
+	p.y -= _p(5) * (0.5 + 0.5 * sin(_time * 3.0))
+	if chevron or buoy:
+		var pts := PackedVector2Array([p + Vector2(-s, -s * 1.15), p + Vector2(0, -s * 0.55), p + Vector2(s, -s * 1.15), p])
+		draw_colored_polygon(PackedVector2Array([pts[0] + Vector2(-2, -2), pts[1] + Vector2(0, -3), pts[2] + Vector2(2, -2), pts[3] + Vector2(0, 3)]), Color(SHADE, 0.7))
+		draw_colored_polygon(pts, WHITE)
+	if side != 0:
+		# flèche courbe : la bouée reste du côté indiqué, on tourne autour d'elle
+		var cc := p + Vector2(0, -s * 0.6)
+		var rr := s * 2.1
+		var a0 := PI * 0.5 + (0.0 if side > 0 else PI)
+		var a1 := a0 + (-PI * 0.95 if side > 0 else PI * 0.95)
+		_arc(cc, rr, minf(a0, a1), maxf(a0, a1), WHITE, 2.4)
+		var ea := a1
+		var e := cc + Vector2(cos(ea), sin(ea)) * rr
+		var tg := Vector2(-sin(ea), cos(ea)) * (1.0 if a1 > a0 else -1.0)
+		var nr := Vector2(-tg.y, tg.x)
+		draw_colored_polygon(PackedVector2Array([e + tg * _p(9), e + nr * _p(6), e - nr * _p(6)]), WHITE)
+	if label != "":
+		_t(p + Vector2(0, -s * 1.6 - _p(22.0 if side != 0 else 6.0)), label, 22, WHITE, 0, 0)
+
+## Dernier bord : grande bannière ARRIVÉE dans le ciel au-dessus de la ligne, reliée à l'eau
+## par un fil pointillé ; à défaut, flèche au bord de l'écran.
+func _draw_finish_banner(cam: Camera3D, vp: Vector2, xz: Vector2, dtxt: String) -> void:
+	var sky := Vector3(xz.x, 22.0, xz.y)
+	var sp = _onscreen(cam, vp, sky, _p(60))
+	if sp == null:
+		_draw_edge_arrow(cam, vp, sky, "ARRIVÉE · " + dtxt)
+		return
+	var p: Vector2 = sp
+	var dist := cam.global_position.distance_to(sky)
+	var k := clampf(lerpf(1.25, 0.8, dist / 500.0), 0.8, 1.25)
+	# fil vers la ligne d'arrivée
+	if not cam.is_position_behind(Vector3(xz.x, 0.0, xz.y)):
+		var w0 := cam.unproject_position(Vector3(xz.x, 0.0, xz.y))
+		var y := p.y + _p(30) * k
+		while y < w0.y - _p(4):
+			_ln(Vector2(lerpf(p.x, w0.x, (y - p.y) / maxf(w0.y - p.y, 1.0)), y), Vector2(lerpf(p.x, w0.x, (y + _p(6) - p.y) / maxf(w0.y - p.y, 1.0)), minf(y + _p(6), w0.y)), WHITE_DIM, 1.4)
+			y += _p(12)
+	# bannière : parallélogramme en dégradé, damier à gauche, texte gras italique
+	var bw := _p(250) * k
+	var bh := _p(56) * k
+	var sk := bh * 0.35
+	var tl := p + Vector2(-bw * 0.5 + sk, -bh * 0.5)
+	var poly := PackedVector2Array([tl, tl + Vector2(bw, 0), tl + Vector2(bw - sk, bh), tl + Vector2(-sk, bh)])
+	var cl := Color(0.02, 0.05, 0.1, 0.78)
+	var cr := Color(0.02, 0.05, 0.1, 0.35)
+	draw_polygon(poly, PackedColorArray([cl, cr, cr, cl]))
+	var cs := bh / 4.0
+	for i in 2:
+		for j in 4:
+			if (i + j) % 2 == 0:
+				var o := tl + Vector2(_p(10) * k - sk * (float(j) + 0.5) / 4.0 + float(i) * cs, float(j) * cs)
+				draw_colored_polygon(PackedVector2Array([o, o + Vector2(cs, 0), o + Vector2(cs - sk / 4.0, cs), o + Vector2(-sk / 4.0, cs)]), WHITE)
+	draw_set_transform(p + Vector2(_p(22) * k, bh * 0.22), 0.0, Vector2(k, k))
+	_t(Vector2.ZERO, "ARRIVÉE", 34, WHITE, 0, 0)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_t(p + Vector2(0, bh * 0.5 + _p(22)), dtxt, 18, WHITE_DIM, 0, 0)
+
+## Écran de fin : ARRIVÉE, temps, remerciement ; s'efface après quelques secondes.
+func _draw_race_end(vp: Vector2, race: Dictionary) -> void:
+	var t := float(race.get("fin_t", 99.0))
+	if t > 9.0:
+		return
+	var a := clampf(t / 0.5, 0.0, 1.0) * clampf((9.0 - t) / 1.0, 0.0, 1.0)
+	var cy := vp.y * 0.36
+	var bh := _p(230)
+	var cl := Color(0.02, 0.05, 0.1, 0.0)
+	var cm := Color(0.02, 0.05, 0.1, 0.62 * a)
+	var y0 := cy - bh * 0.5
+	draw_polygon(PackedVector2Array([Vector2(0, y0), Vector2(vp.x * 0.5, y0), Vector2(vp.x * 0.5, y0 + bh), Vector2(0, y0 + bh)]), PackedColorArray([cl, cm, cm, cl]))
+	draw_polygon(PackedVector2Array([Vector2(vp.x * 0.5, y0), Vector2(vp.x, y0), Vector2(vp.x, y0 + bh), Vector2(vp.x * 0.5, y0 + bh)]), PackedColorArray([cm, cl, cl, cm]))
+	var col := Color(WHITE, a)
+	var sc := 1.0 + 0.15 * clampf(1.0 - t / 0.35, 0.0, 1.0)
+	draw_set_transform(Vector2(vp.x * 0.5, cy - _p(28)), 0.0, Vector2(sc, sc))
+	_t(Vector2.ZERO, "ARRIVÉE", 72, col, 0, 0)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var el := float(race.get("elapsed_s", 0.0))
+	var m := int(el / 60.0)
+	var tt := ("%d:%04.1f" % [m, el - m * 60.0]).replace(".", ",")
+	var best := float(race.get("best_s", 0.0))
+	var rec := "  ·  NOUVEAU RECORD" if best > 0.0 and absf(best - el) < 0.05 else ""
+	_t(Vector2(vp.x * 0.5, cy + _p(30)), "TEMPS " + tt + rec, 30, col, 0, 0)
+	var fmt := str(race.get("format_name", "Régate"))
+	_t(Vector2(vp.x * 0.5, cy + _p(74)), "Merci d'avoir couru · " + fmt + " · Baie du Phare", 20, Color(WHITE_DIM, WHITE_DIM.a * a), 0, 0)
 
 func _draw_pops(vp: Vector2) -> void:
 	if _pops.is_empty():
@@ -1296,30 +1453,44 @@ func _draw_pops(vp: Vector2) -> void:
 		_t(Vector2.ZERO, str(pop.text), size, col, 0, 1)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-# --- Risée annoncée : discrète, sous le bloc vent --------------------------------
+# --- Risée annoncée : gros texte gras italique, côté d'où vient le vent -------------------
+# Placé entre la rose des vents (bas droite) et le centre de l'écran, dans la direction du
+# vent : "RISÉE DANS 3, 2, 1" puis "RISÉE !".
 
 func _draw_gust(vp: Vector2) -> void:
 	if _gust.is_empty():
 		return
 	var t: float = _gust.t
-	var a := clampf(t / 0.3, 0.0, 1.0) * clampf((GUST_LIFE - t) / 0.6, 0.0, 1.0)
-	var x := vp.x - _p(MARGIN)
-	var y := _wind_bottom
+	var eta: float = _gust.get("eta", 4.0)
+	var left := eta - t
+	var a := clampf(t / 0.25, 0.0, 1.0) * clampf((eta + GUST_HIT - t) / 0.5, 0.0, 1.0)
+	# direction d'où vient le vent, dans le repère de la rose (étrave en haut)
+	var m := _p(MARGIN)
+	var R := _p(96)
+	var c := Vector2(vp.x - m - R - _p(30), vp.y - m - R - _p(30))
+	var ang := deg_to_rad(_wind_from() - _f("heading_deg"))
+	var d := Vector2(sin(ang), -cos(ang))
+	var at := (c + d * (R + _p(40))).lerp(vp * Vector2(0.5, 0.5), 0.38)
+	at.x = clampf(at.x, _p(220), vp.x - _p(220))
+	at.y = clampf(at.y, _p(140), vp.y - _p(300))
+	var txt := "RISÉE DANS %d" % int(ceil(left)) if left > 0.0 else "RISÉE !"
+	# petit rebond à chaque seconde
+	var fr := fposmod(left, 1.0) if left > 0.0 else 0.0
+	var sc := 1.0 + 0.12 * smoothstep(0.75, 1.0, fr)
+	if left <= 0.0:
+		sc = 1.0 + 0.18 * clampf(1.0 - (t - eta) / 0.3, 0.0, 1.0)
 	var col := Color(WHITE, a)
-	var w := _t(Vector2(x, y), str(_gust.text), 13, col, 1, 0)
-	# petit picto de vent : trois traits ondulés, le plus court en bas
-	var ix := x - w - _p(30)
-	var iy := y - _p(13)
-	var drift := _p(2) * sin(_time * 4.0)
-	for i in 3:
-		var ln := _p([20.0, 15.0, 10.0][i])
-		var yy := iy + _p(5) * float(i)
-		var pts := PackedVector2Array()
-		for j in 7:
-			var u := float(j) / 6.0
-			pts.append(Vector2(ix + drift + u * ln, yy + sin(u * TAU) * _p(1.3)))
-		draw_polyline(pts, Color(SHADE, SHADE.a * a), maxf(1.0, _p(1.5)) + maxf(1.5, _p(2)), true)
-		draw_polyline(pts, col, maxf(1.0, _p(1.5)), true)
+	draw_set_transform(at, 0.0, Vector2(sc, sc))
+	_t(Vector2.ZERO, txt, 40, col, 0, 0)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# flèche du vent sous le texte : elle part du côté d'où vient le vent
+	var u := -d
+	var p0 := at + Vector2(0, _p(18)) - u * _p(26)
+	var p1 := at + Vector2(0, _p(18)) + u * _p(26)
+	_ln(p0, p1, col, 2.2)
+	var nrm := Vector2(-u.y, u.x)
+	var tip := p1 + u * _p(8)
+	draw_colored_polygon(PackedVector2Array([tip, p1 + nrm * _p(7), p1 - nrm * _p(7)]), col)
 
 
 # --- Planing : bandeau au déjaugeage, puis pastille tant qu'on plane ---------------------

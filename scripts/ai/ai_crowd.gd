@@ -1,0 +1,912 @@
+class_name AiCrowd
+extends Node3D
+## Les autres planchistes du plan d'eau (10 à 12 IA). Chacun est un vrai Windsurfer (même script
+## que le joueur : physique, manœuvres, figures, modèle 3D) piloté par un AiPilot.
+##
+## Mode libre : deux bouées orange (une au bord, une au large). Les IA font le circuit entre les
+## deux, puis certaines partent faire autre chose : vagues, sauts et figures, runs de vitesse,
+## balade, ou viennent frôler le joueur pour se la péter. Leurs figures réussies près de la caméra
+## s'affichent avec la touche à utiliser : un tutoriel « vu sur l'eau ».
+## Course : adversaires facile / moyen / difficile qui suivent le parcours avec plus ou moins de
+## précision (cap, départ, bouées mal prises) ; classement du joueur dans le HUD.
+## Perfs : niveaux de détail selon la distance à la caméra (pose et voile recalculées moins
+## souvent, sans gerbes ni ombres au loin, modèle du rider caché au-delà de ~450 m).
+
+const NAMES := ["Malo", "Inès", "Yann", "Lou", "Tiago", "Nora", "Kilian", "Maëlys", "Erwan",
+	"Jade", "Sacha", "Léna", "Titouan", "Romy", "Gaël", "Anouk"]
+const ORANGE := Color(1.0, 0.4, 0.04)
+const MAX_AI := 12
+const CIRCUIT_LEN := 430.0
+const RIDER_RANGE := 450.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
+const GEAR_RANGE := 1300.0
+
+var main: Node
+var mode := ""                 # "" | "free" | "race"
+var level := 2                 # course : 1 facile, 2 moyen, 3 difficile
+var riders: Array = []         # Windsurfer
+var pilots: Array = []         # AiPilot
+var mem: Array = []            # état de tâche par IA (Dictionary)
+var _tier: Array = []
+var _rng := RandomNumberGenerator.new()
+var _built := 0
+var _active := 0
+
+# mode libre
+var mark_a := Vector2.ZERO     # bouée du bord
+var mark_b := Vector2.ZERO     # bouée du large
+var _buoys: Array = []
+var _buoy_mesh: ArrayMesh
+var _buoy_mat: Material
+var _buzz_cd := 6.0
+var _note_cd := 0.0
+var _pair_cd := {}
+var _pass_cd: Array = []
+var _far_acc: Array = []
+
+# course
+var race_order: Array = []     # indices d'IA arrivées, dans l'ordre
+var _player_rank_done := false
+var _race_t := 0.0
+
+func setup(p_main: Node) -> void:
+	main = p_main
+	_rng.randomize()
+	_buoy_mesh = Race.inflatable_mesh(0.75, 0.8)
+	_buoy_mat = Props._paint(ORANGE, 0.16, 0.18, 7.0, 0.0)
+	for k in 2:
+		var root := Node3D.new()
+		root.top_level = true
+		var mi := MeshInstance3D.new()
+		mi.mesh = _buoy_mesh
+		mi.position.y = 0.8
+		mi.material_override = _buoy_mat
+		mi.set_instance_shader_parameter("y_off", 0.8)
+		root.add_child(mi)
+		root.visible = false
+		add_child(root)
+		_buoys.append({"node": root, "pos": Vector2.ZERO, "up": Vector3.UP, "spin": randf() * TAU,
+			"off": Vector2.ZERO, "vel": Vector2.ZERO})
+	visible = false
+
+## Crée les planchistes (une fois, pendant le chargement : ~0,1 s chacun).
+func build(n: int) -> void:
+	n = clampi(n, 0, MAX_AI)
+	while _built < n:
+		var i := _built
+		var p := AiPilot.new()
+		var w := Windsurfer.new()
+		w.ai = p
+		w.name = "IA_%d" % i
+		var g := AiGear.choose(_rng, Settings.wind_kts, "free", 0.6, {})
+		w.gear_over = g
+		add_child(w)
+		w.setup(main)
+		p.setup(w, main, _rng.randi())
+		p.nick = NAMES[i % NAMES.size()]
+		w.died.connect(_on_died.bind(i))
+		w.notify.connect(_on_notify.bind(i))
+		w.visible = false
+		riders.append(w)
+		pilots.append(p)
+		mem.append({})
+		_pass_cd.append(0.0)
+		_far_acc.append(0.0)
+		_tier.append(-1)
+		if w.rig._mat_sail:
+			w.rig._mat_sail.refraction_enabled = false
+		_built += 1
+
+func _collect(n: Node, out: Array) -> void:
+	if n is GeometryInstance3D and not (n is GPUParticles3D):
+		out.append(n)
+	for c in n.get_children():
+		_collect(c, out)
+
+func count_wanted() -> int:
+	return clampi(int(Settings.q.get("ai_count", 11)), 0, MAX_AI)
+
+# --- Démarrage / arrêt --------------------------------------------------------------------
+
+func stop() -> void:
+	mode = ""
+	_active = 0
+	visible = false
+	for w: Windsurfer in riders:
+		w.visible = false
+	for b in _buoys:
+		b.node.visible = false
+	race_order.clear()
+
+func start_free() -> void:
+	stop()
+	if not bool(Settings.q.get("ai_free", true)):
+		return
+	var n := count_wanted()
+	build(n)
+	if n == 0:
+		return
+	mode = "free"
+	_active = n
+	visible = true
+	_place_free_marks()
+	var used := {}
+	var styles := ["speed", "speed", "jump", "jump", "jump", "wave", "wave", "free", "free", "free", "jump", "speed"]
+	styles.shuffle()
+	for i in n:
+		var p: AiPilot = pilots[i]
+		p.style = styles[i % styles.size()]
+		p.skill = clampf(_rng.randfn(0.62, 0.18), 0.2, 0.97)
+		if p.style == "jump":
+			p.skill = clampf(p.skill + 0.12, 0.35, 0.98)
+		p.lazy = 0.0
+		p.brake = false
+		p.configure()
+		_equip(i, AiGear.choose(_rng, Settings.wind_kts, p.style, p.skill, used))
+		var ab := mark_b - mark_a
+		var t := _rng.randf_range(0.1, 0.9)
+		var lane := _rng.randf_range(-70.0, 70.0)
+		var perp := Vector2(-ab.y, ab.x).normalized()
+		var sp := mark_a + ab * t + perp * lane
+		sp = _wet_point(sp)
+		var to_b := _rng.randf() < 0.5
+		mem[i] = {"task": "circuit", "to_b": to_b, "lane": lane, "laps": 0, "t": 0.0,
+			"wp": Vector2.ZERO, "out": true, "stuck": 0.0}
+		var dir := (mark_b if to_b else mark_a) - sp
+		_spawn(i, sp, dir)
+		pilots[i].set_goal(_circuit_goal(i))
+
+func start_race(lvl: int) -> void:
+	stop()
+	level = clampi(lvl, 0, 3)
+	if level == 0:
+		return
+	var n := clampi(int(Settings.q.get("ai_count", 11)), 0, MAX_AI)
+	build(n)
+	if n == 0:
+		return
+	mode = "race"
+	_active = n
+	visible = true
+	race_order.clear()
+	_player_rank_done = false
+	_race_t = 0.0
+	var race: Race = main.race
+	var h0: Vector2 = race.headings[0]
+	var perp := Vector2(-h0.y, h0.x)
+	var used := {}
+	var mu: float = [0.0, 0.34, 0.6, 0.86][level]
+	for i in n:
+		var p: AiPilot = pilots[i]
+		p.style = "race"
+		p.skill = clampf(_rng.randfn(mu, 0.07), 0.15, 0.98)
+		p.lazy = 0.4
+		p.brake = false
+		p.configure()
+		_equip(i, AiGear.choose(_rng, Settings.wind_kts, "race", p.skill, used))
+		var sp: Vector2 = race.start_c - h0 * _rng.randf_range(70.0, 130.0) + perp * _rng.randf_range(-70.0, 70.0)
+		sp = _wet_point(sp)
+		var lat := _rng.randf_range(-0.8, 0.8) * Race.LINE_HALF
+		# départ : les bons partent au bon moment, les autres trop tôt ou trop tard
+		var early := _rng.randfn(lerpf(4.5, 0.6, p.skill), lerpf(2.5, 0.7, p.skill))
+		mem[i] = {"leg": 0, "lat": lat, "early": early, "go": false, "gun": false, "ocs": false, "fin": -1.0,
+			"hover": _rng.randf_range(45.0, 85.0), "hs": 1.0 if _rng.randf() < 0.5 else -1.0,
+			"prev_side": -1.0, "aim": Vector2.ZERO, "aim_k": -1, "miss": false, "stuck": 0.0}
+		_spawn(i, sp, perp * (1.0 if _rng.randf() < 0.5 else -1.0))
+
+func _equip(i: int, g: Dictionary) -> void:
+	var w: Windsurfer = riders[i]
+	w.gear_over = g
+	w.apply_gear()
+	pilots[i].over = float(g.get("over", 0.0))
+	# couleurs : teinte multipliée sur la voile et le pont (pas de texture repeinte)
+	if w.rig._mat_sail:
+		w.rig._mat_sail.albedo_color = g.get("sail_tint", Color.WHITE)
+		w.rig._mat_sail.refraction_enabled = false
+	var hull_mi := w.board.get_node_or_null("Hull") as MeshInstance3D if w.board else null
+	if hull_mi and hull_mi.mesh and hull_mi.mesh.get_surface_count() > 0:
+		var m0 := hull_mi.mesh.surface_get_material(0)
+		if m0 is BaseMaterial3D:
+			var dm := (m0 as BaseMaterial3D).duplicate() as BaseMaterial3D
+			dm.albedo_color = g.get("deck_tint", Color.WHITE)
+			hull_mi.set_surface_override_material(0, dm)
+	_tier[i] = -1
+
+func _spawn(i: int, p: Vector2, dir: Vector2) -> void:
+	var w: Windsurfer = riders[i]
+	var y := atan2(-dir.x, -dir.y)
+	w.respawn({"pos": Vector3(p.x, 0.0, p.y), "yaw": y})
+	w.visible = true
+	# départ lancé quand il y a du vent : pas douze planchistes plantés à l'arrêt
+	if Settings.wind_kts >= 12.0 and mode == "free":
+		w.dbg_plane()
+		w.vf = maxf(w.plane_on + 1.5, 6.0)
+		w.vh = Vector3(-sin(y), 0, -cos(y)) * w.vf
+	w.score = 0
+
+## Point d'eau profonde le plus proche (évite d'apparaître sur un haut-fond).
+func _wet_point(p: Vector2) -> Vector2:
+	var t = main.terrain
+	if t.depth_at(p.x, p.y) > 4.0:
+		return p
+	for r in range(1, 30):
+		for k in 12:
+			var a := TAU * k / 12.0
+			var q := p + Vector2(cos(a), sin(a)) * r * 15.0
+			if t.depth_at(q.x, q.y) > 4.0:
+				return q
+	return p
+
+# --- Bouées du mode libre -------------------------------------------------------------------
+
+## A : devant la plage, par ~4 m de fond ; B : au large, à ~430 m, sur un bord de travers
+## (aller et retour au reaching, sans tirer de bords).
+func _place_free_marks() -> void:
+	var t = main.terrain
+	var spawn: Dictionary = main.free_spawn()
+	var sp: Vector3 = spawn.get("pos", Vector3(-96, 0, -95))
+	var ax := sp.x + 40.0
+	mark_a = _depth_point(ax, 4.5)
+	var wd: Vector2 = Settings.wind_to_dir()
+	var from := -wd
+	var best := Vector2(mark_a.x, mark_a.y - CIRCUIT_LEN)
+	var best_s := -1e9
+	for k in 72:
+		var a := TAU * k / 72.0
+		var u := Vector2(sin(a), -cos(a))
+		var twa := absf(rad_to_deg(u.angle_to(from)))
+		if twa < 62.0 or twa > 125.0:
+			continue
+		var b := mark_a + u * CIRCUIT_LEN
+		var ok := true
+		for s in range(1, 9):
+			var q := mark_a + u * CIRCUIT_LEN * s / 8.0
+			if t.depth_at(q.x, q.y) < 5.0 or absf(q.x) > 1100.0 or q.y < -1300.0:
+				ok = false
+				break
+		if not ok:
+			continue
+		var score := -u.y * 2.0 - absf(twa - 95.0) / 40.0
+		if score > best_s:
+			best_s = score
+			best = b
+	mark_b = best
+	_buoys[0].pos = mark_a
+	_buoys[1].pos = mark_b
+	for b in _buoys:
+		b.off = Vector2.ZERO
+		b.vel = Vector2.ZERO
+		b.node.visible = true
+	_update_buoys(0.0, true)
+
+## Point face à la plage (abscisse x) où le fond atteint `depth` m.
+func _depth_point(x: float, depth: float) -> Vector2:
+	var t = main.terrain
+	var z: float = t.shore_z(x) - 10.0
+	for k in 400:
+		if t.depth_at(x, z) >= depth:
+			return Vector2(x, z)
+		z -= 5.0
+	return Vector2(x, z)
+
+func _update_buoys(dt: float, snap: bool) -> void:
+	var waves = main.waves
+	var t: float = main.time_s
+	var k := 1.0 if snap else clampf(dt * 4.0, 0.0, 1.0)
+	for b in _buoys:
+		if not b.node.visible:
+			continue
+		if not snap and dt > 0.0:
+			var vel: Vector2 = b.vel
+			var off: Vector2 = b.off
+			vel += (-off * 2.5 - vel * 1.6) * dt
+			off += vel * dt
+			b.vel = vel
+			b.off = off
+		var bp: Vector2 = b.pos + b.off
+		var s: Vector4 = waves.sample(bp.x, bp.y, t)
+		var up := Vector3(-s.y, 1.0, -s.z).normalized()
+		var cur: Vector3 = b.up
+		cur = cur.lerp(up, k).normalized()
+		b.up = cur
+		var bs := Basis(Quaternion(Vector3.UP, cur)) * Basis(Vector3.UP, b.spin)
+		b.node.transform = Transform3D(bs, Vector3(bp.x, s.x - 0.42, bp.y))
+
+func free_marks() -> Array:
+	if mode != "free":
+		return []
+	return [Vector3(mark_a.x, 0.0, mark_a.y), Vector3(mark_b.x, 0.0, mark_b.y)]
+
+# --- Boucle --------------------------------------------------------------------------------
+
+var us_step := 0
+var us_vis := 0
+var last_us := 0              # coût du dernier tick (µs), pour les tests et le journal de perfs
+
+func tick(dt: float) -> void:
+	if mode == "" or _active == 0:
+		last_us = 0
+		return
+	var t0 := Time.get_ticks_usec()
+	var cam: Camera3D = main.camera
+	var cp := cam.global_position
+	var cf := -cam.global_transform.basis.z
+	_note_cd -= dt
+	if mode == "free":
+		_update_buoys(dt, false)
+		_buzz_cd -= dt
+		if _buzz_cd <= 0.0:
+			_buzz_cd = _rng.randf_range(10.0, 25.0)
+			_maybe_buzz()
+	else:
+		_race_t += dt
+	# les deux IA les plus proches seulement ont droit au détail complet (pose et voile à chaque image)
+	var near_a := -1
+	var near_b := -1
+	var da := 1e9
+	var db := 1e9
+	for i in _active:
+		var dd: float = riders[i].pos.distance_squared_to(cp)
+		if dd < da:
+			near_b = near_a
+			db = da
+			near_a = i
+			da = dd
+		elif dd < db:
+			near_b = i
+			db = dd
+	for i in _active:
+		var w: Windsurfer = riders[i]
+		var p: AiPilot = pilots[i]
+		if mode == "free":
+			_free_task(i, dt)
+		else:
+			_race_task(i, dt)
+		p.update(dt)
+		# niveaux de détail selon la distance (et derrière la caméra)
+		var rel := w.pos - cp
+		var d := rel.length()
+		var behind := rel.dot(cf) < 0.0 and d > 25.0
+		var tier := 0 if d < 70.0 else (1 if d < 160.0 else (2 if d < 400.0 else 3))
+		if tier == 0 and i != near_a and i != near_b:
+			tier = 1
+		if behind:
+			tier = maxi(tier, 1)
+		w.lod = mini(tier, 2)
+		w.vis_every = [1, 3, 5, 12][tier] * (2 if behind and tier >= 1 else 1)
+		if tier != _tier[i]:
+			_set_tier(i, tier)
+		# physique : 2 sous-pas comme le joueur quand l'image est longue, 1 seul au loin
+		var t1 := Time.get_ticks_usec()
+		if tier == 3:
+			# très loin : physique à demi-cadence (pas de temps cumulé, plafonné pour rester stable)
+			_far_acc[i] += dt
+			if _far_acc[i] >= 0.04 or _far_acc[i] + dt > 0.07:
+				w._step(minf(_far_acc[i], 0.07))
+				_far_acc[i] = 0.0
+		else:
+			_far_acc[i] = 0.0
+			var ns := 2 if (tier == 0 and dt > 1.0 / 55.0) else 1
+			for k in ns:
+				w._step(dt / ns)
+		var t2 := Time.get_ticks_usec()
+		w._update_visuals(dt)
+		us_step += t2 - t1
+		us_vis += Time.get_ticks_usec() - t2
+		_stuck_check(i, dt)
+	_collisions(dt)
+	last_us = Time.get_ticks_usec() - t0
+
+func _set_tier(i: int, tier: int) -> void:
+	_tier[i] = tier
+	var w: Windsurfer = riders[i]
+	var rg: Array = []
+	var gg: Array = []
+	_collect(w.rider, rg)
+	for c in w.hull.get_children():
+		if c != w.rider:
+			_collect(c, gg)
+	var shadow_rider := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tier == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var shadow_gear := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if tier <= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for gi in rg:
+		gi.cast_shadow = shadow_rider
+		gi.visibility_range_end = RIDER_RANGE
+		gi.visibility_range_end_margin = 30.0
+	for gi in gg:
+		gi.cast_shadow = shadow_gear
+		gi.visibility_range_end = GEAR_RANGE
+		gi.visibility_range_end_margin = 60.0
+
+func _stuck_check(i: int, dt: float) -> void:
+	var w: Windsurfer = riders[i]
+	var m: Dictionary = mem[i]
+	if w.vh.length() < 1.0 and w.state != Windsurfer.S.AIR:
+		m.stuck = float(m.get("stuck", 0.0)) + dt
+	else:
+		m.stuck = 0.0
+	if float(m.stuck) > 45.0:
+		m.stuck = 0.0
+		_respawn_ai(i)
+
+func _respawn_ai(i: int) -> void:
+	var p := mark_a.lerp(mark_b, _rng.randf_range(0.2, 0.8)) if mode == "free" else Vector2(riders[i].pos.x, riders[i].pos.z)
+	if mode == "race":
+		var race: Race = main.race
+		var tgt := _race_target(i)
+		p = p.lerp(tgt, 0.3)
+		if race.phase == "prep":
+			p = race.start_c - race.headings[0] * 90.0
+	p = _wet_point(p)
+	var dir := Vector2(-Settings.wind_to_dir().y, Settings.wind_to_dir().x)
+	_spawn(i, p, dir)
+
+func _on_died(_reason: String, i: int) -> void:
+	var w: Windsurfer = riders[i]
+	pilots[i].crashes += 1
+	if w._safe_hist.size() > 0 and not _reason.begins_with("Trop longtemps") and not _reason.begins_with("Perdu"):
+		w.recover()
+	else:
+		_respawn_ai(i)
+
+## Figures réussies des IA près de la caméra : affichées avec la touche à utiliser.
+func _on_notify(text: String, kind: String, i: int) -> void:
+	if kind != "trick" or mode != "free" or _note_cd > 0.0:
+		return
+	var w: Windsurfer = riders[i]
+	if w.pos.distance_to(main.camera.global_position) > 140.0:
+		return
+	var hint := _trick_hint(text)
+	if hint == "":
+		return
+	_note_cd = 6.0
+	main.hud.notify("%s : %s  ·  %s" % [pilots[i].nick, text.split("  ×")[0].replace(" !", ""), hint], "info")
+
+static func _k(a: String, alt: String) -> String:
+	var k := UITheme.key_label(a)
+	return k if k != "" else alt
+
+func _trick_hint(t: String) -> String:
+	var classic := str(Settings.controls) == "classique"
+	var up := _k("abattre", "flèche haut") if classic else _k("border", "flèche haut")
+	var dn := _k("lofer", "flèche bas") if classic else _k("deborder", "flèche bas")
+	var lr := UITheme.keys_label(["deborder", "border"] if classic else ["gauche", "droite"])
+	if lr == "":
+		lr = "flèches gauche/droite"
+	var jump := _k("saut", "Espace")
+	if t.contains("BACKFLIP"):
+		return "en l'air, maintenez %s" % up
+	if t.contains("FRONTFLIP"):
+		return "en l'air, maintenez %s" % dn
+	if t.contains("HÉLICO"):
+		return "en l'air, maintenez %s" % lr
+	if t.contains("NO-FOOTER"):
+		return "en l'air, maintenez %s + %s" % [_k("harnais", "F"), jump]
+	if t.contains("TABLE TOP"):
+		return "en l'air, maintenez %s" % _k("manoeuvre", "E")
+	if t.contains("ONE-FOOTER"):
+		return "en l'air, maintenez %s" % _k("harnais", "F")
+	if t.contains("TWEAK"):
+		return "en l'air, maintenez %s" % jump
+	if t.contains("couché"):
+		return "maintenez %s pendant l'empannage" % _k("manoeuvre", "E")
+	if t.contains("SURF"):
+		return "descendez la face d'une vague au planing"
+	return ""
+
+# --- Mode libre : tâches ---------------------------------------------------------------------
+
+func _circuit_goal(i: int) -> Vector2:
+	var m: Dictionary = mem[i]
+	var ab := mark_b - mark_a
+	var perp := Vector2(-ab.y, ab.x).normalized()
+	var tgt := mark_b if m.to_b else mark_a
+	# on vise un peu au-delà de la bouée, dans son couloir : le virage se fait autour
+	return tgt + perp * float(m.lane) * 0.35 + ab.normalized() * (25.0 if m.to_b else -25.0)
+
+func _free_task(i: int, dt: float) -> void:
+	var m: Dictionary = mem[i]
+	var p: AiPilot = pilots[i]
+	var w: Windsurfer = riders[i]
+	m.t = float(m.t) + dt
+	var pp := Vector2(w.pos.x, w.pos.z)
+	match str(m.task):
+		"circuit":
+			var g := _circuit_goal(i)
+			p.set_goal(g)
+			var buoy := mark_b if m.to_b else mark_a
+			if pp.distance_to(buoy) < 45.0 or pp.distance_to(g) < 30.0:
+				m.to_b = not m.to_b
+				m.laps = int(m.laps) + 1
+				if int(m.laps) >= 2 and _rng.randf() < 0.5:
+					_next_task(i)
+		"wave":
+			# va-et-vient dans les vagues de bord : sortie face aux vagues (sauts), retour en surfant
+			if float(m.t) < 0.05 or pp.distance_to(m.wp) < 30.0:
+				m.out = not m.out
+				var x: float = mark_a.x + _rng.randf_range(-220.0, 220.0)
+				m.wp = _depth_point(x, 11.0 if m.out else 4.5)
+			p.set_goal(m.wp)
+			p.jump_rate = 0.85 if m.out else 0.15
+			if float(m.t) > 150.0:
+				_next_task(i)
+		"explore", "speedrun":
+			p.set_goal(m.wp)
+			if pp.distance_to(m.wp) < 40.0 or float(m.t) > 120.0:
+				_next_task(i, "circuit")
+		"buzz":
+			var pl: Windsurfer = main.player
+			var pv := Vector2(pl.vh.x, pl.vh.z)
+			var side := Vector2(-pv.y, pv.x).normalized() * 6.0 * float(m.get("bs", 1.0))
+			var tgt := Vector2(pl.pos.x, pl.pos.z) + pv * 1.2 + side
+			p.set_goal(tgt)
+			var d: float = pp.distance_to(Vector2(pl.pos.x, pl.pos.z))
+			if float(m.t) > 25.0 or d > 300.0 or pl.state == Windsurfer.S.FALL or pl.state == Windsurfer.S.WATER:
+				_next_task(i, "circuit")
+
+func _next_task(i: int, force := "") -> void:
+	var m: Dictionary = mem[i]
+	var p: AiPilot = pilots[i]
+	p.configure()
+	var task := force
+	if task == "":
+		var r := _rng.randf()
+		match p.style:
+			"wave":
+				task = "wave" if r < 0.75 else "circuit"
+			"speed":
+				task = "speedrun" if r < 0.35 else "circuit"
+			"jump":
+				task = "circuit" if r < 0.5 else ("explore" if r < 0.8 else "wave")
+			_:
+				task = "explore" if r < 0.4 else ("wave" if r < 0.55 else "circuit")
+	m.task = task
+	m.t = 0.0
+	m.laps = 0
+	var pp := Vector2(riders[i].pos.x, riders[i].pos.z)
+	match task:
+		"explore":
+			m.wp = _random_water(pp, 250.0, 550.0)
+		"speedrun":
+			# long bord de travers, le plus loin possible
+			var from := -Settings.wind_to_dir()
+			var s := 1.0 if _rng.randf() < 0.5 else -1.0
+			var u := from.rotated(s * deg_to_rad(_rng.randf_range(100.0, 120.0)))
+			m.wp = _clip_water(pp, u, 650.0)
+		"wave":
+			m.out = false
+			m.wp = _depth_point(mark_a.x + _rng.randf_range(-200.0, 200.0), 11.0)
+		"circuit":
+			var ab := mark_b - mark_a
+			m.to_b = (pp - mark_a).dot(ab) < ab.length_squared() * 0.5
+			p.set_goal(_circuit_goal(i))
+
+func _random_water(c: Vector2, rmin: float, rmax: float) -> Vector2:
+	var t = main.terrain
+	for k in 30:
+		var a := _rng.randf() * TAU
+		var q := c + Vector2(cos(a), sin(a)) * _rng.randf_range(rmin, rmax)
+		q.x = clampf(q.x, -900.0, 900.0)
+		q.y = clampf(q.y, -1200.0, -120.0)
+		if t.depth_at(q.x, q.y) > 6.0:
+			return q
+	return mark_b
+
+func _clip_water(c: Vector2, u: Vector2, len: float) -> Vector2:
+	var t = main.terrain
+	var last := c
+	for k in range(1, 27):
+		var q := c + u * len * k / 26.0
+		if t.depth_at(q.x, q.y) < 6.0 or absf(q.x) > 1100.0 or q.y < -1300.0:
+			break
+		last = q
+	return last if last.distance_to(c) > 120.0 else mark_b
+
+## Frimeur : un bon planchiste vient frôler le joueur quand il plane.
+func _maybe_buzz() -> void:
+	var pl: Windsurfer = main.player
+	if pl.state != Windsurfer.S.SAILING or pl.planing < 0.4:
+		return
+	var best := -1
+	var bd := 220.0
+	for i in _active:
+		var p: AiPilot = pilots[i]
+		if p.style == "speed" or p.skill < 0.5 or str(mem[i].task) == "buzz":
+			continue
+		var d: float = riders[i].pos.distance_to(pl.pos)
+		if d < bd and riders[i].state == Windsurfer.S.SAILING:
+			bd = d
+			best = i
+	if best >= 0 and _rng.randf() < 0.6:
+		_next_task(best, "buzz")
+		mem[best].bs = 1.0 if _rng.randf() < 0.5 else -1.0
+
+# --- Course -------------------------------------------------------------------------------------
+
+func _race_target(i: int) -> Vector2:
+	var race: Race = main.race
+	var m: Dictionary = mem[i]
+	var leg := int(m.leg)
+	var n := race.headings.size()
+	if leg <= 0:
+		return race.start_c
+	if leg >= n:
+		return race.finish_c
+	return race.gybe_marks[leg - 1]
+
+func _race_task(i: int, dt: float) -> void:
+	var race: Race = main.race
+	var m: Dictionary = mem[i]
+	var p: AiPilot = pilots[i]
+	var w: Windsurfer = riders[i]
+	var pp := Vector2(w.pos.x, w.pos.z)
+	var n := race.headings.size()
+	var h0: Vector2 = race.headings[0]
+	var perp0 := Vector2(-h0.y, h0.x)
+	var side0 := (pp - race.start_c).dot(h0)
+	var lat0 := (pp - race.start_c).dot(perp0)
+	p.brake = false
+	if float(m.fin) >= 0.0:
+		# arrivé : on se dégage tranquillement sous le vent de la ligne
+		p.lazy = 0.8
+		p.set_goal(race.finish_c + race._t * 220.0 + perp0 * float(m.lat) * 3.0)
+		return
+	var leg := int(m.leg)
+	if leg == 0:
+		var dline := race.start_c + perp0 * float(m.lat)
+		if race.phase == "prep":
+			var to_line := maxf(-side0, 0.0)
+			var t_need := to_line / maxf(w.vh.length() * 0.8 + 3.0, 5.0) - float(m.early)
+			if race.countdown <= t_need + 2.0:
+				m.go = true
+			if not m.go:
+				# attente derrière la ligne : petits bords en travers, voile choquée
+				p.lazy = 0.75
+				var hp := race.start_c - h0 * float(m.hover) + perp0 * float(m.hs) * 45.0
+				if pp.distance_to(hp) < 20.0:
+					m.hs = -float(m.hs)
+				p.set_goal(hp)
+				if side0 > -25.0:
+					p.brake = true
+				return
+		if race.phase != "prep" and not m.gun:
+			m.gun = true
+			m.go = true
+			# départ volé : au coup de canon, encore au-delà de la ligne -> on revient
+			if side0 >= 0.0 and absf(lat0) < Race.LINE_HALF * 1.5:
+				m.ocs = true
+		if m.ocs:
+			p.lazy = 0.3
+			p.set_goal(race.start_c - h0 * 40.0 + perp0 * float(m.lat))
+			if side0 < -5.0:
+				m.ocs = false
+			m.prev_side = side0
+			return
+		p.lazy = 0.0
+		p.set_goal(dline + h0 * 60.0)
+		if race.phase != "prep" and float(m.prev_side) < 0.0 and side0 >= 0.0 and absf(lat0) <= Race.LINE_HALF + 3.0:
+			m.leg = 1
+			m.aim_k = -1
+		m.prev_side = side0
+		return
+	p.lazy = 0.0
+	if leg >= n:
+		var hl: Vector2 = race.headings[n - 1]
+		var pl := Vector2(-hl.y, hl.x)
+		var sf := (pp - race.finish_c).dot(hl)
+		var lf := (pp - race.finish_c).dot(pl)
+		p.set_goal(race.finish_c + pl * float(m.lat) * 0.6 + hl * 40.0)
+		if float(m.prev_side) < 0.0 and sf >= 0.0 and absf(lf) <= Race.LINE_HALF + 3.0:
+			m.fin = race.elapsed
+			race_order.append(i)
+			if race_order.size() == 1 and race.phase == "racing":
+				main.hud.notify("%s gagne la manche en %s" % [p.nick, Race._fmt(race.elapsed)], "info")
+		m.prev_side = sf
+		return
+	# bouées : point visé décalé (plus ou moins bien), bouée validée si on passe assez près
+	var k := leg - 1
+	var mk: Vector2 = race.gybe_marks[k]
+	var kind := race._kind(k)
+	var h_in: Vector2 = race.headings[k]
+	var h_out: Vector2 = race.headings[k + 1] if k + 1 < n else h_in
+	if int(m.aim_k) != k:
+		m.aim_k = k
+		m.miss = false
+		var err := _rng.randfn(0.0, lerpf(14.0, 3.0, p.skill))
+		var off := absf(err) + lerpf(10.0, 6.0, p.skill)
+		# bouée mal prise : trop large, il faut revenir la chercher
+		if _rng.randf() < lerpf(0.3, 0.02, p.skill):
+			off = _rng.randf_range(55.0, 75.0)
+		var outside := (h_in - h_out)
+		outside = outside.normalized() if outside.length() > 0.1 else Vector2(-h_in.y, h_in.x)
+		match kind:
+			"gate":
+				m.aim = mk + Vector2(-race._t.y, race._t.x) * clampf(err, -Race.GATE_HALF + 5.0, Race.GATE_HALF - 5.0)
+			"round":
+				m.aim = mk - race._t * minf(off, 30.0) * 0.5
+			_:
+				m.aim = mk + outside * off
+	var aim: Vector2 = m.aim
+	p.set_goal(aim)
+	var dm := pp.distance_to(mk)
+	var done := false
+	match kind:
+		"gate":
+			var sd := (pp - mk).dot(race._t)
+			var lt := (pp - mk).dot(Vector2(-race._t.y, race._t.x))
+			done = sd >= 0.0 and absf(lt) <= Race.GATE_HALF + 3.0 and dm < 40.0
+		"round":
+			done = dm < Race.ROUND_RADIUS * 0.8
+		_:
+			done = dm < Race.GYBE_RADIUS * 0.9 and (pp - mk).dot(h_in) > -8.0
+			# trop large : passé la bouée sans la prendre, on revient
+			if not done and (pp - mk).dot(h_in) > 35.0 and not m.miss:
+				m.miss = true
+				m.aim = mk + (h_in - h_out).normalized() * 8.0
+	if done:
+		m.leg = leg + 1
+		m.aim_k = -1
+		if leg + 1 >= n:
+			var hl2: Vector2 = race.headings[n - 1]
+			m.prev_side = (pp - race.finish_c).dot(hl2)
+
+## Progression comparable entre concurrents (plus grand = devant).
+func _progress(leg: int, pp: Vector2, tgt: Vector2) -> float:
+	return float(leg) * 100000.0 - pp.distance_to(tgt)
+
+## {rank, field} du joueur en course (classement en temps réel).
+func player_rank() -> Dictionary:
+	if mode != "race":
+		return {}
+	var race: Race = main.race
+	var pl: Windsurfer = main.player
+	var field := _active + 1
+	var ahead := 0
+	if race.phase == "finished":
+		var my_t := race.elapsed
+		for i in race_order:
+			if float(mem[i].fin) <= my_t:
+				ahead += 1
+		return {"rank": ahead + 1, "field": field}
+	ahead = race_order.size()
+	var pp := Vector2(pl.pos.x, pl.pos.z)
+	var my := _progress(race.leg, pp, race._target_point())
+	for i in _active:
+		if float(mem[i].fin) >= 0.0:
+			continue
+		var w: Windsurfer = riders[i]
+		var q := Vector2(w.pos.x, w.pos.z)
+		if _progress(int(mem[i].leg), q, _race_target(i)) > my:
+			ahead += 1
+	return {"rank": ahead + 1, "field": field}
+
+## Annonce du classement à l'arrivée du joueur (une fois).
+func race_finished_note() -> void:
+	if mode != "race" or _player_rank_done:
+		return
+	_player_rank_done = true
+	var r := player_rank()
+	if r.is_empty():
+		return
+	var rk := int(r.rank)
+	main.hud.notify("Classement : %s sur %d" % ["1er" if rk == 1 else "%de" % rk, int(r.field)], "good" if rk <= 3 else "info")
+
+# --- Collisions ---------------------------------------------------------------------------------
+
+const BOARD_HALF := 1.15
+const HIT_REL := 3.5          # m/s de vitesse relative : au-dessus, on tombe tous les deux
+
+func _seg_dist(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2) -> Array:
+	# distance minimale entre deux segments 2D (approchée par échantillonnage des extrémités)
+	var best := 1e9
+	var pa := a0
+	var pb := b0
+	for s in [[a0, b0, b1], [a1, b0, b1]]:
+		var q := Geometry2D.get_closest_point_to_segment(s[0], s[1], s[2])
+		var d: float = (s[0] as Vector2).distance_to(q)
+		if d < best:
+			best = d
+			pa = s[0]
+			pb = q
+	for s in [[b0, a0, a1], [b1, a0, a1]]:
+		var q := Geometry2D.get_closest_point_to_segment(s[0], s[1], s[2])
+		var d: float = (s[0] as Vector2).distance_to(q)
+		if d < best:
+			best = d
+			pa = q
+			pb = s[0]
+	return [best, pa, pb]
+
+func _collisions(dt: float) -> void:
+	for k in _pair_cd.keys():
+		_pair_cd[k] = float(_pair_cd[k]) - dt
+		if float(_pair_cd[k]) <= 0.0:
+			_pair_cd.erase(k)
+	var all: Array = riders.slice(0, _active)
+	var pl: Windsurfer = main.player
+	all.append(pl)
+	var np := all.size()
+	var segs: Array = []
+	for w: Windsurfer in all:
+		var c := Vector2(w.pos.x, w.pos.z)
+		var f := Vector2(-sin(w.yaw), -cos(w.yaw))
+		segs.append([c + f * BOARD_HALF, c - f * BOARD_HALF, c])
+	for a in np:
+		var wa: Windsurfer = all[a]
+		for b in range(a + 1, np):
+			var wb: Windsurfer = all[b]
+			var ca: Vector2 = segs[a][2]
+			var cb: Vector2 = segs[b][2]
+			var dc := ca.distance_to(cb)
+			if dc > 6.0:
+				continue
+			if absf(wa.pos.y - wb.pos.y) > 1.3:
+				continue
+			var is_pl := b == np - 1
+			if is_pl:
+				_close_pass(a, dc)
+			var r := _seg_dist(segs[a][0], segs[a][1], segs[b][0], segs[b][1])
+			var d: float = r[0]
+			# planche + gréement : ~0,9 m d'encombrement latéral (pieds, wishbone)
+			if d > 0.9:
+				continue
+			var nrm: Vector2 = (r[1] as Vector2) - (r[2] as Vector2)
+			nrm = nrm.normalized() if nrm.length() > 1e-3 else (ca - cb).normalized()
+			var va := Vector2(wa.vh.x, wa.vh.z)
+			var vb := Vector2(wb.vh.x, wb.vh.z)
+			var rel := (va - vb).length()
+			var key := "%d_%d" % [a, b]
+			var fallen_a := wa.state == Windsurfer.S.FALL or wa.state == Windsurfer.S.WATER
+			var fallen_b := wb.state == Windsurfer.S.FALL or wb.state == Windsurfer.S.WATER
+			if rel > HIT_REL and not _pair_cd.has(key) and not (fallen_a and fallen_b):
+				_pair_cd[key] = 2.0
+				var na: String = "un autre planchiste" if is_pl else str(pilots[b].nick)
+				var nb: String = str(pilots[a].nick)
+				wa.hit_obstacle("Collision avec " + (("vous") if is_pl else na))
+				wb.hit_obstacle("Collision avec " + nb)
+				continue
+			# contact lent : on se repousse et on glisse l'un contre l'autre
+			var push := (0.9 - d) * 0.5
+			wa.pos.x += nrm.x * push
+			wa.pos.z += nrm.y * push
+			wb.pos.x -= nrm.x * push
+			wb.pos.z -= nrm.y * push
+			var into := (va - vb).dot(nrm)
+			if into < 0.0:
+				va -= nrm * into * 0.5
+				vb += nrm * into * 0.5
+				wa.vh = Vector3(va.x, wa.vh.y, va.y)
+				wb.vh = Vector3(vb.x, wb.vh.y, vb.y)
+	# bouées du mode libre : tout le monde peut les percuter
+	if mode == "free":
+		for w: Windsurfer in all:
+			for bo in _buoys:
+				var c: Vector2 = bo.pos + bo.off
+				var q := Vector2(w.pos.x, w.pos.z)
+				var f := Vector2(-sin(w.yaw), -cos(w.yaw))
+				var cl := Geometry2D.get_closest_point_to_segment(c, q + f * 1.1, q - f * 1.0)
+				var dd := c.distance_to(cl)
+				if dd < 1.0 and w.pos.y < bo.node.position.y + 1.8:
+					var nn := (cl - c).normalized() if dd > 1e-3 else -f
+					var sp := w.vh.length()
+					w.pos.x += nn.x * (1.0 - dd)
+					w.pos.z += nn.y * (1.0 - dd)
+					bo.vel = bo.vel - nn * clampf(sp * 0.35, 0.3, 3.0)
+					if sp >= BuoyHit.HIT_SPEED:
+						w.hit_obstacle("Bouée percutée !")
+
+## Passage serré entre le joueur et une IA (sans contact) : frime récompensée.
+func _close_pass(a: int, dc: float) -> void:
+	if dc > 4.0 or dc < 1.2 or _pass_cd[a] > Time.get_ticks_msec() / 1000.0:
+		return
+	var wa: Windsurfer = riders[a]
+	var pl: Windsurfer = main.player
+	if pl.state != Windsurfer.S.SAILING and pl.state != Windsurfer.S.AIR:
+		return
+	var rel := (Vector2(wa.vh.x, wa.vh.z) - Vector2(pl.vh.x, pl.vh.z)).length()
+	if rel < 5.0:
+		return
+	_pass_cd[a] = Time.get_ticks_msec() / 1000.0 + 8.0
+	if mode == "free" and str(mem[a].get("task", "")) == "buzz":
+		main.hud.notify("%s vous frôle pour frimer" % pilots[a].nick, "info")
+		_next_task(a, "circuit")
+	elif pl.vh.length() > wa.vh.length():
+		pl._award(150, "FRÔLÉ ! " + pilots[a].nick, "trick", true)

@@ -90,6 +90,9 @@ var q := {
 	"weather_fx": true,        # pluie, embruns arrachés, gouttes sur l'objectif
 	"sun_rays": true,          # rayons de soleil
 	"droplets": true,          # gouttelettes autour de la planche
+	"ai_free": true,           # planchistes IA en balade libre (FREE)
+	"ai_race": 2,              # adversaires IA en course : 0 aucun, 1 facile, 2 moyen, 3 difficile
+	"ai_count": 11,            # nombre de planchistes IA par map (0 à 12)
 	# Debug (F3) : couper un bloc entier pour trouver ce qui rame. Jamais sauvegardés.
 	"dbg_ocean": true,
 	"dbg_terrain": true,

@@ -294,11 +294,36 @@ func _make_races() -> Control:
 		c.chosen.connect(_start_race_format.bind(str(r[0])))
 		row.add_child(c)
 		_race_cards.append(c)
-	v.add_child(_spacer(26))
+	v.add_child(_spacer(18))
+	_opponents_row(v, cw * 3.0 + _p(36))
+	v.add_child(_spacer(18))
 	v.add_child(_button("Retour", func() -> void: _show(Page.MODES)))
 	return root
 
 var _race_cards: Array = []
+
+const OPPONENTS := [[0, "Aucun"], [1, "Facile"], [2, "Moyen"], [3, "Difficile"]]
+
+## Adversaires IA de la course : aucun, facile, moyen, difficile (clé Settings.q "ai_race").
+func _opponents_row(v: VBoxContainer, width: float) -> void:
+	v.add_child(_label("ADVERSAIRES", "CapsLabel"))
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", roundi(_p(6)))
+	sh.custom_minimum_size = Vector2(minf(width, _p(720)), 0)
+	sh.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var grp := ButtonGroup.new()
+	var cur := int(UITheme.qget("ai_race", 2))
+	for o in OPPONENTS:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = grp
+		b.text = o[1]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, _p(42))
+		b.set_pressed_no_signal(cur == int(o[0]))
+		b.pressed.connect(func() -> void: UITheme.sset("ai_race", int(o[0])))
+		sh.add_child(b)
+	v.add_child(sh)
 
 func _start_race_format(fmt: String) -> void:
 	race_format = fmt
@@ -456,6 +481,13 @@ func _make_settings() -> Control:
 	_sound_cb.button_pressed = bool(UITheme.sget("sound_on", true))
 	_sound_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("sound_on", on))
 	right.add_child(_sound_cb)
+	right.add_child(_spacer(8))
+	right.add_child(_label("AUTRES PLANCHISTES", "CapsLabel"))
+	var ai_cb := CheckButton.new()
+	ai_cb.text = "Planchistes IA en balade libre"
+	ai_cb.button_pressed = bool(UITheme.qget("ai_free", true))
+	ai_cb.toggled.connect(func(on: bool) -> void: UITheme.sset("ai_free", on))
+	right.add_child(ai_cb)
 	var back := _button("Retour", _close_settings)
 	v.add_child(back)
 	return root

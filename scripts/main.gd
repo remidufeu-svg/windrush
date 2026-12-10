@@ -36,6 +36,7 @@ var nazare := false      # mode libre avec houle géante (Nazaré)
 var storm := false       # STORM CHALLENGE : tempête au bord de la côte, figures chronométrées
 var challenge: StormChallenge
 var disc: Disciplines     # VITESSE, VAGUE, FREESTYLE (scripts/game/disciplines.gd)
+var crowd: AiCrowd        # planchistes IA (mode libre et courses), scripts/ai/ai_crowd.gd
 const STORM_SAIL_M2 := 5.0
 var hour := 14.0         # horloge de la journée de navigation (9 h → 19 h, 1 h de jeu = 6 min réelles)
 var paused := false
@@ -227,6 +228,12 @@ func _build() -> void:
 	disc.setup(self)
 	disc.message.connect(_on_notify)
 
+	await _step(0.93, "Les autres planchistes")
+	crowd = AiCrowd.new()
+	add_child(crowd)
+	crowd.setup(self)
+	crowd.build(crowd.count_wanted())
+
 	sfx = Sfx.new()
 	add_child(sfx)
 	sfx.setup(self)
@@ -336,12 +343,14 @@ func start_free(level: int = -1) -> void:
 	_enter_game()
 	weather.set_level(level if level >= 0 else (int(Settings.meteo) if Settings.meteo_custom else randi_range(2, 6)))
 	player.respawn(free_spawn())
+	crowd.start_free()
 	camera.reset()
 	hud.notify("Balade libre  ·  météo : " + weather.label(), "info")
 
 ## Mode Nazaré : mode libre sur une houle géante qui arrive en séries.
 func start_nazare() -> void:
 	disc.stop()
+	crowd.stop()
 	_set_storm(false)
 	race.stop()
 	mode = "free"
@@ -374,12 +383,14 @@ func start_race() -> void:
 	_enter_game()
 	race.start()
 	player.respawn(race.get_spawn())
+	crowd.start_race(int(Settings.q.get("ai_race", 2)))
 	camera.reset()
 
 ## STORM CHALLENGE : coup de vent forcé en tempête, grosses vagues de bord, ciel noir et pluie ;
 ## départ devant la plage et 3 minutes pour marquer un maximum de points en figures.
 func start_storm() -> void:
 	disc.stop()
+	crowd.stop()
 	race.stop()
 	_set_nazare(false)
 	mode = "free"
@@ -404,6 +415,7 @@ func _storm_intro() -> void:
 ## Même map pour l'instant ; la discipline règle vent, mer et voile, et place le planchiste.
 func start_discipline(id: String) -> void:
 	race.stop()
+	crowd.stop()
 	_set_storm(false)
 	_set_nazare(false)
 	mode = "free"
@@ -467,6 +479,7 @@ func _loading_done() -> void:
 
 func _to_menu_now() -> void:
 	race.stop()
+	crowd.stop()
 	disc.stop()
 	_set_storm(false)
 	mode = "menu"
@@ -506,6 +519,7 @@ func open_launch(sig: String) -> void:
 	_launch_sail = 0.0
 	menu.hide_all()
 	race.stop()
+	crowd.stop()
 	disc.stop()
 	_set_storm(false)
 	_set_nazare(false)
@@ -868,6 +882,14 @@ func _on_setting_changed(key: String) -> void:
 		player.apply_gear()
 		stage.rebuild()
 		return
+	if key == "ai_free" and mode == "free" and not storm and not nazare and not disc.is_active():
+		if bool(Settings.q.get("ai_free", true)):
+			crowd.start_free()
+		else:
+			crowd.stop()
+		return
+	if key in ["ai_race", "ai_count"]:
+		return
 	if key == "ciel":
 		hud.notify("Ciel : " + ["selon le vent", "beau temps", "temps moyen", "mauvais temps"][clampi(Settings.ciel, 0, 3)], "info")
 	if key == "meteo":
@@ -911,7 +933,7 @@ func _sync_pause() -> void:
 		return
 	_sim_frozen = want
 	var pm := Node.PROCESS_MODE_DISABLED if want else Node.PROCESS_MODE_INHERIT
-	for n: Node in [player, props, weather, race, ocean, challenge, disc, camera]:
+	for n: Node in [player, props, weather, race, ocean, challenge, disc, camera, crowd]:
 		if n != null:
 			n.process_mode = pm
 	# toutes les particules (traits de vent, pluie, embruns, gouttes) s'arrêtent net
@@ -1055,6 +1077,8 @@ func _process(delta: float) -> void:
 		return
 	_enforce_debug_blocks()
 	_sync_pause()
+	if crowd != null:
+		crowd.visible = crowd.mode != "" and (mode == "free" or mode == "race")
 	var dt := minf(delta, 0.05)
 	if _shot_mode:
 		_shot_tick(delta)
@@ -1075,8 +1099,11 @@ func _process(delta: float) -> void:
 	else:
 		if not paused:
 			player.tick(dt)
+			crowd.tick(dt)
 			if mode == "race":
 				race.update(dt, player.pos)
+				if race.phase == "finished":
+					crowd.race_finished_note()
 			elif storm:
 				challenge.update(dt, player.score)
 			elif disc.is_active():
@@ -1135,6 +1162,8 @@ func _process(delta: float) -> void:
 	if mode == "free" or mode == "race":
 		var d := player.hud_data()
 		d["race"] = race.hud_data() if mode == "race" else {}
+		if mode == "race" and crowd.mode == "race":
+			d["race"].merge(crowd.player_rank(), true)
 		d["marks"] = race.mark_positions() if mode == "race" else []
 		d["storm"] = challenge.hud_data() if storm else {}
 		d["disc"] = disc.hud_data() if disc.is_active() else {}

@@ -1,7 +1,7 @@
 class_name LoadingScreen
 extends Control
 ## Écran de chargement : photo plein écran (assets/ui/loading_bg.jpg), logo et barre de
-## progression en bas à droite sur un léger dégradé sombre. Photo nette, sans filtre ni zoom.
+## progression en bas à droite sur un léger dégradé sombre. Centre net, flou radial et aberration sur les bords (effet vitesse).
 ## Barre blanche épaisse découpée en crans en parallélogrammes penchés. Angles droits partout.
 
 const BG_PATH := "res://assets/ui/loading_bg.jpg"
@@ -21,11 +21,30 @@ var _logo: Texture2D
 
 const GRAIN_SHADER := """
 shader_type canvas_item;
-// Photo nette telle quelle : seulement un léger dégradé sombre sous le logo et la barre (lisibilité).
+// Effet vitesse (remi 16h45) : centre net, flou radial qui grandit vers les bords, aberration
+// chromatique sur les bords ; léger dégradé sombre sous le logo et la barre (lisibilité).
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+uniform float time = 0.0;
 void fragment() {
 	vec2 uv = SCREEN_UV;
+	vec2 c = uv - 0.5;
+	float r = length(c * vec2(1.4, 1.0));
+	float edge = smoothstep(0.22, 0.75, r);
+	vec2 dir = c * (0.055 * edge);
+	vec3 acc = vec3(0.0);
+	for (int i = 0; i < 12; i++) {
+		float t = float(i) / 11.0;
+		vec2 o = dir * t;
+		vec2 ca = c * 0.012 * edge;
+		acc.r += texture(screen_tex, uv - o + ca).r;
+		acc.g += texture(screen_tex, uv - o).g;
+		acc.b += texture(screen_tex, uv - o - ca).b;
+	}
+	vec3 col = acc / 12.0;
 	float br = smoothstep(0.55, 1.3, uv.x * 0.6 + uv.y * 0.8);
-	COLOR = vec4(0.0, 0.0, 0.0, br * 0.5);
+	col *= 1.0 - br * 0.5;
+	col *= 1.0 - edge * 0.18;
+	COLOR = vec4(col, 1.0);
 }
 """
 
@@ -87,6 +106,8 @@ func _process(dt: float) -> void:
 		modulate.a = clampf(1.0 - _fade_out / 0.6, 0.0, 1.0)
 		if _fade_out > 0.6:
 			queue_free()
+	if _fx != null:
+		(_fx.material as ShaderMaterial).set_shader_parameter("time", _t)
 	if _fg != null:
 		_fg.queue_redraw()
 

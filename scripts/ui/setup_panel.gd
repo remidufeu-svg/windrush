@@ -799,8 +799,9 @@ class _GradBox extends StyleBox:
 		return g
 
 	func _draw(to_canvas_item: RID, rect: Rect2) -> void:
-		var k := UITheme.BUTTON_SKEW * rect.size.y * 0.5
+		# parallélogramme dessiné DANS le rectangle du bouton (rien ne dépasse à gauche ni à droite)
+		var k := UITheme.BUTTON_SKEW * rect.size.y
 		var p := rect.position
 		var sz := rect.size
-		var pts := PackedVector2Array([p + Vector2(k, 0), p + Vector2(sz.x + k, 0), p + Vector2(sz.x - k, sz.y), p + Vector2(-k, sz.y)])
+		var pts := PackedVector2Array([p + Vector2(k, 0), p + Vector2(sz.x, 0), p + Vector2(sz.x - k, sz.y), p + Vector2(0, sz.y)])
 		RenderingServer.canvas_item_add_polygon(to_canvas_item, pts, PackedColorArray([c0, c1, c1, c0]))

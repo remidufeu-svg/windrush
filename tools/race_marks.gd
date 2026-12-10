@@ -12,7 +12,7 @@ var _ko := 0
 var _cam: Camera3D
 
 func _ready() -> void:
-	for a in ["test", "shots"]:
+	for a in ["test", "shots", "hud"]:
 		if OS.get_cmdline_user_args().has(a):
 			_mode = a
 	main = load("res://scenes/main.tscn").instantiate()
@@ -67,6 +67,8 @@ func _process(delta: float) -> void:
 	_t += delta
 	if _mode == "test":
 		_test()
+	elif _mode == "hud":
+		_hud_shots()
 	else:
 		_shots()
 
@@ -297,4 +299,59 @@ func _shots() -> void:
 		9:
 			if _t > 1.0:
 				_shot("8_vague_vue")
+				get_tree().quit()
+
+
+## Captures HUD de régate : bouée à empanner (côté), bouée hors champ, risée, bannière
+## d'arrivée, écran de fin.
+func _hud_shots() -> void:
+	var r: Race = main.race
+	match _step:
+		0:
+			if _t > 2.5:
+				main.menu.race_format = "downwind"
+				main.start_race()
+				_next()
+		1:
+			if _t > 7.0:
+				# départ donné, en route vers la bouée 1
+				r.countdown = 0.05
+				_next()
+		2:
+			if _t > 0.3:
+				r.leg = 1
+				var m: Vector2 = r.gybe_marks[0]
+				var h: Vector2 = r.headings[0]
+				_put(m - h * 90.0 + Vector2(-h.y, h.x) * 12.0, atan2(-h.x, -h.y), 9.0)
+				main.camera.reset()
+				main.hud.notify("Risée en approche · du SO · 3 s", "gust")
+				_next()
+		3:
+			if _t > 1.2:
+				_shot("h1_bouee_cote_risee")
+				# bouée derrière : flèche au bord
+				var m: Vector2 = r.gybe_marks[0]
+				var h: Vector2 = r.headings[0]
+				_put(m + h * 60.0, atan2(-h.x, -h.y), 9.0)
+				main.camera.reset()
+				_next()
+		4:
+			if _t > 1.5:
+				_shot("h2_bouee_hors_champ")
+				r.leg = r.headings.size()
+				var f: Vector2 = r.finish_c
+				var hl: Vector2 = r.headings[-1]
+				_put(f - hl * 160.0, atan2(-hl.x, -hl.y), 9.0)
+				main.camera.reset()
+				_next()
+		5:
+			if _t > 1.5:
+				_shot("h3_arrivee_ciel")
+				r.elapsed = 187.4
+				r.splits = [0.0, 60.0]
+				r._finish()
+				_next()
+		6:
+			if _t > 1.2:
+				_shot("h4_fin")
 				get_tree().quit()

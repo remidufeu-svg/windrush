@@ -13,8 +13,14 @@ class FakePlayer:
 	var true_wind := Vector3(5, 0, 0)
 	var gust := 1.0
 
+class FakeChallenge:
+	extends Node
+	var active := false
+	var done := false
+
 class FakeMain:
 	extends Node
+	var challenge := FakeChallenge.new()
 	var terrain: Terrain
 	var waves = null
 	var weather = null
@@ -113,7 +119,9 @@ func _process(dt: float) -> void:
 		pl.pos = Vector3(0, 0, -150)
 	elif t < 36.0:
 		pl.pos = Vector3(420, 0, -690)
+		m.challenge.active = true
 	else:
+		m.challenge.done = true
 		if _once("horn"):
 			sfx.play("horn")
 			sfx._on_game_message("Saut", "trick")
@@ -133,7 +141,7 @@ func _process(dt: float) -> void:
 			if g > 0.02:
 				s += "%s:%.2f " % [n.replace("_loop", ""), g]
 		if sfx._music:
-			s += "| music %.2f cut %d " % [sfx._music_gain, int(sfx._music_cut)]
+			s += "| music %.2f cut %d storm %.2f " % [sfx._music_gain, int(sfx._music_cut), sfx._storm_gain]
 		print(s + "| lp %d duck %.1f" % [int(sfx._wind_lp.cutoff_hz if sfx._wind_lp else -1), sfx._duck])
 	if sfx._breath_cd > 0.0 and _once("breath_seen_%d" % int(sfx._breath_cd * 0)):
 		print("BREATH at t=%.1f cd %.1f" % [t, sfx._breath_cd])

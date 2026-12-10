@@ -455,6 +455,13 @@ const MUSIC_BEAT_S := 33.5
 ## Volume du bus Musique (dB), réglable : Sfx.set_music_db().
 var music_db := -2.0
 var _music: AudioStreamPlayer = null
+## Musique du STORM CHALLENGE (OLLiGAN - High End Narcissism, deux passages énergiques de
+## 16 mesures enchaînés en boucle) : seule musique jouée en jeu, pendant la manche.
+const STORM_MUSIC_PATH := "res://assets/music/storm_music.ogg"
+const STORM_MUSIC_DB := -5.0
+var _storm: AudioStreamPlayer = null
+var _storm_gain := 0.0
+var storm_music_force := false   # le fil menu peut l'allumer pendant l'intro du challenge
 var _music_lp: AudioEffectLowPassFilter = null
 var _music_cut := 20000.0
 var _music_gain := 0.0
@@ -499,6 +506,21 @@ func _build_music() -> void:
 	_music.bus = "Musique"
 	_music.volume_db = -80.0
 	add_child(_music)
+	var ss: AudioStream = null
+	if ResourceLoader.exists(STORM_MUSIC_PATH):
+		ss = load(STORM_MUSIC_PATH) as AudioStream
+	elif FileAccess.file_exists(STORM_MUSIC_PATH):
+		ss = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(STORM_MUSIC_PATH))
+	if ss != null:
+		if ss is AudioStreamOggVorbis or ss is AudioStreamMP3:
+			ss.loop = true
+			ss.loop_offset = 0.0
+		_storm = AudioStreamPlayer.new()
+		_storm.name = "MusiqueStorm"
+		_storm.stream = ss
+		_storm.bus = "Musique"
+		_storm.volume_db = -80.0
+		add_child(_storm)
 
 
 ## Musique des menus : démarre sur le premier beat, passe-bas selon l'écran (ouverte sur
@@ -525,6 +547,21 @@ func _music_update(dt: float) -> void:
 		cut = 20000.0 if pg <= 1 else 6000.0
 	else:
 		gain = 0.0
+	# STORM CHALLENGE : sa musique remplace celle des menus pendant la manche (pause comprise)
+	var ch = main.get("challenge") if main != null else null
+	var storm_on := storm_music_force or (ch != null and is_instance_valid(ch)
+		and bool(ch.get("active")) and not bool(ch.get("done")))
+	if storm_on:
+		gain = 0.0
+	if _storm != null:
+		var sg := 1.0 if storm_on else 0.0
+		if sg > 0.0 and not _storm.playing:
+			_storm.play(0.0)
+			_storm_gain = maxf(_storm_gain, 0.6)
+		_storm_gain = move_toward(_storm_gain, sg, dt / (0.5 if sg > _storm_gain else 2.5))
+		_storm.volume_db = STORM_MUSIC_DB + linear_to_db(maxf(_storm_gain, 0.0001))
+		if _storm_gain <= 0.001 and _storm.playing and sg == 0.0:
+			_storm.stop()
 	# coupure lissée en échelle log ; fondu de sortie 2 s
 	_music_cut = exp(lerpf(log(_music_cut), log(cut), clampf(dt * 2.5, 0.0, 1.0)))
 	if _music_lp != null:
@@ -539,7 +576,7 @@ func _music_update(dt: float) -> void:
 	var ai := AudioServer.get_bus_index("Ambiance")
 	if ai != -1:
 		_duck = move_toward(_duck, 0.0, DUCK_RECOVER_DB_S * dt)
-		AudioServer.set_bus_volume_db(ai, AMB_BUS_DB + MENU_DUCK_DB * _music_gain + _duck)
+		AudioServer.set_bus_volume_db(ai, AMB_BUS_DB + MENU_DUCK_DB * _music_gain - 3.0 * _storm_gain + _duck)
 	if _music_gain <= 0.001 and _music.playing and gain == 0.0:
 		_music.stop()
 

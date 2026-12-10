@@ -1,5 +1,5 @@
 extends CanvasLayer
-## Intro du STORM CHALLENGE : fond bleu électrique, logo au centre, puis zoom sur le logo jusqu'au
+## Intro du STORM CHALLENGE : fond noir, logo au centre, puis zoom sur le logo jusqu'au
 ## plein écran et fondu vers le jeu. Remplace l'intro caméra pour ce mode.
 
 signal finished
@@ -18,7 +18,7 @@ func _ready() -> void:
 	layer = 24
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_bg = ColorRect.new()
-	_bg.color = Color(0.08, 0.47, 1.0)  # bleu électrique de l'app
+	_bg.color = Color.BLACK  # remi 16h50 : fond noir
 	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_bg)
@@ -49,7 +49,7 @@ func _process(dt: float) -> void:
 		return
 	var u := clampf((_t - HOLD) / ZOOM, 0.0, 1.0)
 	# zoom accéléré jusqu'à remplir l'écran (le logo passe "à travers"), puis tout s'efface
-	# le logo a totalement disparu avant que le fond bleu ne s'efface : rien ne traîne sur le jeu
+	# le logo a totalement disparu avant que le fond noir ne s'efface : rien ne traîne sur le jeu
 	var e := u * u
 	_layout(1.05 + 16.0 * e)
 	_logo.modulate.a = 1.0 - smoothstep(0.3, 0.62, u)
