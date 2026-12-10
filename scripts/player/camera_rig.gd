@@ -58,6 +58,8 @@ func _build_underwater() -> void:
 	_uw_floor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_uw_floor.top_level = true
 	add_child(_uw_floor)
+	# top_level : sans position explicite il resterait à y = 0 (menu, chargement) et couperait la mer
+	_uw_floor.global_position = Vector3(0.0, -45.0, 0.0)
 	var cl := CanvasLayer.new()
 	cl.layer = 0
 	add_child(cl)

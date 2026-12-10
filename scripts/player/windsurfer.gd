@@ -1980,9 +1980,10 @@ func _update_visuals(dt: float) -> void:
 
 	# vite : voile très bordée, couchée au vent et vers l'arrière
 	# vite : gréement nettement couché au vent et vers l'avant, rider en contrepoids
-	var tilt_target := 0.12 + 0.38 * lean + 0.14 * spd01 + 0.16 * _speed_hang + 0.14 * _pump_e()
+	# à haute vitesse le gréement reste vers 27° au vent (plus couché, il paraissait renversé)
+	var tilt_target := 0.12 + 0.38 * lean * (1.0 - 0.35 * spd01) + 0.05 * spd01 + 0.06 * _speed_hang + 0.14 * _pump_e()
 	# vite : mât nettement incliné vers la poupe, bordure fermée contre la planche
-	var rake := 0.12 + 0.05 * planing + 0.3 * spd01 + 0.18 * _speed_hang - steer * 0.32 + 0.06 * _pump_e() + (0.32 * air_back if state == S.AIR else 0.0)
+	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 + 0.1 * _speed_hang - steer * 0.32 + 0.06 * _pump_e() + (0.32 * air_back if state == S.AIR else 0.0)
 	if state == S.JIBE and not jibe_flipped:
 		# empannage à plat : voile basse, couchée vers l'avant et l'intérieur du virage
 		var jk := clampf(planing * 1.2, 0.0, 1.0) * clampf(vf / 8.0, 0.0, 1.0)
