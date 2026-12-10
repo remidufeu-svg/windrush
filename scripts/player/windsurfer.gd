@@ -1526,6 +1526,11 @@ func _fall(kind: String, msg: String) -> void:
 			_tb_a = Vector3.ZERO
 			_tb_v = Vector3(0.0, 2.6 + pre_speed * 0.08, -pre_speed * 0.2)
 			_tb_w = Vector3(-randf_range(3.0, 4.0), 0.0, 0.0)
+	elif kind == "back":
+		# dévent : il part en arrière, côté au vent, sans être projeté vers l'avant
+		fly_off = Vector3.ZERO
+		fly_v = Vector3(side, 0.0, 0.25).normalized() * (0.9 + pre_speed * 0.06) + Vector3(0.0, 0.5, 0.0)
+		_fly_landed = false
 	elif pre_speed > 3.0:
 		# chute ordinaire : il bascule vers l'avant de la planche
 		fly_off = Vector3.ZERO
@@ -2059,6 +2064,10 @@ func _update_visuals(dt: float) -> void:
 		rake = 0.25
 	elif state == S.FALL:
 		tilt_target = -1.45
+		if fall_kind == "back":
+			# dévent / voile à contre : la voile tombe vers le rider, de son côté (au vent)
+			tilt_target = 1.45
+			rake = lerpf(rake, 0.3, smoothstep(0.0, 0.6, fall_t))
 		if fall_kind == "catapult":
 			# catapulte : le gréement bascule vers l'avant par-dessus le nez et claque à plat
 			var ck := smoothstep(0.0, 0.7, fall_t)
