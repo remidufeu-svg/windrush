@@ -372,6 +372,8 @@ func _build_mesh() -> void:
 	mesh.surface_set_material(0, material)
 	mesh_inst = MeshInstance3D.new()
 	mesh_inst.mesh = mesh
+	# perf : le terrain (~140k triangles) ne projette pas d'ombre (il serait redessiné dans chaque cascade)
+	mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mesh_inst)
 	_load_textures()
 
@@ -483,6 +485,7 @@ func _build_cliffs() -> void:
 	cliff_mesh = MeshInstance3D.new()
 	cliff_mesh.name = "Cliffs"
 	cliff_mesh.mesh = mesh
+	cliff_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(cliff_mesh)
 
 ## Distance d où le profil (croissant) atteint la hauteur y.

@@ -6,6 +6,10 @@ signal changed(key: String)
 
 const KTS := 0.514444
 const CFG_PATH := "user://reglages.cfg"
+## Version des réglages graphiques : quand elle monte, les clés de PERF_KEYS reprennent
+## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
+const Q_VERSION := 2
+const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
 const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "board_model", "sail_model"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
@@ -42,7 +46,7 @@ var meteo_auto := true
 
 ## Qualité / debug : chaque clé se coupe à la volée.
 var q := {
-	"ocean_detail": 2,          # 0 bas, 1 moyen, 2 haut (densité du maillage de la mer)
+	"ocean_detail": 1,          # 0 bas, 1 moyen, 2 haut (densité du maillage de la mer)
 	"ocean_foam": true,         # écume des crêtes, du rivage et des moutons
 	"ocean_sss": true,          # lumière à travers les vagues
 	"ocean_micro": true,        # rides fines (normales de détail)
@@ -50,6 +54,7 @@ var q := {
 	"ocean_caustics": true,     # caustiques sur le fond
 	"gust_patches": true,       # risées visibles sur l'eau
 	"shore_waves": true,        # vagues de bord qui déferlent
+	"ocean_ssr": false,         # reflets nets dans l'eau (coûteux)
 	"clouds": true,
 	"fog": true,
 	"volumetric_fog": false,
@@ -67,10 +72,10 @@ var q := {
 	"rider": true,
 	"props": true,
 	"rocks_detail": false,      # rochers en granit détaillés (sinon simples cubes, plus léger)
-	"msaa": 1,                  # 0 off, 1 2x, 2 4x : lisse les arêtes (mât, wishbone, rails, bouts)
+	"msaa": 0,                  # 0 off, 1 2x, 2 4x : lisse les arêtes (mât, wishbone, rails, bouts)
 	"fxaa": true,
 	"taa": false,
-	"render_scale": 1.0,
+	"render_scale": 0.8,
 	"vsync": true,
 	"fullscreen": true,
 	"show_fps": true,
@@ -113,6 +118,7 @@ func save_cfg() -> void:
 		c.set_value("jeu", k, get(k))
 	for k in q:
 		c.set_value("graphismes", k, q[k])
+	c.set_value("meta", "q_version", Q_VERSION)
 	c.save(CFG_PATH)
 
 func load_cfg() -> void:
@@ -122,9 +128,14 @@ func load_cfg() -> void:
 	for k in GAME_KEYS:
 		if c.has_section_key("jeu", k):
 			set(k, c.get_value("jeu", k))
+	var old_q: bool = int(c.get_value("meta", "q_version", 1)) < Q_VERSION
 	for k in q.keys():
+		if old_q and k in PERF_KEYS:
+			continue
 		if c.has_section_key("graphismes", k):
 			q[k] = c.get_value("graphismes", k)
+	if old_q:
+		save_cfg.call_deferred()
 
 # --- Commandes -------------------------------------------------------------
 # Touches physiques : Z/Q/S/D sur AZERTY = W/A/S/D sur QWERTY.

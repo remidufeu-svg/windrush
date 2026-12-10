@@ -187,6 +187,7 @@ func apply_settings() -> void:
 	mat.set_shader_parameter("refr_on", 1.0 if Settings.get_q("ocean_refraction") else 0.0)
 	mat.set_shader_parameter("gust_on", 1.0 if Settings.get_q("gust_patches") else 0.0)
 	mat.set_shader_parameter("shore_on", 1.0 if Settings.get_q("shore_waves") else 0.0)
+	mat.set_shader_parameter("ssr_on", 1.0 if Settings.q.get("ocean_ssr", false) else 0.0)
 
 func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 	global_position = Vector3(snappedf(cam_pos.x, 2.0), 0.0, snappedf(cam_pos.z, 2.0))

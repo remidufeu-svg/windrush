@@ -6,3 +6,4 @@ build/
 *.exe
 # captures et sons de test (mode « shot »)
 shots/
+perf_log.txt

@@ -5,6 +5,7 @@ extends Control
 ## Barre blanche épaisse découpée en crans en parallélogrammes penchés. Angles droits partout.
 
 const BG_PATH := "res://assets/ui/loading_bg.jpg"
+const LOGO_PATH := "res://assets/ui/logo_windrush.png"
 const SEGMENTS := 20
 
 var progress := 0.0
@@ -15,6 +16,7 @@ var _fade_out := -1.0
 var _bg: TextureRect
 var _fx: ColorRect
 var _fg: Control
+var _logo: Texture2D
 
 const GRAIN_SHADER := """
 shader_type canvas_item;
@@ -50,6 +52,8 @@ func _ready() -> void:
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if ResourceLoader.exists(BG_PATH):
 		_bg.texture = load(BG_PATH)
+	if ResourceLoader.exists(LOGO_PATH):
+		_logo = load(LOGO_PATH)
 	add_child(_bg)
 	_fx = ColorRect.new()
 	_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -127,8 +131,10 @@ func _draw_fg() -> void:
 		var f := clampf(filled - float(i), 0.0, 1.0)
 		var a := lerpf(0.16, 1.0, f)
 		_fg.draw_colored_polygon(poly, Color(1, 1, 1, a * enter))
-	# titre aligné à droite au-dessus de la barre
-	var ty := by - bh - 22.0 * s
-	UITheme.text(_fg, UITheme.font_num(), Vector2(mx + 4.0 * s, ty), "WIND CHAOS", int(96 * s), Color(0.97, 0.97, 0.95, enter), 1)
+	# logo aligné à droite au-dessus de la barre
+	if _logo != null:
+		var lh := 150.0 * s
+		var lw := lh * float(_logo.get_width()) / float(_logo.get_height())
+		_fg.draw_texture_rect(_logo, Rect2(Vector2(mx - lw, by - bh - 18.0 * s - lh), Vector2(lw, lh)), false, Color(1, 1, 1, enter))
 	# pourcentage discret à gauche de la barre
 	UITheme.text(_fg, UITheme.font_num(), Vector2(x0 - 14.0 * s, by - 1.0 * s), "%d%%" % roundi(_shown * 100.0), int(26 * s), Color(1, 1, 1, 0.8 * enter), 1)

@@ -264,6 +264,7 @@ func _build() -> void:
 	ui_layer.add_child(debug_menu)
 	debug_menu.visible = false
 
+	add_child(preload("res://scripts/core/perf_log.gd").new())
 	Settings.changed.connect(_on_setting_changed)
 	_apply_quality()
 	player.respawn(free_spawn())

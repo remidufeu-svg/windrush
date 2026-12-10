@@ -44,6 +44,7 @@ uniform float micro_on = 1.0;
 uniform float refr_on = 1.0;
 uniform float gust_on = 1.0;
 uniform float shore_on = 1.0;
+uniform float ssr_on = 0.0;   // reflets nets (coûteux)
 uniform float rain = 0.0;
 uniform float giga = 0.0;   // mode Nazaré (identique à WaveField.giga)
 uniform vec4 reefs[4];   // x, z, rayon, profondeur du plateau
@@ -163,6 +164,9 @@ float rider_shadow(vec2 p) {
 vec2 wake_at(vec2 p) {
 	if (wake_n < 2) return vec2(0.0);
 	if (length(p - wake_pts[0].xy) > 60.0) return vec2(0.0);
+	// rien devant le tableau arrière : demi-plan avant de la tête du sillage
+	vec2 hd = wake_pts[0].xy - wake_pts[min(2, wake_n - 1)].xy;
+	if (dot(hd, hd) > 0.01 && dot(p - wake_pts[0].xy, normalize(hd)) > 0.0) return vec2(0.0);
 	float best = 1e9;
 	float bd = 0.0, bage = 100.0, bstr = 0.0;
 	for (int i = 0; i < 23; i++) {
@@ -178,8 +182,9 @@ vec2 wake_at(vec2 p) {
 		if (i == 0 && dot(p - a.xy, ab) < 0.0) continue;
 		if (dd < best) {
 			best = dd;
-			vec2 dir = ab / sqrt(l2);
-			bd = dir.x * (p.y - q.y) - dir.y * (p.x - q.x);
+			// vraie distance au segment (pas à la droite prolongée : sinon le V
+			// se prolonge en bande devant la planche)
+			bd = dd;
 			bage = mix(a.z, b.z, t);
 			bstr = mix(a.w, b.w, t);
 		}
@@ -548,7 +553,7 @@ void fragment() {
 	vec3 ssr_col = vec3(0.0);
 	float ssr_hit = 0.0;
 	// perf : reflets nets seulement à moins de 300 m, 16 pas de marche au lieu de 24
-	if (refr_on > 0.5 && v_dist < 300.0) {
+	if (ssr_on > 0.5 && refr_on > 0.5 && v_dist < 300.0) {
 		vec3 vv = normalize(VERTEX);
 		vec3 rv = reflect(vv, NORMAL);
 		{

@@ -1,4 +1,4 @@
-# Wind Chaos : contrat entre les modules
+# WINDRUSH : contrat entre les modules
 
 Projet Godot 4.7 (Forward+), tout en GDScript, **aucun plugin**. Le monde est construit par code
 (`scripts/main.gd`) : pas de scènes .tscn à part `scenes/main.tscn`. Chaque module est une classe
