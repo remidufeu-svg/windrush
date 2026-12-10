@@ -11,12 +11,12 @@ const LINE_STRONG := Color(0.86, 0.91, 0.96, 0.32)
 const TEXT := Color(0.95, 0.94, 0.91)                 # blanc cassé
 const TEXT_DIM := Color(0.95, 0.94, 0.91, 0.58)
 const TEXT_FAINT := Color(0.95, 0.94, 0.91, 0.32)
-# rouge franc et bleu électrique (retours de remi du 10 déc.)
-const CORAL := Color(0.96, 0.13, 0.15)
-const CORAL_DIM := Color(0.96, 0.13, 0.15, 0.35)
+# rouge désaturé (remi 10 déc. 16h20) et bleu électrique
+const CORAL := Color(0.8, 0.36, 0.35)
+const CORAL_DIM := Color(0.8, 0.36, 0.35, 0.35)
 const TURQ := Color(0.08, 0.47, 1.0)
 const TURQ_DIM := Color(0.08, 0.47, 1.0, 0.3)
-const DANGER := Color(0.96, 0.1, 0.12)
+const DANGER := Color(0.8, 0.32, 0.31)
 const SHADOW := Color(0.0, 0.02, 0.05, 0.55)
 
 const RADIUS := 0                     # angles droits partout dans l'interface (pas d'arrondis)
@@ -336,8 +336,8 @@ static func make(s: float = 1.0) -> Theme:
 
 	# Boutons
 	var bn := _flat(Color(1, 1, 1, 0.035), LINE, s)
-	var bh := _flat(Color(0.96, 0.13, 0.15, 0.14), CORAL, s)
-	var bp := _flat(Color(0.96, 0.13, 0.15, 0.32), CORAL, s)
+	var bh := _flat(Color(0.8, 0.36, 0.35, 0.14), CORAL, s)
+	var bp := _flat(Color(0.8, 0.36, 0.35, 0.32), CORAL, s)
 	var bd := _flat(Color(1, 1, 1, 0.02), Color(1, 1, 1, 0.06), s)
 	var bf := _flat(Color(0, 0, 0, 0), TURQ, s, 1.0)
 	bf.draw_center = false
@@ -360,8 +360,8 @@ static func make(s: float = 1.0) -> Theme:
 	_variation(t, "BigButton", "Button")
 	t.set_font_size("font_size", "BigButton", px(21, s))
 	var bbn := _flat(Color(1, 1, 1, 0.03), LINE, s, 1.0, 8.0, 26.0, 13.0)
-	var bbh := _flat(Color(0.96, 0.13, 0.15, 0.16), CORAL, s, 1.0, 8.0, 26.0, 13.0)
-	var bbp := _flat(Color(0.96, 0.13, 0.15, 0.34), CORAL, s, 1.0, 8.0, 26.0, 13.0)
+	var bbh := _flat(Color(0.8, 0.36, 0.35, 0.16), CORAL, s, 1.0, 8.0, 26.0, 13.0)
+	var bbp := _flat(Color(0.8, 0.36, 0.35, 0.34), CORAL, s, 1.0, 8.0, 26.0, 13.0)
 	var bbf := _flat(Color(0, 0, 0, 0), TURQ, s, 1.0, 8.0, 26.0, 13.0)
 	bbf.draw_center = false
 	t.set_stylebox("normal", "BigButton", bbn)
@@ -371,7 +371,7 @@ static func make(s: float = 1.0) -> Theme:
 	t.set_stylebox("focus", "BigButton", bbf)
 
 	_variation(t, "AccentButton", "Button")
-	var an := _flat(Color(0.96, 0.13, 0.15, 0.85), CORAL, s, 1.0, 8.0, 26.0, 13.0)
+	var an := _flat(Color(0.8, 0.36, 0.35, 0.85), CORAL, s, 1.0, 8.0, 26.0, 13.0)
 	var ah := _flat(Color(1.0, 0.52, 0.46, 0.95), Color(1, 0.7, 0.66), s, 1.0, 8.0, 26.0, 13.0)
 	t.set_stylebox("normal", "AccentButton", an)
 	t.set_stylebox("hover", "AccentButton", ah)
@@ -428,7 +428,7 @@ static func make(s: float = 1.0) -> Theme:
 	t.set_color("font_color", "OptionButton", TEXT)
 	t.set_color("font_hover_color", "OptionButton", Color.WHITE)
 	t.set_stylebox("panel", "PopupMenu", panel_box(s, NIGHT_DEEP, LINE_STRONG, 6.0))
-	t.set_stylebox("hover", "PopupMenu", _flat(Color(0.96, 0.13, 0.15, 0.25), Color(0, 0, 0, 0), s, 0.0, 4.0))
+	t.set_stylebox("hover", "PopupMenu", _flat(Color(0.8, 0.36, 0.35, 0.25), Color(0, 0, 0, 0), s, 0.0, 4.0))
 	t.set_font("font", "PopupMenu", font())
 	t.set_font_size("font_size", "PopupMenu", px(16, s))
 	t.set_color("font_color", "PopupMenu", TEXT)

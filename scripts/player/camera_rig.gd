@@ -143,6 +143,13 @@ func reset() -> void:
 	_yaw_s = player.yaw
 	_pos = player.global_position + Vector3(sin(player.yaw), 0.4, cos(player.yaw)) * 8.0 + Vector3(0, 2.5, 0)
 	orbit = Vector2.ZERO
+	_snap = true
+	_look_s = Vector3.INF
+	_tumble_t = -1.0
+	_tumble_off = Vector3.ZERO
+	_tumble_a = Vector3.ZERO
+
+var _snap := false
 
 func menu_orbit(dt: float) -> void:
 	menu_t += dt * 0.025
@@ -235,8 +242,9 @@ func follow(dt: float) -> void:
 			_bank = lerpf(_bank, -player.roll * 0.8, 1.0 - exp(-6.0 * dt))
 	if "hide_head" in player.rider:
 		player.rider.hide_head = mode == 4 and (intro == null or not intro.active)
-	if mode >= 3:
+	if mode >= 3 or _snap:
 		_pos = desired
+		_snap = false
 	else:
 		# suivi souple : la caméra traîne un peu derrière la planche (inertie)
 		_pos = _pos.lerp(desired, 1.0 - exp(-(3.6 if mode != 1 else 4.2) * dt))

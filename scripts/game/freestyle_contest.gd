@@ -152,6 +152,13 @@ func _try_start(p: Windsurfer) -> void:
 			_fail_cd = 1.0
 			message.emit("Trop lent pour un %s (%d nds mini)" % [m.name, int(m.min_kts)], "warn")
 		return
+	# énergie : à bout de souffle, plus de figure ; chaque figure coûte, la même enchaînée plus encore
+	if p.energy.exhausted:
+		if _fail_cd <= 0.0:
+			_fail_cd = 1.0
+			message.emit("À bout de souffle : récupérez avant la prochaine figure", "warn")
+		return
+	p.energy.spend(Energy.MOVE_COST + (Energy.MOVE_REPEAT if id == _last_move and _chain_t > 0.0 else 0.0))
 	move = id
 	mt = 0.0
 	_press_k = -1.0

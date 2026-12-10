@@ -157,6 +157,8 @@ func _build() -> void:
 	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box, _races_box]:
 		add_child(b)
 		b.visible = false
+	# tous les boutons en MAJUSCULES, gras
+	SetupPanel.upper_buttons(self)
 	queue_redraw()
 
 func _p(v: float) -> float:
@@ -474,6 +476,7 @@ static func _whiten_menu(t: Theme, s: float) -> void:
 	var f := SetupPanel._GradBox.make(Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0), s, 16.0, 8.0)
 	for typ in ["OptionButton", "CheckButton"]:
 		t.set_stylebox("normal", typ, n)
+		t.set_stylebox("disabled", typ, n)
 		t.set_stylebox("hover", typ, h)
 		t.set_stylebox("pressed", typ, h)
 		t.set_stylebox("hover_pressed", typ, h)
@@ -514,7 +517,9 @@ func _make_weather(v: VBoxContainer) -> void:
 		_meteo_ob.add_item(UITheme.weather_line(levels[i]), i)
 	_meteo_ob.custom_minimum_size = Vector2(0, _p(40))
 	_meteo_ob.select(clampi(int(UITheme.sget("meteo", 4)), 0, levels.size() - 1))
-	_meteo_ob.item_selected.connect(func(i: int) -> void: UITheme.sset("meteo", i))
+	_meteo_ob.item_selected.connect(func(i: int) -> void:
+		UITheme.sset("meteo_custom", true)
+		UITheme.sset("meteo", i))
 	v.add_child(_meteo_ob)
 	_meteo_auto = CheckButton.new()
 	_meteo_auto.text = "Évolutive"

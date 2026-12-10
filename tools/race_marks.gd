@@ -81,8 +81,8 @@ func _test() -> void:
 			if _t > 0.3:
 				_check(r.phase == "prep", "course en procédure")
 				_check(r.line_state == "red", "ligne rouge avant le départ")
-				_check(r._zone_mm.visible, "zone interdite hachurée visible")
-				_check(r._line_mm.visible, "pointillés visibles")
+				_check(r.zone_visible, "zone interdite hachurée visible")
+				_check(r.line_visible, "pointillés visibles")
 				var a := _buoy("DepartA")
 				_check(not a.is_empty() and a.node.get_child_count() >= 5, "bouée avec logo (2 faces)")
 				# percute DepartA à 8 m/s
@@ -119,14 +119,14 @@ func _test() -> void:
 			if _t > 0.4:
 				_check(r.phase == "racing", "départ donné")
 				_check(r.line_state == "blue", "ligne bleue au départ")
-				_check(not r._zone_mm.visible, "zone interdite masquée au départ")
+				_check(not r.zone_visible, "zone interdite masquée au départ")
 				var h: Vector2 = r.headings[0]
 				_put(r.start_c + h * 3.0, atan2(-h.x, -h.y), 6.0)
 				_next()
 		5:
 			if _t > 0.6:
 				_check(r.leg >= 1, "ligne franchie")
-				_check(not r._line_mm.visible, "ligne de départ masquée après le franchissement")
+				_check(not r.line_visible, "ligne de départ masquée après le franchissement")
 				# départ volé : ligne rouge
 				main.start_race()
 				var h: Vector2 = r.headings[0]
@@ -136,7 +136,7 @@ func _test() -> void:
 		6:
 			if _t > 0.4:
 				_check(r.phase == "ocs", "départ volé")
-				_check(r.line_state == "red" and r._zone_mm.visible, "ligne rouge + zone en départ volé")
+				_check(r.line_state == "red" and r.zone_visible, "ligne rouge + zone en départ volé")
 				main.start_discipline("freestyle")
 				_next()
 		7:
@@ -157,7 +157,7 @@ func _test() -> void:
 		8:
 			if _t > 0.5:
 				_check(main.waves.chop == 1.0 and main.waves.swell_style == "", "mer remise après le freestyle")
-				_check(not main.race._line_mm.visible, "ligne masquée hors course")
+				_check(not main.race.line_visible, "ligne masquée hors course")
 				main.start_discipline("wave")
 				_next()
 		9:
@@ -182,6 +182,39 @@ func _test() -> void:
 		10:
 			if _t > 0.5:
 				_check(main.waves.surf == 1.0, "vagues de bord remises hors mode Vague")
+				# anti-traversée : une image de 0,25 s à 24 m/s (6 m) au travers d'une bouée
+				var hb := BuoyHit.new()
+				var pl = main.player
+				pl.respawn({"pos": Vector3(500.0, 0.0, 500.0), "yaw": 0.0})
+				pl.vh = Vector3(0, 0, -24.0)
+				pl.vf = 24.0
+				var c := Vector2(500.0, 497.0)
+				hb.begin(pl, 0.25)
+				pl.pos = Vector3(500.0, 0.0, 494.0)
+				hb.begin(pl, 0.25)
+				var nn := hb.check(c, 0.58, 0.3, true, 2.0, "test")
+				_check(nn != Vector2.ZERO and hb.hits == 1, "bouée percutée même en la traversant en une image")
+				_check(pl.pos.z > 497.5, "planche arrêtée devant la bouée (z %.2f)" % pl.pos.z)
+				# bouées de baignade et balises du mode libre
+				main.start_free()
+				_next()
+		11:
+			if _t > 0.6:
+				var pr = main.props
+				var b: Dictionary = pr._swim[0]
+				var bp: Vector2 = b.pos
+				_put(bp + Vector2(0.0, 6.0), 0.0, 9.0)
+				_next()
+		12:
+			if _t > 1.2:
+				_check(main.props._hit.hits >= 1, "mode libre : bouée de baignade percutée (%d)" % main.props._hit.hits)
+				var b: Dictionary = main.props._danger[0]
+				var bp: Vector2 = b.pos
+				_put(bp + Vector2(0.0, 8.0), 0.0, 9.0)
+				_next()
+		13:
+			if _t > 1.5:
+				_check(main.props._hit.hits >= 2, "mode libre : balise percutée (%d)" % main.props._hit.hits)
 				print("RESULTAT %d OK, %d FAIL" % [_ok, _ko])
 				get_tree().quit()
 

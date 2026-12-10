@@ -5,7 +5,7 @@ extends Node3D
 ## zigzag, ligne d'arrivée. Le parcours est posé selon le vent actuel au lancement, dans la
 ## baie, loin des falaises et à plus de 80 m des récifs.
 ##
-## Phases : "prep" (compte à rebours 45 s), "ocs" (départ anticipé), "racing", "finished".
+## Phases : "prep" (compte à rebours 15 s), "ocs" (départ anticipé), "racing", "finished".
 ## `best_s` vaut 0 tant qu'aucun temps n'est enregistré pour ce parcours.
 ##
 ## Champs HUD ajoutés au contrat : `legs` (nombre de bords), `splits` (temps cumulés à chaque
@@ -15,7 +15,7 @@ extends Node3D
 signal message(text: String, kind: String)
 signal sound(name: String)
 
-const PREP_S := 45.0
+const PREP_S := 15.0
 const LINE_HALF := 45.0           # lignes de départ et d'arrivée de 90 m
 const GYBE_RADIUS := 50.0         # zone d'empannage autour d'une bouée
 const MIN_DEPTH := 4.0
@@ -116,6 +116,7 @@ func start(fmt: String = "") -> void:
 	_speed = 0.0
 	_reset_gybe()
 	_warned_line = false
+	_hit.reset()
 	_show_buoys(true)
 	_update_buoys(0.0, true)
 	sound.emit("horn")
@@ -124,7 +125,7 @@ func start(fmt: String = "") -> void:
 		how = "%d tours en huit autour des deux bouées" % FIG8_LAPS
 	elif format == "classic":
 		how = "bouée au vent, porte sous le vent, bouée au vent, arrivée au portant"
-	message.emit("%s : départ dans 45 s, %s. Restez derrière la ligne." % [FORMATS[format], how], "info")
+	message.emit("%s : départ dans %d s, %s. Restez derrière la ligne." % [FORMATS[format], int(PREP_S), how], "info")
 
 
 func stop() -> void:
@@ -808,8 +809,11 @@ func _build_buoys() -> void:
 		var pl := Vector2(-hl.y, hl.x) * LINE_HALF
 		want.append(["DepartA", false, start_c - p0])
 		want.append(["DepartB", false, start_c + p0])
-		want.append(["ArriveeA", false, finish_c - pl])
-		want.append(["ArriveeB", false, finish_c + pl])
+		# arrivée sur la ligne de départ (même bouées) : pas de doublon superposé
+		for fw: Array in [["ArriveeA", finish_c - pl], ["ArriveeB", finish_c + pl]]:
+			var fp: Vector2 = fw[1]
+			if fp.distance_to(start_c - p0) > 4.0 and fp.distance_to(start_c + p0) > 4.0:
+				want.append([fw[0], false, fp])
 	var vis := active
 	for b in _buoys:
 		b.node.queue_free()
@@ -899,57 +903,28 @@ func _update_buoys(dt: float, snap: bool) -> void:
 
 # --- Collision avec les bouées ---------------------------------------------------------
 
-const HIT_SPEED := 2.0          # m/s : au-dessus, le choc fait tomber (Windsurfer.hit_obstacle)
-var _hit_cd := 0.0
-var hits := 0                   # nombre de bouées percutées pendant la manche (tests)
+var _hit := BuoyHit.new()
+var hits: int:
+	get: return _hit.hits
+var _hit_cd: float:
+	set(v): pass                # compatibilité des outils de test
 
-## Boîte de collision orientée par bouée (cube gonflable) contre trois points de la planche
-## (nez, pieds, arrière) et le rider. Rapide : on percute et on tombe ; lent : on est repoussé.
+## Boîte de collision orientée par bouée (cube gonflable), balayée sur l'image (BuoyHit).
 func _collide(dt: float) -> void:
-	_hit_cd = maxf(0.0, _hit_cd - dt)
 	var pl = main.get("player") if main != null else null
+	_hit.begin(pl, dt)
 	if pl == null:
 		return
-	var p3: Vector3 = pl.pos
-	var yaw: float = pl.yaw
-	var fw := Vector2(-sin(yaw), -cos(yaw))
-	var pts := [Vector2(p3.x, p3.z) + fw * 1.1, Vector2(p3.x, p3.z), Vector2(p3.x, p3.z) - fw * 1.0]
 	for b in _buoys:
 		if not b.node.visible:
 			continue
 		var c: Vector2 = b.pos + b.off
 		var top: float = b.node.position.y + 2.0 * float(b.hh)
-		if p3.y > top + 0.2:
-			continue                       # en l'air au-dessus de la bouée
-		var hw: float = float(b.hw) + 0.25
-		var sp: float = b.spin
-		for p: Vector2 in pts:
-			var d := (p - c).rotated(sp)  # repère de la bouée (rotation -spin autour de Y)
-			if absf(d.x) >= hw or absf(d.y) >= hw:
-				continue
-			# sortie par la face la plus proche
-			var push_l := Vector2(signf(d.x) * (hw - absf(d.x)), 0.0) if hw - absf(d.x) < hw - absf(d.y) \
-				else Vector2(0.0, signf(d.y) * (hw - absf(d.y)))
-			var push := push_l.rotated(-sp)
-			var spd: float = pl.vh.length()
-			var np: Vector3 = pl.pos
-			np.x += push.x
-			np.z += push.y
-			pl.pos = np
-			var n := push.normalized() if push.length() > 1e-4 else -fw
-			b.vel = b.vel - n * clampf(spd * 0.35, 0.3, 3.0)
-			if spd >= HIT_SPEED and _hit_cd <= 0.0:
-				_hit_cd = 1.5
-				hits += 1
-				pl.hit_obstacle("Bouée percutée !")
+		var n := _hit.check(c, float(b.hw), float(b.spin), true, top, "Bouée percutée !")
+		if n != Vector2.ZERO:
+			b.vel = b.vel - n * clampf(_hit.last_speed() * 0.35, 0.3, 3.0)
+			if _hit.last_speed() >= BuoyHit.HIT_SPEED:
 				sound.emit("beep")
-			elif spd < HIT_SPEED:
-				# contact lent : on glisse le long de la bouée, la vitesse vers elle est annulée
-				var v2 := Vector2(pl.vh.x, pl.vh.z)
-				var into := v2.dot(n)
-				if into < 0.0:
-					v2 -= n * into
-					pl.vh = Vector3(v2.x, pl.vh.y, v2.y)
 			break
 
 
@@ -957,64 +932,30 @@ func _collide(dt: float) -> void:
 
 const LINE_RED := Color(0.95, 0.1, 0.08)
 const LINE_BLUE := Color(0.05, 0.45, 1.0)
-const DASH_L := 3.0
-const DASH_GAP := 2.0
-const ZONE_D := 9.0              # profondeur de la zone interdite hachurée, côté parcours
-var _line_mm: MultiMeshInstance3D
-var _zone_mm: MultiMeshInstance3D
-var _line_mat: StandardMaterial3D
-var _zone_mat: StandardMaterial3D
 var line_state := ""             # "red", "blue" ou "" (tests)
+var line_visible := false
+var zone_visible := false
 
-func _make_line() -> void:
-	if _line_mm != null:
-		return
-	_line_mat = StandardMaterial3D.new()
-	_line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_line_mat.albedo_color = LINE_RED
-	_zone_mat = StandardMaterial3D.new()
-	_zone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_zone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_zone_mat.albedo_color = Color(LINE_RED, 0.55)
-	_zone_mat.no_depth_test = false
-	var dash := BoxMesh.new()
-	dash.size = Vector3(DASH_L, 0.05, 0.45)
-	dash.material = _line_mat
-	var hatch := BoxMesh.new()
-	hatch.size = Vector3(4.6, 0.04, 0.5)
-	hatch.material = _zone_mat
-	var n_d := int(ceil(LINE_HALF * 2.0 / (DASH_L + DASH_GAP))) + 1
-	_line_mm = _mk_mm(dash, n_d, "LigneDepart")
-	var n_h := int(LINE_HALF * 2.0 / 2.5) * 2
-	_zone_mm = _mk_mm(hatch, n_h, "ZoneInterdite")
-
-func _mk_mm(mesh: Mesh, n: int, nm: String) -> MultiMeshInstance3D:
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = n
-	var mi := MultiMeshInstance3D.new()
-	mi.name = nm
-	mi.multimesh = mm
-	mi.top_level = true
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visible = false
-	add_child(mi)
-	return mi
+func _ocean_mat() -> ShaderMaterial:
+	var oc = main.get("ocean") if main != null else null
+	if oc == null:
+		return null
+	return oc.get("mat")
 
 func _show_line(v: bool) -> void:
-	if _line_mm != null:
-		_line_mm.visible = v
-		_zone_mm.visible = v and line_state == "red"
 	if not v:
 		line_state = ""
+		line_visible = false
+		zone_visible = false
+		var m := _ocean_mat()
+		if m != null:
+			m.set_shader_parameter("rl_par", Vector4.ZERO)
 
-## Pointillés entre les deux bouées de départ, posés sur les vagues : rouges pendant la
-## procédure (et en départ volé), bleus au coup de corne jusqu'au franchissement. Côté
-## parcours, une bande de hachures rouges marque la zone interdite avant le départ.
-## Au dernier bord, la ligne d'arrivée est tracée en bleu.
+## Ligne peinte sur l'eau par le shader de la mer (ocean.gdshader, rl_*) : pointillés rouges
+## pendant la procédure et en départ volé, avec des hachures légères côté parcours (zone
+## interdite) ; bleus au coup de corne jusqu'au franchissement ; ligne d'arrivée bleue au
+## dernier bord.
 func _update_line() -> void:
-	_make_line()
 	if headings.is_empty():
 		return
 	var n_legs := headings.size()
@@ -1030,44 +971,16 @@ func _update_line() -> void:
 		c = finish_c
 		h = headings[n_legs - 1]
 	if st == "":
-		_line_mm.visible = false
-		_zone_mm.visible = false
-		line_state = ""
+		_show_line(false)
 		return
 	line_state = st
-	_line_mat.albedo_color = LINE_RED if st == "red" else LINE_BLUE
-	_line_mm.visible = true
-	_zone_mm.visible = st == "red"
-	var waves = main.get("waves") if main != null else null
-	var t: float = main.get("time_s") if main != null and main.get("time_s") != null else 0.0
-	var perp := Vector2(-h.y, h.x)
-	var mm := _line_mm.multimesh
-	var ll := LINE_HALF * 2.0 - 2.0
-	for i in mm.instance_count:
-		var u := -ll * 0.5 + DASH_L * 0.5 + float(i) * (DASH_L + DASH_GAP)
-		if u > ll * 0.5:
-			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
-			continue
-		mm.set_instance_transform(i, _on_water(waves, t, c + perp * u, perp, 0.06))
-	if st == "red":
-		# hachures obliques sur trois rangées, côté parcours (au-delà de la ligne)
-		var zm := _zone_mm.multimesh
-		var per_row := zm.instance_count / 2
-		var diag := (perp + h).normalized()
-		for r in 2:
-			for i in per_row:
-				var u := -LINE_HALF + 2.5 + float(i) * 2.5
-				var p := c + perp * u + h * (3.4 + float(r) * 3.3)
-				zm.set_instance_transform(r * per_row + i, _on_water(waves, t, p, diag, 0.08))
-
-func _on_water(waves, t: float, p: Vector2, along: Vector2, lift: float) -> Transform3D:
-	var y := 0.0
-	var up := Vector3.UP
-	if waves != null:
-		var s: Vector4 = waves.sample(p.x, p.y, t)
-		y = s.x
-		up = Vector3(-s.y, 1.0, -s.z).normalized()
-	var x := Vector3(along.x, 0.0, along.y)
-	var z := x.cross(up).normalized()
-	x = up.cross(z).normalized()
-	return Transform3D(Basis(x, up, z), Vector3(p.x, y + lift, p.y))
+	line_visible = true
+	zone_visible = st == "red"
+	var m := _ocean_mat()
+	if m == null:
+		return
+	var along := Vector2(-h.y, h.x)
+	m.set_shader_parameter("rl_geo", Vector4(c.x, c.y, along.x, along.y))
+	m.set_shader_parameter("rl_par", Vector4(LINE_HALF - 1.0, 1.0, 1.0 if zone_visible else 0.0, 0.0))
+	var col := LINE_RED if st == "red" else LINE_BLUE
+	m.set_shader_parameter("rl_col", Vector3(col.r, col.g, col.b))

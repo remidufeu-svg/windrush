@@ -20,6 +20,7 @@ var shore_on := true
 var chop := 1.0          # échelle de la mer du vent (clapot) : < 1 = plan d'eau plus lisse
 var swell_style := ""    # "jump" = houle régulière, courte et marquée, qui fait des tremplins
 var surf := 1.0          # échelle des vagues de bord (mode VAGUE : > 1 = grosses déferlantes)
+var swell_boost := 1.0   # STORM CHALLENGE : houle et vagues de bord grossies (1 = normal)
 var giga := 0.0   # mode Nazaré : 0 = normal, 1 = houle géante en séries
 var wind: Wind    # risées (mêmes plaques que gust_tex du shader) : elles creusent le clapot
 var sea_dir := Vector2(1.0, 0.0)   # sens de la mer du vent (uniforme sea_dir du shader)
@@ -27,6 +28,7 @@ var sea_dir := Vector2(1.0, 0.0)   # sens de la mer du vent (uniforme sea_dir du
 func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	a_list.clear()
 	b_list.clear()
+	swell_m *= swell_boost
 	var wf := clampf(wind_ms / 10.0, 0.0, 2.5)
 	var swell_dir := Vector2(0.3, 1.0).normalized()
 	var sw := swell_m * (0.65 + 0.35 * wf)

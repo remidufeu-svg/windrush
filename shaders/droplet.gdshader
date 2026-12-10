@@ -55,7 +55,7 @@ void fragment() {
 	float spec = pow(max(dot(n, normalize(vec3(-0.45, 0.6, 0.65))), 0.0), 28.0);
 	vec3 col = bg * tint * 1.08 + sky_col * rim * 0.55 + vec3(1.0) * spec * 0.9;
 	// plus visibles : gouttes blanchies (eau aérée), bord plus net
-	col = mix(col, vec3(0.93, 0.96, 0.98), 0.38);
+	col = mix(col, vec3(0.93, 0.96, 0.98), 0.22);
 	ALBEDO = col;
-	ALPHA = mask * COLOR.a * mix(0.78, 1.0, rim);
+	ALPHA = mask * COLOR.a * mix(0.6, 0.95, rim);
 }

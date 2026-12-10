@@ -185,25 +185,34 @@ func _draw_diagram(s: float, lift: float) -> void:
 	var path := PackedVector2Array()
 	match diagram:
 		"classic":
-			var wm := Vector2(cx, top + 8 * s)
-			var g1 := Vector2(cx - 16 * s, bot - 40 * s)
-			var g2 := Vector2(cx + 16 * s, bot - 40 * s)
+			# parcours banane, deux couloirs sans croisement : remontée en bords à gauche,
+			# bouée au vent contournée par le haut, descente au portant à droite à travers la porte
+			var lx := cx - w * 0.42          # couloir de la remontée
+			var rx := cx + w * 0.46          # couloir du portant
+			var wm := Vector2(cx + w * 0.02, top + 12 * s)
+			var gy := lerpf(top, bot, 0.72)
+			var g1 := Vector2(rx - w * 0.3, gy)
+			var g2 := Vector2(rx + w * 0.3, gy)
 			marks = [wm, g1, g2]
-			# ligne de départ en bas (deux petits repères)
-			draw_line(Vector2(cx - 40 * s, bot), Vector2(cx + 40 * s, bot), dim, 1.0)
-			# remontée en bords, puis descente au portant
-			# remontée en 4 bords réguliers, tour de la bouée, descente droite vers la porte
-			path.append(Vector2(cx, bot))
+			# ligne de départ en pointillés sous le couloir de gauche
+			var xx := lx - w * 0.38
+			while xx < lx + w * 0.38:
+				draw_line(Vector2(xx, bot), Vector2(minf(xx + 5 * s, lx + w * 0.38), bot), dim, 1.5)
+				xx += 9 * s
+			var raw := PackedVector2Array()
+			raw.append(Vector2(lx, bot))
 			var n := 4
 			for i in n:
-				var y := lerpf(bot, wm.y - 8 * s, float(i + 1) / n)
-				var x := cx + (w * 0.45 if i % 2 == 0 else -w * 0.45)
-				if i == n - 1:
-					x = cx - 12 * s
-				path.append(Vector2(x, y))
-			path.append(wm + Vector2(12 * s, -8 * s))
-			path.append(wm + Vector2(14 * s, 10 * s))
-			path.append(Vector2(cx + 2 * s, bot - 34 * s))
+				var y := lerpf(bot, wm.y + 18 * s, float(i + 1) / n)
+				raw.append(Vector2(lx + (w * 0.3 if i % 2 == 0 else -w * 0.3), y))
+			raw.append(wm + Vector2(-10 * s, -12 * s))
+			raw.append(wm + Vector2(10 * s, -12 * s))
+			raw.append(Vector2(rx, wm.y + 22 * s))
+			raw.append(Vector2(rx, bot + 2 * s))
+			path = _smooth(raw, 2)
+			# flèche de fin de parcours (sous la porte)
+			var e := Vector2(rx, bot + 2 * s)
+			draw_colored_polygon(PackedVector2Array([e + Vector2(-5 * s, -8 * s), e + Vector2(5 * s, -8 * s), e + Vector2(0, 2 * s)]), col)
 		"downwind":
 			var n := 4
 			for i in n:
@@ -225,3 +234,17 @@ func _draw_diagram(s: float, lift: float) -> void:
 	for m in marks:
 		var r := 6.0 * s
 		draw_colored_polygon(PackedVector2Array([m + Vector2(-r * 0.6, -r), m + Vector2(r * 0.6, -r), m + Vector2(r, r), m + Vector2(-r, r)]), Color(1, 1, 1, 1))
+
+
+## Lissage de Chaikin (coins arrondis), extrémités conservées.
+static func _smooth(pts: PackedVector2Array, it: int) -> PackedVector2Array:
+	var p := pts
+	for _k in it:
+		var q := PackedVector2Array()
+		q.append(p[0])
+		for i in p.size() - 1:
+			q.append(p[i].lerp(p[i + 1], 0.25))
+			q.append(p[i].lerp(p[i + 1], 0.75))
+		q.append(p[p.size() - 1])
+		p = q
+	return p

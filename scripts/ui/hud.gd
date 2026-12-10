@@ -44,10 +44,16 @@ var _score_shown := 0.0
 var _gain := 0                  # points gagnés récemment, cumulés
 var _gain_t := 9.0
 var _main: Node = null
+var hold_override: Dictionary = {}   # bulle de maintien imposée (ex. R = recommencer)
 var _prompt_id := ""            # cercle d'action : identifiant affiché
 var _prompt_t := 0.0            # temps depuis son apparition
 var _prompt_last: Dictionary = {}
 var _prompt_out := 1.0          # fondu de sortie (0 visible .. 1 parti)
+# Énergie : jauge discrète qui n'apparaît que quand elle bouge, touche de pompage qui pulse
+var _en_prev := 1.0
+var _en_still := 9.0            # temps depuis le dernier mouvement de la jauge
+var _en_a := 0.0                # opacité de la jauge
+var _en_flash := 0.0            # éclat bref quand on en gagne
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -210,6 +216,7 @@ func _process(delta: float) -> void:
 		var rate := maxf(absf(sc - _score_shown) * 6.0, 40.0)
 		_score_shown = move_toward(_score_shown, sc, rate * delta)
 	_gain_t += delta
+	_energy_process(delta)
 	_prompt_t += delta
 	_prompt_out = minf(_prompt_out + delta * 4.0, 1.0)
 	if not _pops.is_empty() or not _gust.is_empty() or _gain_t < 1.6 or _f("combo", 1.0) > 1.0:
@@ -271,6 +278,7 @@ func _draw() -> void:
 	if not _d.is_empty():
 		_draw_bottom_left(vp)
 		_draw_power(vp)
+		_draw_energy(vp)
 		_draw_wind(vp)
 		_draw_edge_wind(vp)
 		_draw_top_left(vp)
@@ -373,6 +381,82 @@ func _draw_power(vp: Vector2) -> void:
 	var smax := clampf(_f("sheet_max", 1.0), 0.0, 1.0)
 	if smax < 0.97:
 		_t(Vector2(vp.x * 0.5, y - th - _p(32)), "surtoilé : choquez", 14, Color(WHITE.lerp(UITheme.CORAL, 0.4), 0.95), 0, 2)
+
+func _energy_process(delta: float) -> void:
+	var e = _d.get("energy", {})
+	if not (e is Dictionary) or not bool(e.get("on", false)):
+		_en_a = move_toward(_en_a, 0.0, delta * 3.0)
+		_en_prev = 1.0
+		_en_still = 9.0
+	else:
+		var v := float(e.get("v", 1.0))
+		if absf(v - _en_prev) > 0.0005:
+			if v - _en_prev > 0.02:
+				_en_flash = 1.0
+			_en_still = 0.0
+		else:
+			_en_still += delta
+		_en_prev = v
+		var show := _en_still < 2.2 or v < 0.3 or bool(e.get("out", false))
+		_en_a = move_toward(_en_a, 1.0 if show else 0.0, delta * (5.0 if show else 1.5))
+	_en_flash = maxf(_en_flash - delta * 2.5, 0.0)
+	var pt := float(e.get("pump_t", 9.0)) if e is Dictionary else 9.0
+	if _en_a > 0.0 or pt < 1.2:
+		queue_redraw()
+
+## Énergie au-dessus de la jauge de puissance : 10 segments en parallélogrammes, blancs ;
+## dessous, la touche de pompage encadrée qui pulse à chaque coup de pompe.
+func _draw_energy(vp: Vector2) -> void:
+	var e = _d.get("energy", {})
+	if not (e is Dictionary):
+		return
+	var cx := vp.x * 0.5
+	var base_y := vp.y - _p(MARGIN) - _p(18)
+	var y := base_y - _p(88)
+	var sk := _p(3)
+	# touche de pompage : visible ~1 s après chaque coup, pulse au moment du coup
+	var pt := float(e.get("pump_t", 9.0))
+	var st := str(_d.get("state", "sailing"))
+	if pt < 1.1 and st in ["sailing", "jibe"]:
+		var a := clampf((1.1 - pt) / 0.35, 0.0, 1.0)
+		var pulse := exp(-pt * 7.0)
+		var key := _action_key("pomper")
+		var sc := 1.0 + 0.28 * pulse
+		var h := _p(26) * sc
+		var w := maxf(_p(30), UITheme.font_hud().get_string_size(key.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(15)).x + _p(16)) * sc
+		var ky := y + _p(9) + _p(13)
+		var x0 := cx - w * 0.5
+		var x1 := cx + w * 0.5
+		var y0 := ky - h * 0.5
+		var y1 := ky + h * 0.5
+		var poly := PackedVector2Array([Vector2(x0 + sk, y0), Vector2(x1 + sk, y0), Vector2(x1 - sk, y1), Vector2(x0 - sk, y1)])
+		draw_colored_polygon(poly, Color(1, 1, 1, 0.22 * pulse * a))
+		poly.append(poly[0])
+		draw_polyline(poly, Color(1, 1, 1, (0.6 + 0.4 * pulse) * a), maxf(1.5, _p(1.5 + pulse)), true)
+		_t(Vector2(cx, ky + _p(6) * sc), key, 15.0 * sc, Color(WHITE, a), 0, 1)
+	if _en_a <= 0.01 or not bool(e.get("on", false)):
+		return
+	var v := clampf(float(e.get("v", 1.0)), 0.0, 1.0)
+	var out := bool(e.get("out", false))
+	var a2 := _en_a
+	var n := 10
+	var gap := _p(4)
+	var sw := _p(17)
+	var sh := _p(7)
+	var total := sw * n + gap * (n - 1)
+	var x := cx - total * 0.5
+	var blink := 0.5 + 0.5 * sin(_time * 9.0) if out else 1.0
+	for i in n:
+		var f := clampf(v * n - i, 0.0, 1.0)
+		var sx0 := x + (sw + gap) * i
+		var bg := PackedVector2Array([Vector2(sx0 + sk, y - sh), Vector2(sx0 + sw + sk, y - sh), Vector2(sx0 + sw - sk, y), Vector2(sx0 - sk, y)])
+		draw_colored_polygon(bg, Color(1, 1, 1, (0.16 + 0.2 * (1.0 - blink) * float(out)) * a2))
+		if f > 0.0:
+			var fx := sx0 + sw * f
+			var fg := PackedVector2Array([Vector2(sx0 + sk, y - sh), Vector2(fx + sk, y - sh), Vector2(fx - sk, y), Vector2(sx0 - sk, y)])
+			draw_colored_polygon(fg, Color(1, 1, 1, (0.85 + 0.15 * _en_flash) * a2))
+	var label := "à bout de souffle" if out else "énergie"
+	_t(Vector2(cx, y - sh - _p(6)), label, 11, Color(WHITE, (0.75 if not out else 0.6 + 0.4 * blink) * a2), 0, 2)
 
 func _icon_harness(c: Vector2, hooked: bool) -> void:
 	var col := WHITE if hooked else WHITE_FAINT
@@ -499,17 +583,21 @@ func _draw_wind(vp: Vector2) -> void:
 		acol = WHITE.lerp(UITheme.CORAL, 0.6)
 	elif gust > 1.04:
 		acol = WHITE.lerp(UITheme.CORAL, 0.3)
-	var tail := c + wd * (R + _p(34))
-	var tip := c + wd * (R + _p(2))
-	var hw := _p(9) * (0.9 + 0.25 * clampf(gust - 1.0, 0.0, 0.4) / 0.4)
-	var neck := tip - into * _p(14)
-	var shape := PackedVector2Array([tail + nrm * hw * 0.35, neck + nrm * hw * 0.55, neck + nrm * hw * 1.25, tip,
-			neck - nrm * hw * 1.25, neck - nrm * hw * 0.55, tail - nrm * hw * 0.35, tail + into * _p(6)])
+	# flèche épaisse et bien visible : large tige, grosse pointe qui mord sur la piste, contour sombre
+	var tail := c + wd * (R + _p(54))
+	var tip := c + wd * (R - _p(10))
+	var hw := _p(15) * (0.9 + 0.25 * clampf(gust - 1.0, 0.0, 0.4) / 0.4)
+	var neck := tip - into * _p(26)
+	var shape := PackedVector2Array([tail + nrm * hw * 0.55, neck + nrm * hw * 0.62, neck + nrm * hw * 1.35, tip,
+			neck - nrm * hw * 1.35, neck - nrm * hw * 0.62, tail - nrm * hw * 0.55, tail + into * _p(9)])
 	var sh := PackedVector2Array()
 	for q in shape:
-		sh.append(q + Vector2(_p(1.5), _p(2)))
-	draw_colored_polygon(sh, Color(SHADE, 0.6))
+		sh.append(q + Vector2(_p(2), _p(3)))
+	draw_colored_polygon(sh, Color(SHADE, 0.7))
 	draw_colored_polygon(shape, acol)
+	var outl := shape.duplicate()
+	outl.append(shape[0])
+	draw_polyline(outl, Color(SHADE, 0.55), maxf(1.0, _p(1.4)), true)
 	for k in 3:
 		var ph := fposmod(_time * 0.55 + float(k) / 3.0, 1.0)
 		var off := nrm * _p(18) * float(k - 1)
@@ -589,6 +677,8 @@ func _draw_prompt(vp: Vector2) -> void:
 	var rp := _race_prompt()
 	if not (pr is Dictionary) or pr.is_empty() or str(rp.get("id", "")) in ["ocs", "over", "mark_now"]:
 		pr = rp
+	if not hold_override.is_empty():
+		pr = hold_override
 	var id := str(pr.get("id", "")) if pr is Dictionary else ""
 	if id != _prompt_id:
 		if _prompt_id != "" and id == "":

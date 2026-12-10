@@ -289,6 +289,7 @@ func _build() -> void:
 	go.custom_minimum_size = Vector2(_p(260), _p(54))
 	go.pressed.connect(func() -> void: done.emit())
 	foot.add_child(go)
+	upper_buttons(self)
 
 ## Écran Matériel : tout en blanc (boutons, textes, curseurs) et police du titre
 ## (Barlow Condensed gras italique) pour les titres et les boutons. Angles vifs, penchés.
@@ -331,15 +332,37 @@ static func style_buttons(t: Theme, s: float, typs: Array) -> void:
 		var h := _GradBox.make(Color(1, 1, 1, 0.26), Color(1, 1, 1, 0.08), s, mh, mv)
 		var on := _GradBox.make(BLUE, Color(BLUE.r, BLUE.g, BLUE.b, 0.78), s, mh, mv)
 		var on_h := _GradBox.make(BLUE.lightened(0.15), Color(BLUE.r, BLUE.g, BLUE.b, 0.9), s, mh, mv)
+		# choix sélectionné (bascule) : blanc, texte sombre ; seul le bouton principal est bleu
+		var sel := _GradBox.make(Color(1, 1, 1, 0.95), Color(1, 1, 1, 0.78), s, mh, mv)
 		t.set_stylebox("normal", typ, on if accent else n)
 		t.set_stylebox("hover", typ, on_h if accent else h)
-		t.set_stylebox("pressed", typ, on)
-		t.set_stylebox("hover_pressed", typ, on_h)
-		t.set_stylebox("focus", typ, on)
+		t.set_stylebox("pressed", typ, on if accent else sel)
+		t.set_stylebox("hover_pressed", typ, on_h if accent else sel)
+		t.set_stylebox("focus", typ, on if accent else _GradBox.make(Color(1, 1, 1, 0.12), Color(1, 1, 1, 0.04), s, mh, mv))
 		t.set_stylebox("disabled", typ, _GradBox.make(Color(1, 1, 1, 0.05), Color(1, 1, 1, 0.0), s, mh, mv))
 		for c in ["font_color", "font_focus_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
 			t.set_color(c, typ, Color.WHITE)
+		if not accent:
+			t.set_color("font_pressed_color", typ, Color(0.04, 0.06, 0.1))
+			t.set_color("font_hover_pressed_color", typ, Color(0.04, 0.06, 0.1))
+		# texte des boutons : police du titre, gras
+		t.set_font("font", typ, UITheme.font_num())
 		t.set_color("font_disabled_color", typ, Color(1, 1, 1, 0.35))
+
+## Texte de tous les boutons en MAJUSCULES (sauf les valeurs chiffrées : "5,8 m²", "44 cm").
+static func upper_buttons(n: Node) -> void:
+	if n is OptionButton:
+		var ob := n as OptionButton
+		for i in ob.item_count:
+			ob.set_item_text(i, ob.get_item_text(i).to_upper())
+		if ob.selected >= 0:
+			ob.text = ob.get_item_text(ob.selected)
+	elif n is Button:
+		var b := n as Button
+		if b.text != "" and not b.text.substr(0, 1).is_valid_int():
+			b.text = b.text.to_upper()
+	for c in n.get_children():
+		upper_buttons(c)
 
 ## Curseurs : poignée en parallélogramme penché, piste fine ; interrupteurs penchés.
 static func style_sliders(t: Theme, s: float) -> void:

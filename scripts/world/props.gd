@@ -313,22 +313,29 @@ func _build_rock_cubes(list: Array) -> void:
 	var groups := [[], []]
 	for e in list:
 		var kind: int = e[1]
-		if kind == RockKind.SCREE or kind == RockKind.PEBBLE:
+		if kind == RockKind.PEBBLE:
 			continue
 		var sq: Vector3 = ROCK_SQUASH[kind]
 		var t: Transform3D = e[0]
 		var g := 1 if hash(t.origin) % 2 == 0 else 0
 		groups[g].append(Transform3D(t.basis * Basis.from_scale(sq), t.origin))
-	var mat := _mat(Color(1.0, 1.0, 1.0), 0.92)
-	mat.vertex_color_use_as_albedo = true
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/rock_lowpoly.gdshader")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 404
 	for g in 2:
 		var ts: Array = groups[g]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
 		mm.mesh = lows[g]
 		mm.instance_count = ts.size()
 		for i in ts.size():
 			mm.set_instance_transform(i, ts[i])
+			# teinte du bloc : entre granit gris et roche brune de la falaise, plus ou moins claire
+			var k := rng.randf()
+			var tc := Color(0.95, 0.97, 1.0).lerp(Color(1.12, 1.0, 0.86), k) * rng.randf_range(0.8, 1.1)
+			mm.set_instance_custom_data(i, tc)
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.material_override = mat
@@ -388,7 +395,7 @@ func _lowpoly_rock(rock_seed: int) -> ArrayMesh:
 			b = c
 			c = tmp
 		var shade := rng.randf_range(0.75, 1.15)
-		var col := Color(0.16, 0.145, 0.135) * shade
+		var col := Color(0.15, 0.125, 0.1) * shade
 		col.a = 1.0
 		for p: Vector3 in [a, c, b]:
 			st.set_color(col)
@@ -443,8 +450,8 @@ func _rock_layout() -> Array:
 			continue
 		reefs += 1
 		var kind := RockKind.BLOCK if rng.randf() < 0.55 else (RockKind.ROUND if rng.randf() < 0.6 else RockKind.SPIRE)
-		var s := rng.randf_range(2.2, 5.0)
-		var top := rng.randf_range(1.5, 5.5)
+		var s := rng.randf_range(1.2, 5.0)
+		var top := rng.randf_range(0.3, 4.5)
 		var sy := _emerge(kind, s * 0.8, hh, top)
 		var b := Basis().rotated(Vector3.UP, rng.randf() * TAU).rotated(Vector3.FORWARD, rng.randf_range(-0.2, 0.2)).scaled(Vector3(s, sy, s * rng.randf_range(0.8, 1.2)))
 		list.append([Transform3D(b, Vector3(x, top - _rock_ext(kind, sy), z)), kind])
@@ -958,6 +965,27 @@ func _process(delta: float) -> void:
 		b.up = cur
 		var bs := Basis(Quaternion(Vector3.UP, cur)) * Basis(Vector3.UP, b.spin)
 		(b.node as Node3D).transform = Transform3D(bs, Vector3(b.pos.x, s.x, b.pos.y))
+
+	_collide_buoys(delta, main)
+
+## Balisage et bouées de baignade : collision balayée avec la planche (BuoyHit).
+var _hit := BuoyHit.new()
+func _collide_buoys(delta: float, main: Node) -> void:
+	var pl = main.get("player") if main != null else null
+	_hit.begin(pl, delta)
+	if pl == null:
+		return
+	var pp: Vector3 = pl.pos
+	for b in _danger:
+		if (b.pos as Vector2).distance_squared_to(Vector2(pp.x, pp.z)) > 900.0:
+			continue
+		if _hit.check(b.pos, 1.32, 0.0, false, (b.node as Node3D).position.y + 4.6, "Percuté une balise !") != Vector2.ZERO:
+			return
+	for b in _swim:
+		if (b.pos as Vector2).distance_squared_to(Vector2(pp.x, pp.z)) > 900.0:
+			continue
+		if _hit.check(b.pos, 0.31, 0.0, false, (b.node as Node3D).position.y + 0.5, "Bouée percutée !") != Vector2.ZERO:
+			return
 
 ## Barges flottantes (pontons d'acier) qui roulent et tanguent avec la houle.
 ## Franc-bord bas : au saut, on passe par-dessus ; à la surface, on les percute.

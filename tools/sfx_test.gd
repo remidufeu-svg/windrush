@@ -116,6 +116,8 @@ func _process(dt: float) -> void:
 	else:
 		if _once("horn"):
 			sfx.play("horn")
+			sfx._on_game_message("Saut", "trick")
+			print("success playing: ", sfx._success_cd > 0.0)
 	pl.true_wind = Vector3(tw, 0, 0)
 	pl.app_wind = Vector3(tw, 0, -speed * 0.6)
 	cam.global_position = pl.pos + Vector3(0, 2.5, 6)

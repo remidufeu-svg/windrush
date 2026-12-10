@@ -63,7 +63,9 @@ func _process(delta: float) -> void:
 	_t += delta
 	if main.mode != "menu":
 		_autopilot()
-	if OS.get_cmdline_user_args().has("stormintro"):
+	if OS.get_cmdline_user_args().has("menudemo"):
+		_menu_demo_steps()
+	elif OS.get_cmdline_user_args().has("stormintro"):
 		_storm_intro_steps()
 	elif OS.get_cmdline_user_args().has("launch"):
 		_launch_steps()
@@ -304,3 +306,21 @@ func _storm_intro_steps() -> void:
 			if _t > 1.5:
 				_shot("18_pause")
 				get_tree().quit()
+
+## Fond de l'accueil : un plan de chaque (on avance l'horloge des plans, le conteneur tourne à ~1 fps).
+func _menu_demo_steps() -> void:
+	if _step == 0:
+		if _t < 4.0:
+			return
+		_step = 1
+		_t = 0.0
+		main._menu_cam_t = 2.5
+		return
+	if _step >= 1 and _step <= 4:
+		main._menu_cam_t = (_step - 1) * 6.0 + 2.5 + _t * 0.05
+		if _t > 2.0:
+			_shot("19_accueil_plan_%d" % _step)
+			_step += 1
+			_t = 0.0
+		return
+	get_tree().quit()

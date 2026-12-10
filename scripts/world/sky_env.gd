@@ -88,7 +88,14 @@ func build() -> void:
 ## Beau temps : soleil franc et chaud, ombres nettes, ciel bleu pâle et cumulus blancs.
 ## Gros temps : soleil caché, lumière plate et froide, ciel ardoise, horizon bouché par la pluie.
 var dark := 0.3
+var mist := 0.0   # brume en plus (STORM CHALLENGE) : 0..1, rapproche fortement le brouillard
+var _last_w := Vector3(0.5, 0.3, 0.0)
+func set_mist(m: float) -> void:
+	mist = m
+	apply_weather(_last_w.x, _last_w.y, _last_w.z)
+
 func apply_weather(cover: float, p_dark: float, rain: float) -> void:
+	_last_w = Vector3(cover, p_dark, rain)
 	dark = p_dark
 	# même par tempête le ciel reste lisible : on n'assombrit qu'aux trois quarts
 	var d := p_dark * 0.72
@@ -105,8 +112,9 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	_clear = clear
 	_apply_light()
 	env.fog_light_color = hz
-	env.fog_depth_begin = lerpf(240.0, 25.0, rain)
-	env.fog_depth_end = lerpf(lerpf(3200.0, 1500.0, d), 420.0, rain)
+	env.fog_depth_begin = lerpf(lerpf(240.0, 25.0, rain), 8.0, mist)
+	env.fog_depth_end = lerpf(lerpf(lerpf(3200.0, 1500.0, d), 420.0, rain), 230.0, mist)
+	env.fog_depth_curve = lerpf(1.6, 0.9, mist)
 	env.fog_sun_scatter = lerpf(0.0, 0.25, clear)
 	env.glow_intensity = lerpf(0.3, 0.55, clear)
 

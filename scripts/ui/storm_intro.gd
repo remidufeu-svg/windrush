@@ -1,12 +1,12 @@
 extends CanvasLayer
-## Intro du STORM CHALLENGE : fond noir, logo au centre, puis zoom sur le logo jusqu'au
+## Intro du STORM CHALLENGE : fond bleu électrique, logo au centre, puis zoom sur le logo jusqu'au
 ## plein écran et fondu vers le jeu. Remplace l'intro caméra pour ce mode.
 
 signal finished
 
 const LOGO_PATH := "res://assets/ui/storm_challenge_logo.png"
 const HOLD := 1.1      # logo posé sur le noir
-const ZOOM := 0.95     # zoom + fondu
+const ZOOM := 1.15     # zoom + fondu
 const START_H := 0.42  # hauteur du logo au départ, en part de l'écran
 
 var _bg: ColorRect
@@ -18,7 +18,7 @@ func _ready() -> void:
 	layer = 24
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_bg = ColorRect.new()
-	_bg.color = Color.BLACK
+	_bg.color = Color(0.08, 0.47, 1.0)  # bleu électrique de l'app
 	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_bg)
@@ -49,10 +49,13 @@ func _process(dt: float) -> void:
 		return
 	var u := clampf((_t - HOLD) / ZOOM, 0.0, 1.0)
 	# zoom accéléré jusqu'à remplir l'écran (le logo passe "à travers"), puis tout s'efface
-	var e := u * u * u
-	_layout(1.05 + 11.0 * e)
-	_logo.modulate.a = 1.0 - smoothstep(0.45, 1.0, u)
-	_bg.color.a = 1.0 - smoothstep(0.2, 0.85, u)
+	# le logo a totalement disparu avant que le fond bleu ne s'efface : rien ne traîne sur le jeu
+	var e := u * u
+	_layout(1.05 + 16.0 * e)
+	_logo.modulate.a = 1.0 - smoothstep(0.3, 0.62, u)
+	_bg.color.a = 1.0 - smoothstep(0.62, 1.0, u)
+	if _logo.modulate.a <= 0.0:
+		_logo.visible = false
 	if u >= 1.0:
 		_done = true
 		finished.emit()

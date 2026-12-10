@@ -10,7 +10,7 @@ const CFG_PATH := "user://reglages.cfg"
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "board_model", "sail_model", "rider_kg"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "board_model", "sail_model", "rider_kg", "meteo_custom"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -42,6 +42,7 @@ var mouse_sens := 0.2
 var controls := "fleches"
 ## Météo : niveau 0 (pétole) à 8 (tempête), voir Weather.LEVELS. 4 = brise.
 var meteo := 4
+var meteo_custom := false   # vrai dès que le joueur a choisi sa météo dans Réglages : Free et Storm la respectent
 ## Météo évolutive : le temps dérive d'un cran et des grains passent.
 var meteo_auto := true
 ## Ciel : 0 selon le vent, 1 beau temps, 2 temps moyen, 3 mauvais temps (nuages, lumière, pluie).

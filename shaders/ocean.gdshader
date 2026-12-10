@@ -54,6 +54,10 @@ uniform vec2 sh_tri[3];      // voile : point d'amure, tête, point d'écoute
 uniform vec4 sh_board;       // centre x, z, axe x, z
 uniform vec4 sh_body;        // segment pieds -> tête (x0, z0, x1, z1)
 uniform float sh_on = 0.0;   // intensité (0 : pas d'ombre)
+// ligne de départ / d'arrivée peinte sur l'eau (Race) : teinte en pointillés, pas de géométrie
+uniform vec4 rl_geo = vec4(0.0);    // centre x, z ; direction de la ligne x, z
+uniform vec4 rl_par = vec4(0.0);    // demi-longueur, opacité (0 = rien), zone interdite 0..1, 0
+uniform vec3 rl_col : source_color = vec3(0.95, 0.1, 0.08);
 // planche : centre x, z et axe avant x, z ; vitesse en m/s (micro-mousse et petits remous autour)
 uniform vec4 board_fx = vec4(0.0, 0.0, 0.0, -1.0);
 uniform float board_spd = 0.0;
@@ -219,19 +223,19 @@ vec2 wake_at(vec2 p) {
 	float boil = (n2 - 0.5) * exp(-pow(ad / max(off * 0.7, 0.25), 2.0)) * exp(-bage / 1.6);
 	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) - 0.11 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage);
 	// écume : étroite, cassée par le bruit, dissipée en ~2 s
-	float wf = 0.1 + bage * 0.1 + n1 * 0.18 * min(bage, 1.5);
+	float wf = 0.17 + bage * 0.16 + n1 * 0.26 * min(bage, 1.5);
 	float band = exp(-pow((ad - off) / wf, 2.0));
-	float broken = smoothstep(0.25 + bage * 0.18, 0.7 + bage * 0.1, n2 * 0.6 + n1 * 0.6);
-	float ffade = exp(-bage / 1.25);
-	float foam = bstr * lee * band * mix(1.0, broken, smoothstep(0.0, 0.5, bage)) * ffade * 2.0;
+	float broken = smoothstep(0.15 + bage * 0.11, 0.62 + bage * 0.08, n2 * 0.6 + n1 * 0.6);
+	float ffade = exp(-bage / 2.3);
+	float foam = bstr * lee * band * mix(1.0, broken, smoothstep(0.0, 0.5, bage)) * ffade * 2.6;
 	// bouffées irrégulières le long de la trace : gerbes plus ou moins fortes, jamais une bande régulière
 	float burst = texture(smooth_tex, vec2(along * 0.45, 0.13 + sign(sd) * 0.3)).r;
-	foam *= mix(0.4, 1.35, smoothstep(0.25, 0.75, burst));
+	foam *= mix(0.6, 1.4, smoothstep(0.25, 0.75, burst));
 	// gerbe à la poupe : eau blanche brassée, large et éclatée, très courte
-	float churn = exp(-pow(ad / ((0.2 + bage * 0.35) * (0.6 + 0.8 * n1)), 2.0)) * exp(-bage / 0.8);
+	float churn = exp(-pow(ad / ((0.2 + bage * 0.35) * (0.6 + 0.8 * n1)), 2.0)) * exp(-bage / 1.2);
 	foam = max(foam, bstr * churn * (0.35 + 0.9 * n2) * 1.4);
 	// mousse éparse qui reste un peu plus longtemps autour de la trace
-	float resid = smoothstep(0.45, 0.8, n2) * exp(-pow((ad - off) / (wf * 3.0), 2.0)) * exp(-bage / 3.0) * 0.7;
+	float resid = smoothstep(0.36, 0.75, n2) * exp(-pow((ad - off) / (wf * 3.4), 2.0)) * exp(-bage / 5.0) * 0.95;
 	foam = max(foam, bstr * resid * lee);
 	return vec2(h, foam);
 }
@@ -367,9 +371,16 @@ void fragment() {
 		if (b.z > 0.5 && b.z < 1.5 && a.z > 8.0 && cap_p > 0.0) {
 			// chaque crête casse par tronçons de quelques mètres, différents à chaque crête
 			// (tronçons de 2 à 6 m : moutons, pas des lignes)
-			float segn = texture(smooth_tex, vec2(along * 0.065, behind * 0.05) + vec2(crest_n * 0.373, crest_n * 0.619 + float(i) * 0.21)).r;
+			// crête ondulée (plus de ligne droite) : la phase est tordue par un bruit 2D
+			float wob = (texture(smooth_tex, p * 0.045 + vec2(float(i) * 0.137, crest_n * 0.071)).r - 0.5) * 2.6;
+			float bh = behind + wob;
+			float segn = texture(smooth_tex, vec2(along * 0.11, bh * 0.05) + vec2(crest_n * 0.373, crest_n * 0.619 + float(i) * 0.21)).r;
 			float brk = smoothstep(1.0 - cap_p * 0.5, 1.12 - cap_p * 0.5, segn * mix(0.8, 1.12, clamp(grp(p, a, b, zn) - 0.85, 0.0, 1.0)));
-			float trail = behind > 0.0 ? exp(-behind * 1.3) : exp(behind * 6.0);
+			// moutons en taches arrondies de quelques mètres, différentes à chaque crête
+			float patch = texture(smooth_tex, p * 0.13 + vec2(crest_n * 0.377, float(i) * 0.213)).r;
+			brk *= smoothstep(0.32, 0.6, patch);
+			float trail = bh > 0.0 ? exp(-bh * 1.5) : exp(bh * 5.0);
+			trail *= 0.6 + 0.4 * texture(smooth_tex, p * 0.3 + float(i) * 0.31).r;
 			wc_cov = max(wc_cov, brk * trail * 0.85);
 		}
 		if (b.z > 1.5 && A > 0.01) {
@@ -564,9 +575,24 @@ void fragment() {
 		float steep = smoothstep(0.35, 1.2, length(vec2(dgx, dgz)) / 2.5) * (1.0 - smoothstep(0.5, 9.0, depth));
 		float surge = 0.55 + 0.45 * sin(time_s * 1.1 + dot(p, vec2(0.07, 0.05)) + blob * 3.0);
 		shoal = max(shoal, steep * surge * 0.95);
+		// bande d'écume de quelques mètres le long de la côte rocheuse : terre toute proche alors
+		// qu'il y a encore du fond ici (falaise ou roche à pic, pas une plage en pente douce)
+		float land = 0.0;
+		if (depth > 0.5 && depth < 14.0 && v_dist < 900.0) for (int q = 0; q < 6; q++) {
+			float ang = float(q) * 1.0471976 + 0.3;
+			vec2 o6 = vec2(cos(ang), sin(ang));
+			land = max(land, 1.0 - smoothstep(-0.2, 0.3, water_depth(p + o6 * 6.0)) * 0.6
+				- smoothstep(-0.2, 0.3, water_depth(p + o6 * 12.0)) * 0.4);
+		}
+		float rocky = land * smoothstep(0.3, 1.4, depth);
+		float rband = rocky * (0.55 + 0.45 * surge) * clamp(0.45 + 1.1 * (blob - 0.3), 0.0, 1.0);
+		shoal = max(shoal, rband * 0.95);
 		// traînées d'écume par vent fort (force 7 et plus) : bandes étirées sous le vent
-		float st = texture(smooth_tex, sp * vec2(0.004, 0.05) + vec2(-time_s * 0.01, 0.2)).r;
-		float streak = smoothstep(0.6, 0.85, st) * smoothstep(12.0, 19.0, wind_ms) * 0.55;
+		// (coordonnées tordues : filaments courbes de quelques dizaines de mètres, jamais rectilignes)
+		vec2 spw = vec2(dot(fp, wd), dot(fp, vec2(-wd.y, wd.x)));
+		spw.y += (texture(smooth_tex, p * 0.012 + 0.43).r - 0.5) * 14.0;
+		float st = texture(smooth_tex, spw * vec2(0.014, 0.07) + vec2(-time_s * 0.01, 0.2)).r;
+		float streak = smoothstep(0.62, 0.86, st) * smoothstep(0.35, 0.65, blob) * smoothstep(12.0, 19.0, wind_ms) * 0.5;
 		// Nazaré : lèvre des séries et nappe qui dévale la face
 		float giga_cov = giga_white;
 		// récifs : chaque crête de houle déferle en passant sur le tombant, le plateau bouillonne
@@ -683,6 +709,30 @@ void fragment() {
 	float rshad = rider_shadow(p);
 	ALBEDO *= 1.0 - 0.55 * rshad;
 	emit *= 1.0 - 0.6 * rshad;
+	// ligne de course : pointillés de 3 m (2 m d'écart) et 0,6 m de large, teinte posée sur l'eau ;
+	// avant le départ, hachures légères côté parcours (zone interdite) qui s'estompent au loin
+	if (rl_par.y > 0.0) {
+		vec2 rd = rl_geo.zw;
+		vec2 rn = vec2(rd.y, -rd.x);   // côté parcours
+		vec2 q = p - rl_geo.xy;
+		float ru = dot(q, rd);
+		float rv = dot(q, rn);
+		float aa = max(fwidth(ru), 0.02);
+		float inside = 1.0 - smoothstep(rl_par.x - aa, rl_par.x + aa, abs(ru));
+		float dash = fract((ru + rl_par.x) / 5.0) * 5.0;
+		float dm = smoothstep(0.0, aa * 2.0, dash) * (1.0 - smoothstep(3.0 - aa * 2.0, 3.0, dash));
+		float wm = 1.0 - smoothstep(0.3 - aa, 0.3 + aa, abs(rv));
+		float rl = dm * wm * inside;
+		float zf = 0.0;
+		if (rl_par.z > 0.0 && rv > 0.6 && rv < 12.0) {
+			float st = fract((ru + rv) / 2.2);
+			float sm = smoothstep(0.0, 0.08, st) * (1.0 - smoothstep(0.42, 0.5, st));
+			zf = sm * inside * (1.0 - smoothstep(4.0, 12.0, rv)) * smoothstep(0.6, 1.4, rv) * 0.28 * rl_par.z;
+		}
+		float ra = clamp(max(rl, zf) * rl_par.y, 0.0, 1.0) * (1.0 - foam * 0.6);
+		ALBEDO = mix(ALBEDO, rl_col * 0.55, ra * 0.85);
+		emit = mix(emit, rl_col * 0.12, ra * 0.7);
+	}
 	// passe transparente : le fond et la profondeur lus plus haut ne contiennent pas l'eau elle-même
 	ALPHA = 1.0;
 	EMISSION = emit * (1.0 - foam * 0.85);

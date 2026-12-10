@@ -65,19 +65,19 @@ func _make(streak: bool, amount: int, life: float, one_shot: bool) -> GPUParticl
 	if streak:
 		# filaments : alignés sur la vitesse, ils raccourcissent en se brisant en gouttes
 		pm.particle_flag_align_y = true
-		pm.scale_min = 0.07
-		pm.scale_max = 0.26
+		pm.scale_min = 0.05
+		pm.scale_max = 0.18
 		pm.scale_curve = _scale_curve([Vector2(0, 0.6), Vector2(0.25, 1.0), Vector2(1, 0.15)])
 	else:
-		pm.scale_min = 0.013
-		pm.scale_max = 0.075
+		pm.scale_min = 0.008
+		pm.scale_max = 0.048
 		pm.scale_curve = _scale_curve([Vector2(0, 0.7), Vector2(0.2, 1.0), Vector2(1, 0.5)])
 	p.process_material = pm
 	return p
 
 func _ready() -> void:
-	rail_drops = _make(false, 260, 0.85, false)
-	rail_streaks = _make(true, 44, 0.45, false)
+	rail_drops = _make(false, 160, 0.85, false)
+	rail_streaks = _make(true, 28, 0.45, false)
 	for e in [rail_drops, rail_streaks]:
 		var pm := e.process_material as ParticleProcessMaterial
 		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
@@ -88,13 +88,13 @@ func _ready() -> void:
 		e.emitting = false
 		add_child(e)
 	for i in 3:
-		var b := _make(i % 3 != 2, 70 if i % 3 != 2 else 200, 1.1, true)
+		var b := _make(i % 3 != 2, 45 if i % 3 != 2 else 130, 1.1, true)
 		b.top_level = true
 		b.emitting = false
 		add_child(b)
 		_bursts.append(b)
 	# un 4e émetteur de gouttes pour doubler les gerbes fortes
-	var b2 := _make(false, 200, 1.2, true)
+	var b2 := _make(false, 120, 1.2, true)
 	b2.top_level = true
 	add_child(b2)
 	_bursts.append(b2)

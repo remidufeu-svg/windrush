@@ -42,6 +42,9 @@ var paused := false
 var built := false
 var _fade := 0.0
 var _respawn_t := -1.0
+var _r_hold := 0.0              # maintien de R (recommencer)
+var _r_lock := false            # R doit être relâché avant un nouveau maintien
+const R_HOLD := 0.9
 var _death := 0.0
 var _forecast_from_menu := false
 var _map_from_game := false
@@ -331,7 +334,7 @@ func start_free(level: int = -1) -> void:
 	race.stop()
 	mode = "free"
 	_enter_game()
-	weather.set_level(level if level >= 0 else randi_range(2, 6))
+	weather.set_level(level if level >= 0 else (int(Settings.meteo) if Settings.meteo_custom else randi_range(2, 6)))
 	player.respawn(free_spawn())
 	camera.reset()
 	hud.notify("Balade libre  ·  météo : " + weather.label(), "info")
@@ -408,6 +411,10 @@ func start_discipline(id: String) -> void:
 	disc.start(id)
 	camera.reset()
 
+## Niveau de météo du Storm : Grand frais par défaut, ou celui choisi dans Réglages.
+func _storm_level() -> int:
+	return int(Settings.meteo) if Settings.meteo_custom else 6
+
 func _set_storm(on: bool) -> void:
 	if storm == on:
 		return
@@ -419,10 +426,15 @@ func _set_storm(on: bool) -> void:
 		var tex: Texture2D = load(StormChallenge.LOGO_PATH) if (on and ResourceLoader.exists(StormChallenge.LOGO_PATH)) else null
 		player.rig.set_sticker(tex.get_image() if tex else null)
 	waves.shore_on = true if on else Settings.get_q("shore_waves")
+	# remi 16h22 : vagues bien plus grosses, tempête plus forte, plus de brume
+	waves.swell_boost = 1.8 if on else 1.0
+	waves.surf = 2.0 if on else 1.0
+	if sky:
+		sky.set_mist(0.7 if on else 0.0)
 	if weather:
-		# Grand frais (30 nds, 2,2 m de houle) poussé en tempête : ~36 nds, rafales, ciel noir, pluie
-		weather.storm = 0.55 if on else 0.0
-		weather.set_level(6 if on else int(Settings.meteo))
+		# Grand frais (30 nds, 2,2 m de houle) poussé en forte tempête : ~40 nds, rafales, ciel noir, pluie
+		weather.storm = 0.85 if on else 0.0
+		weather.set_level(_storm_level() if on else int(Settings.meteo))
 	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 	if ocean:
 		ocean.update_waves()
@@ -500,14 +512,15 @@ func open_launch(sig: String) -> void:
 	var title := "FREE"
 	match sig:
 		"start_free":
-			_launch_level = randi_range(2, 6)
+			# météo choisie par le joueur dans Réglages, sinon tirée au hasard
+			_launch_level = int(Settings.meteo) if Settings.meteo_custom else randi_range(2, 6)
 			weather.set_level(_launch_level)
 		"start_race":
 			weather.set_level(int(Settings.meteo))
 			title = "RACE"
 		"start_storm":
-			weather.storm = 0.55
-			weather.set_level(6)
+			weather.storm = 0.85
+			weather.set_level(_storm_level())
 			_launch_sail = STORM_SAIL_M2
 			title = "STORM CHALLENGE"
 		_:
@@ -576,22 +589,112 @@ func _forecast_rows() -> Dictionary:
 	forecast._generate()
 	return {"rows": forecast._rows, "now": forecast._now_i}
 
-## Fond de l'accueil : la planche et la voile sur leurs tréteaux, plan large et lent travelling
-## latéral (le menu est à gauche : le matériel est cadré à droite).
+## Fond de l'accueil (remi 16h29) : un planchiste file en ligne droite, piloté automatiquement,
+## filmé en plans de cinématique qui s'enchaînent : gros plan devant lui en contre-plongée,
+## de derrière, de loin au téléobjectif, travelling de côté. Relancé au large toutes les 36 s.
+const MENU_SHOT_S := 6.0
+var _menu_demo := false
 var _menu_cam_t := 0.0
+var _menu_run_t := 0.0
+var _menu_yaw := 0.0
+var _menu_shot := -1
+var _menu_far := Vector3.ZERO
+
 func _menu_scene(dt: float) -> void:
-	if not stage.visible:
-		stage.sail_lock = 0.0
-		stage.visible = true
-	stage.tick(dt)
+	if not _menu_demo:
+		_menu_demo_start()
 	_menu_cam_t += dt
-	var f := stage.focus("")
-	f["yaw"] = float(f["yaw"]) + 0.42 + 0.16 * sin(_menu_cam_t * 0.08)
-	f["dist"] = 7.6
-	f["pitch"] = 0.1
-	f["target"] = (f["target"] as Vector3) + Vector3(0, 0.6, 0)
-	camera.focus_orbit(f, dt)
-	camera.h_offset = lerpf(camera.h_offset, -7.6 * 0.34, 1.0 - exp(-2.0 * dt))
+	_menu_run_t += dt
+	# pilote : borde jusqu'à ~80 % de la capacité, harnais crocheté, cap tenu
+	var fr := player.force_ratio
+	Input.action_release("border")
+	Input.action_release("deborder")
+	if fr < 0.75:
+		Input.action_press("border", 0.7)
+	elif fr > 0.9:
+		Input.action_press("deborder", 0.7)
+	if not player.hooked and player.lean > 0.2:
+		player.hooked = true
+	player.yaw = lerp_angle(player.yaw, _menu_yaw, 1.0 - exp(-2.0 * dt))
+	player.yaw_rate *= 0.8
+	player.tick(dt)
+	if player.state_name() != "sailing" and player.state_name() != "air":
+		_menu_demo_start()
+	var shot := int(_menu_cam_t / MENU_SHOT_S) % 4
+	# relance au large pendant un changement de plan, pour ne jamais voir la téléportation
+	if shot != _menu_shot and _menu_run_t > 36.0:
+		_menu_respawn()
+	if shot != _menu_shot:
+		_menu_shot = shot
+		_menu_far = Vector3.ZERO
+	_menu_camera(shot, dt)
+
+func _menu_demo_start() -> void:
+	_menu_demo = true
+	stage.visible = false
+	player.visible = true
+	_menu_respawn()
+
+func _menu_respawn() -> void:
+	_menu_run_t = 0.0
+	var sp := free_spawn()
+	player.respawn(sp)
+	_menu_yaw = float(sp.get("yaw", 0.0))
+	var fw := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
+	# déjà lancé au planing
+	player.vf = 11.0
+	player.vh = fw * 11.0
+	player.planing = 0.6
+	player.hooked = true
+
+func _menu_demo_stop() -> void:
+	_menu_demo = false
+	_menu_shot = -1
+	Input.action_release("border")
+	Input.action_release("deborder")
+	camera.h_offset = 0.0
+
+func _menu_camera(shot: int, dt: float) -> void:
+	var p := player.global_position
+	var fw := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
+	var side := fw.cross(Vector3.UP).normalized()
+	# côté au vent : c'est là que se tient le planchiste (la voile ne le cache pas)
+	var wt := Settings.wind_to_dir()
+	if side.dot(Vector3(-wt.x, 0.0, -wt.y)) < 0.0:
+		side = -side
+	var u := fposmod(_menu_cam_t, MENU_SHOT_S) / MENU_SHOT_S   # avancement du plan 0..1
+	var eye: Vector3
+	var look: Vector3
+	var fov := 50.0
+	match shot:
+		0:
+			# gros plan devant lui, en contre-plongée, qui recule doucement
+			eye = p + fw * lerpf(5.5, 7.5, u) + side * 2.4 + Vector3.UP * 0.55
+			look = p + Vector3.UP * 2.4
+			fov = 48.0
+		1:
+			# de derrière, légèrement au-dessus, qui se rapproche
+			eye = p - fw * lerpf(11.0, 8.0, u) + side * 2.2 + Vector3.UP * 2.6
+			look = p + fw * 4.0 + Vector3.UP * 1.4
+			fov = 55.0
+		2:
+			# de loin, au téléobjectif : caméra fixe qui panote
+			if _menu_far == Vector3.ZERO:
+				_menu_far = p + fw * 60.0 + side * 35.0 + Vector3.UP * 4.0
+			eye = _menu_far
+			look = p + Vector3.UP * 1.8
+			fov = 15.0
+		_:
+			# travelling de côté, au ras de l'eau
+			eye = p + side * lerpf(9.0, 8.0, u) - fw * lerpf(3.0, -3.0, u) + Vector3.UP * 1.1
+			look = p + Vector3.UP * 1.9
+			fov = 46.0
+	eye.y = maxf(eye.y, p.y + 0.35)
+	camera.global_position = eye
+	camera.look_at(look, Vector3.UP)
+	camera.fov = fov
+	# le menu occupe la gauche : le sujet est décalé vers la droite de l'image
+	camera.h_offset = -clampf(eye.distance_to(look) * 0.18, 0.0, 3.0) if shot != 2 else 0.0
 
 func _close_setup() -> void:
 	setup_panel.visible = false
@@ -736,7 +839,7 @@ func fall_fade(change: Callable) -> void:
 		if camera:
 			camera.reset()
 	)
-	tw.tween_interval(0.15)
+	tw.tween_interval(0.3)
 	tw.tween_property(_fade_rect, "color:a", 0.0, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 func _on_sound(snd: String) -> void:
@@ -942,13 +1045,6 @@ func _unhandled_input(e: InputEvent) -> void:
 			paused = true
 			_open_forecast()
 			_map_from_game = true
-		elif e.is_action_pressed("recommencer") and storm and challenge.done:
-			start_storm()
-		elif e.is_action_pressed("recommencer") and disc.is_active():
-			disc.on_restart()
-		elif e.is_action_pressed("recommencer"):
-			player.respawn(race.get_spawn() if mode == "race" else free_spawn())
-			camera.reset()
 		elif e.is_action_pressed("vue"):
 			camera.cycle()
 		elif e.is_action_pressed("photo"):
@@ -965,6 +1061,9 @@ func _process(delta: float) -> void:
 	if not paused:
 		time_s += dt
 		wind.t = time_s
+	_tick_restart_hold(delta)
+	if mode != "menu" and _menu_demo:
+		_menu_demo_stop()
 	if mode == "menu":
 		_menu_scene(dt)
 	elif mode == "setup":
@@ -1050,3 +1149,32 @@ func _process(delta: float) -> void:
 		sd["flutter"] = 0.0
 		sd["on_water"] = false
 	sfx.update(sd)
+
+
+## Recommencer : il faut maintenir R, la bulle de maintien du HUD se remplit.
+func _tick_restart_hold(delta: float) -> void:
+	var held := Input.is_action_pressed("recommencer")
+	var can := mode != "menu" and mode != "setup" and not paused and not photo.active and _respawn_t < 0.0
+	if not held:
+		_r_lock = false
+	if held and can and not _r_lock:
+		_r_hold += delta / maxf(Engine.time_scale, 0.05)
+	else:
+		_r_hold = 0.0
+	if hud:
+		hud.hold_override = {"id": "restart", "action": "recommencer", "text": "Maintenir : retour au départ",
+				"fill": clampf(_r_hold / R_HOLD, 0.0, 1.0), "urgent": false} if _r_hold > 0.08 else {}
+	if _r_hold >= R_HOLD:
+		_r_hold = 0.0
+		_r_lock = true
+		if hud:
+			hud.hold_override = {}
+		# retour au départ : coûte un peu d'énergie (scripts/player/energy.gd)
+		player.energy.spend(Energy.RESTART_COST)
+		if storm and challenge.done:
+			start_storm()
+		elif disc.is_active():
+			disc.on_restart()
+		else:
+			player.respawn(race.get_spawn() if mode == "race" else free_spawn())
+			camera.reset()

@@ -81,6 +81,7 @@ var _seat := 0.0             # assise au harnais pilotée par le planing
 var _hook_manual_off := false   # le joueur a décroché exprès : pas d'accroche auto
 var in_straps := 0.0
 var stamina := 1.0
+var energy := Energy.new(self)   # énergie de court terme (scripts/player/energy.gd)
 var flutter := 0.0
 var camber := 0.6
 var vf := 0.0
@@ -477,6 +478,7 @@ func _step(dt: float) -> void:
 	var sheet_in := Input.get_action_strength("border") - Input.get_action_strength("deborder")
 	pump_cd -= dt
 	pump_anim = maxf(pump_anim - dt * 2.0, 0.0)
+	energy.tick(dt)
 	points_pop = 0
 	if combo_t > 0.0:
 		combo_t -= dt
@@ -696,8 +698,9 @@ func _step(dt: float) -> void:
 
 	# pompage
 	if Input.is_action_just_pressed("pomper") and state == S.SAILING and pump_cd <= 0.0 and stamina > 0.05:
-		vf += 0.32 * (1.0 - planing * 0.6) * clampf(force_ratio * 2.0 + 0.4, 0.4, 1.2)
+		vf += 0.32 * (1.0 - planing * 0.6) * clampf(force_ratio * 2.0 + 0.4, 0.4, 1.2) * energy.pump_k()
 		stamina -= 0.035
+		energy.pumped()
 		pump_cd = 0.45
 		pump_anim = 1.0
 		sound.emit("sail_flap")
@@ -764,7 +767,11 @@ func _step(dt: float) -> void:
 				var perfect := jump_charge >= JUMP_SWEET
 				var pw := jump_charge * (1.3 if perfect else 1.0)
 				# un saut de windsurf part surtout en hauteur : forte impulsion verticale
-				vy = maxf(vy, 0.0) + 1.6 + 3.7 * pw * clampf(vf / 10.0, 0.35, 1.1) + face * 0.6
+				var jv := maxf(vy, 0.0) + 1.6 + 3.7 * pw * clampf(vf / 10.0, 0.35, 1.1) + face * 0.6
+				# vent fort : la voile arrache, on monte beaucoup plus haut (petit vent inchangé)
+				_jump_wk = smoothstep(7.5, 16.0, true_wind.length())
+				jv += _jump_wk * (1.0 + 3.4 * pw * clampf(vf / 12.0, 0.4, 1.2) + face * 0.7)
+				vy = jv * energy.jump_k()
 				_take_off()
 				if perfect:
 					notify.emit("Appel parfait !", "good")
@@ -783,7 +790,7 @@ func _step(dt: float) -> void:
 	# carène : un peu enfoncée à l'arrêt, au ras de l'eau au planing (plus de planche noyée)
 	var ride := water_h - 0.035 * (1.0 - planing)
 	if state == S.AIR:
-		var lift := clampf(0.18 * sheet * force_ratio, 0.0, 0.18)
+		var lift := clampf(0.18 * sheet * force_ratio, 0.0, 0.18) + 0.16 * _jump_wk * clampf(sheet, 0.3, 1.0) * clampf(1.0 - air_time / 2.2, 0.0, 1.0)
 		vy -= G * (1.0 - lift) * dt
 		pos.y += vy * dt
 		air_time += dt
@@ -804,17 +811,20 @@ func _step(dt: float) -> void:
 		if _fo2 > 0.8: _fo2_time += dt
 		elif _fo1 > 0.8: _fo1_time += dt
 		if _tw > 0.8: _tw_time += dt
+		# tenir une figure fatigue (style tenu, flip ou hélico lancé) : pas d'enchaînement sans fin
+		if _tt > 0.5 or _fo1 > 0.5 or _tw > 0.5 or absf(air_pitch_rate) > 3.0 or absf(air_spin_rate) > 2.5:
+			energy.spend(Energy.AIR_TRICK_DRAIN * dt)
 		# flèche haut : on borde, le nez monte, le corps part en arrière ; tenue, la planche passe
 		# par-dessus : backflip. Flèche bas : le nez plonge, tenue : frontflip.
 		var ud := _arrow_ud()
 		var lr := _arrow_lr()
-		air_pitch_rate = lerpf(air_pitch_rate, ud * 9.0 / sqrt(sail_weight), 1.0 - exp(-5.0 * dt))
+		air_pitch_rate = lerpf(air_pitch_rate, ud * 9.0 / sqrt(sail_weight) * energy.air_k(), 1.0 - exp(-5.0 * dt))
 		pitch += air_pitch_rate * dt
 		air_rot += air_pitch_rate * dt
 		# en l'air on part toujours vers l'arrière : buste reculé, voile bordée en arrière
 		air_back = lerpf(air_back, 0.65 + 0.35 * maxf(ud, 0.0), 1.0 - exp(-6.0 * dt))
 		# flèches gauche / droite : hélico, la planche tourne à plat sous la voile
-		air_spin_rate = lerpf(air_spin_rate, lr * 6.5 / sqrt(sail_weight), 1.0 - exp(-4.0 * dt))
+		air_spin_rate = lerpf(air_spin_rate, lr * 6.5 / sqrt(sail_weight) * energy.air_k(), 1.0 - exp(-4.0 * dt))
 		air_spin += air_spin_rate * dt
 		# touches lâchées : la planche se recale d'elle-même vers une réception propre
 		# (tour complet le plus proche, nez à peine levé), pour que re-atterrir reste facile
@@ -976,8 +986,18 @@ var _fall_fading := false
 ## Après une chute (à couvert du fondu) : rider dans l'eau en position de waterstart,
 ## planche en travers du vent, voile déjà dégagée et à plat de son côté.
 func _fall_reset() -> void:
+	_sink = 0.0
 	_fall_fading = false
 	_tumble_reset()
+	# téléport pendant le noir : plus aucun lissage, tout est en place quand l'image revient
+	fly_off = Vector3.ZERO
+	fly_v = Vector3.ZERO
+	_fly_landed = true
+	_v_side = 0.0
+	if rider:
+		rider.transform = Transform3D.IDENTITY
+		if rider.has_method("snap_pose"):
+			rider.snap_pose()
 	if state != S.FALL:
 		return
 	state = S.WATER
@@ -1233,6 +1253,7 @@ func _fly_update(dt: float) -> void:
 ## Points avec le multiplicateur de combo ; une figure ou un boost relance le combo.
 func _award(pts: int, msg: String, kind: String, chain: bool) -> void:
 	var gained := pts * combo
+	energy.reward(pts, kind)
 	score += gained
 	points_pop = gained
 	notify.emit(msg + ("  ×%d" % combo if combo > 1 else ""), kind)
@@ -1299,6 +1320,7 @@ func _fall(kind: String, msg: String) -> void:
 	if OS.get_cmdline_user_args().has("shot"):
 		print("CHUTE ", kind, " : ", msg, " force_ratio=", force_ratio, " lean=", lean, " sheet=", sheet, " vf=", vf, " twa=", rad_to_deg(twa), " awa=", rad_to_deg(awa), " side=", side, " state=", state)
 	state = S.FALL
+	energy.spend(Energy.CATAPULT_COST if kind == "catapult" else Energy.FALL_COST)
 	rig_clear = 0.0
 	spinout_t = 0.0
 	var pre_speed := vh.length()
@@ -1327,9 +1349,11 @@ func _fall(kind: String, msg: String) -> void:
 		# l'élan projette le planchiste par-dessus le wishbone : plus on va vite, plus il vole loin
 		fly_off = Vector3.ZERO
 		# catapulte : arraché par-dessus le wishbone, projeté loin et haut, en salto avant
-		fly_v = Vector3(-side * 0.3, 0.0, -1.0).normalized() * pre_speed * 1.0 + Vector3(0.0, 3.4 + pre_speed * 0.3, 0.0)
+		# violence proportionnelle à la vitesse : lent = il tombe juste devant, sans salto
+		var vk := 1.0 if _crash_air else smoothstep(3.5, 10.0, pre_speed)
+		fly_v = Vector3(-side * 0.3, 0.0, -1.0).normalized() * pre_speed * lerpf(0.3, 1.0, vk) + Vector3(0.0, lerpf(0.9, 3.4 + pre_speed * 0.3, vk), 0.0)
 		_fly_landed = false
-		_fly_spin_w = -(2.6 + pre_speed * 0.16) * (1.3 if _crash_air else 1.0)
+		_fly_spin_w = -(2.6 + pre_speed * 0.16) * (1.3 if _crash_air else 1.0) * smoothstep(0.3, 0.8, vk)
 		# saut raté ou très grande vitesse : la planche part seule en loopings et tonneaux
 		if _crash_air or pre_speed > 10.0:
 			var kk := 1.0 if _crash_air else clampf((pre_speed - 10.0) / 6.0, 0.35, 0.8)
@@ -1376,7 +1400,10 @@ func _tumble_update(dt: float) -> void:
 			_fly_spin = 0.0
 	var piv := Vector3(0.0, 0.95, 0.0)
 	var rb := Basis(Vector3.RIGHT, _fly_spin)
-	rider.transform = Transform3D(rb, fly_off + piv - rb * piv)
+	# chute : une fois dans l'eau, le rider coule et disparaît sous la surface jusqu'au fondu
+	var sink_t := 2.0 if (state == S.FALL and _fly_landed and fall_t > 0.3) else 0.0
+	_sink = move_toward(_sink, sink_t, dt * (3.2 if sink_t > _sink else 6.0))
+	rider.transform = Transform3D(rb, fly_off + piv - rb * piv - Vector3(0.0, _sink, 0.0))
 	if board == null:
 		return
 	if not _tb_on:
@@ -1424,6 +1451,8 @@ func _tumble_reset() -> void:
 		board.transform = Transform3D.IDENTITY
 
 var _flat_k := 0.0
+var _sink := 0.0               # enfoncement du rider sous l'eau après une chute
+var _jump_wk := 0.0            # part du vent fort dans le dernier saut (0..1)
 var _jibe_dip_cd := 0.4       # pas de chute voile plantée juste en entrant dans l'empannage
 
 ## Part de la voile sous la surface (0..1) et point moyen du contact : Vector3(part, x, z).
@@ -1868,7 +1897,12 @@ func _update_visuals(dt: float) -> void:
 		var r := atan2(-rb.z.y, rb.x.y)
 		var sf := wrapf(-r * vis_side, -PI, PI)
 		var sf2 := wrapf(sf + PI, -PI, PI)
-		if absf(wrapf(sf2 - sa, -PI, PI)) < absf(wrapf(sf - sa, -PI, PI)):
+		# des deux angles à plat, on garde celui qui met le creux (extrados bombé) vers le ciel :
+		# le bras du wishbone côté rider passe alors dessous, dans l'eau, sous ses mains
+		var sd := 1.0 if vis_side >= 0.0 else -1.0
+		var th := -sd * sf
+		var up_y := -sd * cos(th) * rb.x.y + sd * sin(th) * rb.z.y
+		if up_y < 0.0:
 			sf = sf2
 		sa = sa + wrapf(sf - sa, -PI, PI) * _flat_k
 	rig.set_state(vis_side, sa, camber, tw, flutter * 0.3, dt)
@@ -2129,6 +2163,7 @@ func hud_data() -> Dictionary:
 		"hooked": hooked,
 		"in_straps": in_straps,
 		"stamina": stamina,
+		"energy": energy.hud(),
 		"heading_deg": fposmod(rad_to_deg(atan2(-sin(yaw), cos(yaw))), 360.0),
 		"twa_deg": rad_to_deg(twa),
 		"awa_deg": rad_to_deg(awa),

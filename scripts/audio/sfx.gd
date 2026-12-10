@@ -31,12 +31,12 @@ const LOOPS := ["wind_loop", "wind_strong_loop", "water_slow_loop", "planing_loo
 	"leech_loop"]
 const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gulls", "horn",
 	"beep", "land", "catapult", "flip", "planing_on", "takeoff", "waterstart", "pump",
-	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short"]
+	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short", "success"]
 ## Sons sans générateur : seulement si le fichier existe.
 const FILE_ONLY := ["sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "sea_mid_loop",
 	"surf_zone_loop", "sea_wind_strong_loop", "storm_loop", "shore_near_loop", "coast_wind_loop",
-	"reef_loop", "sail_flap_burst", "breath", "breath_short", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop"]
+	"reef_loop", "sail_flap_burst", "breath", "breath_short", "success", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop"]
 ## Sons joués en 3D au niveau de la planche (les autres : 2D, interface et corne).
 const WORLD := ["sail_flap", "splash_small", "splash_big", "land", "catapult", "flip",
 	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst"]
@@ -57,6 +57,9 @@ const DUCK := {"land": -6.0, "splash_big": -6.0, "catapult": -7.0, "sail_flap_bu
 	"waterstart": -4.0, "flip": -5.0}
 const DUCK_RECOVER_DB_S := 4.5
 const BREATH_DB := -4.0
+## Sons coupés à la demande de remi : « planing_on » (souffle aigu 2,2-3,8 kHz joué au
+## déjaugeage, au début de chaque bord) jugé strident.
+const MUTED := ["planing_on"]
 ## Mastering du bus Master : coupe-bas, air, compression douce, limiteur -1 dB.
 const MASTER_PRE_DB := 1.5
 
@@ -82,7 +85,7 @@ var _amb_base := {"wind_loop": -4.0, "wind_lee": -11.0, "wind_strong_loop": -6.0
 	"sea_mid_loop": -15.0, "surf_zone_loop": -12.0, "coast_wind_loop": -14.0, "storm_loop": -5.0,
 	"storm_surge_loop": -12.0, "gurgle_loop": -13.0, "water_slow_loop": -10.0,
 	"planing_loop": -11.0, "planing_hiss_loop": -15.0, "sail_flutter_loop": -4.0,
-	"board_whistle_loop": -5.0, "swim_loop": -8.0, "leech_loop": -17.0}
+	"board_whistle_loop": -5.0, "swim_loop": -8.0, "leech_loop": -21.0}
 var _pool: Array = []
 var _pool_i := 0
 var _pool3d: Array = []
@@ -115,6 +118,7 @@ const BREATH_CD := 10.0
 var _breath_cd := 0.0
 var _air_t := 0.0
 var _round_ended := false
+var _success_cd := 0.0
 ## Variantes (fichiers <nom>_k ou générées avec d'autres tirages) : nom -> Array d'AudioStream.
 var variants := {}
 const VARIANTS := {"splash_big": 3, "catapult": 3, "rig_creak": 5, "sail_load": 3}
@@ -130,6 +134,7 @@ func setup(m) -> void:
 	_ensure_bus("Effets")
 	_ensure_bus("Vent")
 	_master_chain()
+	_hook_messages()
 	generate_all()
 	_build_players()
 	_build_music()
@@ -280,6 +285,8 @@ func update(d: Dictionary) -> void:
 ## Joue un son. Les sons « du monde » (éclaboussures, voile) partent en 3D de la planche,
 ## les autres (corne, bips) en 2D.
 func play(sound_name: String, volume_db := 0.0) -> void:
+	if sound_name in MUTED:
+		return
 	if sound_name == "catapult" and is_inside_tree():
 		# la voile part en vrac : rafale de claquements juste après le plongeon
 		get_tree().create_timer(0.12).timeout.connect(play.bind("sail_flap_burst", volume_db - 3.0))
@@ -300,6 +307,42 @@ func play(sound_name: String, volume_db := 0.0) -> void:
 	p.pitch_scale = _pitch(sound_name)
 	p.play()
 	_duck_on(sound_name, volume_db)
+
+
+## Son de succès léger (prise de remi) sur les messages « trick » et « good » du joueur et
+## des modes (figure, saut, empannage, waterstart, record...). Appelable d'ailleurs : success().
+func _hook_messages() -> void:
+	if main == null:
+		return
+	for k in ["player", "race", "challenge", "disc"]:
+		var o = main.get(k)
+		if o == null or not is_instance_valid(o):
+			continue
+		for sig in ["notify", "message"]:
+			if o.has_signal(sig) and not o.is_connected(sig, _on_game_message):
+				o.connect(sig, _on_game_message)
+
+
+func _on_game_message(_text: String, kind: String) -> void:
+	if kind == "trick":
+		success(true)
+	elif kind == "good":
+		success(false)
+
+
+func success(big := true, volume_db := 0.0) -> void:
+	if _success_cd > 0.0 or not is_inside_tree() or _pool.is_empty():
+		return
+	var st := _pick("success")
+	if st == null:
+		return
+	_success_cd = 1.5
+	var p := _free_player(_pool, _pool_i) as AudioStreamPlayer
+	_pool_i = (_pool_i + 1) % _pool.size()
+	p.stream = st
+	p.volume_db = volume_db + (-7.0 if big else -12.0)
+	p.pitch_scale = 1.0 if big else 1.06
+	p.play()
 
 
 ## Fin de manche Race ou Storm : on souffle (lecture seule de main.race / main.challenge).
@@ -460,7 +503,7 @@ func _music_update(dt: float) -> void:
 	var cut := 20000.0
 	var gain := 1.0
 	if paused:
-		gain = 0.0   # en jeu (pause comprise) : pas de musique, seulement l'ambiance
+		cut = 6000.0   # menu pause (Échap) : la musique joue, un peu feutrée
 	elif map_open:
 		cut = 1500.0
 	elif mode == "setup":
@@ -499,6 +542,7 @@ func _watch_player(pl, speed: float, app: float) -> void:
 	var sd: float = pl.side
 	var dt := get_process_delta_time()
 	_breath_cd -= dt
+	_success_cd -= dt
 	_air_t = _air_t + dt if st == Windsurfer.S.AIR else _air_t
 	if _state_prev >= 0 and st != _state_prev:
 		if st == Windsurfer.S.AIR:
@@ -1583,8 +1627,8 @@ func _gen_leech(r: RandomNumberGenerator) -> AudioStreamWAV:
 	var b := _alloc(dur)
 	b.resize(b.size() + xf)
 	var n := b.size()
-	var fq1 := 2.0 * sin(PI * 1700.0 / RATE)
-	var fq2 := 2.0 * sin(PI * 2800.0 / RATE)
+	var fq1 := 2.0 * sin(PI * 1100.0 / RATE)
+	var fq2 := 2.0 * sin(PI * 1650.0 / RATE)
 	var q := 0.06
 	var l1 := 0.0
 	var b1 := 0.0

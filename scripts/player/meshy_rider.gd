@@ -518,7 +518,7 @@ func _drive() -> void:
 		_sk.set_bone_pose_rotation(i, Quaternion(loc.basis.orthonormalized()))
 	_sk.set_bone_pose_scale(_idx["Head"], Vector3.ONE * (0.001 if hide_head else 1.0))
 	# bout de harnais accroché : V du crochet aux deux attaches du wishbone
-	var show := _hooked and (_fall_kind == "" or _fall_kind == "catapult") and _ha != _hb
+	var show := _hooked and _fall_kind == "" and _flail_k < 0.05 and _ha != _hb
 	var hook := _g[_idx["Hips"]] * (_rest[_idx["Hips"]].affine_inverse() * _hook_rest)
 	for k in 2:
 		_mlines[k].visible = show
@@ -546,3 +546,11 @@ func _palm(sd: String) -> Vector3:
 		return nrm if nrm.y < 0.0 else -nrm
 	var inward := Vector3(-1.0 if sd == "Left" else 1.0, 0.0, 0.0)
 	return nrm if nrm.dot(inward) > 0.0 else -nrm
+
+
+## Recalage instantané (téléport après une chute) : ressorts remis à zéro au prochain calcul.
+func snap_pose() -> void:
+	_sm_init = false
+	_sm.clear()
+	_sm_us = 0
+	_flail_k = 0.0

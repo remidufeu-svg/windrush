@@ -71,8 +71,17 @@ func local(p: Vector3) -> Vector2:
 	var rel := Vector2(p.x, p.z) - a
 	return Vector2(rel.dot(dir), rel.dot(Vector2(-dir.y, dir.x)))
 
+var _hit := BuoyHit.new()
+
 func update(dt: float, player: Windsurfer) -> void:
 	_float_buoys(dt)
+	# collision avec les bouées du couloir (balayée, cf. BuoyHit)
+	_hit.begin(player, dt)
+	if visible:
+		for b in _buoys:
+			var nd: Node3D = b.node
+			if _hit.check(b.pos, float(b.get("hw", 0.5)), 0.0, true, nd.global_position.y + float(b.half_h), "Bouée percutée !") != Vector2.ZERO:
+				break
 	var l := local(player.pos)
 	var u := l.x
 	var spd := player.vh.length()
@@ -222,6 +231,7 @@ func _build_buoys() -> void:
 		for sd in [-1.0, 1.0]:
 			var p: Vector2 = a + dir * float(u) + n * HALF_W * float(sd)
 			_add_buoy(p, _mesh_gate if gate else _mesh_mark, 1.1 if gate else 0.55, 0.45 if gate else 0.25)
+			_buoys[-1]["hw"] = 0.62 if gate else 0.42
 	_float_buoys(0.0, true)
 
 func _add_buoy(p: Vector2, mesh: Mesh, half_h: float, draft: float) -> void:

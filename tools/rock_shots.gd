@@ -19,6 +19,7 @@ const COTE := [
 	["c2_plage_lande", Vector3(60.0, 4.0, -260.0), Vector3(260.0, 12.0, 20.0)],
 	["c3_falaises_ouest", Vector3(-420.0, 4.0, -560.0), Vector3(-620.0, 10.0, -280.0)],
 	["c4_falaise_proche", Vector3(820.0, 3.0, -520.0), Vector3(860.0, 14.0, -390.0)],
+	["c5_pied_falaise", Vector3(860.0, 2.5, -470.0), Vector3(860.0, 10.0, -390.0)],
 ]
 
 var main: Node
