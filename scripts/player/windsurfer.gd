@@ -137,6 +137,9 @@ var over_t := 0.0
 var under_t := 0.0
 var back_t := 0.0
 var beach_t := 0.0
+var _ride_s := 0.0          # hauteur d'eau lissée sous la planche (le clapot rapide ne secoue plus)
+var _ride_sv := 0.0
+var _sp_s := 0.0
 var _bob := 0.0             # tangage rapide amorti au planing (rad)
 var brake_k := 0.0          # voile mise à contre (0..1) : freine, voire fait reculer
 var _prev_gust := 1.0
@@ -955,10 +958,20 @@ func _step(dt: float) -> void:
 		# planche plaquée : le poids du rider et la succion de la carène la gardent sur l'eau.
 		# Sous la surface, ressort ferme ; au-dessus, un rappel modéré : le petit clapot reste
 		# collé, mais une vraie rampe (houle, vague de bord, gros clapot) lance la planche.
-		var sv := clampf(surf_vy, -6.0, 6.0)
+		# le ressort suit une surface lissée : la houle porte la planche, le clapot rapide
+		# (vagues courtes passées à pleine vitesse) n'est plus recopié en tremblement
+		if absf(_ride_s - ride) > 0.4:
+			_ride_s = ride
+			_ride_sv = surf_vy
+		var rk := 1.0 - exp(-4.5 * dt)
+		var ride_p := _ride_s
+		_ride_s = lerpf(_ride_s, ride, rk)
+		_ride_sv = (_ride_s - ride_p) / maxf(dt, 0.001)
+		var rt := lerpf(ride, _ride_s, 0.75)
+		var sv := clampf(lerpf(surf_vy, _ride_sv, 0.75), -6.0, 6.0)
 		# le ressort vise RIDE_UP au-dessus de ride : avec le poids, l'équilibre tombe ~1 cm au-dessus
-		if pos.y < ride + RIDE_UP:
-			vy += ((ride + RIDE_UP - pos.y) * 170.0 - (vy - sv) * 22.0) * dt
+		if pos.y < rt + RIDE_UP:
+			vy += ((rt + RIDE_UP - pos.y) * 110.0 - (vy - sv) * 20.0) * dt
 		else:
 			var above := pos.y - (ride + RIDE_UP)
 			vy -= (above * 38.0 + maxf(vy - sv, 0.0) * 3.5) * dt
@@ -1690,6 +1703,30 @@ func _land(ws: Vector4) -> void:
 		_style_reset()
 		_fall("normal", "Pieds hors des straps à la réception")
 		return
+	# retombé hors de l'axe : sans vitesse ce n'est pas grave, la planche s'arrête dans son
+	# nouveau cap (demi-tours en l'air possibles) ; avec de la vitesse, ça reste une chute
+	var spin_tol := lerpf(PI + 0.1, 0.9, smoothstep(4.0, 9.0, absf(vf)))
+	var soft_off := absf(e) < 0.9 and absf(spin_err) >= 0.9 and absf(spin_err) < spin_tol
+	if soft_off:
+		yaw += spin_err
+		_skid = 0.0
+		vf *= maxf(cos(spin_err), 0.0) * 0.35
+		fwd = Vector3(-sin(yaw), 0, -cos(yaw))
+		vh = fwd * vf
+		var wv: Vector2 = main.wind.at(pos.x, pos.z)
+		if wv.length() > 0.01:
+			var ft := -Vector3(wv.x, 0.0, wv.y).normalized()
+			var rt := Vector3(cos(yaw), 0, -sin(yaw))
+			twa = atan2(ft.dot(rt), ft.dot(fwd))
+			var ns := 1.0 if twa >= 0.0 else -1.0
+			if ns != side:
+				# la voile passe de l'autre côté, comme un empannage
+				flip_from_side = side
+				side = ns
+				flip_anim = 1.0
+		if absf(spin_err) > 2.2:
+			notify.emit("Demi-tour !", "info")
+		spin_err = 0.0
 	if absf(e) < 0.9 and absf(spin_err) < 0.9:
 		state = S.SAILING
 		var turns := absf(air_rot) / TAU
@@ -1724,7 +1761,7 @@ func _land(ws: Vector4) -> void:
 			_award(spts, " + ".join(style) + " !", "trick", true)
 		_style_reset()
 		# réception propre (à plat, dans l'axe) : la planche repart plus vite
-		if absf(e) < 0.35 and absf(spin_err) < 0.35 and (h > 0.6 or trick):
+		if absf(e) < 0.35 and absf(spin_err) < 0.35 and not soft_off and (h > 0.6 or trick):
 			var gain := 1.2 + h * 0.5 + (1.5 if trick else 0.0)
 			vf += gain
 			vh = fwd * vf
@@ -1866,6 +1903,9 @@ func _update_visuals(dt: float) -> void:
 			hn = main.waves.sample(nose_p.x, nose_p.z, main.time_s).x
 			ht = main.waves.sample(tail_p.x, tail_p.z, main.time_s).x
 		var sp := atan((hn - ht) / 2.05)
+		# pente lissée : le tangage suit la houle, pas chaque ride de clapot
+		_sp_s = lerpf(_sp_s, sp, 1.0 - exp(-4.0 * dt))
+		sp = _sp_s
 		# pied de mât reculé = nez qui se lève, avancé = planche collée
 		sp += planing * (0.02 + 0.035 * (1.0 - mf))
 		var sr := atan(-(_last_ws.y * right.x + _last_ws.z * right.z))
@@ -1876,8 +1916,8 @@ func _update_visuals(dt: float) -> void:
 		if state == S.FALL or state == S.WATER:
 			carve = 0.0
 		# ressort sous-amorti : la planche rebondit sur le clapot
-		var w0 := 16.0
-		var zeta := lerpf(0.45, 0.22, planing) * (0.8 + mf * 0.4)
+		var w0 := 9.0
+		var zeta := lerpf(0.75, 0.55, planing) * (0.8 + mf * 0.4)
 		if state != S.SAILING and state != S.JIBE:
 			zeta = 0.9
 		var nose_rise := (hn - _prev_nose) / maxf(dt, 0.001)
@@ -1886,8 +1926,8 @@ func _update_visuals(dt: float) -> void:
 		if planing > 0.3 and nose_rise > 0.4 and on_water:
 			# le nez percute une vague de clapot
 			var kick := nose_rise * planing * clampf(vh.length() / 12.0, 0.3, 1.5) * (1.3 - mf * 0.6)
-			pitch_v += kick * 0.9
-			chatter = minf(chatter + kick * 0.15, 1.0)
+			pitch_v += kick * 0.35
+			chatter = minf(chatter + kick * 0.08, 1.0)
 		var e := wrapf(sp - pitch, -PI, PI)
 		pitch_v += (w0 * w0 * e - 2.0 * zeta * w0 * pitch_v) * dt
 		pitch_v = clampf(pitch_v, -6.0, 6.0)
@@ -1900,14 +1940,15 @@ func _update_visuals(dt: float) -> void:
 		chatter = maxf(chatter, hs * 0.55)
 		var ts: float = main.time_s
 		var fq := 1.0 + hs * 0.6
-		var tap := maxf(sin(ts * 19.0 * fq) + 0.6 * sin(ts * 31.0 * fq + 1.3) + 0.4 * sin(ts * 7.3 + 0.4), 0.0)
-		bounce_y = maxf(pitch - sp, 0.0) * 0.35 + chatter * 0.032 * sin(ts * 37.0) + hs * 0.055 * tap
-		_chop_p = hs * (0.034 * sin(ts * 23.0 * fq + 0.7) + 0.027 * tap)
+		# rebonds lents et doux (2 à 4 par seconde au lieu d'une vibration à 5-6 Hz)
+		var tap := maxf(sin(ts * 8.5 * fq) + 0.6 * sin(ts * 13.0 * fq + 1.3) + 0.4 * sin(ts * 4.1 + 0.4), 0.0)
+		bounce_y = maxf(pitch - sp, 0.0) * 0.25 + chatter * 0.012 * sin(ts * 15.0) + hs * 0.022 * tap
+		_chop_p = hs * (0.014 * sin(ts * 9.5 * fq + 0.7) + 0.011 * tap)
 		# au planing la planche « sautille » : 1 à 2° de tangage rapide que les jambes amortissent,
 		# la voile et le haut du corps restent stables (le gréement compense, voir plus bas)
 		if on_water and (state == S.SAILING or state == S.JIBE):
-			var amp := deg_to_rad(0.7 + 1.1 * hs + 0.6 * chatter) * planing
-			_bob = amp * (sin(ts * 6.3 * fq + 0.3) * 0.6 + sin(ts * 10.7 * fq + 2.1) * 0.3 + sin(ts * 3.1 + 1.0) * 0.25)
+			var amp := deg_to_rad(0.5 + 0.7 * hs + 0.3 * chatter) * planing
+			_bob = amp * (sin(ts * 3.4 * fq + 0.3) * 0.6 + sin(ts * 5.3 * fq + 2.1) * 0.3 + sin(ts * 1.9 + 1.0) * 0.25)
 		else:
 			_bob = lerpf(_bob, 0.0, 1.0 - exp(-6.0 * dt))
 		roll = lerp_angle(roll, sr + carve, 1.0 - exp(-3.2 * dt))
@@ -1916,7 +1957,7 @@ func _update_visuals(dt: float) -> void:
 		chatter = lerpf(chatter, 0.0, 1.0 - exp(-6.0 * dt))
 		_chop_p = lerpf(_chop_p, 0.0, 1.0 - exp(-8.0 * dt))
 	# rebond lissé : au décollage la planche ne retombe pas d'un coup sur sa position de vol
-	_bounce_s = lerpf(_bounce_s, bounce_y, 1.0 - exp(-(30.0 if state != S.AIR else 6.0) * dt))
+	_bounce_s = lerpf(_bounce_s, bounce_y, 1.0 - exp(-(10.0 if state != S.AIR else 6.0) * dt))
 	bounce_y = _bounce_s
 	# secousses : la planche encaisse tout ; on isole leur part rapide (passe-haut) pour que
 	# les jambes l'absorbent et que gréement, buste, bras et tête restent stables

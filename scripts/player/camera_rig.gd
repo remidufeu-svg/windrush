@@ -356,8 +356,9 @@ func follow(dt: float) -> void:
 		_shake_t += dt
 		# tremblement léger qui monte avec la vitesse (au-delà de ~20 nds surtout)
 		var hi := smoothstep(0.55, 1.0, s01)
-		var amp := player.planing * (s01 * 0.015 + hi * 0.025) + _impulse * 0.12 + player.chatter * 0.015
-		shake = Vector3(shake_noise.get_noise_2d(_shake_t * 40.0, 0.0), shake_noise.get_noise_2d(0.0, _shake_t * 40.0), 0.0) * amp
+		# lent et ample plutôt que vibrant (le tremblement rapide était fatigant)
+		var amp := player.planing * (s01 * 0.008 + hi * 0.012) + _impulse * 0.12 + player.chatter * 0.006
+		shake = Vector3(shake_noise.get_noise_2d(_shake_t * 9.0, 0.0), shake_noise.get_noise_2d(0.0, _shake_t * 9.0), 0.0) * amp
 	_impulse = maxf(_impulse - dt * 2.5, 0.0)
 	if _slam > 0.01:
 		# rebonds secs et rapides, puis tremblement qui s'éteint
@@ -413,7 +414,7 @@ func follow(dt: float) -> void:
 	if mode == 3:
 		rotate_object_local(Vector3.FORWARD, _bank)
 		# caméra fixée sur perche : elle encaisse le clapot (petits coups en tangage)
-		rotate_object_local(Vector3.RIGHT, (player.pitch_v * 0.005 + player.chatter * 0.006 * sin(_shake_t * 31.0)))
+		rotate_object_local(Vector3.RIGHT, (player.pitch_v * 0.003 + player.chatter * 0.003 * sin(_shake_t * 11.0)))
 	if _tumble_t >= 0.0:
 		rotate_object_local(Vector3.RIGHT, _tumble_a.x)
 		rotate_object_local(Vector3.UP, _tumble_a.y)
