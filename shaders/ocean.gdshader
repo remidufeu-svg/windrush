@@ -316,9 +316,11 @@ float ai_trail(vec2 p) {
 				bstr = mix(a.w, b.w, t);
 			}
 		}
-		float wdt = 0.35 + bage * 0.09;
+		// cœur blanc franc derrière la planche, puis bande qui s'élargit et se défait lentement
+		float wdt = 0.55 + bage * 0.16;
 		float x = best / wdt;
-		cov = max(cov, exp(-x * x) * bstr * exp(-bage * 0.16));
+		float st = max(bstr, 0.45);
+		cov = max(cov, exp(-x * x) * st * (1.25 * exp(-bage * 0.07)));
 	}
 	return cov;
 }
@@ -691,7 +693,7 @@ void fragment() {
 			splash_cov = max(splash_cov, disk * exp(-age * 0.55) * (0.55 + 0.45 * sp4.w));
 		}
 		foam_cov = max(max(max(wc_cov, surf_cov * shore_on), max(edge, shoal)), max(max(giga_cov, reef_cov), max(splash_cov, clamp(wk.y, 0.0, 1.0))));
-		foam_cov = max(foam_cov, ai_trail(p) * 0.85);
+		foam_cov = max(foam_cov, min(ai_trail(p), 1.0));
 		foam_cov = clamp(foam_cov + streak * (1.0 - foam_cov), 0.0, 1.0);
 		// tempête : mer blanchie partout, nappes et traînées d'écume de tailles variées
 		float sfoam = storm * (0.12 + 0.55 * smoothstep(0.38, 0.78, blob)) * (0.7 + 0.6 * texture(smooth_tex, fp * 0.011 + 0.63).r);

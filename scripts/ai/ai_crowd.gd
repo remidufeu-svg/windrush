@@ -19,7 +19,7 @@ const MAX_AI := 12
 const CIRCUIT_LEN := 430.0
 const RIDER_RANGE := 120.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
 const FULL_RANGE := 110.0      # au-delà (ou hors écran), déplacement simplifié seulement
-const TRAIL_STEP := 6.0        # traînées d'écume peintes sur l'eau : un point tous les 6 m
+const TRAIL_STEP := 8.0        # traînées d'écume peintes sur l'eau : un point tous les 6 m
 const TRAIL_N := 9             # + la position courante = 10 points (ocean.gdshader ai_tr)
 const TRAIL_RANGE := 350.0
 const GEAR_RANGE := 900.0
@@ -51,6 +51,8 @@ var _kin_dirty: Array = []
 var _kin_pen: Array = []       # pénalité de vitesse après un changement de bord (s)
 var _kin_cd: Array = []        # sonde de fond / anti-va-et-vient
 var _kin_v: Array = []
+var _rb: Array = []            # course : bonus/malus de vitesse façon jeu d'arcade (élastique)
+var _rb_cd := 0.0
 var _trails: Array = []        # PackedVector4Array par IA (x, z, instant, force), le plus récent en dernier
 var _trail_on := false
 
@@ -108,6 +110,7 @@ func build(n: int) -> void:
 		_kin_pen.append(0.0)
 		_kin_cd.append(0.0)
 		_kin_v.append(0.0)
+		_rb.append(0.0)
 		_trails.append(PackedVector4Array())
 		if w.rig._mat_sail:
 			w.rig._mat_sail.refraction_enabled = false
@@ -164,6 +167,7 @@ func start_free() -> void:
 		p.skill = clampf(_rng.randfn(0.62, 0.18), 0.2, 0.97)
 		if p.style == "jump":
 			p.skill = clampf(p.skill + 0.12, 0.35, 0.98)
+		p.aggr = clampf(_rng.randfn(0.45, 0.25), 0.0, 1.0)
 		p.lazy = 0.0
 		p.brake = false
 		p.configure()
@@ -201,26 +205,49 @@ func start_race(lvl: int) -> void:
 	var perp := Vector2(-h0.y, h0.x)
 	var used := {}
 	var mu: float = [0.0, 0.34, 0.6, 0.86][level]
+	# places sur la ligne : réparties sur sa largeur, loin de celle du joueur
+	var pl: Windsurfer = main.player
+	var pl_lat := (Vector2(pl.pos.x, pl.pos.z) - race.start_c).dot(perp)
+	var slots: Array = []
+	var tries := 0
+	while slots.size() < n and tries < 400:
+		tries += 1
+		var la := _rng.randf_range(-0.9, 0.9) * Race.LINE_HALF
+		if absf(la - pl_lat) < 16.0:
+			continue
+		var ok := true
+		for o in slots:
+			if absf(la - float(o)) < 7.0:
+				ok = false
+				break
+		if ok:
+			slots.append(la)
+	while slots.size() < n:
+		slots.append(_rng.randf_range(-0.9, 0.9) * Race.LINE_HALF)
 	for i in n:
 		var p: AiPilot = pilots[i]
 		p.style = "race"
 		p.skill = clampf(_rng.randfn(mu, 0.07), 0.15, 0.98)
+		p.aggr = clampf(_rng.randfn(0.5, 0.25), 0.0, 1.0)
 		p.lazy = 0.4
 		p.brake = false
 		p.configure()
 		_equip(i, AiGear.choose(_rng, Settings.wind_kts, "race", p.skill, used))
-		var sp: Vector2 = race.start_c - h0 * _rng.randf_range(35.0, 75.0) + perp * _rng.randf_range(-70.0, 70.0)
-		sp = _wet_point(sp)
-		var lat := _rng.randf_range(-0.8, 0.8) * Race.LINE_HALF
-		# départ : les bons partent au bon moment, les autres trop tôt ou trop tard
+		var lat: float = slots[i]
+		var hover := _rng.randf_range(14.0, 28.0)
+		var sp: Vector2 = _wet_point(race.start_c - h0 * hover + perp * lat)
 		# retard au départ (s) : les bons pile au canon, les autres un peu après
-		var early := absf(_rng.randfn(lerpf(3.0, 0.3, p.skill), lerpf(2.0, 0.5, p.skill)))
+		var early := absf(_rng.randfn(lerpf(1.6, 0.2, p.skill), lerpf(1.0, 0.3, p.skill)))
 		mem[i] = {"leg": 0, "lat": lat, "early": early, "go": false, "gun": false, "ocs": false, "fin": -1.0,
-			"hover": _rng.randf_range(22.0, 45.0), "hs": 1.0 if _rng.randf() < 0.5 else -1.0,
+			"hover": hover, "hs": 1.0 if _rng.randf() < 0.5 else -1.0,
 			"prev_side": -1.0, "aim": Vector2.ZERO, "aim_k": -1, "miss": false, "wide": false, "stuck": 0.0,
 			# départ volé volontaire : rare, en facile seulement (puis retour derrière la ligne)
 			"jump_gun": level == 1 and _rng.randf() < 0.1}
-		_spawn(i, sp, perp * (1.0 if _rng.randf() < 0.5 else -1.0))
+		# orientée vers la ligne (cap le plus proche de la route qui se navigue)
+		p.jibe_only = race.format != "classic"
+		var tw0 := p._twa_of(h0)
+		var tw1 := signf(tw0 if absf(tw0) > 0.01 else 1.0) * clampf(absf(tw0), p.twa_up + deg_to_rad(8.0), p.twa_dn)
+		_spawn(i, sp, p._dir_of_twa(tw1))
 
 func _equip(i: int, g: Dictionary) -> void:
 	var w: Windsurfer = riders[i]
@@ -282,7 +309,9 @@ func _to_kin(i: int) -> void:
 	_kin_pen[i] = 0.0
 	if w.state != Windsurfer.S.SAILING:
 		w.state = Windsurfer.S.SAILING
-		_kin_dirty[i] = true
+	w.vy = 0.0
+	w.pitch = 0.0
+	_kin_dirty[i] = true     # repose planche, voile et rider (sinon pose figée en l'air ou en manœuvre)
 	w.lod = 2
 	if _tier[i] != 2:
 		_set_tier(i, 2)
@@ -342,7 +371,7 @@ func _kin_step(i: int, dt: float) -> void:
 	w.yaw += clampf(err, -1.1 * dt, 1.1 * dt) if float(_kin_pen[i]) <= 0.0 else clampf(err, -2.2 * dt, 2.2 * dt)
 	_kin_pen[i] = maxf(float(_kin_pen[i]) - dt, 0.0)
 	w.twa = wrapf(w.yaw - p._from_yaw(), -PI, PI)
-	var vt := _polar(absf(w.twa), p) * (0.45 if float(_kin_pen[i]) > 0.0 else 1.0)
+	var vt := _polar(absf(w.twa), p) * (0.45 if float(_kin_pen[i]) > 0.0 else 1.0) * (1.0 + float(_rb[i]))
 	_kin_v[i] = move_toward(float(_kin_v[i]), vt, dt * (0.9 if vt > float(_kin_v[i]) else 2.5))
 	var fwd := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
 	w.vf = _kin_v[i]
@@ -526,6 +555,10 @@ func tick(dt: float) -> void:
 			_maybe_buzz()
 	else:
 		_race_t += dt
+		_rb_cd -= dt
+		if _rb_cd <= 0.0:
+			_rb_cd = 0.5
+			_rubber_band()
 	# les deux IA les plus proches seulement peuvent avoir la physique complète
 	var near_a := -1
 	var near_b := -1
@@ -544,10 +577,12 @@ func tick(dt: float) -> void:
 	for i in _active:
 		var w: Windsurfer = riders[i]
 		var p: AiPilot = pilots[i]
+		p.brake = false
 		if mode == "free":
 			_free_task(i, dt)
 		else:
 			_race_task(i, dt)
+		_avoid_player(i)
 		var rel := w.pos - cp
 		var d := rel.length()
 		var on_screen := cam.is_position_in_frustum(w.pos + Vector3.UP * 2.0) or cam.is_position_in_frustum(w.pos + Vector3.UP * 5.5)
@@ -571,6 +606,9 @@ func tick(dt: float) -> void:
 			var ns := 2 if (tier == 0 and dt > 1.0 / 55.0) else 1
 			for k in ns:
 				w._step(dt / ns)
+			if _rb[i] != 0.0 and w.state == Windsurfer.S.SAILING and w.vf > 2.0:
+				w.vf *= 1.0 + float(_rb[i]) * dt * 1.6
+				w.vh = Vector3(-sin(w.yaw), 0.0, -cos(w.yaw)) * w.vf + Vector3(0.0, w.vh.y, 0.0)
 			var t2 := Time.get_ticks_usec()
 			w._update_visuals(dt)
 			us_step += t2 - t1
@@ -585,6 +623,12 @@ func tick(dt: float) -> void:
 			if show:
 				if _tier[i] != 2:
 					_set_tier(i, 2)
+				# posée sur l'eau : hauteur de la vague sous la planche (1 image sur 3, sinon elle flotte)
+				if (Engine.get_process_frames() + i) % 3 == 0:
+					var ws: Vector4 = main.waves.sample(w.pos.x, w.pos.z, main.time_s)
+					w.water_h = ws.x
+					w._last_ws = ws
+					w.pos.y = w.water_h
 				w.global_position = w.pos
 				w.rotation = Vector3(0.0, w.yaw, 0.0)
 				if _kin_dirty[i]:
@@ -883,13 +927,15 @@ func _race_task(i: int, dt: float) -> void:
 					m.prev_side = side0
 					return
 			if not m.go:
-				# attente derrière la ligne : petits bords en travers, voile choquée
-				p.lazy = 0.75
-				var hp := race.start_c - h0 * float(m.hover) + perp0 * float(m.hs) * 45.0
-				if pp.distance_to(hp) < 20.0:
-					m.hs = -float(m.hs)
-				p.set_goal(hp)
-				if side0 > -25.0:
+				# attente à sa place derrière la ligne : voile choquée, on se maintient
+				# en avançant à peine (petites corrections, pas d'allers-retours)
+				p.lazy = 0.9
+				var slot := race.start_c - h0 * float(m.hover) + perp0 * float(m.lat)
+				var off := (pp - slot).dot(perp0)
+				if absf(off) > 9.0:
+					m.hs = -signf(off)
+				p.set_goal(slot + perp0 * float(m.hs) * 30.0)
+				if pp.distance_to(slot) < 14.0 or side0 > -10.0:
 					p.brake = true
 				return
 		if race.phase != "prep" and not m.gun:
@@ -927,73 +973,207 @@ func _race_task(i: int, dt: float) -> void:
 				main.hud.notify("%s gagne la manche en %s" % [p.nick, Race._fmt(race.elapsed)], "info")
 		m.prev_side = sf
 		return
-	# bouées : point visé décalé (plus ou moins bien), bouée validée si on passe assez près
+	# bouées : même règle que le joueur (Race.track_mark, un suivi par IA) : dépasser la bouée
+	# en la laissant du bon côté (Race.mark_side), puis franchir la ligne de sortie dans le sens
+	# du bord suivant, toujours du bon côté ; porte franchie entre les deux bouées en descendant.
 	var k := leg - 1
 	var mk: Vector2 = race.gybe_marks[k]
 	var kind := race._kind(k)
 	var h_in: Vector2 = race.headings[k]
-	var h_out: Vector2 = race.headings[k + 1] if k + 1 < n else h_in
+	var h_out: Vector2 = race.headings[k + 1] if k + 1 < n else -h_in
+	var rel := pp - mk
 	if int(m.aim_k) != k:
 		m.aim_k = k
-		m.miss = false
-		m.wide = false
-		m.thru = false
-		var err := _rng.randfn(0.0, lerpf(14.0, 3.0, p.skill))
-		var off := absf(err) + lerpf(10.0, 6.0, p.skill)
-		# bouée mal prise (facile seulement, rarement) : trop large, il faut revenir la chercher
-		if level == 1 and _rng.randf() < 0.08:
-			off = _rng.randf_range(55.0, 75.0)
-			m.wide = true
-		var outside := (h_in - h_out)
-		outside = outside.normalized() if outside.length() > 0.1 else Vector2(-h_in.y, h_in.x)
-		match kind:
-			"gate":
-				m.aim = mk + Vector2(-race._t.y, race._t.x) * clampf(err, -Race.GATE_HALF + 5.0, Race.GATE_HALF - 5.0)
-			"round":
-				m.aim = mk - race._t * minf(off, 30.0) * 0.5
-			_:
-				m.aim = mk + outside * off
-	var aim: Vector2 = m.aim
-	var dm := pp.distance_to(mk)
-	# on vise à travers la bouée : à l'approche, le but passe déjà sur le bord suivant
-	# (sinon le pilote, arrivé sur son point, tourne en rond ou fait demi-tour)
-	var nxt: Vector2 = race.gybe_marks[k + 1] if k + 1 < race.gybe_marks.size() else race.finish_c
-	if not m.miss and pp.distance_to(aim) < 30.0:
-		m.thru = true     # reste acquis jusqu'à la validation (pas de va-et-vient du but)
-	if m.miss or not m.get("thru", false):
-		p.set_goal(aim)
-	elif kind == "gate":
-		p.set_goal(aim + race._t * 60.0)   # la porte se franchit en descendant
+		m.trk = Race.new_tracker()
+		m.back = false
+		m.apex_ok = false
+		# rayon de passage : serré pour les bons, large et irrégulier pour les débutants
+		m.rr = clampf(lerpf(16.0, 7.0, p.skill) + _rng.randfn(0.0, lerpf(4.0, 1.0, p.skill)), 5.0, 24.0)
+		m.lat_g = clampf(_rng.randfn(0.0, lerpf(8.0, 3.0, p.skill)), -Race.GATE_HALF + 4.0, Race.GATE_HALF - 4.0)
+	var trk: Dictionary = m.trk
+	var done := race.track_mark(trk, k, pp)
+	var rr: float = m.rr
+	if kind == "gate":
+		var gl := Vector2(-race._t.y, race._t.x)
+		var sd := rel.dot(race._t)
+		var g_aim: Vector2 = mk + gl * float(m.lat_g)
+		# on vise le point choisi dans la porte, puis on la traverse en descendant
+		if sd > 30.0:
+			p.set_goal(g_aim - race._t * 20.0)   # passée à côté : on remonte la reprendre
+		else:
+			p.set_goal(g_aim + race._t * (60.0 if sd > -25.0 else 0.0))
 	else:
-		p.set_goal(aim + (nxt - aim).normalized() * 80.0)
-	var done := false
-	match kind:
-		"gate":
-			var sd := (pp - mk).dot(race._t)
-			var lt := (pp - mk).dot(Vector2(-race._t.y, race._t.x))
-			done = sd >= 0.0 and absf(lt) <= Race.GATE_HALF * 2.5 and dm < 70.0
-		"round":
-			done = dm < Race.ROUND_RADIUS * 0.8 or ((pp - mk).dot(h_out) > 5.0 and dm < 70.0)
-		_:
-			var past := (pp - mk).dot(h_in)
-			done = dm < Race.GYBE_RADIUS * 0.9 and (past > -8.0 or m.get("thru", false))
-			# dépassée : validée si on est passé à peu près au bon endroit (pas de demi-tour),
-			# sauf bouée volontairement ratée en facile
-			if not done and past > 0.0 and dm < 90.0 and not m.get("wide", false):
-				done = true
-			if not done and past > 35.0 and m.get("wide", false) and not m.miss:
-				m.miss = true
-				m.thru = false
-				m.aim = mk + (h_in - h_out).normalized() * 8.0
-	# filet de sécurité : déjà sur le bord suivant et arrivé au but de sortie -> bouée prise
-	if not done and not m.miss and m.get("thru", false) and pp.distance_to(p.goal) < 25.0:
-		done = true
+		var sgn := float(race.mark_side(k))
+		var r_in := Vector2(-h_in.y, h_in.x)
+		var r_out := Vector2(-h_out.y, h_out.x)
+		var a := rel.dot(h_in)
+		var bo := rel.dot(h_out)
+		var stg := int(trk.get("stage", 0))
+		# ligne dépassée sans validation (mauvais côté, ou trop loin) : on revient avant elle,
+		# du bon côté, et on la refranchit
+		if not m.back and ((stg == 0 and a > 6.0) or (stg == 1 and bo > 6.0)):
+			m.back = true
+		if m.back:
+			if stg == 0:
+				p.set_goal(mk - h_in * 22.0 - r_in * sgn * rr)
+				if a < -12.0:
+					m.back = false
+			else:
+				p.set_goal(mk - h_out * 22.0 - r_out * sgn * rr)
+				if bo < -12.0:
+					m.back = false
+		elif stg == 0:
+			# approche : passer la bouée du bon côté, un peu au-delà de son travers
+			p.set_goal(mk - r_in * sgn * rr + h_in * 10.0)
+		else:
+			# virage serré (épingle) : d'abord le point extérieur de la courbe, puis la sortie,
+			# bouée toujours du même côté (une vraie courbe autour d'elle, pas un aller-retour)
+			var apex := mk + (h_in - h_out).normalized() * rr if h_in.dot(h_out) < -0.3 else Vector2.INF
+			if apex != Vector2.INF and not m.get("apex_ok", false) and pp.distance_to(apex) > 9.0 and bo < -rr * 0.4:
+				p.set_goal(apex)
+			else:
+				m.apex_ok = true
+				p.set_goal(mk - r_out * sgn * rr + h_out * 35.0)
 	if done:
 		m.leg = leg + 1
 		m.aim_k = -1
 		if leg + 1 >= n:
 			var hl2: Vector2 = race.headings[n - 1]
 			m.prev_side = (pp - race.finish_c).dot(hl2)
+
+## Élastique façon jeu de course arcade : si le joueur mène, les IA derrière lui accélèrent
+## un peu et viennent le titiller ; s'il est dernier, celles qui sont loin devant lèvent un
+## peu le pied. Discret, et dosé par le niveau (facile : attend plus ; difficile : colle plus).
+func _rubber_band() -> void:
+	var race: Race = main.race
+	for i in _active:
+		_rb[i] = 0.0
+	if race.phase != "racing" or race.leg < 1:
+		return
+	var pl: Windsurfer = main.player
+	var plp := Vector2(pl.pos.x, pl.pos.z)
+	var n := race.headings.size()
+	var pl_tgt: Vector2 = race.finish_c if race.leg >= n else race.gybe_marks[race.leg - 1]
+	var pl_prog := float(race.leg) * 400.0 - plp.distance_to(pl_tgt)
+	var catch_k: float = [0.0, 0.05, 0.09, 0.13][level]    # bonus maxi pour revenir sur le joueur
+	var wait_k: float = [0.0, 0.16, 0.09, 0.04][level]     # ralentissement maxi pour l'attendre
+	var ahead_n := 0
+	var progs: Array = []
+	for i in _active:
+		var m: Dictionary = mem[i]
+		var w: Windsurfer = riders[i]
+		var leg := int(m.leg)
+		var pr := float(leg) * 400.0 - Vector2(w.pos.x, w.pos.z).distance_to(_race_target(i))
+		if float(m.fin) >= 0.0:
+			pr = 1e6
+		progs.append(pr)
+		if pr > pl_prog:
+			ahead_n += 1
+	var pl_first := ahead_n == 0
+	var pl_last := ahead_n == _active
+	for i in _active:
+		if float(mem[i].fin) >= 0.0:
+			continue
+		var gap: float = pl_prog - float(progs[i])     # > 0 : le joueur est devant cette IA
+		if pl_first and gap > 15.0:
+			# revenir coller le joueur, sans le dépasser d'office
+			_rb[i] = catch_k * clampf((gap - 15.0) / 120.0, 0.0, 1.0)
+		elif pl_last and gap < -60.0:
+			_rb[i] = -wait_k * clampf((-gap - 60.0) / 200.0, 0.0, 1.0)
+
+## Croisement avec le joueur, selon la position et le caractère de l'IA :
+## - le joueur devant elle, ou plus près de la bouée (priorité à l'intérieur) : elle cède,
+##   choque et passe derrière lui (le joueur sent qu'il l'a bloquée) ;
+## - elle devant : une agressive garde son cap et force le passage, une prudente s'écarte.
+func _avoid_player(i: int) -> void:
+	var w: Windsurfer = riders[i]
+	var p: AiPilot = pilots[i]
+	var pl: Windsurfer = main.player
+	if pl == null or w.state != Windsurfer.S.SAILING:
+		return
+	if mode == "free" and str(mem[i].get("task", "")) == "buzz":
+		return
+	var pp := Vector2(w.pos.x, w.pos.z)
+	var plp := Vector2(pl.pos.x, pl.pos.z)
+	var rel := plp - pp
+	var d := rel.length()
+	if d > 30.0 or d < 0.1:
+		return
+	var f := Vector2(-sin(w.yaw), -cos(w.yaw))
+	var r := Vector2(-f.y, f.x)
+	var vrel := Vector2(w.vh.x, w.vh.z) - Vector2(pl.vh.x, pl.vh.z)
+	var closing := vrel.dot(rel / d)
+	if closing < 0.3:
+		return
+	# temps et distance du plus proche passage si chacun garde son cap
+	var t_cpa := clampf(rel.dot(vrel) / maxf(vrel.length_squared(), 0.01), 0.0, 6.0)
+	var miss := (rel - vrel * t_cpa).length()
+	if miss > 6.0:
+		return
+	var pl_prio := rel.dot(f) > 4.0          # le joueur est devant elle
+	if mode == "race" and int(mem[i].get("leg", 0)) >= 1:
+		var tg := _race_target(i)
+		if tg.distance_to(pp) < 70.0 and tg.distance_to(plp) < tg.distance_to(pp) - 3.0:
+			pl_prio = true                   # le joueur arrive le premier à la bouée
+	if pl_prio:
+		# on cède : voile choquée et on passe derrière lui
+		var pf := Vector2(-sin(pl.yaw), -cos(pl.yaw))
+		p.brake = true
+		p.set_goal(plp - pf * 14.0 + (plp - pp).normalized() * 4.0)
+	elif p.aggr < 0.55:
+		var away := -signf(rel.dot(r)) if absf(rel.dot(r)) > 0.5 else 1.0
+		p.set_goal(pp + f * 30.0 + r * away * 22.0)
+	# sinon : agressive et devant, elle garde son cap et force le passage
+
+## Choc entre deux planchistes : échange d'impulsion le long de la normale de contact
+## (restitution faible), rotation selon le point d'impact ; chacun part de son côté.
+## Celui qui percute (sa vitesse porte vers l'autre) est en tort : il tombe si le choc est
+## fort ; celui qui est percuté est seulement secoué (jamais de chute).
+func _hard_hit(wa: Windsurfer, wb: Windsurfer, nrm: Vector2, contact: Vector2, rel: float) -> void:
+	var va := Vector2(wa.vh.x, wa.vh.z)
+	var vb := Vector2(wb.vh.x, wb.vh.z)
+	var into := (va - vb).dot(nrm)        # < 0 : on se rapproche (nrm va de b vers a)
+	if into >= 0.0:
+		return
+	var ma: float = wa.mass
+	var mb: float = wb.mass
+	var e := 0.35
+	var j := -(1.0 + e) * into / (1.0 / ma + 1.0 / mb)
+	var va2 := va + nrm * (j / ma)
+	var vb2 := vb - nrm * (j / mb)
+	# en tort : celui dont la vitesse porte le plus vers l'autre
+	var a_in := va.dot(-nrm)
+	var b_in := vb.dot(nrm)
+	var striker: Windsurfer = wa if a_in >= b_in else wb
+	var falls := rel >= HIT_REL
+	for pair in [[wa, va2, nrm * j, ma], [wb, vb2, -nrm * j, mb]]:
+		var w: Windsurfer = pair[0]
+		var v2: Vector2 = pair[1]
+		var imp: Vector2 = pair[2]
+		var m: float = pair[3]
+		var down := falls and w == striker
+		if down:
+			w.hit_obstacle("Vous l'avez percuté" if w.ai == null else "Collision")
+		else:
+			# percuté (ou choc moyen) : secoué, déporté, ralenti, mais debout
+			w._vib(0.6, 0.9, 0.3)
+			if w.ai == null and main.get("camera") != null:
+				main.camera.impulse(clampf(rel / 8.0, 0.3, 1.0))
+		var f := Vector2(-sin(w.yaw), -cos(w.yaw))
+		var rr := contact - Vector2(w.pos.x, w.pos.z)
+		# moment de l'impulsion autour du centre de la planche (inertie ~ m * 0,7 m²)
+		var torque := rr.x * imp.y - rr.y * imp.x
+		w.yaw_rate += clampf(-torque / (m * 0.7), -3.5, 3.5) * (1.0 if down else 0.4)
+		if down:
+			w.vf = v2.dot(f)
+			w.vh = Vector3(v2.x, 0.0, v2.y)
+			# le rider est projeté dans le sens de sa nouvelle vitesse (repère local de la planche)
+			var vloc := Vector3(v2.x, 0.0, v2.y).rotated(Vector3.UP, -w.yaw)
+			w.fly_v = Vector3(vloc.x * 0.8, maxf(w.fly_v.y, 1.2 + v2.length() * 0.12), vloc.z * 0.8)
+		else:
+			# reste sur sa planche : on garde la vitesse dans l'axe (amputée) et la poussée latérale
+			w.vf = maxf(v2.dot(f), w.vf * 0.6)
+			w.vh = Vector3(v2.x, w.vh.y, v2.y)
 
 ## Progression comparable entre concurrents (plus grand = devant).
 func _progress(leg: int, pp: Vector2, tgt: Vector2) -> float:
@@ -1039,7 +1219,8 @@ func race_finished_note() -> void:
 # --- Collisions ---------------------------------------------------------------------------------
 
 const BOARD_HALF := 1.15
-const HIT_REL := 3.5          # m/s de vitesse relative : au-dessus, on tombe tous les deux
+const HIT_MED := 3.5          # m/s : au-dessus, vrai choc physique (rebond, rotation) sans chute
+const HIT_REL := 8.0          # m/s de vitesse de rapprochement : au-dessus (gros choc), on tombe tous les deux ; sinon on se pousse
 
 func _seg_dist(a0: Vector2, a1: Vector2, b0: Vector2, b1: Vector2) -> Array:
 	# distance minimale entre deux segments 2D (approchée par échantillonnage des extrémités)
@@ -1101,18 +1282,26 @@ func _collisions(dt: float) -> void:
 			nrm = nrm.normalized() if nrm.length() > 1e-3 else (ca - cb).normalized()
 			var va := Vector2(wa.vh.x, wa.vh.z)
 			var vb := Vector2(wb.vh.x, wb.vh.z)
-			var rel := (va - vb).length()
+			# vitesse d'impact : seulement la composante qui rapproche (deux planches côte à côte
+			# qui se frôlent à la même vitesse ne se font pas tomber)
+			var rel := maxf(-(va - vb).dot(nrm), 0.0)
 			var key := "%d_%d" % [a, b]
 			var fallen_a := wa.state == Windsurfer.S.FALL or wa.state == Windsurfer.S.WATER
 			var fallen_b := wb.state == Windsurfer.S.FALL or wb.state == Windsurfer.S.WATER
-			if rel > HIT_REL and not _pair_cd.has(key) and not (fallen_a and fallen_b):
+			if rel > HIT_MED and not _pair_cd.has(key) and not (fallen_a or fallen_b):
 				_pair_cd[key] = 2.0
-				var na: String = "un autre planchiste" if is_pl else str(pilots[b].nick)
-				var nb: String = str(pilots[a].nick)
-				wa.hit_obstacle("Collision avec " + (("vous") if is_pl else na))
-				wb.hit_obstacle("Collision avec " + nb)
+				_hard_hit(wa, wb, nrm, ((r[1] as Vector2) + (r[2] as Vector2)) * 0.5, rel)
 				continue
-			# contact lent : on se repousse et on glisse l'un contre l'autre
+			# contact lent : pas de chute, on se repousse, on ralentit (le plus rapide surtout)
+			# et l'autre passe
+			var damp := exp(-2.2 * dt)
+			if is_pl and not _pair_cd.has(key + "v"):
+				_pair_cd[key + "v"] = 0.5
+				wb._vib(0.35, 0.5, 0.15)
+			if wa.vf > wb.vf:
+				wa.vf *= damp
+			else:
+				wb.vf *= damp
 			var push := (0.9 - d) * 0.5
 			wa.pos.x += nrm.x * push
 			wa.pos.z += nrm.y * push
@@ -1139,8 +1328,16 @@ func _collisions(dt: float) -> void:
 					w.pos.x += nn.x * (1.0 - dd)
 					w.pos.z += nn.y * (1.0 - dd)
 					bo.vel = bo.vel - nn * clampf(sp * 0.35, 0.3, 3.0)
-					if sp >= BuoyHit.HIT_SPEED:
-						w.hit_obstacle("Bouée percutée !")
+					# mêmes seuils que BuoyHit : chute seulement sur choc de face rapide, sans catapulte
+					var v2 := Vector2(w.vh.x, w.vh.z)
+					var into := v2.dot(nn)
+					if -into >= BuoyHit.FALL_CLOSING and -into >= sp * BuoyHit.FRONTAL:
+						w.hit_obstacle("Bouée percutée !", "normal")
+					elif into < 0.0:
+						v2 -= nn * into
+						v2 *= BuoyHit.SCRAPE_KEEP
+						w.vh = Vector3(v2.x, w.vh.y, v2.y)
+						w.vf *= BuoyHit.SCRAPE_KEEP
 
 ## Passage serré entre le joueur et une IA (sans contact) : frime récompensée.
 func _close_pass(a: int, dc: float) -> void:

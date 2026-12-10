@@ -124,7 +124,7 @@ func _start() -> void:
 		main.menu.race_format = _fmt
 		main.weather.set_level(_meteo)
 		main.start_race()
-		main.race.countdown = 15.0
+		main.race.countdown = Race.PREP_S
 	else:
 		main.start_free(_meteo)
 	var c: AiCrowd = main.crowd

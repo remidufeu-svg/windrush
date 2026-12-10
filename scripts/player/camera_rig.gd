@@ -297,7 +297,18 @@ func follow(dt: float) -> void:
 				# POV : dans la tête, décalé vers le bord où se tient le rider (côté au vent)
 				# vrai POV : à la place des yeux, la tête du rider est masquée (on ne voit plus
 				# l'intérieur du visage), mains, wishbone et planche restent dans le cadre
-				desired = head + fwd_b * 0.08 - side_b * 0.2 + Vector3(0, 0.04, 0)
+				# à l'arrêt le rider est collé au gréement : la caméra reste toujours du côté au
+				# vent du mât (jamais dans la toile), et recule un peu quand on va lentement
+				var slow := 1.0 - smoothstep(2.0, 6.0, player.vh.length())
+				var need := 0.4 * slow
+				# pleine vitesse : un peu plus bas et à gauche pour voir le bras
+				var fast := smoothstep(6.0, 14.0, player.vh.length())
+				var lat := -0.2 - 0.12 * fast
+				if player.side > 0.0:
+					lat = maxf(lat, need)
+				else:
+					lat = minf(lat, -need)
+				desired = head + fwd_b * (0.08 - 0.18 * slow) + side_b * lat + Vector3(0, 0.04 + 0.06 * slow - 0.12 * fast, 0)
 			else:
 				desired = head - fwd_b * 1.9 + side_b * player.side * 0.95 + Vector3(0, 0.15, 0)
 			# caméra fixée au matériel : elle gîte avec la planche
@@ -404,7 +415,7 @@ func follow(dt: float) -> void:
 		# POV : la caméra suit le regard du rider, collée à la planche, y compris en looping,
 		# vrille ou rotation (orientation complète, pas seulement le cap)
 		var hb: Basis = player.hull.global_transform.basis.orthonormalized()
-		var want := hb * Basis(Vector3.UP, player.side * 0.12 + orbit.x + rear_a) * Basis(Vector3.RIGHT, -0.16 + orbit.y)
+		var want := hb * Basis(Vector3.UP, player.side * 0.12 + orbit.x + rear_a) * Basis(Vector3.RIGHT, -0.16 - 0.06 * smoothstep(6.0, 14.0, player.vh.length()) + orbit.y)
 		var qa := Quaternion(_pov_q if _pov_ok else want).normalized()
 		_pov_q = Basis(qa.slerp(Quaternion(want.orthonormalized()), 1.0 - exp(-14.0 * dt)))
 		_pov_ok = true

@@ -60,6 +60,8 @@ var goal := Vector2.ZERO
 var has_goal := false
 var lazy := 0.0              # 0 normal .. 1 balade (voile choquée, vitesse réduite)
 var brake := false           # voile à contre : freine (attente avant le départ)
+var aggr := 0.5               # caractère : 0 prudent (cède, s'écarte) .. 1 agressif (force le passage)
+var jibe_only := false       # slalom : changements de bord uniquement en empannage (jamais de virement)
 var twa_up := deg_to_rad(48.0)
 var twa_dn := deg_to_rad(150.0)
 var noise_amp := deg_to_rad(3.0)
@@ -265,7 +267,7 @@ func _decide() -> void:
 		if ab < twa_up:
 			want = s * twa_up
 			if beta * s < -(twa_up - tack_margin) and _man_cd <= 0.0:
-				_start_plan("tack")
+				_start_plan("jibe" if jibe_only else "tack")
 		elif ab > twa_dn:
 			want = s * twa_dn
 			if not same and ab < twa_dn + deg_to_rad(12.0) + tack_margin * 0.5 and _man_cd <= 0.0:
@@ -276,7 +278,7 @@ func _decide() -> void:
 			want = s * ab
 			if _man_cd <= 0.0:
 				# au planing on empanne dès que le but est un peu sous le travers (plus fluide)
-				_start_plan("jibe" if ab > deg_to_rad(78.0 if w.planing > 0.5 else 100.0) else "tack")
+				_start_plan("jibe" if jibe_only or ab > deg_to_rad(78.0 if w.planing > 0.5 else 100.0) else "tack")
 	want += _noise * s
 	want = s * clampf(absf(want), twa_up * 0.95, deg_to_rad(165.0))
 	# fond ou bord de carte devant : on cherche un cap sûr sur ce bord, sinon on change de bord
@@ -297,7 +299,7 @@ func _decide() -> void:
 			if found:
 				break
 		if not found and _plan == "" and _man_cd <= 0.0:
-			_start_plan("jibe" if absf(w.twa) > deg_to_rad(100.0) else "tack")
+			_start_plan("jibe" if jibe_only or absf(w.twa) > deg_to_rad(100.0) else "tack")
 	_want_twa = want
 
 func _start_plan(kind: String) -> void:

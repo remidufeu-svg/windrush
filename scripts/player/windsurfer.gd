@@ -2171,7 +2171,7 @@ func _update_visuals(dt: float) -> void:
 	# gerbes et sillage
 	var speed := vh.length()
 	if spray:
-		spray.emitting = Settings.get_q("spray") and lod == 0 and on_water and speed > 3.0
+		spray.emitting = Settings.get_q("spray") and lod <= 1 and on_water and speed > 3.0
 		# gerbe par bouffées : elle suit les chocs du clapot au lieu d'un jet constant
 		var ts2: float = main.time_s
 		var puff := clampf(0.5 + 0.5 * sin(ts2 * 3.1) * sin(ts2 * 1.7 + 2.0) + 0.35 * sin(ts2 * 8.3 + 0.6), 0.0, 1.0)
@@ -2179,7 +2179,7 @@ func _update_visuals(dt: float) -> void:
 		spray.amount_ratio = clampf((speed - 3.0) / 10.0, 0.05, 1.0) * puff
 		if state == S.JIBE and not jibe_flipped and planing > 0.4:
 			# grosse gerbe derrière le rail dans l'empannage planant
-			spray.emitting = lod == 0 and on_water and speed > 3.0
+			spray.emitting = lod <= 1 and on_water and speed > 3.0
 			spray.amount_ratio = clampf(0.6 + absf(yaw_rate) * 0.6, 0.6, 1.0)
 		var pm0 := spray.process_material as ParticleProcessMaterial
 		pm0.initial_velocity_max = 3.5 + 4.5 * puff
