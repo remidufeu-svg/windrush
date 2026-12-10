@@ -106,6 +106,17 @@ var _hands := {"front": Vector3.ZERO, "back": Vector3.ZERO}
 var _hs_f := 0.0
 var _hs_b := 0.0
 var _harness := [Vector3.ZERO, Vector3.ZERO]
+## perfs : fourreau, lettrage et bouts de harnais ne sont recalculés que quand ce dont ils
+## dépendent change (creux, taille de voile ; gravité vue du gréement, harnais, amure)
+var _kv_key := []
+var _ln_down := Vector3.ZERO
+var _ln_key := []
+## perfs : valeurs par colonne de la grille de la voile (bordure, têtière, profil), une fois par image
+var _c_fu := PackedVector3Array()
+var _c_tu := PackedVector3Array()
+var _c_prof := PackedFloat64Array()
+var _c_hf := PackedFloat64Array()
+var _c_lk := PackedFloat64Array()
 
 
 func _init() -> void:
@@ -526,6 +537,19 @@ func _rebuild() -> void:
 	var a_panel := 0.035 * fl          # frémissement entre lattes
 	var a_leech := 0.07 * fl * _k      # claquement de chute et de bordure
 
+	if _c_fu.size() != COLS:
+		_c_fu.resize(COLS)
+		_c_tu.resize(COLS)
+		_c_prof.resize(COLS)
+		_c_hf.resize(COLS)
+		_c_lk.resize(COLS)
+	for c in COLS:
+		var u: float = COL_U[c]
+		_c_fu[c] = _foot(u, tack, clew)
+		_c_tu[c] = head_l.lerp(head_r, u)
+		_c_prof[c] = pow(u, 0.5) * (1.0 - u) / 0.385 if _rafale else pow(u, 0.75) * (1.0 - u) / 0.3027
+		_c_hf[c] = smoothstep(0.62, 0.96, u)
+		_c_lk[c] = clampf((u - 0.8) / 0.2, 0.0, 1.0)
 	for r in ROWS:
 		var v := float(r) / (ROWS - 1)
 		var rp := _bez3(clew, l1, l2, head_r, v)
@@ -556,23 +580,24 @@ func _rebuild() -> void:
 		if v > BATTENS[BATTENS.size() - 1]:
 			w_panel = sin(PI * (v - b_lo) / (1.0 - b_lo)) * 0.6
 		var block := a_block * sin(tt * 2.3 + v * 5.0)
+		var ws := smoothstep(0.03, 0.08, v) * (1.0 - smoothstep(0.9, 0.97, v))
+		var hv := smoothstep(0.52, 0.82, v)
 		for c in COLS:
 			var u: float = COL_U[c]
 			# Carreau de Coons sur le contour.
-			var fu := _foot(u, tack, clew)
-			var tu := head_l.lerp(head_r, u)
+			var fu := _c_fu[c]
+			var tu := _c_tu[c]
 			var p := fu * (1.0 - v) + tu * v + lp * (1.0 - u) + rp * u \
 				- (tack * ((1.0 - u) * (1.0 - v)) + clew * (u * (1.0 - v)) + head_l * ((1.0 - u) * v) + head_r * (u * v))
 			# retrait au point d'écoute : petit décrochement rentrant sous le bout du wishbone,
 			# puis la bordure repart en diagonale vers le pied de mât
 			# lattes droites : hors bordure et têtière, chaque rangée est une ligne droite
 			# entre guindant et chute (vue de côté)
-			var ws := smoothstep(0.03, 0.08, v) * (1.0 - smoothstep(0.9, 0.97, v))
 			if ws > 0.0:
 				var pl := lp.lerp(rp, u)
 				p.y = lerpf(p.y, pl.y, ws)
 				p.z = lerpf(p.z, pl.z, ws)
-			var prof := pow(u, 0.5) * (1.0 - u) / 0.385 if _rafale else pow(u, 0.75) * (1.0 - u) / 0.3027
+			var prof := _c_prof[c]
 			var dz := p.z - lp.z
 			var x := belly * (depth * prof + dz * sb)
 			x += lp.x * (1.0 - u)
@@ -584,7 +609,7 @@ func _rebuild() -> void:
 				x += block * u * fm
 				var dist := u * chord
 				x += a_panel * w_panel * sin(PI * u) * sin(dist * 9.0 - tt * 11.0 + v * 13.0) * fm
-				var lk := clampf((u - 0.8) / 0.2, 0.0, 1.0)
+				var lk := _c_lk[c]
 				var free := maxf(lk * lk, w_foot * w_foot * sin(PI * u))
 				if _rafale:
 					free = fm * 1.6
@@ -594,7 +619,7 @@ func _rebuild() -> void:
 			# haut de chute au-dessus de la dernière latte : jamais tenu, il faseye toujours un
 			# peu en mouvement (plus fort avec le vent apparent)
 			# chute haute qui faseye : dès le tiers haut, surtout sur le bord de fuite
-			var hf := smoothstep(0.52, 0.82, v) * smoothstep(0.62, 0.96, u)
+			var hf := hv * _c_hf[c]
 			if hf > 0.0:
 				var ah := (0.012 + 0.03 * head_flick) * _k * (1.0 - smoothstep(0.95, 1.0, v))
 				x += ah * hf * (sin(tt * 8.5 + u * 7.0 + v * 21.0) + 0.5 * sin(tt * 14.0 + u * 13.0))
@@ -602,7 +627,28 @@ func _rebuild() -> void:
 			_sv[r * COLS + c] = Vector3(x, p.y, lp.z + dz * cb + zf)
 	_accum_normals(_sv, _si, _sn)
 
-	# Fourreau : section en goutte autour du mât, plus gonflée sous le vent (cambers).
+	# Fourreau et lettrage : seulement quand le creux ou la voile changent
+	var kv_key := [belly, _head_y, _k, _mast_base_y, _race, _rafale, area_m2]
+	if kv_key != _kv_key:
+		_kv_key = kv_key
+		_build_sleeve(belly)
+		_ln_key = []
+
+	# Bouts de harnais : boucles pendantes (gravité dans le repère tournant).
+	var down := Vector3.DOWN
+	if is_inside_tree():
+		down = (_turn.global_transform.basis.inverse() * Vector3.DOWN).normalized()
+	# perfs : recalculés quand la gravité vue du gréement a tourné de plus de ~1,5°
+	var ln_key := [_hooked, _side]
+	if ln_key != _ln_key or down.dot(_ln_down) < 0.99966:
+		_ln_key = ln_key
+		_ln_down = down
+		_build_lines(down)
+	_upload(belly)
+
+
+## Fourreau : section en goutte autour du mât, plus gonflée sous le vent (cambers), et lettrage.
+func _build_sleeve(belly: float) -> void:
 	var kr := ROWS + 2
 	for r in kr:
 		var y: float
@@ -634,10 +680,9 @@ func _rebuild() -> void:
 	_accum_normals(_kv, _ki, _kn)
 	_place_brand(belly)
 
-	# Bouts de harnais : boucles pendantes (gravité dans le repère tournant).
-	var down := Vector3.DOWN
-	if is_inside_tree():
-		down = (_turn.global_transform.basis.inverse() * Vector3.DOWN).normalized()
+
+## Bouts de harnais : boucles pendantes (down = gravité dans le repère tournant).
+func _build_lines(down: Vector3) -> void:
 	for li in 2:
 		var sg := 1.0 if li == 0 else -1.0
 		var a := boom_point(HARNESS_S0, sg)
@@ -687,6 +732,8 @@ func _rebuild() -> void:
 				_lv[cb + k * CORD_S + j] = q + (tan * cos(ang) + side * sin(ang)) * rr
 	_accum_normals(_lv, _li, _ln)
 
+
+func _upload(belly: float) -> void:
 	_mesh.clear_surfaces()
 	_arr[Mesh.ARRAY_VERTEX] = _sv
 	_arr[Mesh.ARRAY_NORMAL] = _sn

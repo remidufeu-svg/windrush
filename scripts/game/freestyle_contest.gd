@@ -216,7 +216,9 @@ func _land(p: Windsurfer, m: Dictionary) -> void:
 	if _chain_t > 0.0 and _last_move != "":
 		bonus = int(CHAINS.get(_last_move + ">" + id, 120))
 		label = MOVES[_last_move].name + " > " + label
-	p._award(int(pts) + bonus, label + " !", "trick", true)
+	# FINS : 150 la première fois, moins si on répète la même figure, +100 si enchaînée
+	var fins := int(Wallet.BASE * [1.0, 0.6, 0.35, 0.2][mini(n, 3)]) + (100 if bonus > 0 else 0)
+	p._award(int(pts) + bonus, label + " !", "trick", true, fins)
 	if embedded and on_figure.is_valid():
 		on_figure.call(id, label, float(int(pts) + bonus))
 	if not clean:

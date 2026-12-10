@@ -121,6 +121,7 @@ var _fly_landed := true
 var combo := 1
 var combo_t := 0.0
 var points_pop := 0
+var fins_pop := 0          # FINS gagnés à cette image (monnaie, voir scripts/core/wallet.gd)
 var _speed_record_kts := 20.0
 var _gust_cd := 0.0
 var _safe_hist: Array = []
@@ -597,6 +598,7 @@ func _step(dt: float) -> void:
 	pump_anim = maxf(pump_anim - dt * PUMP_RATE, 0.0)
 	energy.tick(dt)
 	points_pop = 0
+	fins_pop = 0
 	if combo_t > 0.0:
 		combo_t -= dt
 		if combo_t <= 0.0:
@@ -1429,11 +1431,16 @@ func _fly_update(dt: float) -> void:
 	_tumble_update(dt)
 
 ## Points avec le multiplicateur de combo ; une figure ou un boost relance le combo.
-func _award(pts: int, msg: String, kind: String, chain: bool) -> void:
+## Une figure ("trick") du joueur rapporte aussi des FINS (fins < 0 : barème de base, 150).
+func _award(pts: int, msg: String, kind: String, chain: bool, fins: int = -1) -> void:
 	var gained := pts * combo
 	energy.reward(pts, kind)
 	score += gained
 	points_pop = gained
+	if kind == "trick" and ai == null:
+		var fg := Wallet.for_trick(fins if fins >= 0 else Wallet.BASE, combo)
+		Wallet.add(fg)
+		fins_pop += fg
 	notify.emit(msg + ("  ×%d" % combo if combo > 1 else ""), kind)
 	if chain:
 		combo = mini(combo + 1, 5)
@@ -1768,10 +1775,16 @@ func _land(ws: Vector4) -> void:
 		if turns > 0.8:
 			trick = true
 			var fname := "BACKFLIP" if air_rot > 0.0 else "FRONTFLIP"
-			_award(600 * int(round(turns)), (fname + " !") if turns < 1.5 else ("DOUBLE " + fname + " !"), "trick", true)
+			var nt := int(round(turns))
+			var fl_name := fname + " !"
+			if nt == 2:
+				fl_name = "DOUBLE " + fname + " !"
+			elif nt >= 3:
+				fl_name = "TRIPLE " + fname + " !"
+			_award(600 * nt, fl_name, "trick", true, Wallet.flip_fins(nt))
 		elif spins > 0.8:
 			trick = true
-			_award(500 * int(round(spins)), "HÉLICO !" if spins < 1.5 else "DOUBLE HÉLICO !", "trick", true)
+			_award(500 * int(round(spins)), "HÉLICO !" if spins < 1.5 else "DOUBLE HÉLICO !", "trick", true, Wallet.spin_fins(int(round(spins))))
 		# figures de style : moins de hauteur requise, points selon la difficulté et la tenue
 		var style: Array[String] = []
 		var spts := 0
@@ -1791,7 +1804,7 @@ func _land(ws: Vector4) -> void:
 			trick = true
 			if style.size() > 1:
 				spts = int(spts * (1.0 + 0.35 * (style.size() - 1)))
-			_award(spts, " + ".join(style) + " !", "trick", true)
+			_award(spts, " + ".join(style) + " !", "trick", true, Wallet.BASE * style.size())
 		_style_reset()
 		# réception propre (à plat, dans l'axe) : la planche repart plus vite
 		if absf(e) < 0.35 and absf(spin_err) < 0.35 and not soft_off and (h > 0.6 or trick):
@@ -2445,6 +2458,7 @@ func hud_data() -> Dictionary:
 		"combo": combo,
 		"combo_t": clampf(combo_t / 8.0, 0.0, 1.0),
 		"points_pop": points_pop,
+		"fins_pop": fins_pop,
 		"force_ratio": force_ratio,
 		"lean": lean,
 		"hooked": hooked,

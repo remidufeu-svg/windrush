@@ -5,15 +5,15 @@ extends Node
 ## (lancé depuis l'éditeur ; sinon user://perf_log.txt).
 ## F9 : banc d'essai, coupe chaque réglage graphique tour à tour et note le gain de temps GPU.
 ## Résolution dynamique (Settings.q "render_auto", vrai par défaut) : si le GPU dépasse le budget
-## de 45 images/s, l'échelle de rendu 3D descend par petits pas (jusqu'à RS_MIN), puis remonte
+## de 60 images/s, l'échelle de rendu 3D descend par petits pas (jusqu'à RS_MIN), puis remonte
 ## vers le réglage "render_scale" dès qu'il y a de la marge.
 
 const EVERY := 2.0
 const BENCH_KEYS := ["shadows", "ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction",
 	"ocean_caustics", "gust_patches", "shore_waves", "clouds", "fog", "glow", "grading", "grain", "chromatic",
 	"sun_rays", "speed_lines", "wake", "rider", "props", "weather_fx", "droplets"]
-const GPU_HIGH := 20.0     # ms : au-dessus, on baisse la résolution (45 images/s = 22,2 ms)
-const GPU_LOW := 15.5      # ms : en dessous, on remonte
+const GPU_HIGH := 15.0     # ms : au-dessus, on baisse la résolution (60 images/s = 16,7 ms)
+const GPU_LOW := 11.5      # ms : en dessous, on remonte
 const RS_MIN := 0.67
 const RS_DOWN := 0.04
 const RS_UP := 0.02
@@ -57,7 +57,18 @@ func _ready() -> void:
 	if f:
 		f.store_line("# %s | %s | %s | ecran %s" % [Time.get_datetime_string_from_system(), RenderingServer.get_video_adapter_name(),
 			RenderingServer.get_video_adapter_api_version(), str(DisplayServer.screen_get_size())])
+		f.store_line("# processeur %s (%d fils) | debug %s | threads rendu %s | banc gdscript %.1f ms" % [OS.get_processor_name(), OS.get_processor_count(), OS.is_debug_build(), ProjectSettings.get_setting("rendering/driver/threads/thread_model", 1), _cpu_bench()])
 		f.store_line("# img = temps moyen par image ; cpu = pire temps des scripts sur la seconde ; scripts = moyenne par image")
+
+## Vitesse du processeur pour les scripts : boucle fixe de calcul (à comparer d'une machine à l'autre).
+static func _cpu_bench() -> float:
+	var t0 := Time.get_ticks_usec()
+	var acc := Vector3.ZERO
+	var x := 0.0
+	for i in 200000:
+		x += sin(float(i) * 0.001)
+		acc += Vector3(x, 1.0, 0.5).normalized()
+	return (Time.get_ticks_usec() - t0) / 1000.0 + acc.x * 0.0
 
 func _gpu_ms() -> float:
 	var vp := get_viewport().get_viewport_rid()

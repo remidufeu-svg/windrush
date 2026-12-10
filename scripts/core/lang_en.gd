@@ -575,6 +575,7 @@ const P := {
 	"record  ": "record  ",
 	"TEMPS ": "TIME ",
 	"DOUBLE ": "DOUBLE ",
+	"TRIPLE ": "TRIPLE ",
 	"Auto  ": "Auto  ",}
 
 ## Séparateurs essayés dans l'ordre : [français, anglais].

@@ -61,6 +61,10 @@ var _en_prev := 1.0
 var _en_still := 9.0            # temps depuis le dernier mouvement de la jauge
 var _en_a := 0.0                # opacité de la jauge
 var _en_flash := 0.0            # éclat bref quand on en gagne
+# FINS (monnaie, scripts/core/wallet.gd) : solde en haut à droite, sous les FPS
+var _fins_shown := -1.0
+var _fins_gain := 0             # FINS gagnés récemment, cumulés
+var _fins_gain_t := 9.0
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -84,6 +88,10 @@ func update_data(d: Dictionary) -> void:
 	if pp > 0:
 		_gain = (_gain if _gain_t < 1.2 else 0) + pp
 		_gain_t = 0.0
+	var fp := int(d.get("fins_pop", 0))
+	if fp > 0:
+		_fins_gain = (_fins_gain if _fins_gain_t < 1.4 else 0) + fp
+		_fins_gain_t = 0.0
 	queue_redraw()
 
 func notify(text: String, kind: String = "info") -> void:
@@ -253,6 +261,15 @@ func _process(delta: float) -> void:
 		var rate := maxf(absf(sc - _score_shown) * 6.0, 40.0)
 		_score_shown = move_toward(_score_shown, sc, rate * delta)
 	_gain_t += delta
+	var fb := float(Wallet.get_balance())
+	if _fins_shown < 0.0:
+		_fins_shown = fb
+	elif _fins_shown != fb:
+		_fins_shown = move_toward(_fins_shown, fb, maxf(absf(fb - _fins_shown) * 5.0, 60.0) * delta)
+		queue_redraw()
+	if _fins_gain_t < 2.0:
+		_fins_gain_t += delta
+		queue_redraw()
 	_energy_process(delta)
 	if not _fall_msg.is_empty():
 		_fall_msg.t += delta
@@ -334,6 +351,7 @@ func _draw() -> void:
 		_draw_pops(vp)
 		_draw_planing(vp)
 		_draw_fps(vp)
+		_draw_fins(vp)
 	_draw_notifs(vp)
 	_draw_fall_msg(vp)
 
@@ -1260,6 +1278,55 @@ func _draw_fps(vp: Vector2) -> void:
 	var y := _p(MARGIN) + _p(24)
 	var lw := _t(Vector2(x, y), "fps", 11, WHITE_DIM, 1, 2)
 	_t(Vector2(x - lw - _p(6), y), str(roundi(_fps_smooth)), 24, col, 1, 1)
+
+# --- FINS : solde de la monnaie, en haut à droite -------------------------------
+# Pièce maison : jeton hexagonal (angles vifs, pas de rond) frappé d'un aileron de planche.
+
+func _draw_fins(vp: Vector2) -> void:
+	var x := vp.x - _p(MARGIN)
+	var y := _p(MARGIN) + _p(24)
+	if bool(UITheme.qget("show_fps", true)):
+		y += _p(34)
+	var g := clampf(1.0 - _fins_gain_t / 0.5, 0.0, 1.0)   # éclat à chaque gain
+	var lw := _t(Vector2(x, y), "fins", 11, WHITE_DIM, 1, 2)
+	var nw := _t(Vector2(x - lw - _p(6), y), _thousands(roundi(maxf(_fins_shown, 0.0))), 24, WHITE, 1, 1)
+	var r := _p(13.0) * (1.0 + 0.18 * g)
+	var c := Vector2(x - lw - nw - _p(12) - r, y - _p(8))
+	fin_coin(self, c, r, g)
+	if _fins_gain > 0 and _fins_gain_t < 1.4:
+		var a := clampf((1.4 - _fins_gain_t) / 0.4, 0.0, 1.0)
+		_t(Vector2(x, y + _p(22) + _p(8) * _fins_gain_t), "+" + _thousands(_fins_gain), 15, Color(WHITE, a), 1, 1)
+
+## Dessine la pièce FINS (réutilisable ailleurs : menu, futur magasin). flash 0..1 = remplissage.
+static func fin_coin(ci: CanvasItem, c: Vector2, r: float, flash: float = 0.0) -> void:
+	var hexa := PackedVector2Array()
+	for i in 6:
+		var ang := PI / 6.0 + TAU * float(i) / 6.0
+		hexa.append(c + Vector2(cos(ang), sin(ang)) * r)
+	var shade := Color(0.0, 0.03, 0.08, 0.55)
+	var ring := hexa.duplicate()
+	ring.append(hexa[0])
+	var w := maxf(1.5, r * 0.13)
+	ci.draw_polyline(ring, shade, w + maxf(1.5, r * 0.12), true)
+	ci.draw_colored_polygon(hexa, Color(1.0, 0.99, 0.97, 0.1 + 0.55 * flash))
+	ci.draw_polyline(ring, Color(1.0, 0.99, 0.97), w, true)
+	# aileron : base plate en bas, bord d'attaque courbe qui file vers la pointe en arrière
+	var fin := PackedVector2Array()
+	var b0 := Vector2(-0.42, 0.42)
+	var b1 := Vector2(0.18, 0.42)
+	var tip := Vector2(0.40, -0.52)
+	var n := 7
+	for i in n + 1:   # bord d'attaque bombé (Bézier quadratique)
+		var k := float(i) / n
+		var q := b0.lerp(Vector2(-0.30, -0.36), k).lerp(Vector2(-0.30, -0.36).lerp(tip, k), k)
+		fin.append(c + q * r)
+	for i in range(1, n):   # bord de fuite légèrement creusé
+		var k := float(i) / n
+		var q := tip.lerp(Vector2(0.10, -0.05), k).lerp(Vector2(0.10, -0.05).lerp(b1, k), k)
+		fin.append(c + q * r)
+	fin.append(c + b1 * r)
+	var col := Color(1.0, 0.99, 0.97).lerp(Color(0.0, 0.03, 0.08), 0.85 * flash)
+	ci.draw_colored_polygon(fin, col)
 
 # --- Notifications (haut, texte seul) -------------------------------------------
 
