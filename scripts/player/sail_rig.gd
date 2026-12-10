@@ -1040,7 +1040,7 @@ func _make_materials() -> void:
 	# réfraction : ce qu'on voit à travers la toile (fenêtre, monofilm) est flou et
 	# légèrement déformé par la trame ; une seule copie d'écran, coût faible
 	_mat_sail.refraction_enabled = true
-	_mat_sail.refraction_scale = 0.015
+	_mat_sail.refraction_scale = 0.008
 	# trame fine du monofilm / dacron (UV2 en ~20 cm)
 	G.add_micro_uv2(_mat_sail, "weave", 1.2)
 
@@ -1169,8 +1169,8 @@ static func _sail_image(acc: Color) -> Image:
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var teal := Color(0.03, 0.3, 0.33, 0.92)
 	var teal_dk := Color(0.02, 0.18, 0.21, 0.94)
-	var white := Color(0.95, 0.97, 0.98, 0.62)
-	var clear := Color(0.92, 0.95, 0.97, 0.12)
+	var white := Color(0.95, 0.97, 0.98, 0.28)
+	var clear := Color(0.92, 0.95, 0.97, 0.06)
 	var trim := Color(0.06, 0.08, 0.09, 0.96)
 	var bat := Color(acc.r, acc.g, acc.b, 0.97)
 	for y in h:
@@ -1186,7 +1186,7 @@ static func _sail_image(acc: Color) -> Image:
 				c = white
 				# coutures verticales du monofilm
 				if fposmod(u * 5.0, 1.0) < 0.025:
-					c = Color(0.55, 0.62, 0.64, 0.8)
+					c = Color(0.55, 0.62, 0.64, 0.5)
 				var fade := smoothstep(hi - 0.08, hi, v)
 				var dot := fposmod(u * 90.0, 1.0) < 0.5 and fposmod(v * 180.0, 1.0) < 0.5
 				if fade > 0.0 and (dot or fade > 0.8):
@@ -1212,7 +1212,7 @@ static func _race_image() -> Image:
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var violet := Color(0.24, 0.12, 0.62, 0.9)
 	var red := Color(0.86, 0.16, 0.16, 0.88)
-	var white := Color(0.96, 0.96, 0.97, 0.86)
+	var white := Color(0.96, 0.96, 0.97, 0.38)
 	var navy := Color(0.06, 0.08, 0.32, 0.96)
 	var turq := Color(RACE_TURQ.r, RACE_TURQ.g, RACE_TURQ.b, 0.95)
 	var clear := Color(0.92, 0.95, 0.97, 0.12)
@@ -1229,7 +1229,7 @@ static func _race_image() -> Image:
 			if v < 0.33 - 0.04 * u and v > 0.12:
 				c = white
 				if u > 0.55:
-					c = white.lerp(clear, smoothstep(0.55, 0.9, u) * 0.6)
+					c = white.lerp(clear, smoothstep(0.55, 0.9, u) * 0.8)
 			# panneaux rouges en bordure (coupe en biais) et liseré turquoise
 			if v < 0.12 - 0.06 * u:
 				c = red
@@ -1252,7 +1252,7 @@ static func _rafale_image() -> Image:
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var teal := Color(RAFALE_TEAL.r, RAFALE_TEAL.g, RAFALE_TEAL.b, 0.9)
 	var teal_dk := Color(0.01, 0.1, 0.12, 0.93)
-	var white := Color(0.96, 0.97, 0.97, 0.86)
+	var white := Color(0.96, 0.97, 0.97, 0.42)
 	var dark := Color(0.04, 0.05, 0.06, 0.95)
 	var orange := Color(RAFALE_ORANGE.r, RAFALE_ORANGE.g, RAFALE_ORANGE.b, 0.92)
 	for y in h:
@@ -1288,7 +1288,7 @@ static func _rafale_image() -> Image:
 static func _fps_window(c: Color, u: float, v: float) -> Color:
 	var k := _window(u, v, 0.06, 0.36, 0.035, 0.105)
 	if k == 1:
-		return Color(0.9, 0.94, 0.96, 0.1)
+		return Color(0.9, 0.94, 0.96, 0.04)
 	if k == 2:
 		return Color(0.12, 0.14, 0.15, 0.95)
 	return c
