@@ -461,7 +461,19 @@ const STORM_MUSIC_PATH := "res://assets/music/storm_music.ogg"
 const STORM_MUSIC_DB := -5.0
 var _storm: AudioStreamPlayer = null
 var _storm_gain := 0.0
-var storm_music_force := false   # le fil menu peut l'allumer pendant l'intro du challenge
+var storm_music_force := false
+## Musique des courses (Race) et du mode Vitesse : Ben Fox - Midnight Espresso, 32 mesures
+## pleines (113 BPM) en boucle.
+const RACE_MUSIC_PATH := "res://assets/music/race_music.ogg"
+const RACE_MUSIC_DB := -6.0
+var _race_mus: AudioStreamPlayer = null
+var _race_gain := 0.0
+## Musique des modes Vague et Freestyle : Ziskoe - Shake It, 32 mesures (127 BPM) en boucle,
+## de la reprise (2:31) jusqu'à la montée qui ramène au drop.
+const WAVE_MUSIC_PATH := "res://assets/music/wave_music.ogg"
+const WAVE_MUSIC_DB := -6.0
+var _wave_mus: AudioStreamPlayer = null
+var _wave_gain := 0.0   # le fil menu peut l'allumer pendant l'intro du challenge
 var _music_lp: AudioEffectLowPassFilter = null
 var _music_cut := 20000.0
 var _music_gain := 0.0
@@ -506,21 +518,44 @@ func _build_music() -> void:
 	_music.bus = "Musique"
 	_music.volume_db = -80.0
 	add_child(_music)
+	_storm = _track_player(STORM_MUSIC_PATH, "MusiqueStorm")
+	_race_mus = _track_player(RACE_MUSIC_PATH, "MusiqueCourse")
+	_wave_mus = _track_player(WAVE_MUSIC_PATH, "MusiqueVague")
+
+
+func _track_player(path: String, nm: String) -> AudioStreamPlayer:
 	var ss: AudioStream = null
-	if ResourceLoader.exists(STORM_MUSIC_PATH):
-		ss = load(STORM_MUSIC_PATH) as AudioStream
-	elif FileAccess.file_exists(STORM_MUSIC_PATH):
-		ss = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(STORM_MUSIC_PATH))
-	if ss != null:
-		if ss is AudioStreamOggVorbis or ss is AudioStreamMP3:
-			ss.loop = true
-			ss.loop_offset = 0.0
-		_storm = AudioStreamPlayer.new()
-		_storm.name = "MusiqueStorm"
-		_storm.stream = ss
-		_storm.bus = "Musique"
-		_storm.volume_db = -80.0
-		add_child(_storm)
+	if ResourceLoader.exists(path):
+		ss = load(path) as AudioStream
+	elif FileAccess.file_exists(path):
+		ss = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(path))
+	if ss == null:
+		return null
+	if ss is AudioStreamOggVorbis or ss is AudioStreamMP3:
+		ss.loop = true
+		ss.loop_offset = 0.0
+	var p := AudioStreamPlayer.new()
+	p.name = nm
+	p.stream = ss
+	p.bus = "Musique"
+	p.volume_db = -80.0
+	add_child(p)
+	return p
+
+
+## Fondu d'une musique de mode : renvoie le nouveau gain.
+func _track_fade(p: AudioStreamPlayer, g: float, on: bool, base_db: float, dt: float) -> float:
+	if p == null:
+		return 0.0
+	var tg := 1.0 if on else 0.0
+	if on and not p.playing:
+		p.play(0.0)
+		g = maxf(g, 0.6)
+	g = move_toward(g, tg, dt / (0.5 if tg > g else 2.5))
+	p.volume_db = base_db + linear_to_db(maxf(g, 0.0001))
+	if g <= 0.001 and p.playing and not on:
+		p.stop()
+	return g
 
 
 ## Musique des menus : démarre sur le premier beat, passe-bas selon l'écran (ouverte sur
@@ -551,17 +586,20 @@ func _music_update(dt: float) -> void:
 	var ch = main.get("challenge") if main != null else null
 	var storm_on := storm_music_force or (ch != null and is_instance_valid(ch)
 		and bool(ch.get("active")) and not bool(ch.get("done")))
-	if storm_on:
+	# Course (jusqu'à l'arrivée) et mode Vitesse : musique des courses
+	var rc = main.get("race") if main != null else null
+	var dc = main.get("disc") if main != null else null
+	var race_on := (rc != null and is_instance_valid(rc) and bool(rc.get("active"))
+		and str(rc.get("phase")) != "finished") \
+		or (dc != null and is_instance_valid(dc) and str(dc.get("id")) == "speed")
+	race_on = race_on and not storm_on
+	var did: String = str(dc.get("id")) if dc != null and is_instance_valid(dc) else ""
+	var wave_on := (did == "wave" or did == "freestyle") and not storm_on and not race_on
+	if storm_on or race_on or wave_on:
 		gain = 0.0
-	if _storm != null:
-		var sg := 1.0 if storm_on else 0.0
-		if sg > 0.0 and not _storm.playing:
-			_storm.play(0.0)
-			_storm_gain = maxf(_storm_gain, 0.6)
-		_storm_gain = move_toward(_storm_gain, sg, dt / (0.5 if sg > _storm_gain else 2.5))
-		_storm.volume_db = STORM_MUSIC_DB + linear_to_db(maxf(_storm_gain, 0.0001))
-		if _storm_gain <= 0.001 and _storm.playing and sg == 0.0:
-			_storm.stop()
+	_storm_gain = _track_fade(_storm, _storm_gain, storm_on, STORM_MUSIC_DB, dt)
+	_race_gain = _track_fade(_race_mus, _race_gain, race_on, RACE_MUSIC_DB, dt)
+	_wave_gain = _track_fade(_wave_mus, _wave_gain, wave_on, WAVE_MUSIC_DB, dt)
 	# coupure lissée en échelle log ; fondu de sortie 2 s
 	_music_cut = exp(lerpf(log(_music_cut), log(cut), clampf(dt * 2.5, 0.0, 1.0)))
 	if _music_lp != null:
@@ -576,7 +614,7 @@ func _music_update(dt: float) -> void:
 	var ai := AudioServer.get_bus_index("Ambiance")
 	if ai != -1:
 		_duck = move_toward(_duck, 0.0, DUCK_RECOVER_DB_S * dt)
-		AudioServer.set_bus_volume_db(ai, AMB_BUS_DB + MENU_DUCK_DB * _music_gain - 3.0 * _storm_gain + _duck)
+		AudioServer.set_bus_volume_db(ai, AMB_BUS_DB + MENU_DUCK_DB * _music_gain - 3.0 * maxf(maxf(_storm_gain, _race_gain), _wave_gain) + _duck)
 	if _music_gain <= 0.001 and _music.playing and gain == 0.0:
 		_music.stop()
 

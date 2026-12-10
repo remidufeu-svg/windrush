@@ -18,8 +18,19 @@ class FakeChallenge:
 	var active := false
 	var done := false
 
+class FakeRace:
+	extends Node
+	var active := false
+	var phase := ""
+
+class FakeDisc:
+	extends Node
+	var id := ""
+
 class FakeMain:
 	extends Node
+	var disc := FakeDisc.new()
+	var race := FakeRace.new()
 	var challenge := FakeChallenge.new()
 	var terrain: Terrain
 	var waves = null
@@ -95,6 +106,7 @@ func _process(dt: float) -> void:
 		if t > 13.0:
 			pl.state = Windsurfer.S.SAILING
 	elif t < 24.0:
+		m.disc.id = "freestyle" if t < 21.0 else ""
 		tw = 11.0
 		speed = 10.0
 		if t > 16.0 and _once("air"):
@@ -114,6 +126,8 @@ func _process(dt: float) -> void:
 			pl.state = Windsurfer.S.SAILING
 			sfx.play("pump")
 	elif t < 31.0:
+		m.race.active = t < 29.0
+		m.race.phase = "racing"
 		tw = 7.0
 		speed = 6.0
 		pl.pos = Vector3(0, 0, -150)
@@ -141,7 +155,7 @@ func _process(dt: float) -> void:
 			if g > 0.02:
 				s += "%s:%.2f " % [n.replace("_loop", ""), g]
 		if sfx._music:
-			s += "| music %.2f cut %d storm %.2f " % [sfx._music_gain, int(sfx._music_cut), sfx._storm_gain]
+			s += "| music %.2f cut %d storm %.2f race %.2f wave %.2f " % [sfx._music_gain, int(sfx._music_cut), sfx._storm_gain, sfx._race_gain, sfx._wave_gain]
 		print(s + "| lp %d duck %.1f" % [int(sfx._wind_lp.cutoff_hz if sfx._wind_lp else -1), sfx._duck])
 	if sfx._breath_cd > 0.0 and _once("breath_seen_%d" % int(sfx._breath_cd * 0)):
 		print("BREATH at t=%.1f cd %.1f" % [t, sfx._breath_cd])

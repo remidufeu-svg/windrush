@@ -228,10 +228,12 @@ func _make_main() -> Control:
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(logo)
 	v.add_child(_spacer(26))
-	v.add_child(_button("Jouer", _open_modes, "AccentButton"))
-	v.add_child(_spacer(10))
-	v.add_child(_button("Réglages", _open_settings))
-	v.add_child(_button("Quitter", _quit))
+	# boutons de la largeur du logo : rien ne dépasse à droite
+	var bw := logo.custom_minimum_size.x
+	for b in [_button("Jouer", _open_modes, "AccentButton"), _spacer(10), _button("Réglages", _open_settings), _button("Quitter", _quit)]:
+		if b is Button:
+			(b as Button).custom_minimum_size.x = minf(bw, _p(340))
+		v.add_child(b)
 	return v
 
 ## Les modes, sur la même map pour l'instant : [action, titre, logo, description, aperçu].

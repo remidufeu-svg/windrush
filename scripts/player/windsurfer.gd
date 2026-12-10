@@ -2275,9 +2275,6 @@ func hud_data() -> Dictionary:
 		"apparent_wind_kts": app_wind.length() * MS_TO_KTS,
 		"wind_from_deg": Settings.wind_from_deg,
 		"gust": gust,
-			if _jibe_win >= 0.0:
-				# la barre du parallélogramme se vide pendant la seconde de validation
-				return {"id": "jibe_go", "action": "manoeuvre", "text": "Validez : la voile passe devant", "fill": clampf(_jibe_win / JIBE_WIN, 0.0, 1.0), "urgent": true}
 		"state": state_name(),
 		"height_m": maxf(pos.y - water_h, 0.0) if state == S.AIR else 0.0,
 		"air_time": air_time if state == S.AIR else 0.0,
@@ -2320,6 +2317,9 @@ func _prompt() -> Dictionary:
 		S.JIBE:
 			if jibe_flipped:
 				return {"id": "jibe_out", "action": "abattre", "text": "Sortez de l'empannage", "fill": 1.0, "urgent": false}
+			if _jibe_win >= 0.0:
+				# la barre du parallélogramme se vide pendant la seconde de validation
+				return {"id": "jibe_go", "action": "manoeuvre", "text": "Validez : la voile passe devant", "fill": clampf(_jibe_win / JIBE_WIN, 0.0, 1.0), "urgent": true}
 			var k := clampf((jibe_phi - (win_min - 1.2)) / 1.2, 0.0, 1.0)
 			if planing > 0.35 and _lay < 0.7:
 				return {"id": "jibe_lay", "action": "manoeuvre", "text": "Maintenez : couchez la voile", "fill": _lay, "urgent": false}

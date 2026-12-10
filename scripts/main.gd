@@ -433,10 +433,9 @@ func _set_storm(on: bool) -> void:
 	storm = on
 	if not on:
 		challenge.stop()
-	# sticker du STORM CHALLENGE sur la voile, seulement pendant le défi
+	# remi 16h50 : plus de sticker du logo sur la voile (on le revoyait en petit après l'intro)
 	if player and player.rig:
-		var tex: Texture2D = load(StormChallenge.LOGO_PATH) if (on and ResourceLoader.exists(StormChallenge.LOGO_PATH)) else null
-		player.rig.set_sticker(tex.get_image() if tex else null)
+		player.rig.set_sticker(null)
 	waves.shore_on = true if on else Settings.get_q("shore_waves")
 	# remi 16h22 : vagues bien plus grosses, tempête plus forte, plus de brume
 	waves.swell_boost = 1.8 if on else 1.0
@@ -459,6 +458,8 @@ func _set_storm(on: bool) -> void:
 			player.apply_gear()
 
 func _enter_game(intro: bool = true) -> void:
+	# la mer plate de l'accueil est rendue avant que le mode règle la sienne
+	_menu_demo_stop()
 	paused = false
 	menu.hide_all()
 	forecast.visible = false
@@ -643,8 +644,29 @@ func _menu_scene(dt: float) -> void:
 		_menu_far = Vector3.ZERO
 	_menu_camera(shot, dt)
 
+## Mer plate pour la scène de l'accueil (remi 16h40) : houle presque nulle, léger clapot, pas de
+## vagues de bord. Les réglages de la mer sont rendus en quittant l'accueil.
+var _menu_sea_saved := {}
+func _menu_sea(on: bool) -> void:
+	if on:
+		_menu_sea_saved = {"boost": waves.swell_boost, "chop": waves.chop, "shore": waves.shore_on}
+		waves.swell_boost = 0.08
+		waves.chop = 0.4
+		waves.shore_on = false
+	elif not _menu_sea_saved.is_empty():
+		waves.swell_boost = _menu_sea_saved.boost
+		waves.chop = _menu_sea_saved.chop
+		waves.shore_on = _menu_sea_saved.shore
+		_menu_sea_saved = {}
+	else:
+		return
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if ocean:
+		ocean.update_waves()
+
 func _menu_demo_start() -> void:
 	_menu_demo = true
+	_menu_sea(true)
 	stage.visible = false
 	player.visible = true
 	_menu_respawn()
@@ -662,7 +684,10 @@ func _menu_respawn() -> void:
 	player.hooked = true
 
 func _menu_demo_stop() -> void:
+	if not _menu_demo:
+		return
 	_menu_demo = false
+	_menu_sea(false)
 	_menu_shot = -1
 	Input.action_release("border")
 	Input.action_release("deborder")
