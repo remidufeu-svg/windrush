@@ -199,6 +199,8 @@ int wake_seg(vec2 p) {
 		vec2 dq = p - a - ab * t;
 		float dd = dot(dq, dq);
 		if (i == 0 && dot(p - a, ab) < 0.0) continue;
+		// force négative = reprise après un saut : pas de trace entre ce point et le précédent
+		if (wake_pts[i].w < 0.0) continue;
 		if (dd < best) {
 			best = dd;
 			bi = i;
@@ -207,20 +209,8 @@ int wake_seg(vec2 p) {
 	return best > 144.0 ? -1 : bi;
 }
 
-// sillage au point p, mesuré sur le segment si ; full = false : hauteur seule (pour la pente)
-vec2 wake_eval(vec2 p, int si, bool full) {
-	if (si < 0) return vec2(0.0);
-	vec4 a = wake_pts[si];
-	vec4 b = wake_pts[si + 1];
-	vec2 ab = b.xy - a.xy;
-	float l2 = max(dot(ab, ab), 1e-4);
-	float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
-	vec2 bq = a.xy + ab * t;
-	float best = length(p - bq);
-	float bage = mix(a.z, b.z, t);
-	float bstr = mix(a.w, b.w, t);
-	float along = (float(si) + t) * 1.8;
-	vec2 bdir = ab / sqrt(l2);
+// forme du sillage autour du segment le plus proche : commune au joueur et aux IA
+vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq, vec2 bdir, bool full) {
 	if (best > 12.0 || bstr <= 0.0) return vec2(0.0);
 	// côté sous le vent (le vent pousse vers wind_dir) : la gerbe y est plus forte
 	vec2 side_v = vec2(-bdir.y, bdir.x);
@@ -263,6 +253,68 @@ vec2 wake_eval(vec2 p, int si, bool full) {
 	return vec2(h, foam);
 }
 
+// Sillages des IA : même forme, même relief, même écume que le joueur (wake_shape), sur 10
+// points par IA (tête + 9, un tous les 5 m) ; boîte englobante testée d'abord.
+// segment le plus proche pour l'IA k : indice dans ai_tr, ou -1
+int ai_seg(vec2 p, int k) {
+	vec4 bx = ai_tr_box[k];
+	if (bx.w < 2.0) return -1;
+	vec2 dq0 = p - bx.xy;
+	if (dot(dq0, dq0) > bx.z * bx.z) return -1;
+	int n = int(bx.w);
+	int o = k * 10;
+	vec2 hd = ai_tr[o].xy - ai_tr[o + min(2, n - 1)].xy;
+	if (dot(hd, hd) > 0.01 && dot(p - ai_tr[o].xy, normalize(hd)) > 0.0) return -1;
+	float best = 1e9;
+	int bi = -1;
+	for (int i = 0; i < 9; i++) {
+		if (i + 1 >= n) break;
+		vec2 a = ai_tr[o + i].xy;
+		vec2 ab = ai_tr[o + i + 1].xy - a;
+		float l2 = max(dot(ab, ab), 1e-4);
+		if (i == 0 && dot(p - a, ab) < 0.0) continue;
+		if (ai_tr[o + i].w < 0.0) continue;
+		float t = clamp(dot(p - a, ab) / l2, 0.0, 1.0);
+		vec2 dq = p - a - ab * t;
+		float dd = dot(dq, dq);
+		if (dd < best) {
+			best = dd;
+			bi = o + i;
+		}
+	}
+	return best > 144.0 ? -1 : bi;
+}
+
+vec2 ai_eval(vec2 p, int gi, bool full) {
+	if (gi < 0) return vec2(0.0);
+	vec4 a = ai_tr[gi];
+	vec4 b = ai_tr[gi + 1];
+	vec2 ab = b.xy - a.xy;
+	float l2 = max(dot(ab, ab), 1e-4);
+	float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
+	vec2 bq = a.xy + ab * t;
+	return wake_shape(p, length(p - bq), mix(a.z, b.z, t), mix(abs(a.w), abs(b.w), t),
+		(float(gi % 10) + t) * 5.0, bq, ab / sqrt(l2), full);
+}
+
+// sillage au point p, mesuré sur le segment si ; full = false : hauteur seule (pour la pente)
+vec2 wake_eval(vec2 p, int si, bool full) {
+	if (si < 0) return vec2(0.0);
+	vec4 a = wake_pts[si];
+	vec4 b = wake_pts[si + 1];
+	vec2 ab = b.xy - a.xy;
+	float l2 = max(dot(ab, ab), 1e-4);
+	float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
+	vec2 bq = a.xy + ab * t;
+	float best = length(p - bq);
+	float bage = mix(a.z, b.z, t);
+	float bstr = mix(abs(a.w), abs(b.w), t);
+	float along = (float(si) + t) * 1.8;
+	vec2 bdir = ab / sqrt(l2);
+	return wake_shape(p, best, bage, bstr, along, bq, bdir, full);
+}
+
+
 // houle longue du large (> 150 m) : elle s'éteint en arrivant sur les fonds de moins de ~25 m
 float deep_k(vec4 a, vec4 b, float depth) {
 	if (b.z > 0.5 || giga > 0.0 || a.z < 150.0) return 1.0;
@@ -301,41 +353,6 @@ float grp(vec2 p, vec4 a, vec4 b, vec3 zn) {
 	float side = clamp((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0);
 	g *= (0.65 + 0.7 * zn.x) * (1.0 + 0.7 * (zn.y * 2.0 - 1.0) * side);
 	return g * (1.0 + 0.6 * gust_amount * (2.0 * zn.z - 1.0));
-}
-
-// Traînée d'écume d'une IA : bande étroite qui s'élargit et se défait en vieillissant.
-// Peinte dans la surface (suit les vagues) ; boîte englobante testée d'abord (presque gratuit).
-float ai_trail(vec2 p) {
-	float cov = 0.0;
-	for (int k = 0; k < 5; k++) {
-		vec4 bx = ai_tr_box[k];
-		if (bx.w < 2.0) continue;
-		vec2 dq = p - bx.xy;
-		if (dot(dq, dq) > bx.z * bx.z) continue;
-		int n = int(bx.w);
-		float best = 1e9;
-		float bage = 0.0, bstr = 0.0;
-		for (int i = 0; i < 9; i++) {
-			if (i + 1 >= n) break;
-			vec4 a = ai_tr[k * 10 + i];
-			vec4 b = ai_tr[k * 10 + i + 1];
-			vec2 ab = b.xy - a.xy;
-			float l2 = max(dot(ab, ab), 1e-4);
-			float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
-			float dd = length(p - (a.xy + ab * t));
-			if (dd < best) {
-				best = dd;
-				bage = mix(a.z, b.z, t);
-				bstr = mix(a.w, b.w, t);
-			}
-		}
-		// cœur blanc franc derrière la planche, puis bande qui s'élargit et se défait lentement
-		float wdt = 0.55 + bage * 0.16;
-		float x = best / wdt;
-		float st = max(bstr, 0.45);
-		cov = max(cov, exp(-x * x) * st * (1.25 * exp(-bage * 0.07)));
-	}
-	return cov;
 }
 
 void vertex() {
@@ -384,6 +401,9 @@ void vertex() {
 	disp *= bk;
 	crest *= bk;
 	disp.y += wake_eval(p, wake_seg(p), false).x;
+	for (int k = 0; k < 5; k++) {
+		disp.y += ai_eval(p, ai_seg(p, k), false).x;
+	}
 	VERTEX += disp;
 	base_xz = p;
 	v_depth = depth;
@@ -506,6 +526,15 @@ void fragment() {
 			float e = 0.12;
 			grad += vec2(wake_eval(p + vec2(e, 0.0), ws, false).x - wk.x, wake_eval(p + vec2(0.0, e), ws, false).x - wk.x) / e;
 		}
+	}
+	// sillages des IA : même relief et même écume que le joueur
+	for (int k = 0; k < 5; k++) {
+		int gs = ai_seg(p, k);
+		if (gs < 0) continue;
+		vec2 aw = ai_eval(p, gs, true);
+		float e = 0.12;
+		grad += vec2(ai_eval(p + vec2(e, 0.0), gs, false).x - aw.x, ai_eval(p + vec2(0.0, e), gs, false).x - aw.x) / e;
+		wk = vec2(wk.x + aw.x, max(wk.y, aw.y));
 	}
 	// petits remous autour de la planche : l'eau bouge un peu sous et autour du rider
 	vec2 bdl = p - board_fx.xy;
@@ -727,7 +756,6 @@ void fragment() {
 			splash_cov = max(splash_cov, disk * exp(-age * 0.55) * (0.55 + 0.45 * sp4.w));
 		}
 		foam_cov = max(max(max(wc_cov, surf_cov * shore_on), max(edge, shoal)), max(max(giga_cov, reef_cov), max(splash_cov, clamp(wk.y, 0.0, 1.0))));
-		foam_cov = max(foam_cov, min(ai_trail(p), 1.0));
 		foam_cov = clamp(foam_cov + streak * (1.0 - foam_cov), 0.0, 1.0);
 		// tempête : mer blanchie partout, nappes et traînées d'écume de tailles variées
 		if (storm > 0.0) {

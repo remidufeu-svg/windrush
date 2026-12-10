@@ -30,6 +30,8 @@ var _away := {}
 var _away_hit := {}
 var _back := {}
 var _gun_seen := false
+var _tacks := {}               # virements (physique) + passages face au vent (déplacement simplifié)
+var _prev_twa := {}
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -70,6 +72,13 @@ func _process(delta: float) -> void:
 		var st := w.state
 		if _prev_state.get(i, -1) != st and st == Windsurfer.S.FALL:
 			_falls[i] = int(_falls.get(i, 0)) + 1
+		if _prev_state.get(i, -1) != st and st == Windsurfer.S.TACK:
+			_tacks[i] = int(_tacks.get(i, 0)) + 1
+			print("  VIREMENT phys %s twa_prev=%.0f task=%s plan=%s" % [c.pilots[i].nick, rad_to_deg(float(_prev_twa.get(i, 0.0))), str(c.mem[i].get("task", "")), c.pilots[i]._plan])
+		if c._kin[i] and _prev_twa.has(i) and signf(w.twa) != signf(float(_prev_twa[i])) and absf(w.twa) < 1.0:
+			_tacks[i] = int(_tacks.get(i, 0)) + 1
+			print("  VIREMENT kin %s twa %.0f -> %.0f turn=%s task=%s" % [c.pilots[i].nick, rad_to_deg(float(_prev_twa[i])), rad_to_deg(w.twa), str(c._kin_turn[i]), str(c.mem[i].get("task", ""))])
+		_prev_twa[i] = w.twa
 		_prev_state[i] = st
 	if _mode == "race" and not _gun_seen and c.main.race.phase != "prep":
 		_gun_seen = true
@@ -174,6 +183,7 @@ func _report(final: bool) -> void:
 				names.append("%s %.0f s" % [c.pilots[i].nick, float(c.mem[i].fin)])
 			print("ARRIVÉE ", names)
 			print("DEMI-TOURS ", _back)
+		print("VIREMENTS ", _tacks)
 
 var _shot_wait := 0.0
 var _shot_cd := 0

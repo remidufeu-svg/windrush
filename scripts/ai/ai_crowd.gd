@@ -19,13 +19,13 @@ const MAX_AI := 12
 const CIRCUIT_LEN := 430.0
 const RIDER_RANGE := 120.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
 const FULL_RANGE := 110.0      # au-delà (ou hors écran), déplacement simplifié seulement
-const TRAIL_STEP := 8.0        # traînées d'écume peintes sur l'eau : un point tous les 6 m
-const TRAIL_N := 9             # + la position courante = 10 points (ocean.gdshader ai_tr)
+const TRAIL_STEP := 5.0        # sillage peint par la mer (même forme que le joueur) : un point tous les 5 m
+const TRAIL_N := 9             # + la tête (poupe) = 10 points (ocean.gdshader ai_tr, ai_wake)
 const TRAIL_RANGE := 350.0
 const GEAR_RANGE := 900.0
 
 var main: Node
-var mode := ""                 # "" | "free" | "race"
+var mode := ""                 # "" | "free" | "race" | "speed"
 var level := 2                 # course : 1 facile, 2 moyen, 3 difficile
 var riders: Array = []         # Windsurfer
 var pilots: Array = []         # AiPilot
@@ -51,10 +51,12 @@ var _kin_dirty: Array = []
 var _kin_pen: Array = []       # pénalité de vitesse après un changement de bord (s)
 var _kin_cd: Array = []        # sonde de fond / anti-va-et-vient
 var _kin_v: Array = []
+var _kin_turn: Array = []      # slalom : sens de rotation imposé (passe par le vent arrière), 0 = libre
 var _rb: Array = []            # course : bonus/malus de vitesse façon jeu d'arcade (élastique)
 var _rb_cd := 0.0
 var _trails: Array = []        # PackedVector4Array par IA (x, z, instant, force), le plus récent en dernier
 var _trail_on := false
+var _trail_gap: Array = []     # vol/chute depuis le dernier point : la trace reprend à la réception
 
 # course
 var race_order: Array = []     # indices d'IA arrivées, dans l'ordre
@@ -110,8 +112,10 @@ func build(n: int) -> void:
 		_kin_pen.append(0.0)
 		_kin_cd.append(0.0)
 		_kin_v.append(0.0)
+		_kin_turn.append(0.0)
 		_rb.append(0.0)
 		_trails.append(PackedVector4Array())
+		_trail_gap.append(false)
 		if w.rig._mat_sail:
 			w.rig._mat_sail.refraction_enabled = false
 		_built += 1
@@ -171,6 +175,8 @@ func start_free() -> void:
 		p.lazy = 0.0
 		p.brake = false
 		p.configure()
+		# slalom entre les 2 bouées : empannages seulement, jamais de virement (remi)
+		p.jibe_only = true
 		_equip(i, AiGear.choose(_rng, Settings.wind_kts, p.style, p.skill, used))
 		var ab := mark_b - mark_a
 		var t := _rng.randf_range(0.1, 0.9)
@@ -307,6 +313,7 @@ func _to_kin(i: int) -> void:
 	_kin[i] = true
 	_kin_v[i] = w.vh.length()
 	_kin_pen[i] = 0.0
+	_kin_turn[i] = 0.0
 	if w.state != Windsurfer.S.SAILING:
 		w.state = Windsurfer.S.SAILING
 	w.vy = 0.0
@@ -359,7 +366,9 @@ func _kin_step(i: int, dt: float) -> void:
 		if not p._safe_dir(p._dir_of_twa(s * absf(want)), 45.0):
 			flip = true
 	if flip and float(_kin_pen[i]) <= 0.0:
-		var upwind := ab < deg_to_rad(90.0)
+		var upwind := ab < deg_to_rad(90.0) and not p.jibe_only
+		# slalom : on tourne par le vent arrière (empannage), jamais face au vent
+		_kin_turn[i] = s if p.jibe_only else 0.0
 		s = -s
 		w.side = s
 		_kin_pen[i] = 2.5 if upwind else 1.2
@@ -368,6 +377,12 @@ func _kin_step(i: int, dt: float) -> void:
 	want = s * absf(want)
 	var yt := p._from_yaw() + want
 	var err := wrapf(yt - w.yaw, -PI, PI)
+	var kt := float(_kin_turn[i])
+	if kt != 0.0:
+		if absf(err) < 0.2:
+			_kin_turn[i] = 0.0
+		elif signf(err) != kt:
+			err += kt * TAU
 	w.yaw += clampf(err, -1.1 * dt, 1.1 * dt) if float(_kin_pen[i]) <= 0.0 else clampf(err, -2.2 * dt, 2.2 * dt)
 	_kin_pen[i] = maxf(float(_kin_pen[i]) - dt, 0.0)
 	w.twa = wrapf(w.yaw - p._from_yaw(), -PI, PI)
@@ -385,14 +400,29 @@ func _kin_step(i: int, dt: float) -> void:
 func _trail_drop(i: int) -> void:
 	var w: Windsurfer = riders[i]
 	if w.state == Windsurfer.S.AIR or w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER:
+		_trail_gap[i] = true
 		return
 	var tr: PackedVector4Array = _trails[i]
-	var p := Vector2(w.pos.x, w.pos.z)
-	if tr.is_empty() or Vector2(tr[tr.size() - 1].x, tr[tr.size() - 1].y).distance_to(p) >= TRAIL_STEP:
-		tr.append(Vector4(p.x, p.y, main.time_s, clampf((w.vh.length() - 2.0) / 7.0, 0.0, 1.0)))
+	var p := _trail_tail(w)
+	var dl := INF if tr.is_empty() else Vector2(tr[tr.size() - 1].x, tr[tr.size() - 1].y).distance_to(p)
+	if dl >= TRAIL_STEP:
+		# même intensité que le sillage du joueur (wake.gd), avec la même respiration le long de la trace
+		var f := _trail_force(w) * (0.75 + 0.25 * sin(p.x * 0.37 + p.y * 0.11))
+		# force négative = pas de trace entre ce point et le précédent (saut, chute, téléport)
+		if not tr.is_empty() and (_trail_gap[i] or dl > TRAIL_STEP * 3.0):
+			f = -maxf(f, 0.01)
+		_trail_gap[i] = false
+		tr.append(Vector4(p.x, p.y, main.time_s, f))
 		if tr.size() > TRAIL_N:
 			tr.remove_at(0)
 		_trails[i] = tr
+
+## Poupe de la planche (comme wake.gd : le V sort de l'arrière, collé aux rails).
+func _trail_tail(w: Windsurfer) -> Vector2:
+	return Vector2(w.pos.x + sin(w.yaw) * 0.35, w.pos.z + cos(w.yaw) * 0.35)
+
+func _trail_force(w: Windsurfer) -> float:
+	return clampf((w.vh.length() - 0.5) / 6.0, 0.0, 1.0)
 
 func _trail_clear() -> void:
 	if _trail_on and main != null and main.ocean != null:
@@ -417,17 +447,21 @@ func _trail_build(cp: Vector3) -> void:
 		var w: Windsurfer = riders[i]
 		if tr.size() < 1 or cp.distance_to(w.pos) > TRAIL_RANGE + 60.0:
 			continue
+		# le plus récent en premier, comme wake_pts : tête (poupe, âge 0) puis les points posés
 		var c := Vector2.ZERO
 		var n := 0
-		for k in tr.size():
-			var q: Vector4 = tr[k]
-			pts[i * 10 + n] = Vector4(q.x, q.y, now - q.z, q.w)
-			c += Vector2(q.x, q.y)
-			n += 1
 		var head_ok := w.state != Windsurfer.S.AIR and w.state != Windsurfer.S.FALL and w.state != Windsurfer.S.WATER
 		if head_ok:
-			pts[i * 10 + n] = Vector4(w.pos.x, w.pos.z, 0.0, clampf((w.vh.length() - 2.0) / 7.0, 0.0, 1.0))
-			c += Vector2(w.pos.x, w.pos.z)
+			var hp := _trail_tail(w)
+			pts[i * 10] = Vector4(hp.x, hp.y, 0.0, _trail_force(w))
+			c += hp
+			n = 1
+		for k in range(tr.size() - 1, -1, -1):
+			var q: Vector4 = tr[k]
+			if now - q.z > 9.0:
+				break  # même durée de vie que le sillage du joueur (Wake.LIFE)
+			pts[i * 10 + n] = Vector4(q.x, q.y, now - q.z, q.w)
+			c += Vector2(q.x, q.y)
 			n += 1
 		if n < 2:
 			continue
@@ -435,7 +469,8 @@ func _trail_build(cp: Vector3) -> void:
 		var r := 0.0
 		for k in n:
 			r = maxf(r, c.distance_to(Vector2(pts[i * 10 + k].x, pts[i * 10 + k].y)))
-		box[i] = Vector4(c.x, c.y, r + 4.0, float(n))
+		# marge : le V s'ouvre jusqu'à ~7 m de la trace en vieillissant
+		box[i] = Vector4(c.x, c.y, r + 9.0, float(n))
 	main.ocean.set_ai_trails(pts, box)
 	_trail_on = true
 
@@ -553,6 +588,8 @@ func tick(dt: float) -> void:
 		if _buzz_cd <= 0.0:
 			_buzz_cd = _rng.randf_range(10.0, 25.0)
 			_maybe_buzz()
+	elif mode == "speed":
+		_speed_watch_player()
 	else:
 		_race_t += dt
 		_rb_cd -= dt
@@ -580,6 +617,8 @@ func tick(dt: float) -> void:
 		p.brake = false
 		if mode == "free":
 			_free_task(i, dt)
+		elif mode == "speed":
+			_speed_task(i, dt)
 		else:
 			_race_task(i, dt)
 		_avoid_player(i)
@@ -679,6 +718,10 @@ func _stuck_check(i: int, dt: float) -> void:
 
 func _respawn_ai(i: int) -> void:
 	var p := mark_a.lerp(mark_b, _rng.randf_range(0.2, 0.8)) if mode == "free" else Vector2(riders[i].pos.x, riders[i].pos.z)
+	if mode == "speed":
+		var sr: SpeedRun = main.disc.speed
+		p = sr.a - sr.dir * (SpeedRun.RUN_IN + 40.0) + Vector2(-sr.dir.y, sr.dir.x) * float(mem[i].get("lane", 15.0))
+		mem[i].phase = "climb"
 	if mode == "race":
 		var race: Race = main.race
 		var tgt := _race_target(i)
@@ -687,6 +730,8 @@ func _respawn_ai(i: int) -> void:
 			p = race.start_c - race.headings[0] * 90.0
 	p = _wet_point(p)
 	var dir := Vector2(-Settings.wind_to_dir().y, Settings.wind_to_dir().x)
+	if mode == "speed":
+		dir = main.disc.speed.dir
 	_spawn(i, p, dir)
 
 func _on_died(_reason: String, i: int) -> void:
@@ -1044,6 +1089,157 @@ func _race_task(i: int, dt: float) -> void:
 ## Élastique façon jeu de course arcade : si le joueur mène, les IA derrière lui accélèrent
 ## un peu et viennent le titiller ; s'il est dernier, celles qui sont loin devant lèvent un
 ## peu le pied. Discret, et dosé par le niveau (facile : attend plus ; difficile : colle plus).
+# --- Vitesse à plusieurs : couloir de 500 m (SpeedRun) ---------------------------------------
+
+## Vitesse : n IA (count_wanted) dans le couloir de main.disc.speed, niveau lvl (0 = aucune IA).
+## Chacune descend le couloir au largue, est chronométrée comme le joueur (porte de départ ->
+## porte d'arrivée, sans sortir du couloir), remonte au vent par l'extérieur et enchaîne les runs.
+## Classement par meilleure moyenne : speed_ranking().
+func start_speed(lvl: int) -> void:
+	stop()
+	level = clampi(lvl, 0, 3)
+	if level == 0:
+		return
+	var sr: SpeedRun = main.disc.speed if main.get("disc") != null else null
+	if sr == null:
+		return
+	var n := count_wanted()
+	build(n)
+	if n == 0:
+		return
+	mode = "speed"
+	_active = n
+	visible = true
+	_spd_pl_best = 0.0
+	_spd_pl_runs = 0
+	_spd_pl_seen = sr.runs
+	var used := {}
+	var mu: float = [0.0, 0.34, 0.6, 0.86][level]
+	var nrm := Vector2(-sr.dir.y, sr.dir.x)
+	# couloirs fixes de part et d'autre de l'axe (le joueur part au centre), départs étalés
+	var lanes := [-20.0, 20.0, -11.0, 11.0, -26.0, 26.0, -16.0, 16.0, -6.0, 6.0, -29.0, 29.0]
+	for i in n:
+		var p: AiPilot = pilots[i]
+		p.style = "speed"
+		p.skill = clampf(_rng.randfn(mu, 0.07), 0.15, 0.98)
+		p.aggr = clampf(_rng.randfn(0.45, 0.25), 0.0, 1.0)
+		p.lazy = 0.0
+		p.brake = false
+		p.configure()
+		p.jibe_only = false
+		_equip(i, AiGear.choose(_rng, Settings.wind_kts, "speed", p.skill, used))
+		var lane: float = lanes[i % lanes.size()] + _rng.randf_range(-2.0, 2.0)
+		var back := SpeedRun.RUN_IN + 50.0 + 45.0 * float(i)
+		var sp := _wet_point(sr.a - sr.dir * back + nrm * lane)
+		mem[i] = {"phase": "climb", "lane": lane, "rs": signf(lane), "t": 0.0, "peak": 0.0,
+			"prev_u": -1e9, "best": 0.0, "last": 0.0, "runs": 0, "stuck": 0.0}
+		_spawn(i, sp, sr.dir)
+		var w: Windsurfer = riders[i]
+		w.dbg_plane()
+		w.vf = maxf(w.plane_on + 1.5, 7.0)
+		w.vh = Vector3(-sin(w.yaw), 0, -cos(w.yaw)) * w.vf
+		mem[i].phase = "run"
+		p.set_goal(sr.a + sr.dir * (SpeedRun.LENGTH + 90.0) + nrm * lane)
+
+var _spd_pl_best := 0.0
+var _spd_pl_runs := 0
+var _spd_pl_seen := 0
+
+func _speed_watch_player() -> void:
+	var sr: SpeedRun = main.disc.speed
+	if sr.runs != _spd_pl_seen:
+		_spd_pl_seen = sr.runs
+		_spd_pl_runs += 1
+		_spd_pl_best = maxf(_spd_pl_best, sr.last_avg)
+
+func _speed_task(i: int, dt: float) -> void:
+	var sr: SpeedRun = main.disc.speed
+	var m: Dictionary = mem[i]
+	var p: AiPilot = pilots[i]
+	var w: Windsurfer = riders[i]
+	var nrm := Vector2(-sr.dir.y, sr.dir.x)
+	var l := sr.local(w.pos)
+	var u := l.x
+	var lane := float(m.lane)
+	var rs := float(m.rs)
+	var spd := w.vh.length()
+	var down := w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER or w.state == Windsurfer.S.WATERSTART
+	p.lazy = 0.0
+	match str(m.phase):
+		"run":
+			# à fond dans son couloir jusqu'après la porte d'arrivée
+			p.set_goal(sr.a + sr.dir * (SpeedRun.LENGTH + 90.0) + nrm * lane)
+			var pu := float(m.prev_u)
+			if pu < 0.0 and u >= 0.0 and pu > -60.0 and absf(l.y) <= SpeedRun.HALF_W:
+				m.t = -u / maxf(spd, 0.5)
+				m.peak = spd
+				m.timing = true
+			elif bool(m.get("timing", false)):
+				m.t = float(m.t) + dt
+				m.peak = maxf(float(m.peak), spd)
+				if down or absf(l.y) > SpeedRun.HALF_W:
+					m.timing = false
+				elif u >= SpeedRun.LENGTH:
+					var tt := maxf(float(m.t) - (u - SpeedRun.LENGTH) / maxf(spd, 0.5), 0.1)
+					m.last = SpeedRun.LENGTH / tt * SpeedRun.MS_TO_KTS
+					m.best = maxf(float(m.best), float(m.last))
+					m.runs = int(m.runs) + 1
+					m.timing = false
+					_speed_note(i, float(m.last))
+			if u > SpeedRun.LENGTH + 70.0:
+				m.phase = "out"
+				m.timing = false
+		"out":
+			# on sort du couloir de son côté avant de remonter (pas à contre-sens dans le couloir)
+			var g := sr.a + sr.dir * (SpeedRun.LENGTH + 60.0) + nrm * rs * (SpeedRun.HALF_W + 22.0)
+			p.set_goal(g)
+			if absf(l.y) > SpeedRun.HALF_W + 12.0 or Vector2(w.pos.x, w.pos.z).distance_to(g) < 18.0:
+				m.phase = "climb"
+		"climb":
+			# remontée au vent par l'extérieur, jusqu'au-dessus de la zone d'élan
+			var top := sr.a - sr.dir * (SpeedRun.RUN_IN + 30.0) + nrm * rs * (SpeedRun.HALF_W + 22.0)
+			p.set_goal(top)
+			if u < -SpeedRun.RUN_IN or Vector2(w.pos.x, w.pos.z).distance_to(top) < 25.0:
+				m.phase = "turn"
+		"turn":
+			# on revient dans son couloir, cap sur l'élan, puis run
+			var entry := sr.a - sr.dir * (SpeedRun.RUN_IN * 0.5) + nrm * lane
+			p.set_goal(entry)
+			var hd := Vector2(-sin(w.yaw), -cos(w.yaw))
+			if hd.dot(sr.dir) > 0.8 and absf(l.y - lane) < 10.0:
+				m.phase = "run"
+			elif u > -20.0:
+				m.phase = "run"
+	m.prev_u = u
+
+## Annonce le run d'une IA proche (une ligne, pas plus d'une toutes les 6 s).
+func _speed_note(i: int, kts: float) -> void:
+	if _note_cd > 0.0 or main.hud == null:
+		return
+	if riders[i].pos.distance_to(main.player.pos) > 220.0:
+		return
+	_note_cd = 6.0
+	main.hud.notify("%s : %.2f nds sur 500 m" % [pilots[i].nick, kts], "info")
+
+## Classement de la vitesse : meilleure moyenne de la session (nds), joueur compris.
+## [{name, avg, runs, me}] trié du plus rapide au plus lent (0 run = en bas).
+func speed_ranking() -> Array:
+	if mode != "speed":
+		return []
+	var out: Array = [{"name": "VOUS", "avg": _spd_pl_best, "runs": _spd_pl_runs, "me": true}]
+	for i in _active:
+		out.append({"name": pilots[i].nick, "avg": float(mem[i].best), "runs": int(mem[i].runs), "me": false})
+	out.sort_custom(func(x, y): return float(x.avg) > float(y.avg))
+	return out
+
+## {rank, field} du joueur à la vitesse (meilleure moyenne).
+func speed_rank() -> Dictionary:
+	var r := speed_ranking()
+	for k in r.size():
+		if bool(r[k].me):
+			return {"rank": k + 1, "field": r.size()}
+	return {}
+
 func _rubber_band() -> void:
 	var race: Race = main.race
 	for i in _active:

@@ -69,6 +69,7 @@ var tack_margin := deg_to_rad(8.0)   # bords plus ou moins longs au près
 var _noise := 0.0
 var _noise_t := 0.0
 var _noise_tgt := 0.0
+var _jibe_tap := 0            # images où l'on force « choquer » après l'appui (empannage garanti)
 var _jibe_lag := 0.0          # retard de validation de l'empannage, tiré à chaque manœuvre
 var _plan := ""              # "" | "jibe" | "tack"
 var _plan_t := 0.0
@@ -227,11 +228,20 @@ func update(dt: float) -> void:
 		_plan_t += dt
 		# on abat franchement avant de déclencher : la manœuvre part toujours en empannage
 		tgt = w.side * deg_to_rad(135.0)
-		if absf(w.twa) > deg_to_rad(112.0) or _plan_t > 6.0:
+		# jamais d'appui tant que le joueur-planche ferait un virement à la place (au près, ou en
+		# lofant au travers) : sinon l'« empannage » partait en virement de bord (slalom)
+		if absf(w.twa) > deg_to_rad(112.0) or (_plan_t > 6.0 and absf(w.twa) > deg_to_rad(75.0)):
 			_tap_("manoeuvre")
+			_jibe_tap = 3
 			_plan = ""
 			_man_cd = rng.randf_range(3.5, 6.0)
 			_lay_this = w.planing > 0.4 and rng.randf() < lay_p
+		elif _plan_t > 12.0:
+			_plan = ""
+			_man_cd = 1.0
+	elif _plan == "tack" and jibe_only:
+		_plan = "jibe"
+		_plan_t = 0.0
 	elif _plan == "tack":
 		_plan_t += dt
 		tgt = w.side * deg_to_rad(55.0)
@@ -241,6 +251,12 @@ func update(dt: float) -> void:
 			_man_cd = rng.randf_range(4.0, 7.0)
 	_steer_twa(tgt)
 	_sheet(dt)
+	if _jibe_tap > 0:
+		# l'appui « border » (écoute) ferait partir un virement au travers (Windsurfer._wants_tack) :
+		# à l'appui de la manœuvre on choque, ce qui force l'empannage
+		_jibe_tap -= 1
+		_str["border"] = 0.0
+		_str["deborder"] = 1.0
 	_pump()
 	_jump_logic(dt)
 

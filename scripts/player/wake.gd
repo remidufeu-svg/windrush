@@ -13,10 +13,12 @@ var pts: Array = []    # [Vector2 pos, age, force]
 var _last := Vector2(INF, INF)
 var _tw := 0.0
 var _gw := 1.0
+var _gap := false      # vol ou arrêt depuis le dernier point : la trace reprend au point de réception
 
 func clear() -> void:
 	pts.clear()
 	_last = Vector2(INF, INF)
+	_gap = false
 	_send()
 
 func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> void:
@@ -28,12 +30,20 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 	# collé aux rails, au lieu de naître un mètre derrière
 	var tail := Vector2(p.x + back.x * 0.35, p.z + back.z * 0.35)
 	var force := clampf((speed - 0.5) / 6.0, 0.0, 1.0)
+	if not active:
+		_gap = true
 	if active and force > 0.0 and tail.distance_to(_last) > SPACING:
 		_tw += SPACING
 		# intensité qui varie un peu au rythme des chocs sur le clapot
 		var g := 0.5 + 0.5 * sin(_tw * 0.37) * sin(_tw * 0.11 + 1.0)
 		_gw = lerpf(_gw, 0.65 + 0.35 * g, 0.5)
-		pts.append([tail, 0.0, force * _gw])
+		# force négative = pas de trace entre ce point et le précédent (saut, chute) :
+		# le sillage s'arrête au décollage et repart exactement là où la planche se repose
+		var f := force * _gw
+		if pts.size() > 0 and (_gap or tail.distance_to(_last) > SPACING * 3.0):
+			f = -maxf(f, 0.01)
+		_gap = false
+		pts.append([tail, 0.0, f])
 		_last = tail
 		while pts.size() > N:
 			pts.pop_front()

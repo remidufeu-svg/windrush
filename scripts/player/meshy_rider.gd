@@ -22,12 +22,13 @@ const WRIST_BACK := 0.08                               # poignet en retrait du t
 const WRIST_UP := 0.04                                 # poignet au-dessus de l'axe du tube (paume sur le tube)
 const ARM_EXT := 0.93                                  # bras quasi tendus au planing
 const FRONT_LEG := 0.92                                # extension de la jambe avant au planing
-const HIP_SIT := 0.78                                  # hauteur du bassin au planing (part de la jambe)
+const HIP_SIT := 0.70                                  # hauteur du bassin au planing (part de la jambe)
 const TORSO_MAX := 1.0                                 # inclinaison maxi du buste au harnais (rad)
 const HIP_OUT := 0.62                                  # bassin au vent des pieds au planing (m)
 const HIP_OUT_HANG := 0.14                             # recul supplémentaire au vent avec la vitesse
 const SOLE_GAP := 0.004                                # semelle posée sur le pad (m)
 const SOLE_SNAP := 0.05                                # écart pied/pad rattrapé (au-delà : pied levé)
+const SLOW_HIP_UP := 0.07                             # basse vitesse : bassin remonté, jambes tendues
 const SLOW_OUT := 0.14                                 # basse vitesse : bassin au vent des pieds (m)
 const LINE_LEN := 0.6                                  # crochet -> point d'attache des bouts (tendus)
 const HIPS_TO_CHEST := 0.7                             # bassin aligné sur le buste (dos moins creusé)
@@ -282,7 +283,7 @@ func _drive() -> void:
 	# sans s'ouvrir vers l'avant et l'arrière de la planche
 	var k_leg := smoothstep(0.02, 0.25, _hip_out) if _fall_kind == "" else 0.0
 	# à basse vitesse aussi : genoux dans l'axe, pas de position accroupie jambes ouvertes
-	var k_knee := maxf(k_leg, _cruise * (1.0 - _crouch)) if _fall_kind == "" else 0.0
+	var k_knee := k_leg if _fall_kind == "" else 0.0   # debout à l'arrêt : jambes tendues
 	var sep := ank[0] - ank[1]
 	if sep.length() > 0.05:
 		sep = sep.normalized()
@@ -369,8 +370,12 @@ func _drive() -> void:
 		if k_sl > 0.0:
 			var ps := ank[0].lerp(ank[1], 0.55)
 			ps.x += _side * SLOW_OUT
-			var rs := legs * 0.95
-			ps.y = midf.y + sqrt(maxf(rs * rs - SLOW_OUT * SLOW_OUT, 0.1))
+			# jambes tendues (remi : à l'arrêt on est debout, pas en fente) : hauteur calculée
+			# pour que chaque jambe, écartée vers son pied, soit presque à pleine longueur
+			var rs := legs * 0.99
+			var hx := Vector2(ank[0].x - ank[1].x, ank[0].z - ank[1].z).length() * 0.5
+			# + écart os Hips -> articulations des hanches (sinon les genoux restent pliés)
+			ps.y = midf.y + sqrt(maxf(rs * rs - hx * hx - SLOW_OUT * SLOW_OUT, 0.1)) + SLOW_HIP_UP
 			pelvis = pelvis.lerp(ps, k_sl)
 		# au planing : assis dans le harnais, fesses au vent hors du rail, au-dessus du pied
 		# arrière ; genoux fléchis, c'est le harnais qui porte le poids
@@ -396,7 +401,7 @@ func _drive() -> void:
 		# (contrepoids) ; à basse vitesse il reste un peu plus droit
 		var lax := Vector3.UP.cross(line)
 		if lax.length_squared() > 1e-6:
-			line = line.rotated(lax.normalized(), 0.14 * smoothstep(0.1, 0.45, _hip_out) - 0.1 * k_sl)
+			line = line.rotated(lax.normalized(), 0.24 * smoothstep(0.1, 0.45, _hip_out) - 0.1 * k_sl)
 		tup = tup.slerp(line, maxf(0.9 * smoothstep(0.02, 0.4, _hip_out), 0.75 * k_sl)).normalized()
 	var straight := _fall_kind == "" and _tuck_d < 0.05 and _crouch < 0.3
 	var hang_lines := straight and _hooked and _ha != _hb and k_leg > 0.5

@@ -301,7 +301,7 @@ func update_hands(target: float, dt: float) -> void:
 func hand_targets(side: float) -> Dictionary:
 	var sg := 1.0 if side >= 0.0 else -1.0
 	# voile ouverte (choquée) : mains vers l'avant du wishbone ; bordée : vers l'arrière
-	_hands["front"] = _to_global_turn(boom_point(HAND_S_FRONT + 0.08 * (_hs_f - 0.25), sg))
+	_hands["front"] = _to_global_turn(boom_point(HAND_S_FRONT - 0.05 + 0.04 * (_hs_f - 0.25), sg))   # main avant plus près du mât (remi)
 	_hands["back"] = _to_global_turn(boom_point(HAND_S_BACK + 0.15 * (_hs_b - 0.25), sg))
 	return _hands
 

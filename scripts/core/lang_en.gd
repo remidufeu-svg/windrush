@@ -473,6 +473,7 @@ const D := {
 	"Musique": "Music",
 	"Sons du jeu": "Game sounds",
 	"AUTRES PLANCHISTES": "OTHER WINDSURFERS",
+	"CLASSEMENT  ·  MOY. 500 M": "STANDINGS  ·  500 M AVG",
 	"Planchistes IA en balade libre": "AI windsurfers in free ride",
 	"SCHÉMA DE TOUCHES": "KEY LAYOUT",
 	"CIEL": "SKY",
