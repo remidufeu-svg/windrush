@@ -778,24 +778,9 @@ func _step(dt: float) -> void:
 			else:
 				vf -= G * slope_f * (wk * 1.9 + 0.1) * dt
 		vl += sidef / mass * dt / (1.0 + 0.5 * absf(vf))
-		# l'aileron tient la dérive ; s'il décroche (trop de force latérale pour sa taille), spin-out
-		var fin_cap := 900.0 * fin_k * fin_k * clampf(absf(vf) / 7.0, 0.25, 1.6)
-		if state == S.SAILING and planing > 0.3 and absf(sidef) > fin_cap:
-			if spinout_t == 0.0:
-				notify.emit("Spin-out ! Choquez ou abattez", "warn")
-				sound.emit("sail_flap")
-			spinout_t += dt
-		elif spinout_t > 0.0:
-			spinout_t = maxf(spinout_t - dt * 2.0, 0.0)
-		var grip := 0.25 if spinout_t > 0.0 else 1.0
-		vl *= exp(-(2.5 + 1.4 * absf(vf)) * fin_k * grip * dt)
-		if spinout_t > 0.0:
-			# l'arrière dérape : la planche lofe toute seule et perd de la vitesse
-			yaw -= side * 0.9 * dt
-			vf *= exp(-0.6 * dt)
-			if spinout_t > 1.4:
-				spinout_t = 0.0
-				_fall("back", "Spin-out : tombé")
+		# l'aileron tient la dérive (spin-out retiré à la demande de remi)
+		spinout_t = 0.0
+		vl *= exp(-(2.5 + 1.4 * absf(vf)) * fin_k * dt)
 		if state == S.WATER:
 			# planche et voile dérivent sous le vent
 			var drift := true_wind * 0.04
@@ -1242,6 +1227,19 @@ static var dbg_easy := false      # gameplay simplifié : pas de chute (sauf cra
 static var dbg_autoup := false    # relevé direct après une chute, sans waterstart
 
 ## Enveloppe douce d'un coup de pompe (0 -> 1 -> 0 sur 0,5 s).
+## Pompage = « porte » autour du mât : la main arrière choque un peu (la voile s'ouvre),
+## puis borde d'un coup sec (elle se ferme au-delà du réglage), puis revient. La main
+## avant et le mât ne bougent pas. -1..+1 : +1 ouverte, -1 bordée à fond.
+func _pump_door() -> float:
+	if pump_anim <= 0.0:
+		return 0.0
+	var u := 1.0 - pump_anim
+	if u < 0.22:
+		return smoothstep(0.0, 1.0, u / 0.22)
+	if u < 0.45:
+		return lerpf(1.0, -1.0, smoothstep(0.0, 1.0, (u - 0.22) / 0.23))
+	return -1.0 + smoothstep(0.0, 1.0, (u - 0.45) / 0.55)
+
 func _pump_e() -> float:
 	# geste sec et continu : tirage en ~0,08 s (attaque rapide), puis retour vif et
 	# amorti, sans à-coup aux deux bouts
@@ -1971,7 +1969,8 @@ func _update_visuals(dt: float) -> void:
 		sh_t = maxf(spd01, smoothstep(9.0, 16.0, app_wind.length()) * planing)
 	_speed_hang = lerpf(_speed_hang, sh_t, 1.0 - exp(-2.0 * dt))
 	# pompage : on tire la voile vers soi (bordée un peu plus), puis on la relâche
-	var sa := _sa_vis * (1.0 - 0.4 * _pump_e())
+	var pd := _pump_door()
+	var sa := maxf(_sa_vis + (0.2 if pd > 0.0 else 0.42) * pd, 0.05)
 	if flip_anim > 0.0:
 		var k := 1.0 - flip_anim
 		# la voile pivote autour du mât, le wishbone passe par-dessus le nez, devant le rider
@@ -1999,7 +1998,7 @@ func _update_visuals(dt: float) -> void:
 	# à haute vitesse le gréement reste vers 27° au vent (plus couché, il paraissait renversé)
 	var tilt_target := 0.12 + 0.38 * lean * (1.0 - 0.35 * spd01) + 0.05 * spd01 + 0.06 * _speed_hang
 	# vite : mât nettement incliné vers la poupe, bordure fermée contre la planche
-	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 + 0.1 * _speed_hang - steer * 0.32 + 0.09 * _pump_e() + (0.32 * air_back if state == S.AIR else 0.0)
+	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 + 0.1 * _speed_hang - steer * 0.32 + (0.32 * air_back if state == S.AIR else 0.0)
 	if state == S.JIBE and not jibe_flipped:
 		# empannage à plat : voile basse, couchée vers l'avant et l'intérieur du virage
 		var jk := clampf(planing * 1.2, 0.0, 1.0) * clampf(vf / 8.0, 0.0, 1.0)
@@ -2052,7 +2051,7 @@ func _update_visuals(dt: float) -> void:
 	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-(3.0 if state != S.FALL else 3.0) * (2.0 if state == S.WATER else 1.0) * dt))
 	# le gréement compense le petit tangage du planing : il reste stable dans l'espace ;
 	# le coup de pompe s'ajoute après le lissage, pour rester sec
-	rig.transform = Transform3D(Basis(Vector3.RIGHT, -_shk_p) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * (_rig_tilt + 0.2 * _pump_e())) * Basis(Vector3.RIGHT, rake), mast_foot_pos() - Vector3(0.0, _shk_y, 0.0))
+	rig.transform = Transform3D(Basis(Vector3.RIGHT, -_shk_p) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos() - Vector3(0.0, _shk_y, 0.0))
 	if state == S.JIBE:
 		# empannage : la voile frôle ou claque à plat sur l'eau mais ne la traverse jamais.
 		# Si le virage est trop serré et qu'elle plonge franchement, elle accroche : chute.
@@ -2315,7 +2314,7 @@ func _pose_rider(vis_side: float) -> void:
 		"back_hand": _vbh,
 		"hip_out": clampf(maxf(lean, _seat), 0.0, 1.0),
 		"hang": _speed_hang,
-		"pump": _pump_e(),
+		"pump": maxf(-_pump_door(), 0.0),
 		"hooked": hooked,
 		"crouch": crouch,
 		"back_lean": air_back if state == S.AIR else _hang_back,

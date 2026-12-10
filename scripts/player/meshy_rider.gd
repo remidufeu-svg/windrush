@@ -460,10 +460,10 @@ func _drive() -> void:
 		_sm_tup = r2[0]
 		_sm_tup_v = r2[1]
 	pelvis = _sm_pel - Vector3(0.0, _shake_y, 0.0)
-	# pompage : ajouté après le ressort pour rester sec ; le corps descend et recule en
-	# tirant, le pied avant pousse
+	# pompage : ajouté après le ressort pour rester sec ; léger appui du corps quand la
+	# main arrière borde d'un coup (la voile fait le travail)
 	if _pump > 0.0 and _fall_kind == "":
-		pelvis += Vector3(_side * 0.09, -0.09, 0.06) * _pump
+		pelvis += Vector3(_side * 0.04, -0.035, 0.03) * _pump
 	if _sm_tup.length_squared() > 1e-6:
 		tup = _sm_tup.normalized()
 	var front_bone := "Right" if _side > 0.0 else "Left"
