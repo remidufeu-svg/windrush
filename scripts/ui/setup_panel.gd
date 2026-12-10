@@ -34,7 +34,7 @@ var _fc: _ForecastStrip
 var _ctx_title := ""
 var _sail_lock := 0.0
 var _ctx_label: Label
-var _weight: HSlider
+const RIDER_KG := 70.0  # identique à Windsurfer.RIDER_KG
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -203,17 +203,8 @@ func _build() -> void:
 	left.add_child(_label("CHOIX", "SubHeader"))
 	left.add_child(_gap(4))
 
+	# poids fixe, le même pour tous les joueurs et les IA (remi 20h36) : affiché, pas réglable
 	_section(left, "Poids du rider", "weight")
-	_weight = HSlider.new()
-	_weight.min_value = 50.0
-	_weight.max_value = 110.0
-	_weight.step = 1.0
-	_weight.custom_minimum_size = Vector2(0, _p(24))
-	_weight.value_changed.connect(func(x: float) -> void:
-		UITheme.sset("rider_kg", x)
-		_update_texts()
-		_queue_refresh())
-	left.add_child(_weight)
 	left.add_child(_gap(10))
 
 	_section(left, "Planche", "board_model")
@@ -496,7 +487,6 @@ func _sync() -> void:
 		b.set_pressed_no_signal(absf(SAIL_SIZES[i] - sail) < 0.05)
 		b.disabled = _sail_lock > 0.0
 		b.visible = _sail_lock <= 0.0
-	_weight.set_value_no_signal(float(UITheme.sget("rider_kg", 75.0)))
 	for i in _fin_btns.size():
 		(_fin_btns[i] as Button).set_pressed_no_signal(absf(FIN_SIZES[i] - fin) < 0.5)
 	_outhaul.set_value_no_signal(float(UITheme.sget("outhaul", 0.5)))
@@ -568,8 +558,8 @@ func _update_texts() -> void:
 	var sail := float(UITheme.sget("sail_m2", 7.8))
 	if _sail_lock > 0.0:
 		sail = _sail_lock
-	var kg := float(UITheme.sget("rider_kg", 75.0))
-	_set_value("weight", "%d kg" % roundi(kg))
+	var kg := RIDER_KG
+	_set_value("weight", "%d kg  ·  identique pour tous" % roundi(kg))
 	var oh := float(UITheme.sget("outhaul", 0.5))
 	var fin := float(UITheme.sget("fin_cm", 44.0))
 	var mf := float(UITheme.sget("mast_foot", 0.5))

@@ -366,6 +366,8 @@ const D := {
 	"Au-delà de la ligne ! Revenez (%d m)": "Over the line! Come back (%d m)",
 	"Porte": "Gate",
 	"Virez": "Tack",
+	"Gauche": "Left",
+	"Droite": "Right",
 	"Jibez": "Jibe",
 	"Virez MAINTENANT": "Tack NOW",
 	"Jibez MAINTENANT": "Jibe NOW",

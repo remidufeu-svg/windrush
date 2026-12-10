@@ -22,12 +22,13 @@ const WRIST_BACK := 0.08                               # poignet en retrait du t
 const WRIST_UP := 0.04                                 # poignet au-dessus de l'axe du tube (paume sur le tube)
 const ARM_EXT := 0.93                                  # bras quasi tendus au planing
 const FRONT_LEG := 0.92                                # extension de la jambe avant au planing
-const HIP_SIT := 0.84                                  # hauteur du bassin au planing (part de la jambe)
-const TORSO_MAX := 0.8                                 # inclinaison maxi du buste au harnais (rad)
-const HIP_OUT := 0.56                                  # bassin au vent des pieds au planing (m)
+const HIP_SIT := 0.78                                  # hauteur du bassin au planing (part de la jambe)
+const TORSO_MAX := 1.0                                 # inclinaison maxi du buste au harnais (rad)
+const HIP_OUT := 0.62                                  # bassin au vent des pieds au planing (m)
 const HIP_OUT_HANG := 0.14                             # recul supplémentaire au vent avec la vitesse
 const SOLE_GAP := 0.004                                # semelle posée sur le pad (m)
 const SOLE_SNAP := 0.05                                # écart pied/pad rattrapé (au-delà : pied levé)
+const SLOW_OUT := 0.14                                 # basse vitesse : bassin au vent des pieds (m)
 const LINE_LEN := 0.6                                  # crochet -> point d'attache des bouts (tendus)
 const HIPS_TO_CHEST := 0.7                             # bassin aligné sur le buste (dos moins creusé)
 
@@ -128,6 +129,7 @@ func _detail_materials(sc: Node) -> void:
 
 
 var _pump := 0.0
+var _cruise := 0.0   # navigation normale (pas de manœuvre) : pose bras tendus à basse vitesse
 # lissage de la pose (ressorts amortis critiques, indépendants du framerate)
 const SM_PARAM := 2.6      # assis/debout, accroupi, couché : transitions douces
 const SM_PELVIS := 7.0    # bassin
@@ -184,9 +186,12 @@ func update_pose(p: Dictionary) -> void:
 		_smooth_param(q, "hang", SM_PARAM)
 		_smooth_param(q, "crouch", SM_PARAM * 1.6)
 		_smooth_param(q, "back_lean", SM_PARAM * 1.4)
+		_smooth_param(q, "cruise", SM_PARAM * 1.5)
+		_cruise = float(q.get("cruise", 0.0))
 		_pump = float(q.get("pump", 0.0))
 		super.update_pose(q)
 	else:
+		_cruise = 0.0
 		super.update_pose(p)
 	_drive()
 	_sm_dt = 0.0
@@ -276,11 +281,13 @@ func _drive() -> void:
 	# au planing les genoux restent dans l'axe du corps (légère flexion vers la voile),
 	# sans s'ouvrir vers l'avant et l'arrière de la planche
 	var k_leg := smoothstep(0.02, 0.25, _hip_out) if _fall_kind == "" else 0.0
+	# à basse vitesse aussi : genoux dans l'axe, pas de position accroupie jambes ouvertes
+	var k_knee := maxf(k_leg, _cruise * (1.0 - _crouch)) if _fall_kind == "" else 0.0
 	var sep := ank[0] - ank[1]
 	if sep.length() > 0.05:
 		sep = sep.normalized()
-		var so := lerpf(0.8, 0.2, k_leg)
-		var lee := Vector3(-_side, 0.15, 0.0) * 1.2 * k_leg
+		var so := lerpf(0.8, 0.2, k_knee)
+		var lee := Vector3(-_side, 0.15, 0.0) * 1.2 * k_knee
 		kpole[0] = (kpole[0] + sep * so + lee).normalized()
 		kpole[1] = (kpole[1] - sep * so + lee).normalized()
 	# mains : prise du Rider -> poignet Meshy
@@ -346,6 +353,7 @@ func _drive() -> void:
 		var sh0 := pelvis + tup * _m_torso + lat_s * (M_SHOULDER_HALF if i == 0 else -M_SHOULDER_HALF)
 		wt.append(grip[i] + (sh0 - grip[i]).normalized() * WRIST_BACK + Vector3.UP * WRIST_UP)
 	# moins assis que le rider procédural : bassin plus haut, jambes plus tendues
+	var k_sl := 0.0
 	if _fall_kind == "":
 		var tuck_k := 1.0 - clampf(_tuck_d / 0.32, 0.0, 1.0)
 		# f : force dans la voile (0 voile vide, 1 pleine puissance au harnais)
@@ -355,6 +363,15 @@ func _drive() -> void:
 		var midf := (ank[0] + ank[1]) * 0.5
 		var tall := Vector3(midf.x, midf.y + legs, pelvis.z)
 		pelvis = pelvis.lerp(tall, su)
+		# basse vitesse, voile tenue : debout entre les pieds, bassin et buste reculés au
+		# vent, genoux souples, bras tendus ; la voile reste à distance du corps
+		k_sl = _cruise * (1.0 - k_pl) * tuck_k * (1.0 - _crouch)
+		if k_sl > 0.0:
+			var ps := ank[0].lerp(ank[1], 0.55)
+			ps.x += _side * SLOW_OUT
+			var rs := legs * 0.95
+			ps.y = midf.y + sqrt(maxf(rs * rs - SLOW_OUT * SLOW_OUT, 0.1))
+			pelvis = pelvis.lerp(ps, k_sl)
 		# au planing : assis dans le harnais, fesses au vent hors du rail, au-dessus du pied
 		# arrière ; genoux fléchis, c'est le harnais qui porte le poids
 		if k_pl > 0.0:
@@ -374,10 +391,16 @@ func _drive() -> void:
 		pelvis = _pull(pelvis + lat_h * M_HIP_HALF, ank[0], legs, 1.0) - lat_h * M_HIP_HALF
 		# buste dans le prolongement des jambes (des pieds au bassin), au vent, un peu
 		# plus redressé que les jambes : contrepoids, pas penché vers la voile
-		var line := (pelvis - (ank[0] + ank[1]) * 0.5).normalized().slerp(Vector3.UP, 0.12)
-		tup = tup.slerp(line, 0.9 * smoothstep(0.02, 0.4, _hip_out)).normalized()
+		var line := (pelvis - (ank[0] + ank[1]) * 0.5).normalized()
+		# au planing le buste descend encore un peu plus bas que la ligne des jambes
+		# (contrepoids) ; à basse vitesse il reste un peu plus droit
+		var lax := Vector3.UP.cross(line)
+		if lax.length_squared() > 1e-6:
+			line = line.rotated(lax.normalized(), 0.14 * smoothstep(0.1, 0.45, _hip_out) - 0.1 * k_sl)
+		tup = tup.slerp(line, maxf(0.9 * smoothstep(0.02, 0.4, _hip_out), 0.75 * k_sl)).normalized()
 	var straight := _fall_kind == "" and _tuck_d < 0.05 and _crouch < 0.3
 	var hang_lines := straight and _hooked and _ha != _hb and k_leg > 0.5
+	var body_lock := hang_lines or (straight and k_sl > 0.5)
 	var line_mid := (_ha + _hb) * 0.5
 	var tup_body := tup
 	var pf_h := Vector3(pf.x, 0.0, pf.z)
@@ -387,14 +410,14 @@ func _drive() -> void:
 			# jambe avant quasi tendue : le corps reste droit, suspendu au harnais
 			var hf := pelvis + lat_h * M_HIP_HALF
 			var dfl := hf - ank[0]
-			var want := legs * (0.97 if hang_lines else FRONT_LEG)
+			var want := legs * (0.92 if hang_lines else FRONT_LEG)
 			if dfl.length() < want and dfl.length_squared() > 1e-6:
 				pelvis += dfl.normalized() * (want - dfl.length()) * 0.6
 			if hang_lines:
 				# jambe arrière aussi presque tendue (genoux à peine fléchis)
 				var hb := pelvis - lat_h * M_HIP_HALF
 				var dbl := hb - ank[1]
-				var wb := legs * 0.93
+				var wb := legs * 0.86
 				if dbl.length() < wb and dbl.length_squared() > 1e-6:
 					pelvis += dbl.normalized() * (wb - dbl.length()) * 0.5
 		pelvis = _pull(pelvis + lat_h * M_HIP_HALF, ank[0], legs, 1.0) - lat_h * M_HIP_HALF
@@ -426,7 +449,7 @@ func _drive() -> void:
 		# le buste s'incline vers la prise ; au planing il reste dans l'axe des jambes (gainé)
 		# et ne plonge pas vers le wishbone : seuls les bras vont chercher la prise
 		var t_arm := (sc + push * 1.1 - pelvis).normalized()
-		tup = t_arm if not hang_lines else tup_body.slerp(t_arm, 0.2).normalized()
+		tup = t_arm if not body_lock else tup_body.slerp(t_arm, 0.2 if hang_lines else 0.3).normalized()
 		if straight:
 			# dos droit, buste à 35° maxi : au-delà c'est le bassin qui part au vent
 			var ang := tup.angle_to(Vector3.UP)

@@ -35,6 +35,8 @@ var _hints: Array = []          # [touches, texte]
 var _hint_t := 0.0              # temps depuis l'affichage des aides
 var _hint_on := true
 const HINT_SHOW := 7.0
+const TUTO_SHOW := 12.0        # croix des 4 flèches au lancement d'une partie
+var _tuto_used := -1.0         # temps (_hint_t) de la première utilisation des flèches
 # Pops près du rider (boost, figures), risée annoncée, score et combo
 const POP_LIFE := 1.1
 const GUST_LIFE := 4.5
@@ -69,6 +71,7 @@ func _ready() -> void:
 		if visible:
 			_hint_on = true
 			_hint_t = 0.0
+			_tuto_used = -1.0
 			_hints.clear())
 
 # --- API (contrat) -------------------------------------------------------
@@ -187,9 +190,14 @@ func _input(e: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
-	if _hint_t < HINT_SHOW + 1.0:
+	if _hint_t < TUTO_SHOW + 1.0:
 		_hint_t += delta
 		queue_redraw()
+		if _tuto_used < 0.0 and _hint_t > 0.5:
+			for act in ["border", "deborder", "gauche", "droite", "abattre", "lofer"]:
+				if InputMap.has_action(act) and Input.get_action_strength(act) > 0.3:
+					_tuto_used = _hint_t
+					break
 	_planing_glow = move_toward(_planing_glow, 1.0 if _f("planing") > 0.6 else 0.0, delta * 4.0)
 	var on_plane := _f("planing") > 0.6 and str(_d.get("state", "")) == "sailing"
 	var st_p := str(_d.get("state", ""))
@@ -298,6 +306,7 @@ func _draw() -> void:
 		if _mm != null:
 			_mm.visible = false
 		_draw_hints(vp)
+		_draw_arrows_tuto(vp)
 		_draw_gust(vp)
 		_draw_mark_pointer()
 		_draw_prompt(vp)
@@ -705,7 +714,8 @@ func _draw_prompt(vp: Vector2) -> void:
 	var en = _d.get("energy", {})
 	var pump_t := float(en.get("pump_t", 9.0)) if en is Dictionary else 9.0
 	var st_now := str(_d.get("state", "sailing"))
-	if (not (pr is Dictionary) or pr.is_empty()) and pump_t < 1.0 and st_now in ["sailing", "jibe"]:
+	var low_pr: bool = not (pr is Dictionary) or pr.is_empty() or str(pr.get("id", "")).begins_with("man_")
+	if low_pr and pump_t < 1.0 and st_now in ["sailing", "jibe"]:
 		pr = {"id": "pumping", "action": "pomper", "text": "", "fill": 0.0, "urgent": false}
 	var id := str(pr.get("id", "")) if pr is Dictionary else ""
 	if id != _prompt_id:
@@ -1137,6 +1147,46 @@ func _draw_hints(vp: Vector2) -> void:
 		_t(Vector2((x0 + x1) * 0.5, y), key, 11, Color(WHITE, 0.9 * a), 0, 0)
 		_t(Vector2(x0 - _p(10), y), str(h[1]), 12, Color(WHITE, 0.75 * a), 1, 0)
 		y += row
+
+## Tuto du lancement : les 4 flèches en croix à droite du planchiste, avec leur action.
+## Disparaît après quelques secondes, ou peu après la première utilisation des flèches.
+func _draw_arrows_tuto(vp: Vector2) -> void:
+	var a := clampf((TUTO_SHOW - _hint_t) / 0.8, 0.0, 1.0)
+	if _tuto_used >= 0.0:
+		a = minf(a, clampf((_tuto_used + 3.0 - _hint_t) / 0.8, 0.0, 1.0))
+	a = minf(a, clampf(_hint_t / 0.4, 0.0, 1.0))
+	if a <= 0.01 or str(_d.get("state", "")) in ["fall", "water", "waterstart"]:
+		return
+	var rp = _rider_screen()
+	var c := Vector2(vp.x * 0.62, vp.y * 0.52)
+	if rp is Vector2:
+		c = (rp as Vector2) + Vector2(vp.x * 0.15, -vp.y * 0.16)
+	c.x = clampf(c.x, _p(150), vp.x - _p(260))
+	c.y = clampf(c.y, _p(120), vp.y - _p(200))
+	var classic := UITheme.controls_scheme() == "classique"
+	# [direction, libellé]
+	var defs := [
+		[Vector2.UP, "Abattre" if classic else "Border"],
+		[Vector2.DOWN, "Lofer" if classic else "Choquer"],
+		[Vector2.LEFT, "Choquer" if classic else "Gauche"],
+		[Vector2.RIGHT, "Border" if classic else "Droite"],
+	]
+	var d := _p(42)
+	var col := Color(WHITE, 0.92 * a)
+	draw_circle(c, _p(4), Color(WHITE, 0.6 * a), true, -1.0, true)
+	for e in defs:
+		var dir: Vector2 = e[0]
+		var ac := c + dir * d
+		_arrow(ac, dir, _p(34), _p(10), col)
+		var lab: String = e[1]
+		if dir == Vector2.UP:
+			_t(ac + Vector2(0, -_p(26)), lab, 17, col, 0, 1)
+		elif dir == Vector2.DOWN:
+			_t(ac + Vector2(0, _p(38)), lab, 17, col, 0, 1)
+		elif dir == Vector2.LEFT:
+			_t(ac + Vector2(-_p(24), _p(6)), lab, 17, col, 1, 1)
+		else:
+			_t(ac + Vector2(_p(24), _p(6)), lab, 17, col, -1, 1)
 
 ## Compteur d'images par seconde en haut à droite, seulement si l'option « Afficher les FPS » est active.
 func _draw_fps(vp: Vector2) -> void:

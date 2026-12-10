@@ -140,6 +140,7 @@ var beach_t := 0.0
 var _ride_s := 0.0          # hauteur d'eau lissée sous la planche (le clapot rapide ne secoue plus)
 var _ride_sv := 0.0
 var _sp_s := 0.0
+var _reach_tilt := 0.0      # gréement ramené vers le rider quand ses mains n'atteignent pas le wishbone
 var _bob := 0.0             # tangage rapide amorti au planing (rad)
 var brake_k := 0.0          # voile mise à contre (0..1) : freine, voire fait reculer
 var _prev_gust := 1.0
@@ -886,7 +887,7 @@ func _step(dt: float) -> void:
 	var surf_vy := (ws.x - _prev_surface) / maxf(dt, 0.001)
 	_prev_surface = ws.x
 	# carène : un peu enfoncée à l'arrêt, au ras de l'eau au planing (plus de planche noyée)
-	var ride := water_h - 0.035 * (1.0 - planing)
+	var ride := water_h - 0.012 * (1.0 - planing)
 	if state == S.AIR:
 		var lift := clampf(0.1 * sheet * force_ratio, 0.0, 0.1) + 0.06 * _jump_wk * clampf(sheet, 0.3, 1.0) * clampf(1.0 - air_time / 2.2, 0.0, 1.0)
 		vy -= G * (1.0 - lift) * dt
@@ -967,11 +968,14 @@ func _step(dt: float) -> void:
 		var ride_p := _ride_s
 		_ride_s = lerpf(_ride_s, ride, rk)
 		_ride_sv = (_ride_s - ride_p) / maxf(dt, 0.001)
-		var rt := lerpf(ride, _ride_s, 0.75)
-		var sv := clampf(lerpf(surf_vy, _ride_sv, 0.75), -6.0, 6.0)
+		# lissage seulement en vitesse : à l'arrêt la planche suit chaque vague (elle flotte)
+		var sm_k := 0.75 * smoothstep(3.0, 8.0, vh.length())
+		var rt := lerpf(ride, _ride_s, sm_k)
+		var sv := clampf(lerpf(surf_vy, _ride_sv, sm_k), -6.0, 6.0)
 		# le ressort vise RIDE_UP au-dessus de ride : avec le poids, l'équilibre tombe ~1 cm au-dessus
 		if pos.y < rt + RIDE_UP:
-			vy += ((rt + RIDE_UP - pos.y) * 110.0 - (vy - sv) * 20.0) * dt
+			# +3 cm : compense le poids avec ce ressort plus souple (équilibre inchangé)
+			vy += ((rt + RIDE_UP + 0.03 - pos.y) * 110.0 - (vy - sv) * 20.0) * dt
 		else:
 			var above := pos.y - (ride + RIDE_UP)
 			vy -= (above * 38.0 + maxf(vy - sv, 0.0) * 3.5) * dt
@@ -1045,11 +1049,7 @@ func _maneuver_pressed() -> void:
 	if state == S.SAILING:
 		# virement ou empannage : au près on vire, au portant on empanne ; entre les deux
 		# (travers, 70 à 115°), c'est le sens où l'on tourne qui décide (abattre = empannage)
-		var a_twa := absf(twa)
-		var want_tack := a_twa < deg_to_rad(95.0)
-		if a_twa > deg_to_rad(70.0) and a_twa < deg_to_rad(115.0) and absf(steer) > 0.2:
-			want_tack = steer < 0.0
-		if want_tack:
+		if _wants_tack():
 			state = S.TACK
 			man_t = 0.0
 			tack_from = yaw
@@ -1078,6 +1078,19 @@ func _maneuver_pressed() -> void:
 		# validation : un appui pendant la fenêtre d'une seconde fait passer la voile
 		if _jibe_win >= 0.0:
 			_jibe_flip()
+
+## Ce que fera la touche de manœuvre : choquer en appuyant = toujours le jibe, border =
+## virement ; sinon au près on vire, au portant on jibe, au travers le sens du virage décide.
+func _wants_tack() -> bool:
+	if _in_str("deborder") > 0.3:
+		return false
+	if _in_str("border") > 0.3:
+		return true
+	var a_twa := absf(twa)
+	var want_tack := a_twa < deg_to_rad(95.0)
+	if a_twa > deg_to_rad(70.0) and a_twa < deg_to_rad(115.0) and absf(steer) > 0.2:
+		want_tack = steer < 0.0
+	return want_tack
 
 ## Temps restant pour valider l'empannage (-1 si la fenêtre n'est pas ouverte).
 func jibe_window() -> float:
@@ -2043,7 +2056,7 @@ func _update_visuals(dt: float) -> void:
 	# vite : voile très bordée, couchée au vent et vers l'arrière
 	# vite : gréement nettement couché au vent et vers l'avant, rider en contrepoids
 	# à haute vitesse le gréement reste vers 27° au vent (plus couché, il paraissait renversé)
-	var tilt_target := 0.12 + 0.38 * lean * (1.0 - 0.35 * spd01) + 0.05 * spd01 + 0.06 * _speed_hang
+	var tilt_target := 0.12 + 0.38 * lean * (1.0 - 0.35 * spd01) + 0.05 * spd01 + 0.06 * _speed_hang + _reach_tilt
 	# vite : mât nettement incliné vers la poupe, bordure fermée contre la planche
 	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 + 0.1 * _speed_hang - steer * 0.32 + (0.32 * air_back if state == S.AIR else 0.0)
 	if state == S.JIBE and not jibe_flipped:
@@ -2355,7 +2368,8 @@ func _pose_rider(vis_side: float) -> void:
 	# assis au harnais dès qu'on planche crocheté, même si la force est modérée
 	var seat_t := 0.0
 	if state == S.SAILING:
-		seat_t = smoothstep(0.2, 0.7, planing) * (0.85 if hooked else 0.5)
+		# contrepoids seulement si la voile tire vraiment : voile choquée = rider plus droit
+		seat_t = smoothstep(0.2, 0.7, planing) * (0.85 if hooked else 0.5) * smoothstep(0.12, 0.55, force_ratio)
 	_seat += (seat_t - _seat) * clampf(get_physics_process_delta_time() * (1.5 if seat_t > _seat else 5.0), 0.0, 1.0)
 	rider.update_pose({
 		"side": s,
@@ -2372,8 +2386,15 @@ func _pose_rider(vis_side: float) -> void:
 		"absorb": _shk_p,
 		"shake_y": _shk_y,
 		"tuck": _tuck * TUCK_LIFT,
+		# navigation normale (pas de manœuvre) : pose « bras tendus, corps au vent » à basse vitesse
+		"cruise": 1.0 if (state == S.SAILING and flip_anim <= 0.0 and beach_t <= 0.0) else 0.0,
 		"harness": harness,
 	})
+	# mains toujours sur le wishbone : si les bras n'y arrivent pas, la voile vient vers le
+	# rider (plus de contre-gîte) au lieu d'étirer les bras ; elle repart quand c'est réglé
+	var re := float(rider.get("reach_error")) if rider.get("reach_error") != null else 0.0
+	var want := clampf((re - 0.015) * 3.0, -0.1, 0.4) if (state == S.SAILING and flip_anim <= 0.0) else -0.5
+	_reach_tilt = clampf(_reach_tilt + want * get_physics_process_delta_time() * 2.0, 0.0, 0.4)
 
 # --- Données pour l'interface et le son ----------------------------------
 
@@ -2494,6 +2515,10 @@ func _prompt() -> Dictionary:
 				return {"id": "hook", "action": "harnais", "text": "Crochetez le harnais", "fill": 1.0 - stamina, "urgent": stamina < 0.25}
 			if planing < 0.5 and vf > plane_on - 1.3 and vf < plane_on + 0.3 and stamina > 0.1:
 				return {"id": "pump", "action": "pomper", "text": "Pompez pour déjauger", "fill": clampf((vf - plane_on + 1.3) / 1.6, 0.0, 1.0), "urgent": false}
+			# aide débutant : ce que fera la touche de manœuvre maintenant
+			if _wants_tack():
+				return {"id": "man_tack", "action": "manoeuvre", "text": "Virez", "fill": 0.0, "urgent": false}
+			return {"id": "man_jibe", "action": "manoeuvre", "text": "Jibez", "fill": 0.0, "urgent": false}
 	return {}
 
 func sfx_data() -> Dictionary:

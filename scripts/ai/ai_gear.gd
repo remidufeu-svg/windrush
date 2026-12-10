@@ -33,7 +33,8 @@ static func gauss(rng: RandomNumberGenerator, mu: float, sigma: float) -> float:
 ##  wind_kts : vent moyen réel ; style : "speed" | "jump" | "wave" | "free" | "race" ;
 ##  skill 0..1 (plus il est bon, mieux il lit le plan d'eau) ; used : combinaisons déjà prises.
 static func choose(rng: RandomNumberGenerator, wind_kts: float, style: String, skill: float, used: Dictionary) -> Dictionary:
-	var kg := clampf(rng.randfn(76.0, 9.0), 56.0, 102.0)
+	var kg := 70.0  # même poids pour tous (remi 20h36)
+	rng.randfn(76.0, 9.0)  # tirage gardé : la suite aléatoire des autres choix ne change pas
 	# lecture du vent : erreur de jugement (rafales, vent qui a forci ou molli depuis le gréement)
 	var read_err := rng.randfn(0.0, lerpf(0.24, 0.08, skill))
 	# biais personnel : certains se surestiment (grande voile), d'autres se sous-estiment
