@@ -51,8 +51,15 @@ func gust01(x: float, z: float) -> float:
 
 ## Facteur de vent local par rapport au vent moyen (molle < 1 < risée).
 func gust_factor(x: float, z: float) -> float:
-	var g := gust01(x, z)
-	return 1.0 + Settings.gust_pct / 100.0 * (g * 2.0 - 1.0)
+	return _gust_k(gust01(x, z))
+
+## Risée pleine, molle adoucie : le vent baisse un peu dans une molle (au plus ~12 %),
+## mais ne tombe jamais au point de s'arrêter (remi : les trous de vent sont pénibles).
+static func _gust_k(g: float) -> float:
+	var d := g * 2.0 - 1.0
+	if d < 0.0:
+		d *= 0.45
+	return 1.0 + Settings.gust_pct / 100.0 * d
 
 func shelter(x: float, z: float, dir: Vector2) -> float:
 	if terrain == null:
@@ -62,12 +69,12 @@ func shelter(x: float, z: float, dir: Vector2) -> float:
 		var p := Vector2(x, z) - dir * dist
 		var h := terrain.height_fast(p.x, p.y)
 		if h > 1.0:
-			s = maxf(s, clampf(h / dist * 2.6, 0.0, 0.75))
+			s = maxf(s, clampf(h / dist * 2.6, 0.0, 0.3))
 	return 1.0 - s
 
 ## Vitesse du vent (m/s) au point, direction vers laquelle il souffle.
 func at(x: float, z: float) -> Vector2:
 	var g := gust01(x, z)
 	var dir := Settings.wind_to_dir().rotated((g - 0.5) * 0.22)
-	var speed := Settings.wind_ms() * (1.0 + Settings.gust_pct / 100.0 * (g * 2.0 - 1.0))
+	var speed := Settings.wind_ms() * _gust_k(g)
 	return dir * speed * shelter(x, z, dir)

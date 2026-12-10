@@ -7,7 +7,8 @@ signal focus_part(name: String)
 signal done
 signal back
 
-const SAIL_SIZES := [4.5, 5.0, 5.8, 6.8, 7.8, 8.4]  # 4,5 et 5,0 pour la brise forte (remi 20h53)
+# remi 20h57 : plus de tailles, petites voiles comprises (sur deux rangées de 7)
+const SAIL_SIZES := [3.3, 3.7, 4.0, 4.2, 4.5, 4.7, 5.0, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
 const BOARD_LABELS := {"slalom": "BABOU SLALOM", "rocket": "BABOU STARSHIPS"}
 const SAIL_LABELS := {"slalom": "SHOTSAIL FREERIDE", "race": "SHOTSAIL RACE CAM", "rafale": "SHOTSAIL SLALOM CAM"}
@@ -114,12 +115,17 @@ func _section(v: VBoxContainer, title: String, part: String) -> HBoxContainer:
 	v.add_child(h)
 	return h
 
-func _segmented(v: VBoxContainer, values: Array, fmt: Callable, part: String) -> Array:
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", roundi(_p(6)))
+func _segmented(v: VBoxContainer, values: Array, fmt: Callable, part: String, per_row: int = 99) -> Array:
+	var h: HBoxContainer = null
 	var grp := ButtonGroup.new()
 	var out: Array = []
-	for x in values:
+	for i in values.size():
+		var x = values[i]
+		if i % per_row == 0:
+			if h != null:
+				v.add_child(h)
+			h = HBoxContainer.new()
+			h.add_theme_constant_override("separation", roundi(_p(6)))
 		var b := Button.new()
 		b.toggle_mode = true
 		b.button_group = grp
@@ -129,7 +135,8 @@ func _segmented(v: VBoxContainer, values: Array, fmt: Callable, part: String) ->
 		b.pressed.connect(_on_choice.bind(part, float(x)))
 		h.add_child(b)
 		out.append(b)
-	v.add_child(h)
+	if h != null:
+		v.add_child(h)
 	return out
 
 func _slider(v: VBoxContainer, _left: String, _right: String, part: String) -> HSlider:
@@ -220,7 +227,7 @@ func _build() -> void:
 	left.add_child(_gap(10))
 
 	_section(left, "Taille de voile", "sail")
-	_sail_btns = _segmented(left, SAIL_SIZES, func(x: float) -> String: return UITheme.fr(x) + " m²", "sail")
+	_sail_btns = _segmented(left, SAIL_SIZES, func(x: float) -> String: return UITheme.fr(x), "sail", 7)
 	_hints["sail"] = _hint()
 	left.add_child(_hints["sail"])
 	left.add_child(_gap(10))
@@ -653,9 +660,9 @@ func _update_texts() -> void:
 
 ## Taille de voile conseillée : poids du rider et vent moyen.
 ## Calée sur la physique du jeu (windsurfer.estimate) : la voile conseillée donne « bien toilé »
-## (indice de toilage ~0) au travers. 18 nds -> 7,4 ; 22 -> 5,6 ; 26 -> 4,5 (remi 20h53).
+## (indice de toilage ~0) au travers. 18 nds -> 7,4 ; 22 -> 5,6 ; 26 -> 4,4 ; 30 -> 3,6 (remi 20h53).
 static func advised_sail(kg: float, wind_kts: float) -> float:
-	return clampf(kg / 70.0 * 451.0 / pow(maxf(wind_kts, 6.0), 1.42), 4.5, 9.0)
+	return clampf(kg / 70.0 * 451.0 / pow(maxf(wind_kts, 6.0), 1.42), 3.3, 9.0)
 
 func _refresh_forecast() -> void:
 	if _fc == null:

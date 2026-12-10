@@ -8,7 +8,7 @@ extends RefCounted
 ## Personne n'a le même matériel : planche, modèle et taille de voile, aileron, couleurs.
 
 ## Tailles de voile existantes chez les IA (m²). Le joueur a 5,8 / 6,8 / 7,8 / 8,4.
-const SIZES := [4.2, 4.7, 5.0, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4, 9.0]
+const SIZES := [3.3, 3.7, 4.0, 4.2, 4.5, 4.7, 5.0, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4, 9.0]  # petites voiles ajoutées (remi 20h57)
 const FINS := [36.0, 40.0, 44.0, 48.0]
 ## Teintes de voile et de pont (multipliées sur les textures : couleurs franches mais pas fluo).
 const SAIL_TINTS := [
@@ -23,7 +23,7 @@ const DECK_TINTS := [
 
 ## Voile « idéale » pour un poids et un vent (même règle que l'écran Matériel, SetupPanel.advised_sail).
 static func ideal_m2(kg: float, kts: float) -> float:
-	return clampf(kg / 70.0 * 451.0 / pow(maxf(kts, 6.0), 1.42), 3.8, 9.5)
+	return clampf(kg / 70.0 * 451.0 / pow(maxf(kts, 6.0), 1.42), 3.3, 9.5)
 
 ## Tirage gaussien (Box-Muller).
 static func gauss(rng: RandomNumberGenerator, mu: float, sigma: float) -> float:
