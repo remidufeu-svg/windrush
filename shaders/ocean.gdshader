@@ -45,6 +45,7 @@ uniform float refr_on = 1.0;
 uniform float gust_on = 1.0;
 uniform float shore_on = 1.0;
 uniform float ssr_on = 0.0;   // reflets nets (coûteux)
+uniform float curl_on = 1.0;  // déferlantes 3D des vagues de bord
 uniform float rain = 0.0;
 uniform float giga = 0.0;   // mode Nazaré (identique à WaveField.giga)
 uniform vec4 reefs[4];   // x, z, rayon, profondeur du plateau
@@ -289,6 +290,20 @@ void vertex() {
 		disp.xz += b.x * A * kdir(a, b.z, co) * c;
 		disp.y += A * s;
 		crest += b.x * A * k * s;
+		// déferlante 3D (vagues de bord qui cassent, près de la caméra) : la crête se creuse,
+		// monte et part en avant de la face, la lèvre surplombe puis retombe
+		if (b.z > 1.5 && curl_on > 0.5 && dist < 260.0 && A > 0.15) {
+			float br = smoothstep(0.24, 0.5, A / max(depth, 0.05)) * (1.0 - smoothstep(180.0, 260.0, dist));
+			if (br > 0.0) {
+				vec2 kd = normalize(kdir(a, b.z, co));
+				float top = pow(max(s, 0.0), 5.0);
+				// avance de la lèvre : plus forte juste après la crête (côté face, c < 0)
+				float lip = top * (0.55 + 0.45 * smoothstep(0.0, -0.6, c));
+				disp.xz += kd * A * br * 1.05 * lip;
+				disp.y += A * br * (0.3 * pow(max(s, 0.0), 3.0) - 0.18 * smoothstep(0.2, -0.7, c) * smoothstep(-0.2, 0.6, s));
+				crest += A * k * br * 1.5 * top;
+			}
+		}
 	}
 	disp.y += wake_at(p).x;
 	VERTEX += disp;

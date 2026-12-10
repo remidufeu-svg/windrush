@@ -29,14 +29,81 @@ func setup(p_main: Node) -> void:
 	rebuild()
 	visible = false
 
+const TRESTLE_PATH := "res://assets/props/treteau_bois.glb"
+const TRESTLE_H := 0.75     # dessus de la poutre du tréteau Meshy (origine au sol)
+const STAND_Z := [-0.75, 0.85]
+
+## Deux tréteaux en bois (modèle Meshy, pin légèrement usé) sous la planche, poutre en travers.
+## Repli sur les tréteaux en boîtes si le modèle manque.
 func _build_stands() -> void:
+	var scene: PackedScene = load(TRESTLE_PATH) if ResourceLoader.exists(TRESTLE_PATH) else null
+	if scene == null:
+		_build_box_stands()
+	else:
+		for z in STAND_Z:
+			var t := scene.instantiate() as Node3D
+			# le dessus de la poutre arrive sous la coque ; les pieds s'enfoncent un peu dans le sable
+			t.position = Vector3(0, STAND_H - 0.04 - TRESTLE_H, z)
+			add_child(t)
+	_build_sand()
+
+## Sable en relief sous les tréteaux (vue Matériel seulement : le nœud est caché en jeu).
+func _build_sand() -> void:
+	var half := 7.0
+	var n := 140
+	var c := global_position if is_inside_tree() else position
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in n + 1:
+		for i in n + 1:
+			var x := -half + 2.0 * half * float(i) / n
+			var z := -half + 2.0 * half * float(j) / n
+			var y: float = main.terrain.height(c.x + x, c.z + z) + 0.03
+			st.set_uv(Vector2(float(i) / n, float(j) / n))
+			st.add_vertex(Vector3(c.x + x, y, c.z + z))
+	for j in n:
+		for i in n:
+			var a := j * (n + 1) + i
+			st.add_index(a)
+			st.add_index(a + 1)
+			st.add_index(a + n + 1)
+			st.add_index(a + 1)
+			st.add_index(a + n + 2)
+			st.add_index(a + n + 1)
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.name = "SetupSand"
+	mi.mesh = st.commit()
+	mi.top_level = true
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/setup_sand.gdshader")
+	var p := Terrain.load_pbr("sand")
+	if p.has("albedo"):
+		mat.set_shader_parameter("tex_sand", p["albedo"])
+	if p.has("normal"):
+		mat.set_shader_parameter("nrm_sand", p["normal"])
+	if p.has("rough"):
+		mat.set_shader_parameter("rgh_sand", p["rough"])
+	var tm: ShaderMaterial = main.terrain.material if main.terrain and "material" in main.terrain else null
+	if tm != null:
+		mat.set_shader_parameter("sand_col", tm.get_shader_parameter("sand_col"))
+		mat.set_shader_parameter("grade", tm.get_shader_parameter("grade"))
+	mat.set_shader_parameter("half_size", half)
+	mat.set_shader_parameter("center", Vector2(c.x, c.z))
+	mat.set_shader_parameter("ripple_dir", Settings.wind_to_dir())
+	mi.material_override = mat
+	add_child(mi)
+	mi.global_transform = Transform3D.IDENTITY
+
+func _build_box_stands() -> void:
 	var wood := StandardMaterial3D.new()
 	wood.albedo_color = Color(0.42, 0.3, 0.2)
 	wood.roughness = 0.85
 	var pad := StandardMaterial3D.new()
 	pad.albedo_color = Color(0.12, 0.16, 0.22)
 	pad.roughness = 0.95
-	for z in [-0.75, 0.85]:
+	for z in STAND_Z:
 		var top := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		bm.size = Vector3(0.9, 0.08, 0.16)
@@ -78,7 +145,8 @@ func tick(dt: float) -> void:
 	_t += dt
 	# nez au vent : la voile se met en drapeau et faseille sous le vent
 	var wf := Settings.wind_from_dir()
-	_yaw = lerp_angle(_yaw, atan2(-wf.x, -wf.y), 1.0 - exp(-1.5 * dt))
+	var want := atan2(-wf.x, -wf.y)
+	_yaw = want if _t <= dt else lerp_angle(_yaw, want, 1.0 - exp(-1.5 * dt))
 	rotation.y = _yaw
 	var g: float = main.wind.gust_factor(global_position.x, global_position.z)
 	var w01 := clampf(Settings.wind_ms() * g / 12.0, 0.0, 1.4)
@@ -92,6 +160,12 @@ func tick(dt: float) -> void:
 
 ## Point visé et distance de la caméra pour chaque partie du matériel.
 func focus(part: String) -> Dictionary:
+	var d := _focus_raw(part)
+	# angle de vue fixe par rapport à la planche (trois quarts avant, côté pont)
+	d["yaw"] = _yaw + 0.75
+	return d
+
+func _focus_raw(part: String) -> Dictionary:
 	var mast := hull.to_global(_mast_foot())
 	match part:
 		"sail":

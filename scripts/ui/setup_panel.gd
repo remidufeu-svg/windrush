@@ -139,9 +139,12 @@ func _build() -> void:
 	_s = UITheme.ui_scale(self)
 	_built_h = size.y
 	theme = UITheme.make(_s)
+	_whiten(theme, _s)
+	queue_redraw()
 
+	# pas de panneau de fond : un dégradé sombre léger vers la droite (dessiné dans _draw)
 	var pc := PanelContainer.new()
-	pc.theme_type_variation = "DeepPanel"
+	pc.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	pc.mouse_filter = Control.MOUSE_FILTER_STOP
 	pc.anchor_left = 0.5
 	pc.anchor_right = 1.0
@@ -251,6 +254,59 @@ func _build() -> void:
 	bk.pressed.connect(func() -> void: back.emit())
 	foot.add_child(bk)
 
+## Écran Matériel : tout en blanc (boutons, textes, curseurs) et police du titre
+## (Barlow Condensed gras italique) pour les titres et les boutons. Angles vifs, penchés.
+static func _whiten(t: Theme, s: float) -> void:
+	var title := UITheme.font_num()
+	t.set_font("font", "HeaderLabel", title)
+	t.set_font_size("font_size", "HeaderLabel", UITheme.px(48, s))
+	t.set_color("font_color", "HeaderLabel", Color.WHITE)
+	t.set_color("font_color", "AccentLabel", Color.WHITE)
+	t.set_color("font_color", "CapsLabel", Color(1, 1, 1, 0.72))
+	t.set_color("font_color", "ValueLabel", Color.WHITE)
+	t.set_color("font_color", "DimLabel", Color(1, 1, 1, 0.66))
+	t.set_color("font_color", "Label", Color.WHITE)
+	var ink := Color(0.04, 0.06, 0.1)
+	for typ in ["Button", "BigButton", "AccentButton"]:
+		var mh: float = 16.0 if typ == "Button" else 26.0
+		var mv: float = 8.0 if typ == "Button" else 13.0
+		var accent: bool = typ == "AccentButton"
+		var n := UITheme._flat(Color(1, 1, 1, 0.92 if accent else 0.07), Color(0, 0, 0, 0), s, 0.0, 0.0, mh, mv)
+		var h := UITheme._flat(Color(1, 1, 1, 1.0 if accent else 0.18), Color(0, 0, 0, 0), s, 0.0, 0.0, mh, mv)
+		var pr := UITheme._flat(Color(1, 1, 1, 0.92), Color(0, 0, 0, 0), s, 0.0, 0.0, mh, mv)
+		var f := UITheme._flat(Color(0, 0, 0, 0), Color(1, 1, 1, 0.85), s, 1.0, 0.0, mh, mv)
+		f.draw_center = false
+		for b in [n, h, pr, f]:
+			UITheme._slant(b, s)
+		t.set_stylebox("normal", typ, n)
+		t.set_stylebox("hover", typ, h)
+		t.set_stylebox("pressed", typ, pr)
+		t.set_stylebox("hover_pressed", typ, pr)
+		t.set_stylebox("focus", typ, f)
+		t.set_font("font", typ, title)
+		t.set_font_size("font_size", typ, UITheme.px(22 if typ != "Button" else 19, s))
+		var fc: Color = ink if accent else Color.WHITE
+		t.set_color("font_color", typ, fc)
+		t.set_color("font_focus_color", typ, fc)
+		t.set_color("font_hover_color", typ, ink if accent else Color.WHITE)
+		# choix sélectionné : fond blanc, texte sombre
+		t.set_color("font_pressed_color", typ, ink)
+		t.set_color("font_hover_pressed_color", typ, ink)
+	var fill := UITheme._flat(Color(1, 1, 1, 0.9), Color(0, 0, 0, 0), s, 0.0, 0.0, 0.0, 2.0)
+	t.set_stylebox("grabber_area", "HSlider", fill)
+	t.set_stylebox("grabber_area_highlight", "HSlider", fill)
+	t.set_stylebox("separator", "HSeparator", UITheme._line_box(Color(1, 1, 1, 0.22), 1.0, s))
+
+## Dégradé sombre léger qui fonce vers la droite, sous les réglages.
+func _draw() -> void:
+	var w := size.x
+	var h := size.y
+	var x0 := w * 0.35
+	var c0 := Color(0.0, 0.02, 0.05, 0.0)
+	var c1 := Color(0.0, 0.02, 0.05, 0.72)
+	draw_polygon(PackedVector2Array([Vector2(x0, 0), Vector2(w, 0), Vector2(w, h), Vector2(x0, h)]),
+		PackedColorArray([c0, c1, c1, c0]))
+
 ## Deux boutons ou plus pour choisir un modèle (planche ou voile).
 func _model_picker(v: VBoxContainer, key: String, models: Array, labels: Dictionary, part: String) -> Dictionary:
 	var h := HBoxContainer.new()
@@ -285,7 +341,7 @@ func _stat_number(v: VBoxContainer, key: String, title: String) -> void:
 	var h := HBoxContainer.new()
 	var l := _label(title)
 	l.add_theme_font_size_override("font_size", UITheme.px(15, _s))
-	l.add_theme_color_override("font_color", UITheme.TEXT_DIM)
+	l.add_theme_color_override("font_color", Color(1, 1, 1, 0.66))
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	h.add_child(l)
 	var val := _label("—", "ValueLabel")
@@ -499,8 +555,8 @@ class _Meter extends Control:
 
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
-		draw_rect(r, UITheme.NIGHT_SOFT)
-		var col := UITheme.TURQ
+		draw_rect(r, Color(1, 1, 1, 0.12))
+		var col := Color(1, 1, 1, 0.9)
 		draw_rect(Rect2(r.position, Vector2(r.size.x * value, r.size.y)), col)
 		for k in range(1, 5):
 			var x := r.size.x * k / 5.0
@@ -517,22 +573,19 @@ class _PowerGauge extends Control:
 		var y := 34.0 * s
 		var h := 12.0 * s
 		var third := w / 3.0
-		draw_rect(Rect2(Vector2(0, y), Vector2(third, h)), Color(0.35, 0.55, 0.85, 0.45))
-		draw_rect(Rect2(Vector2(third, y), Vector2(third, h)), Color(UITheme.TURQ, 0.55))
-		draw_rect(Rect2(Vector2(third * 2.0, y), Vector2(third, h)), Color(UITheme.CORAL, 0.55))
+		draw_rect(Rect2(Vector2(0, y), Vector2(third, h)), Color(1, 1, 1, 0.18))
+		draw_rect(Rect2(Vector2(third, y), Vector2(third, h)), Color(1, 1, 1, 0.4))
+		draw_rect(Rect2(Vector2(third * 2.0, y), Vector2(third, h)), Color(1, 1, 1, 0.18))
 		var caps := UITheme.font_caps(UITheme.px(2, s))
 		var fs := UITheme.px(10, s)
-		UITheme.text(self, caps, Vector2(third * 0.5, y + h + 16.0 * s), "SOUS-TOILÉ", fs, UITheme.TEXT_DIM, 0)
-		UITheme.text(self, caps, Vector2(third * 1.5, y + h + 16.0 * s), "BIEN TOILÉ", fs, UITheme.TEXT_DIM, 0)
-		UITheme.text(self, caps, Vector2(third * 2.5, y + h + 16.0 * s), "SUR-TOILÉ", fs, UITheme.TEXT_DIM, 0)
+		var dim := Color(1, 1, 1, 0.66)
+		UITheme.text(self, caps, Vector2(third * 0.5, y + h + 16.0 * s), "SOUS-TOILÉ", fs, dim, 0)
+		UITheme.text(self, caps, Vector2(third * 1.5, y + h + 16.0 * s), "BIEN TOILÉ", fs, dim, 0)
+		UITheme.text(self, caps, Vector2(third * 2.5, y + h + 16.0 * s), "SUR-TOILÉ", fs, dim, 0)
 		if not has_value:
 			UITheme.text(self, UITheme.font(), Vector2(0, 22.0 * s), "Estimation indisponible.", UITheme.px(15, s), UITheme.TEXT_FAINT)
 			return
 		var x := w * (0.5 + 0.5 * clampf(value, -1.0, 1.0))
 		draw_rect(Rect2(Vector2(x - 2.5 * s, y - 6.0 * s), Vector2(5.0 * s, h + 12.0 * s)), UITheme.TEXT)
-		var col := UITheme.TURQ
-		if value > 0.33:
-			col = UITheme.CORAL
-		elif value < -0.33:
-			col = Color(0.55, 0.72, 0.95)
-		UITheme.text(self, UITheme.font_bold(), Vector2(0, 22.0 * s), label, UITheme.px(22, s), col)
+		var col := Color.WHITE
+		UITheme.text(self, UITheme.font_num(), Vector2(0, 22.0 * s), label, UITheme.px(22, s), col)

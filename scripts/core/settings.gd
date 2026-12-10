@@ -55,6 +55,7 @@ var q := {
 	"gust_patches": true,       # risées visibles sur l'eau
 	"shore_waves": true,        # vagues de bord qui déferlent
 	"ocean_ssr": false,         # reflets nets dans l'eau (coûteux)
+	"breakers_3d": true,        # déferlantes 3D (lèvre qui surplombe) sur les vagues de bord
 	"clouds": true,
 	"fog": true,
 	"volumetric_fog": false,

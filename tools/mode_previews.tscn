@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tools/mode_previews.gd" id="1"]
+
+[node name="ModePreviews" type="Node"]
+script = ExtResource("1")

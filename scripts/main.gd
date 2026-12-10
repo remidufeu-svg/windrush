@@ -33,6 +33,9 @@ var _photo_from_pause := false
 
 var mode := "menu"       # menu, free, race, setup
 var nazare := false      # mode libre avec houle géante (Nazaré)
+var storm := false       # STORM CHALLENGE : tempête au bord de la côte, figures chronométrées
+var challenge: StormChallenge
+const STORM_SAIL_M2 := 5.0
 var hour := 14.0         # horloge de la journée de navigation (9 h → 19 h, 1 h de jeu = 6 min réelles)
 var paused := false
 var built := false
@@ -205,6 +208,10 @@ func _build() -> void:
 	race.setup(self)
 	race.message.connect(_on_notify)
 	race.sound.connect(_on_sound)
+	challenge = StormChallenge.new()
+	challenge.terrain = terrain
+	add_child(challenge)
+	challenge.message.connect(_on_notify)
 
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -249,6 +256,7 @@ func _build() -> void:
 	ui_layer.add_child(menu)
 	menu.start_free.connect(start_free)
 	menu.start_race.connect(start_race)
+	menu.start_storm.connect(start_storm)
 	menu.open_forecast.connect(_open_forecast)
 	menu.resume.connect(_resume)
 	menu.restart.connect(_restart)
@@ -293,22 +301,28 @@ func free_spawn() -> Dictionary:
 	# un peu abattu pour partir au planing
 	p = (p + d * 0.35).normalized()
 	var spawn := Vector3(-96.0, 0.0, -95.0)
-	if nazare:
+	if storm:
+		spawn = StormChallenge.SPAWN
+	elif nazare:
 		# au large, par 30 m de fond : la houle géante creuse sans découvrir le sol
 		spawn = Vector3(-80.0, 0.0, -1080.0)
 	return {"pos": spawn, "yaw": atan2(-p.x, -p.y)}
 
-func start_free() -> void:
+## FREE : balade libre sur la Baie du Phare, météo tirée au hasard (de petit temps à grand frais).
+func start_free(level: int = -1) -> void:
+	_set_storm(false)
 	_set_nazare(false)
 	race.stop()
 	mode = "free"
 	_enter_game()
+	weather.set_level(level if level >= 0 else randi_range(2, 6))
 	player.respawn(free_spawn())
 	camera.reset()
-	hud.notify("Mode libre : profitez du plan d'eau", "info")
+	hud.notify("Balade libre  ·  météo : " + weather.label(), "info")
 
 ## Mode Nazaré : mode libre sur une houle géante qui arrive en séries.
 func start_nazare() -> void:
+	_set_storm(false)
 	race.stop()
 	mode = "free"
 	_enter_game()
@@ -330,12 +344,52 @@ func _set_nazare(on: bool) -> void:
 		ocean.update_waves()
 
 func start_race() -> void:
+	_set_storm(false)
 	_set_nazare(false)
+	weather.set_level(int(Settings.meteo))
 	mode = "race"
 	_enter_game()
 	race.start()
 	player.respawn(race.get_spawn())
 	camera.reset()
+
+## STORM CHALLENGE : coup de vent forcé en tempête, grosses vagues de bord, ciel noir et pluie ;
+## départ devant la plage et 3 minutes pour marquer un maximum de points en figures.
+func start_storm() -> void:
+	race.stop()
+	_set_nazare(false)
+	mode = "free"
+	_enter_game()
+	_set_storm(true)
+	player.respawn(free_spawn())
+	camera.reset()
+	challenge.start()
+
+func _set_storm(on: bool) -> void:
+	if storm == on:
+		return
+	storm = on
+	if not on:
+		challenge.stop()
+	# sticker du STORM CHALLENGE sur la voile, seulement pendant le défi
+	if player and player.rig:
+		var tex: Texture2D = load(StormChallenge.LOGO_PATH) if (on and ResourceLoader.exists(StormChallenge.LOGO_PATH)) else null
+		player.rig.set_sticker(tex.get_image() if tex else null)
+	waves.shore_on = true if on else Settings.get_q("shore_waves")
+	if weather:
+		# Grand frais (30 nds, 2,2 m de houle) poussé en tempête : ~36 nds, rafales, ciel noir, pluie
+		weather.storm = 0.55 if on else 0.0
+		weather.set_level(6 if on else int(Settings.meteo))
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if ocean:
+		ocean.update_waves()
+	# petite voile de vague imposée pendant le défi (sans toucher au matériel enregistré)
+	if player:
+		if on:
+			player.area = STORM_SAIL_M2
+			player.rig.configure(STORM_SAIL_M2, Settings.outhaul, Settings.sail_model)
+		else:
+			player.apply_gear()
 
 func _enter_game() -> void:
 	paused = false
@@ -348,6 +402,7 @@ func _enter_game() -> void:
 
 func to_menu() -> void:
 	race.stop()
+	_set_storm(false)
 	mode = "menu"
 	paused = false
 	hud.visible = false
@@ -407,10 +462,12 @@ func _restart() -> void:
 	menu.hide_all()
 	if mode == "race":
 		start_race()
+	elif storm:
+		start_storm()
 	elif nazare:
 		start_nazare()
 	else:
-		start_free()
+		start_free(weather.level)
 
 # --- Mode photo -------------------------------------------------------------------
 
@@ -592,6 +649,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			paused = true
 			_open_forecast()
 			_map_from_game = true
+		elif e.is_action_pressed("recommencer") and storm and challenge.done:
+			start_storm()
 		elif e.is_action_pressed("recommencer"):
 			player.respawn(race.get_spawn() if mode == "race" else free_spawn())
 			camera.reset()
@@ -623,6 +682,8 @@ func _process(delta: float) -> void:
 			player.tick(dt)
 			if mode == "race":
 				race.update(dt, player.pos)
+			elif storm:
+				challenge.update(dt, player.score)
 		if not photo.active:
 			camera.follow(dt)
 	if _respawn_t >= 0.0:
@@ -677,6 +738,7 @@ func _process(delta: float) -> void:
 		var d := player.hud_data()
 		d["race"] = race.hud_data() if mode == "race" else {}
 		d["marks"] = race.mark_positions() if mode == "race" else []
+		d["storm"] = challenge.hud_data() if storm else {}
 		d["fps"] = Engine.get_frames_per_second()
 		d["meteo"] = weather.label()
 		d["meteo_level"] = weather._lvl()

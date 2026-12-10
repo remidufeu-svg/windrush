@@ -756,9 +756,13 @@ func _draw_top_left(_vp: Vector2) -> void:
 	var racing: bool = race is Dictionary and not race.is_empty() and bool(race.get("active", false))
 	if racing:
 		y = _draw_race(Vector2(m, y), race) + _p(14)
+	var storm = _d.get("storm", {})
+	var storming: bool = storm is Dictionary and not storm.is_empty()
+	if storming:
+		y = _draw_storm(Vector2(m, y), storm) + _p(14)
 	var sc := _f("score")
 	var combo := int(_f("combo", 1.0))
-	if racing or sc > 0.0 or combo > 1:
+	if racing or storming or sc > 0.0 or combo > 1:
 		_t(Vector2(m, y + _p(12)), "score", 10, WHITE_DIM, -1, 2)
 		var w := _t(Vector2(m, y + _p(38)), _thousands(roundi(_score_shown)), 22, WHITE, -1, 1)
 		var cx := m + w + _p(12)
@@ -779,6 +783,23 @@ func _draw_top_left(_vp: Vector2) -> void:
 		y += _p(54)
 	if UITheme.qget("show_fps", false):
 		_draw_fps(Vector2(m, y))
+
+## STORM CHALLENGE : temps restant de la manche et record, texte blanc simple.
+func _draw_storm(pos: Vector2, st: Dictionary) -> float:
+	var x := pos.x
+	var y := pos.y + _p(12)
+	var done := bool(st.get("done", false))
+	_t(Vector2(x, y), "storm challenge  ·  fin de manche" if done else "storm challenge", 10, WHITE_DIM, -1, 2)
+	var left := float(st.get("left_s", 0.0))
+	var col := WHITE
+	if not done and left < 10.0:
+		col = WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * absf(sin(_time * 6.0)))
+	var txt := "%d:%02d" % [int(left) / 60, int(left) % 60]
+	if done:
+		txt = _thousands(int(st.get("last", 0))) + " pts"
+	_t(Vector2(x, y + _p(30)), txt, 30, col, -1, 1)
+	_t(Vector2(x, y + _p(50)), "record  " + _thousands(int(st.get("best", 0))) + ("   ·   R pour rejouer" if done else ""), 11, WHITE_DIM, -1, 2)
+	return y + _p(50)
 
 func _thousands(n: int) -> String:
 	var t := str(absi(n))

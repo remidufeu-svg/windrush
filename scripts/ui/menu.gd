@@ -4,6 +4,7 @@ extends Control
 
 signal start_free
 signal start_race
+signal start_storm
 signal open_forecast
 signal resume
 signal restart
@@ -11,7 +12,7 @@ signal quit_to_menu
 signal open_setup
 signal open_photo
 
-enum Page { NONE, MAIN, PAUSE, SETTINGS }
+enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES }
 
 ## Liste des commandes affichée à droite, selon le schéma choisi et la disposition du clavier.
 func _controls_list() -> Array:
@@ -64,6 +65,8 @@ var _main_box: Control
 var _pause_box: Control
 var _settings_box: Control
 var _controls_box: Control
+var _modes_box: Control
+var _cards: Array = []
 var _sliders: Dictionary = {}       # clé -> HSlider
 var _values: Dictionary = {}        # clé -> Label
 var _chip: ColorRect
@@ -118,7 +121,8 @@ func _build() -> void:
 	_pause_box = _make_pause()
 	_settings_box = _make_settings()
 	_controls_box = _make_controls()
-	for b in [_main_box, _pause_box, _settings_box, _controls_box]:
+	_modes_box = _make_modes()
+	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box]:
 		add_child(b)
 		b.visible = false
 	queue_redraw()
@@ -188,17 +192,64 @@ func _make_main() -> Control:
 	v.add_child(logo)
 	v.add_child(_rule(90, UITheme.CORAL))
 	v.add_child(_spacer(14))
-	v.add_child(_label("NAVIGUER", "CapsLabel"))
-	v.add_child(_button("Mode libre", _emit.bind("start_free"), "AccentButton"))
-	v.add_child(_button("Régate", _emit.bind("start_race")))
+	v.add_child(_button("Jouer", _open_modes, "AccentButton"))
 	v.add_child(_spacer(10))
-	v.add_child(_label("PRÉPARER", "CapsLabel"))
 	v.add_child(_button("Matériel", _emit.bind("open_setup")))
 	v.add_child(_button("Prévisions", _emit.bind("open_forecast")))
 	v.add_child(_spacer(10))
 	v.add_child(_button("Réglages", _open_settings))
 	v.add_child(_button("Quitter", _quit))
 	return v
+
+## Les trois modes, sur la même map pour l'instant : [signal, titre, logo, description, aperçu].
+const MODES := [
+	["start_free", "FREE", "", "Balade libre, sans chrono ni bouées. Météo tirée au hasard à chaque sortie.", "res://assets/ui/preview_free.jpg"],
+	["start_race", "RACE", "", "Régate classique : départ au coup de canon, bouées d'empannage, arrivée chronométrée.", "res://assets/ui/preview_race.jpg"],
+	["start_storm", "STORM CHALLENGE", "res://assets/ui/storm_challenge_logo.png", "Énorme tempête au ras des côtes : 3 minutes pour marquer un max de points en figures dans les vagues.", "res://assets/ui/preview_storm.jpg"],
+]
+const MAP_NAME := "Baie du Phare"
+
+## Choix de la map : trois vignettes en parallélogrammes penchés avec l'aperçu dedans.
+func _make_modes() -> Control:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.offset_left = _p(110)
+	v.offset_right = -_p(110)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", roundi(_p(10)))
+	root.add_child(v)
+	v.add_child(_label("JOUER", "AccentLabel"))
+	v.add_child(_label("CHOISIR UNE MAP", "HeaderLabel"))
+	v.add_child(_spacer(18))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", roundi(_p(18)))
+	v.add_child(row)
+	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
+	var ch := minf(_p(560), vp.y * 0.56)
+	var cw := minf(ch * 0.82, (vp.x - _p(220) - _p(36)) / 3.0)
+	_cards.clear()
+	for m in MODES:
+		var c := ModeCard.new()
+		c.title = m[1]
+		c.subtitle = MAP_NAME
+		c.detail = m[3]
+		if str(m[2]) != "" and ResourceLoader.exists(m[2]):
+			c.logo = load(m[2])
+		if ResourceLoader.exists(m[4]):
+			c.preview = load(m[4])
+		c.custom_minimum_size = Vector2(cw, ch)
+		c.chosen.connect(_emit.bind(m[0]))
+		row.add_child(c)
+		_cards.append(c)
+	v.add_child(_spacer(26))
+	v.add_child(_button("Retour", func() -> void: _show(Page.MAIN)))
+	return root
+
+func _open_modes() -> void:
+	_show(Page.MODES)
 
 func _make_pause() -> Control:
 	var v := _left_column(_p(520))
@@ -400,7 +451,8 @@ func _apply_page() -> void:
 	_main_box.visible = _page == Page.MAIN
 	_pause_box.visible = _page == Page.PAUSE
 	_settings_box.visible = _page == Page.SETTINGS
-	_controls_box.visible = _page != Page.NONE
+	_modes_box.visible = _page == Page.MODES
+	_controls_box.visible = _page != Page.NONE and _page != Page.MODES
 	queue_redraw()
 	var first: Control = null
 	match _page:
@@ -408,6 +460,8 @@ func _apply_page() -> void:
 			first = _first_button(_main_box)
 		Page.PAUSE:
 			first = _first_button(_pause_box)
+		Page.MODES:
+			first = _cards[0] if not _cards.is_empty() else null
 		Page.SETTINGS:
 			_sync_sliders()
 			first = _sliders.get("wind_kts")
@@ -428,7 +482,7 @@ func _close_settings() -> void:
 
 func _emit(sig: String) -> void:
 	# Les prévisions et le lancement de session prennent la main : le menu s'efface.
-	if sig in ["start_free", "start_race", "resume", "restart", "open_forecast", "open_setup"]:
+	if sig in ["start_free", "start_race", "start_storm", "resume", "restart", "open_forecast", "open_setup"]:
 		hide_all()
 	emit_signal(sig)
 
@@ -474,6 +528,9 @@ func _input(e: InputEvent) -> void:
 		return
 	if _page == Page.SETTINGS:
 		_close_settings()
+		get_viewport().set_input_as_handled()
+	elif _page == Page.MODES:
+		_show(Page.MAIN)
 		get_viewport().set_input_as_handled()
 	elif _page == Page.PAUSE:
 		_emit("resume")

@@ -203,7 +203,54 @@ func set_accent(c: Color) -> void:
 	else:
 		_mat_sail.albedo_texture = _slalom_tex_cached(accent)
 		_mat_sleeve.albedo_color = Color(accent.r, accent.g, accent.b, 0.96)
+	if _sticker != null:
+		_mat_sail.albedo_texture = _with_sticker(_mat_sail.albedo_texture, _sticker)
 	_color_battens()
+
+
+## Sticker d'événement (STORM CHALLENGE) collé au milieu de la voile, null pour l'enlever.
+var _sticker: Image = null
+
+func set_sticker(img: Image) -> void:
+	if img == _sticker:
+		return
+	_sticker = img
+	set_accent(accent)
+
+
+## Copie de la texture de voile avec le sticker dans le panneau du milieu (au-dessus du
+## monofilm). La texture est étirée (u = corde, v = guindant) : le sticker est écrasé en
+## pixels pour garder ses proportions sur la toile, et retourné comme SHOTSAIL pour se lire
+## du même côté.
+static func _with_sticker(tex: Texture2D, sticker: Image) -> Texture2D:
+	if tex == null or sticker == null:
+		return tex
+	var img := tex.get_image()
+	if img == null:
+		return tex
+	img = img.duplicate()
+	if img.is_compressed():
+		img.decompress()
+	img.clear_mipmaps()
+	img.convert(Image.FORMAT_RGBA8)
+	var w := img.get_width()
+	var h := img.get_height()
+	# ~1,3 m de large sur une corde de ~2,2 m, guindant ~4,8 m
+	var sw := roundi(w * 0.6)
+	var aspect := float(sticker.get_width()) / float(sticker.get_height())
+	var sh := roundi(float(sw) * (2.2 / 4.8) * float(h) / float(w) / aspect)
+	var st := sticker.duplicate()
+	if st.is_compressed():
+		st.decompress()
+	st.clear_mipmaps()
+	st.convert(Image.FORMAT_RGBA8)
+	st.resize(sw, sh, Image.INTERPOLATE_LANCZOS)
+	st.flip_x()
+	var x0 := roundi(w * 0.2)
+	var y0 := roundi(h * (1.0 - 0.56))
+	img.blend_rect(st, Rect2i(0, 0, sw, sh), Vector2i(x0, y0))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 ## Masque le bout de harnais au vent quand il est accroché (le Rider dessine alors le V).

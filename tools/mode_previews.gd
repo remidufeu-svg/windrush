@@ -1,0 +1,154 @@
+extends Node
+## Aperçus des vignettes de map (assets/ui/preview_*.jpg) et captures du menu :
+##   godot --path . --resolution 900x1100 res://tools/mode_previews.tscn -- previews
+##   godot --path . --resolution 1600x900 res://tools/mode_previews.tscn -- menu
+## Les captures du menu vont dans shots_menu/.
+
+var main: Node
+var _t := 0.0
+var _step := 0
+var _menu := false
+
+func _ready() -> void:
+	_menu = OS.get_cmdline_user_args().has("menu")
+	main = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+
+func _save_preview(n: String) -> void:
+	var img := get_viewport().get_texture().get_image()
+	img.resize(img.get_width() * 2 / 3, img.get_height() * 2 / 3, Image.INTERPOLATE_LANCZOS)
+	img.save_jpg(ProjectSettings.globalize_path("res://assets/ui/preview_%s.jpg" % n), 0.86)
+	print("APERCU ", n, " fps=", Engine.get_frames_per_second())
+
+func _shot(n: String) -> void:
+	var dir := ProjectSettings.globalize_path("res://shots_menu")
+	DirAccess.make_dir_recursive_absolute(dir)
+	get_viewport().get_texture().get_image().save_png(dir.path_join(n + ".png"))
+	print("CAPTURE ", n)
+
+func _clean() -> void:
+	main.hud.visible = false
+	main.hud.queue_redraw()
+
+func _autopilot() -> void:
+	var p = main.player
+	Input.action_release("border")
+	Input.action_release("deborder")
+	if p.force_ratio < 0.75:
+		Input.action_press("border", 0.7)
+	elif p.force_ratio > 0.9:
+		Input.action_press("deborder", 0.7)
+	if not p.hooked and p.lean > 0.2:
+		p.hooked = true
+
+func _process(delta: float) -> void:
+	if main == null or not main.built:
+		return
+	_t += delta
+	if main.mode != "menu":
+		_autopilot()
+	if OS.get_cmdline_user_args().has("setup"):
+		_setup_steps()
+	elif _menu:
+		_menu_steps()
+	else:
+		_preview_steps()
+
+func _fast() -> void:
+	var p = main.player
+	var fw := Vector3(-sin(p.yaw), 0, -cos(p.yaw))
+	p.vf = 11.0
+	p.vh = fw * 11.0
+	p.planing = 0.45
+
+func _preview_steps() -> void:
+	match _step:
+		0:
+			main.start_free(3)
+			_t = 0.0
+			_step = 1
+		1:
+			if _t > 1.5 and _t - get_process_delta_time() <= 1.5:
+				_fast()
+			if _t > 5.7:
+				_clean()
+			if _t > 6.0:
+				_save_preview("free")
+				main.start_race()
+				_t = 0.0
+				_step = 2
+		2:
+			if _t > 1.5 and _t - get_process_delta_time() <= 1.5:
+				_fast()
+			if _t > 6.7:
+				_clean()
+			if _t > 7.0:
+				_save_preview("race")
+				main.start_storm()
+				_t = 0.0
+				_step = 3
+		3:
+			if _t > 7.6:
+				_clean()
+			if _t > 8.0:
+				_save_preview("storm")
+				_t = 0.0
+				_step = 4
+		4:
+			if _t > 0.5:
+				get_tree().quit()
+
+func _menu_steps() -> void:
+	var m = main.menu
+	match _step:
+		0:
+			if _t > 1.5:
+				_shot("1_menu_principal")
+				m._open_modes()
+				_t = 0.0
+				_step = 1
+		1:
+			if _t > 1.0:
+				_shot("2_choix_map")
+				m._cards[2].grab_focus()
+				_t = 0.0
+				_step = 2
+		2:
+			if _t > 0.8:
+				_shot("3_choix_map_storm_survol")
+				m._emit("start_storm")
+				_t = 0.0
+				_step = 3
+		3:
+			if _t > 8.0:
+				_shot("4_storm_en_jeu")
+				main.camera.mode = 2
+				_t = 0.0
+				_step = 4
+		4:
+			if _t > 1.5:
+				_shot("5_storm_voile_sticker")
+				main.challenge.left = 0.5
+				_t = 0.0
+				_step = 5
+		5:
+			if _t > 1.5:
+				_shot("6_storm_fin_manche")
+				get_tree().quit()
+
+func _setup_steps() -> void:
+	match _step:
+		0:
+			main._open_setup()
+			_t = 0.0
+			_step = 1
+		1:
+			if _t > 3.0:
+				_shot("7_materiel")
+				main._focus = "board"
+				_t = 0.0
+				_step = 2
+		2:
+			if _t > 3.0:
+				_shot("8_materiel_planche_sable")
+				get_tree().quit()

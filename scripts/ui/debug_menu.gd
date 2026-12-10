@@ -15,6 +15,7 @@ const LABELS := {
 	"gust_patches": "Risées sur l'eau",
 	"shore_waves": "Vagues de bord",
 	"ocean_ssr": "Reflets nets dans l'eau",
+	"breakers_3d": "Déferlantes 3D",
 	"clouds": "Nuages",
 	"fog": "Brume",
 	"volumetric_fog": "Brouillard volumétrique",
@@ -55,7 +56,7 @@ const LABELS := {
 }
 
 const GROUPS := [
-	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves", "ocean_ssr"]],
+	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves", "breakers_3d", "ocean_ssr"]],
 	["Ciel et lumière", ["clouds", "fog", "volumetric_fog", "shadows", "ssao", "glow"]],
 	["Image", ["grading", "vignette", "grain", "chromatic", "msaa", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
 	["Effets et scène", ["speed_lines", "spray", "wake", "droplets", "camera_shake", "rider", "props", "rocks_detail", "weather_fx", "sun_rays"]],

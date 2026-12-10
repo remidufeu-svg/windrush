@@ -148,7 +148,7 @@ func menu_orbit(dt: float) -> void:
 	look_at(Vector3(120.0, 4.0, -300.0), Vector3.UP)
 	fov = 60.0
 
-## Gros plan qui tourne lentement autour d'une pièce du matériel (scène de réglage).
+## Gros plan fixe sur une pièce du matériel (scène de réglage).
 var _focus_t := Vector3.ZERO
 var _focus_d := 8.0
 var _focus_yaw := 0.6
@@ -162,8 +162,10 @@ func focus_orbit(f: Dictionary, dt: float) -> void:
 	var k := 1.0 - exp(-3.0 * dt)
 	_focus_t = _focus_t.lerp(tgt, k)
 	_focus_d = lerpf(_focus_d, dist, k)
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		_focus_yaw += dt * 0.12
+	# plan fixe (pas de rotation automatique) : angle donné par la scène, rotation seulement
+	# au clic droit
+	if f.has("yaw"):
+		_focus_yaw = lerp_angle(_focus_yaw, float(f["yaw"]), k)
 	var yaw := _focus_yaw + orbit.x
 	var el := clampf(pitch + orbit.y * 0.8, -0.3, 1.2)
 	var off := Vector3(sin(yaw) * cos(el), sin(el), cos(yaw) * cos(el)) * _focus_d

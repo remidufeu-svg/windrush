@@ -21,7 +21,10 @@ const BOOM_R := 0.017                                  # rayon du tube (grip com
 const WRIST_BACK := 0.08                               # poignet en retrait du tube, dans l'axe de l'avant-bras
 const WRIST_UP := 0.04                                 # poignet au-dessus de l'axe du tube (paume sur le tube)
 const ARM_EXT := 0.93                                  # bras quasi tendus au planing
-const FRONT_LEG := 0.96                                # extension de la jambe avant au planing
+const FRONT_LEG := 0.92                                # extension de la jambe avant au planing
+const HIP_SIT := 0.77                                  # hauteur du bassin au planing (part de la jambe)
+const TORSO_MAX := 0.62                                # inclinaison maxi du buste au harnais (rad)
+const HIP_OUT := 0.34                                  # bassin au vent des pieds au planing (m)
 const HIPS_TO_CHEST := 0.7                             # bassin aligné sur le buste (dos moins creusé)
 
 var _sk: Skeleton3D
@@ -210,10 +213,19 @@ func _drive() -> void:
 		wt.append(grip[i] + (sh0 - grip[i]).normalized() * WRIST_BACK + Vector3.UP * WRIST_UP)
 	# moins assis que le rider procédural : bassin plus haut, jambes plus tendues
 	if _fall_kind == "":
-		var su := STAND_UP * (1.0 - _crouch) * (1.0 - clampf(_tuck_d / 0.32, 0.0, 1.0))
+		var tuck_k := 1.0 - clampf(_tuck_d / 0.32, 0.0, 1.0)
+		var k_pl := smoothstep(0.06, 0.32, _hip_out) * tuck_k
+		var su := STAND_UP * (1.0 - _crouch) * tuck_k * (1.0 - k_pl)
 		var midf := (ank[0] + ank[1]) * 0.5
 		var tall := Vector3(midf.x, midf.y + legs, pelvis.z)
 		pelvis = pelvis.lerp(tall, su)
+		# au planing : assis dans le harnais, fesses au vent hors du rail, au-dessus du pied
+		# arrière ; genoux fléchis, c'est le harnais qui porte le poids
+		if k_pl > 0.0:
+			var pt := ank[0].lerp(ank[1], 0.78)
+			pt.y = midf.y + legs * (HIP_SIT - 0.05 * _hang)
+			pt.x += _side * (HIP_OUT + 0.08 * _hang)
+			pelvis = pelvis.lerp(pt, k_pl)
 	# corps gainé : le buste prolonge la jambe avant (suspendu au harnais, pas assis)
 	if _fall_kind == "" and _tuck_d < 0.05:
 		pelvis = _pull(pelvis + lat_h * M_HIP_HALF, ank[0], legs, 1.0) - lat_h * M_HIP_HALF
@@ -245,17 +257,28 @@ func _drive() -> void:
 			break
 		# le buste s'incline vers la prise ; le bassin ne bouge presque pas (jambe avant tendue)
 		tup = (sc + push * 1.1 - pelvis).normalized()
-		pelvis += push * 0.12
+		if straight:
+			# dos droit, buste à 35° maxi : au-delà c'est le bassin qui part au vent
+			var ang := tup.angle_to(Vector3.UP)
+			if ang > TORSO_MAX:
+				var ax := Vector3.UP.cross(tup)
+				if ax.length_squared() > 1e-8:
+					tup = Vector3.UP.rotated(ax.normalized(), TORSO_MAX)
+			pelvis += push * 0.38
+		else:
+			pelvis += push * 0.12
 	var front_bone := "Right" if _side > 0.0 else "Left"
 	var base := _frame(Vector3.UP, Vector3.BACK)
-	var r_hips := _frame(pup, pf) * base.inverse()
+	# bassin : il prend l'inclinaison du buste (dos droit) mais garde son orientation
+	# (hanches dans l'axe de la planche) ; sinon les jambes se ferment et se croisent
+	var up_h := pup.slerp(tup, 0.85 if _fall_kind == "" else 0.3).normalized()
+	var r_hips := _frame(up_h, pf) * base.inverse()
 	var r_chest := _frame(tup, fwd) * base.inverse()
 	var r_head := _frame(hed.basis.y, -hed.basis.z) * base.inverse()
 	var q_c := Quaternion(r_chest.orthonormalized())
 	# dos droit et gainé (pas de cambrure) : le bassin suit le buste, la colonne reste
 	# alignée ; c'est la flexion des hanches et des genoux qui « assoit » le rider
-	var q_h := Quaternion(r_hips.orthonormalized()).slerp(q_c, 0.92 if _fall_kind == "" else 0.3)
-	r_hips = Basis(q_h)
+	var q_h := Quaternion(r_hips.orthonormalized())
 	var rot := {
 		"Spine02": Basis(q_h.slerp(q_c, 0.4)),
 		"Spine01": Basis(q_h.slerp(q_c, 0.75)),
