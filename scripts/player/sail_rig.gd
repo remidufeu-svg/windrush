@@ -195,13 +195,13 @@ static func sail_specs(sail_model: String) -> Dictionary:
 func set_accent(c: Color) -> void:
 	accent = c
 	if _rafale:
-		_mat_sail.albedo_texture = _rafale_texture()
+		_mat_sail.albedo_texture = _cached_tex("rafale", accent)
 		_mat_sleeve.albedo_color = Color(RAFALE_ORANGE.r * 0.75, RAFALE_ORANGE.g * 0.7, RAFALE_ORANGE.b, 0.93)
 	elif _race:
-		_mat_sail.albedo_texture = _race_texture()
+		_mat_sail.albedo_texture = _cached_tex("race", accent)
 		_mat_sleeve.albedo_color = Color(0.06, 0.08, 0.32, 0.96)
 	else:
-		_mat_sail.albedo_texture = _slalom_texture(accent)
+		_mat_sail.albedo_texture = _slalom_tex_cached(accent)
 		_mat_sleeve.albedo_color = Color(accent.r, accent.g, accent.b, 0.96)
 	_color_battens()
 
@@ -975,7 +975,7 @@ func _build_spars() -> ArrayMesh:
 
 func _make_materials() -> void:
 	_mat_sail = StandardMaterial3D.new()
-	_mat_sail.albedo_texture = _slalom_texture(accent)
+	_mat_sail.albedo_texture = _slalom_tex_cached(accent)
 	_mat_sail.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mat_sail.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mat_sail.backlight_enabled = true
@@ -1041,9 +1041,7 @@ static func _brand_logo(a: float, b: float) -> bool:
 static var size_text := "7.8"   # taille écrite en petit au point d'écoute (texture)
 
 static func _brand(c: Color, u: float, v: float, ink: Color, logo: Color) -> Color:
-	if v > 0.03 and v < 0.052 and u > 0.7 and u < 0.8:
-		if G.block_text(size_text, 1.0 - (u - 0.7) / 0.1, (v - 0.03) / 0.022):
-			return Color(1, 1, 1, 0.98)
+	# la taille (size_text) est tamponnée après coup par _cached_tex
 	if v > 0.115 and v < 0.17 and u > 0.18 and u < 0.78:
 		if _brand_text(1.0 - (u - 0.18) / 0.6, (v - 0.115) / 0.055):
 			return ink
@@ -1108,10 +1106,10 @@ static func _slalom_texture(acc: Color) -> Texture2D:
 				t = ImageTexture.create_from_image(img)
 		if t != null:
 			return t
-	return _sail_texture(acc)
+	return _cached_tex("slalom", acc)
 
 
-static func _sail_texture(acc: Color) -> ImageTexture:
+static func _sail_image(acc: Color) -> Image:
 	var w := 512
 	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
@@ -1148,14 +1146,13 @@ static func _sail_texture(acc: Color) -> ImageTexture:
 				c = teal_dk
 			c = _fps_window(c, u, v)
 			img.set_pixel(x, y, _brand(_sail_details(c, u, v, bat, trim), u, v, Color(0.03, 0.2, 0.23, 0.95), Color(1, 1, 1, 0.97)))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	return img
 
 
 ## Voile course (esprit des voiles de course à cambers) : haut bleu violet qui vire au
 ## rouge, motif d'anneaux concentriques, grand panneau blanc en bas, panneaux rouges en
 ## bordure, liserés turquoise.
-static func _race_texture() -> ImageTexture:
+static func _race_image() -> Image:
 	var w := 512
 	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
@@ -1189,14 +1186,13 @@ static func _race_texture() -> ImageTexture:
 				c = turq
 			c = _fps_window(c, u, v)
 			img.set_pixel(x, y, _brand(_sail_details(c, u, v, navy, navy), u, v, navy, Color(1, 1, 1, 0.97)))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	return img
 
 
 ## Texture RafaleSail (d'après la photo, sans logo) : panneaux bleu-vert foncé en haut et en
 ## bas, grand panneau central blanc qui fond vers le bleu-vert côté chute, fin liseré blanc
 ## courbe, coutures de panneaux, ruban de chute sombre.
-static func _rafale_texture() -> ImageTexture:
+static func _rafale_image() -> Image:
 	var w := 512
 	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
@@ -1229,8 +1225,7 @@ static func _rafale_texture() -> ImageTexture:
 				c = orange
 			c = _fps_window(c, u, v)
 			img.set_pixel(x, y, _brand(_sail_details(c, u, v, orange, dark), u, v, dark, Color(1, 1, 1, 0.97)))
-	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	return img
 
 
 ## 0 hors fenêtre, 1 dedans, 2 sur le ruban de bord. Bords inclinés comme les coupes de panneaux.
@@ -1254,3 +1249,65 @@ static func _window(u: float, v: float, u0: float, u1: float, v0: float, v1: flo
 	if u < u0 or u > u1 or v < lo or v > hi:
 		return 2
 	return 1
+
+
+## Cache des textures de voile : l'image de base (sans la taille) est peinte une fois par
+## modèle et couleur, puis la taille est tamponnée dans un petit rectangle. Changer de taille
+## ou de modèle dans l'écran Matériel devient instantané (avant : ~1 s de peinture par clic).
+static var _base_imgs := {}
+static var _tex_cache := {}
+
+static func _base_image(kind: String, acc: Color) -> Image:
+	var bkey := kind + "|" + acc.to_html()
+	var img: Image = _base_imgs.get(bkey)
+	if img != null:
+		return img
+	if kind == "race":
+		img = _race_image()
+	elif kind == "rafale":
+		img = _rafale_image()
+	else:
+		img = _sail_image(acc)
+	_base_imgs[bkey] = img
+	return img
+
+static func _cached_tex(kind: String, acc: Color) -> Texture2D:
+	var key := "%s|%s|%s" % [kind, acc.to_html(), size_text]
+	if _tex_cache.has(key):
+		return _tex_cache[key]
+	var img := _base_image(kind, acc).duplicate() as Image
+	# tampon de la taille au point d'écoute (même zone que _brand)
+	var w := img.get_width()
+	var h := img.get_height()
+	for y in range(int(h * (1.0 - 0.052)) - 1, int(h * (1.0 - 0.03)) + 1):
+		var v := 1.0 - (float(y) + 0.5) / h
+		if v <= 0.03 or v >= 0.052:
+			continue
+		for x in range(int(w * 0.7) - 1, int(w * 0.8) + 1):
+			var u := (float(x) + 0.5) / w
+			if u <= 0.7 or u >= 0.8:
+				continue
+			if G.block_text(size_text, 1.0 - (u - 0.7) / 0.1, (v - 0.03) / 0.022):
+				img.set_pixel(x, y, Color(1, 1, 1, 0.98))
+	img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	_tex_cache[key] = t
+	return t
+
+static func _slalom_tex_cached(acc: Color) -> Texture2D:
+	var key := "custom|" + size_text
+	if size_text == "7.8" and _tex_cache.has(key):
+		return _tex_cache[key]
+	var t := _slalom_texture(acc)
+	if size_text == "7.8":
+		_tex_cache[key] = t
+	return t
+
+## Peint les images de base des trois modèles (pendant l'écran de chargement).
+static var _prewarmed := false
+static func prewarm(acc: Color) -> void:
+	if _prewarmed:
+		return
+	_prewarmed = true
+	for kind in ["slalom", "race", "rafale"]:
+		_base_image(kind, acc)

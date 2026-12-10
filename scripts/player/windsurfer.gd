@@ -195,6 +195,8 @@ func setup(p_main: Node) -> void:
 	add_child(hull)
 	rig = SailRig.new()
 	hull.add_child(rig)
+	SailRig.prewarm(rig.accent)
+	Gear._mat_cached("rocket_deck", Color.WHITE)
 	rider = preload("res://scripts/player/meshy_rider.gd").new()
 	hull.add_child(rider)
 	apply_gear()

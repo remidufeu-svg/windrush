@@ -151,7 +151,19 @@ static func deck_normal(x: float, z: float) -> Vector3:
 # Planche complète
 # ---------------------------------------------------------------------------
 
+## Planches déjà construites (prototypes hors scène) : on rend une copie, qui partage
+## maillages et matériaux. Changer d'aileron ou de modèle devient quasi instantané.
+static var _board_protos := {}
 static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "slalom") -> Node3D:
+	var key := "%s|%s|%s" % [accent.to_html(), fin_cm, model]
+	if not _board_protos.has(key):
+		_board_protos[key] = _build_board_raw(accent, fin_cm, model)
+	var b: Node3D = (_board_protos[key] as Node3D).duplicate()
+	_set_model(model)
+	return b
+
+
+static func _build_board_raw(accent: Color, fin_cm: float = 44.0, model: String = "slalom") -> Node3D:
 	_set_model(model)
 	var root := Node3D.new()
 	root.name = "Board"
@@ -164,8 +176,8 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	st_deck.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st_bot.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_build_hull(st_deck, st_bot)
-	_commit(st_deck, mesh, _rocket_deck_material() if _rocket else _deck_material(accent))
-	_commit(st_bot, mesh, _bottom_material())
+	_commit(st_deck, mesh, _mat_cached("rocket_deck", Color.WHITE) if _rocket else _mat_cached("deck", accent))
+	_commit(st_bot, mesh, _mat_cached("bottom", Color.WHITE))
 
 	# Pads EVA découpés en pans coupés : deux pads avant séparés (un par strap avant),
 	# un pad arrière d'une seule pièce qui épouse la poupe. Texture en losanges.
@@ -187,7 +199,7 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 			var arch := exp(-pow((q.x * sg - 0.16) / 0.05, 2.0) - pow((q.y - 0.31) / 0.07, 2.0))
 			return 0.009 * rail + 0.006 * arch
 		_build_pad_poly(st_pad, fp, st_edge, front_col, bump)
-	_commit(st_pad, mesh, _pad_material(front_col))
+	_commit(st_pad, mesh, _mat_cached("pad", front_col))
 	var st_pad2 := SurfaceTool.new()
 	st_pad2.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# kick de poupe : bourrelet relevé sur l'arrière du pad arrière
@@ -199,8 +211,8 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 			Vector2(0.135, 0.975), Vector2(0.075, 1.03), Vector2(-0.075, 1.03), Vector2(-0.135, 0.975),
 			Vector2(-0.215, 0.76)]),
 			st_edge, back_col, kick)
-	_commit(st_pad2, mesh, _pad_material(back_col))
-	_commit(st_edge, mesh, _pad_edge_material(front_col))
+	_commit(st_pad2, mesh, _mat_cached("pad", back_col))
+	_commit(st_edge, mesh, _mat_cached("pad_edge", front_col))
 
 	var st_fin := SurfaceTool.new()
 	st_fin.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1406,4 +1418,26 @@ static func carbon_material(scale: float, force: bool) -> ShaderMaterial:
 	m.set_shader_parameter("tex_rough", _carbon_texture("roughness"))
 	m.set_shader_parameter("uv_scale", scale)
 	m.set_shader_parameter("force_carbon", 1.0 if force else 0.0)
+	return m
+
+
+## Cache des matériaux peints pixel par pixel (pont, carène) : changer d'aileron ou de
+## planche dans l'écran Matériel ne repeint plus ~1 Mpixel à chaque clic.
+static var _mat_cache := {}
+static func _mat_cached(kind: String, col: Color) -> StandardMaterial3D:
+	var key := kind + "|" + col.to_html()
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m: StandardMaterial3D
+	if kind == "rocket_deck":
+		m = _rocket_deck_material()
+	elif kind == "bottom":
+		m = _bottom_material()
+	elif kind == "pad":
+		m = _pad_material(col)
+	elif kind == "pad_edge":
+		m = _pad_edge_material(col)
+	else:
+		m = _deck_material(col)
+	_mat_cache[key] = m
 	return m

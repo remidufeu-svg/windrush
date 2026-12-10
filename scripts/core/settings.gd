@@ -81,9 +81,26 @@ var q := {
 	"show_fps": true,
 	"weather_fx": true,        # pluie, embruns arrachés, gouttes sur l'objectif
 	"sun_rays": true,          # rayons de soleil
+	"droplets": true,          # gouttelettes autour de la planche
+	# Debug (F3) : couper un bloc entier pour trouver ce qui rame. Jamais sauvegardés.
+	"dbg_ocean": true,
+	"dbg_terrain": true,
+	"dbg_cliffs": true,
+	"dbg_sky": true,
+	"dbg_sun": true,
+	"dbg_post": true,
+	"dbg_hud": true,
+	"dbg_audio": true,
+	"dbg_sail": true,
+	"dbg_board": true,
 }
+## Valeurs par défaut (copie prise avant la lecture du fichier) : « Tout remettre ».
+var q_defaults := {}
+## Clés que « Tout couper » ne touche pas.
+const CUT_KEEP := ["show_fps", "fullscreen", "render_scale", "fxaa"]
 
 func _ready() -> void:
+	q_defaults = q.duplicate()
 	load_cfg()
 	_setup_inputs()
 
@@ -109,6 +126,28 @@ func set_value(key: String, v) -> void:
 	changed.emit(key)
 	save_cfg()
 
+## Debug : coupe tout ce qui coûte (vsync aussi, pour voir les vrais fps).
+func cut_all() -> void:
+	for k in q:
+		if k in CUT_KEEP:
+			continue
+		var v = q[k]
+		if v is bool:
+			q[k] = false
+		elif v is int:
+			q[k] = 0
+	changed.emit("all")
+	save_cfg()
+
+## Debug : remet toutes les valeurs par défaut.
+func restore_all() -> void:
+	for k in q_defaults:
+		if k in ["fullscreen"]:
+			continue
+		q[k] = q_defaults[k]
+	changed.emit("all")
+	save_cfg()
+
 func get_q(key: String):
 	return q.get(key)
 
@@ -117,6 +156,8 @@ func save_cfg() -> void:
 	for k in GAME_KEYS:
 		c.set_value("jeu", k, get(k))
 	for k in q:
+		if str(k).begins_with("dbg_"):
+			continue
 		c.set_value("graphismes", k, q[k])
 	c.set_value("meta", "q_version", Q_VERSION)
 	c.save(CFG_PATH)

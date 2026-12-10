@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://uuga44y2sxq"
-path="res://.godot/imported/logo_picto.png-a34fbb2af5d089f1287f8d92e78f3c9f.ctex"
+uid="uid://lamods8405j6"
+path="res://.godot/imported/windrush_icone.png-778f36ae56a8e85fe78fa47bc5b46917.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ui/logo_picto.png"
-dest_files=["res://.godot/imported/logo_picto.png-a34fbb2af5d089f1287f8d92e78f3c9f.ctex"]
+source_file="res://assets/ui/windrush_icone.png"
+dest_files=["res://.godot/imported/windrush_icone.png-778f36ae56a8e85fe78fa47bc5b46917.ctex"]
 
 [params]
 

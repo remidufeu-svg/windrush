@@ -176,12 +176,12 @@ func _make_main() -> Control:
 	# puis les réglages du jeu. Une seule action mise en avant : partir naviguer.
 	var v := _left_column(_p(520))
 	v.add_child(_label("PLANCHE À VOILE · BRETAGNE", "AccentLabel"))
-	# logo du jeu (picto rafale + WIND / RUSH)
+	# logo du jeu (WIND / RUSH, texte seul)
 	var logo := TextureRect.new()
 	logo.texture = load("res://assets/ui/logo_windrush.png")
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
-	logo.custom_minimum_size = Vector2(_p(160) * 1004.0 / 583.0, _p(160))
+	logo.custom_minimum_size = Vector2(_p(150) * 640.0 / 531.0, _p(150))
 	logo.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(logo)

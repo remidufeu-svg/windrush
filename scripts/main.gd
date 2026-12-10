@@ -470,16 +470,43 @@ func _on_setting_changed(key: String) -> void:
 		ocean.update_waves()
 	_apply_quality()
 
+## Debug F3 : blocs entiers coupés (mer, terrain, ciel, soleil, post, son...).
+func _apply_debug_blocks() -> void:
+	var q: Dictionary = Settings.q
+	ocean.visible = q.get("dbg_ocean", true)
+	if terrain.mesh_inst:
+		terrain.mesh_inst.visible = q.get("dbg_terrain", true)
+	if terrain.cliff_mesh:
+		terrain.cliff_mesh.visible = q.get("dbg_cliffs", true)
+	sky.env.background_mode = Environment.BG_SKY if q.get("dbg_sky", true) else Environment.BG_COLOR
+	sky.env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY if q.get("dbg_sky", true) else Environment.AMBIENT_SOURCE_COLOR
+	sky.env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if q.get("dbg_sky", true) else Environment.REFLECTION_SOURCE_DISABLED
+	sky.sun.visible = q.get("dbg_sun", true)
+	post.visible = q.get("dbg_post", true)
+	AudioServer.set_bus_mute(0, not q.get("dbg_audio", true))
+
+## Ce que les changements de mode remettent visible : on le recoupe à chaque image.
+func _enforce_debug_blocks() -> void:
+	var q: Dictionary = Settings.q
+	if not q.get("dbg_hud", true):
+		hud.visible = false
+	if player != null:
+		if player.rig:
+			player.rig.visible = q.get("dbg_sail", true)
+		if player.board:
+			player.board.visible = q.get("dbg_board", true)
+
 func _apply_quality() -> void:
 	ocean.apply_settings()
 	sky.apply_settings()
+	_apply_debug_blocks()
 	props.visible = Settings.get_q("props")
 	terrain.material.set_shader_parameter("caustics_on", 1.0 if Settings.get_q("ocean_caustics") else 0.0)
 	var keys := ["grading", "vignette", "grain", "chromatic", "speed_lines"]
 	var any := false
 	for k in keys:
 		any = any or Settings.get_q(k)
-	post.visible = true
+	post.visible = Settings.q.get("dbg_post", true)
 	post_mat.set_shader_parameter("grading_on", 1.0 if Settings.get_q("grading") else 0.0)
 	post_mat.set_shader_parameter("vignette_on", 1.0 if Settings.get_q("vignette") else 0.0)
 	post_mat.set_shader_parameter("grain_on", 1.0 if Settings.get_q("grain") else 0.0)
@@ -542,6 +569,7 @@ func _unhandled_input(e: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not built:
 		return
+	_enforce_debug_blocks()
 	var dt := minf(delta, 0.05)
 	if _shot_mode:
 		_shot_tick(delta)

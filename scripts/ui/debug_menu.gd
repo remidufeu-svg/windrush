@@ -41,13 +41,25 @@ const LABELS := {
 	"show_fps": "Afficher les FPS",
 	"weather_fx": "Pluie, embruns et gouttes",
 	"sun_rays": "Rayons de soleil",
+	"droplets": "Gouttelettes",
+	"dbg_ocean": "Mer (tout le plan d'eau)",
+	"dbg_terrain": "Terrain (plage, fonds)",
+	"dbg_cliffs": "Falaises",
+	"dbg_sky": "Ciel (shader et reflets du ciel)",
+	"dbg_sun": "Soleil (lumière directe)",
+	"dbg_post": "Post-traitement (tout)",
+	"dbg_hud": "Interface en jeu (HUD)",
+	"dbg_audio": "Son",
+	"dbg_sail": "Voile et gréement",
+	"dbg_board": "Planche",
 }
 
 const GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves", "ocean_ssr"]],
 	["Ciel et lumière", ["clouds", "fog", "volumetric_fog", "shadows", "ssao", "glow"]],
 	["Image", ["grading", "vignette", "grain", "chromatic", "msaa", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
-	["Effets et scène", ["speed_lines", "spray", "wake", "camera_shake", "rider", "props", "rocks_detail", "weather_fx", "sun_rays"]],
+	["Effets et scène", ["speed_lines", "spray", "wake", "droplets", "camera_shake", "rider", "props", "rocks_detail", "weather_fx", "sun_rays"]],
+	["Blocs entiers (debug)", ["dbg_ocean", "dbg_terrain", "dbg_cliffs", "dbg_sky", "dbg_sun", "dbg_post", "dbg_hud", "dbg_audio", "dbg_sail", "dbg_board"]],
 ]
 
 var _s := 1.0
@@ -202,6 +214,21 @@ func _build() -> void:
 
 ## Outils de développement : gameplay simplifié, départ et relevé directs, téléportations.
 func _add_dev(list: VBoxContainer) -> void:
+	_add_group(list, "Trouver ce qui rame")
+	var cut := HBoxContainer.new()
+	cut.add_theme_constant_override("separation", roundi(_p(6)))
+	list.add_child(cut)
+	for a in [["Tout couper", func() -> void: Settings.cut_all()], ["Tout remettre", func() -> void: Settings.restore_all()]]:
+		var bt := Button.new()
+		bt.text = a[0]
+		bt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bt.pressed.connect(a[1])
+		cut.add_child(bt)
+	var tip := _label("Coupe tout (vsync compris), puis rallume un élément à la fois en regardant les FPS et le GPU MS. F9 en jeu : banc automatique dans perf_log.txt.")
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tip.add_theme_font_size_override("font_size", UITheme.px(13, _s))
+	tip.add_theme_color_override("font_color", UITheme.TEXT_DIM)
+	list.add_child(tip)
 	_add_group(list, "Développement")
 	for opt in [["Gameplay simplifié (pas de chute)", "dbg_easy"], ["Relevé direct après une chute", "dbg_autoup"]]:
 		var cb := CheckButton.new()
@@ -347,7 +374,10 @@ func _add_row(list: VBoxContainer, key: String, value: Variant) -> void:
 
 func _on_setting_changed(key: String) -> void:
 	if visible:
-		_sync_key(key)
+		if key == "all":
+			_sync_all()
+		else:
+			_sync_key(key)
 
 func _sync_all() -> void:
 	for k in _controls:
