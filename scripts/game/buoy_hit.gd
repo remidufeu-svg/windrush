@@ -9,7 +9,10 @@ extends RefCounted
 
 const HIT_SPEED := 2.0
 const STEP := 0.4
-const MARGIN := 0.25           # demi-largeur de la planche
+# Points testés le long de la planche : [décalage vers l'avant, demi-largeur de la planche à
+# cet endroit]. Nez fin, milieu large, arrière moyen : la collision suit la forme de la planche.
+const BOARD_PTS := [[1.1, 0.1], [0.55, 0.22], [0.0, 0.3], [-0.6, 0.26], [-1.0, 0.2]]
+const PLAN_N := 3.4            # bouées gonflables : carré aux coins arrondis (même forme que le maillage)
 
 var hits := 0
 var _cd := 0.0
@@ -51,18 +54,24 @@ func check(c: Vector2, hw: float, spin: float, box: bool, top: float, msg: Strin
 	var p3: Vector3 = _pl.pos
 	if p3.y > top + 0.2:
 		return Vector2.ZERO
-	var h := hw + MARGIN
 	for s: Vector2 in _samples:
-		for off: float in [1.1, 0.0, -1.0]:
-			var p: Vector2 = s + _fw * off
+		for bp: Array in BOARD_PTS:
+			var p: Vector2 = s + _fw * float(bp[0])
+			var h: float = hw + float(bp[1])
 			var push := Vector2.ZERO
 			if box:
+				# superellipse |x/h|^n + |y/h|^n < 1 (coins arrondis comme la bouée)
 				var d := (p - c).rotated(spin)
-				if absf(d.x) >= h or absf(d.y) >= h:
+				var ax := absf(d.x) / h
+				var ay := absf(d.y) / h
+				if ax >= 1.0 or ay >= 1.0:
 					continue
-				var pl := Vector2(signf(d.x) * (h - absf(d.x)), 0.0) if h - absf(d.x) < h - absf(d.y) \
-					else Vector2(0.0, signf(d.y) * (h - absf(d.y)))
-				push = pl.rotated(-spin)
+				var m := pow(pow(ax, PLAN_N) + pow(ay, PLAN_N), 1.0 / PLAN_N)
+				if m >= 1.0:
+					continue
+				var g := Vector2(signf(d.x) * pow(ax, PLAN_N - 1.0), signf(d.y) * pow(ay, PLAN_N - 1.0))
+				g = g.normalized() if g.length() > 1e-5 else Vector2(1.0, 0.0)
+				push = (g * (1.0 - m) * h).rotated(-spin)
 			else:
 				var d2 := p - c
 				var l := d2.length()

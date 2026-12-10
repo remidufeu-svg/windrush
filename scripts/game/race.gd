@@ -15,7 +15,7 @@ extends Node3D
 signal message(text: String, kind: String)
 signal sound(name: String)
 
-const PREP_S := 15.0
+const PREP_S := 10.0
 const LINE_HALF := 45.0           # lignes de départ et d'arrivée de 90 m
 const GYBE_RADIUS := 50.0         # zone d'empannage autour d'une bouée
 const MIN_DEPTH := 4.0

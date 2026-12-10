@@ -1004,7 +1004,7 @@ func _collide_buoys(delta: float, main: Node) -> void:
 	for b in _danger:
 		if (b.pos as Vector2).distance_squared_to(Vector2(pp.x, pp.z)) > 900.0:
 			continue
-		if _hit.check(b.pos, 1.32, 0.0, false, (b.node as Node3D).position.y + 4.6, "Percuté une balise !") != Vector2.ZERO:
+		if _hit.check(b.pos, 1.16, 0.0, false, (b.node as Node3D).position.y + 4.6, "Percuté une balise !") != Vector2.ZERO:
 			return
 	for b in _swim:
 		if (b.pos as Vector2).distance_squared_to(Vector2(pp.x, pp.z)) > 900.0:
