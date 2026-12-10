@@ -185,34 +185,42 @@ func _draw_diagram(s: float, lift: float) -> void:
 	var path := PackedVector2Array()
 	match diagram:
 		"classic":
-			# parcours banane, deux couloirs sans croisement : remontée en bords à gauche,
-			# bouée au vent contournée par le haut, descente au portant à droite à travers la porte
-			var lx := cx - w * 0.42          # couloir de la remontée
-			var rx := cx + w * 0.46          # couloir du portant
-			var wm := Vector2(cx + w * 0.02, top + 12 * s)
-			var gy := lerpf(top, bot, 0.72)
-			var g1 := Vector2(rx - w * 0.3, gy)
-			var g2 := Vector2(rx + w * 0.3, gy)
+			# parcours banane, tracé lisse : remontée en S réguliers (couloir de gauche), arc
+			# autour de la bouée au vent par le haut, courbe douce puis descente droite au
+			# milieu de la porte (couloir de droite) ; aucun croisement
+			var wm := Vector2(cx - w * 0.05, top + 16 * s)
+			var r := w * 0.26
+			var rx := wm.x + r                 # couloir du portant
+			var lx := cx - w * 0.62            # départ du couloir de remontée
+			var gy := lerpf(top, bot, 0.74)
+			var gw := w * 0.36
+			var g1 := Vector2(rx - gw, gy)
+			var g2 := Vector2(rx + gw, gy)
 			marks = [wm, g1, g2]
 			# ligne de départ en pointillés sous le couloir de gauche
-			var xx := lx - w * 0.38
-			while xx < lx + w * 0.38:
-				draw_line(Vector2(xx, bot), Vector2(minf(xx + 5 * s, lx + w * 0.38), bot), dim, 1.5)
+			var xx := lx - w * 0.32
+			while xx < lx + w * 0.32:
+				draw_line(Vector2(xx, bot), Vector2(minf(xx + 5 * s, lx + w * 0.32), bot), dim, 1.5)
 				xx += 9 * s
-			var raw := PackedVector2Array()
-			raw.append(Vector2(lx, bot))
-			var n := 4
-			for i in n:
-				var y := lerpf(bot, wm.y + 18 * s, float(i + 1) / n)
-				raw.append(Vector2(lx + (w * 0.3 if i % 2 == 0 else -w * 0.3), y))
-			raw.append(wm + Vector2(-10 * s, -12 * s))
-			raw.append(wm + Vector2(10 * s, -12 * s))
-			raw.append(Vector2(rx, wm.y + 22 * s))
-			raw.append(Vector2(rx, bot + 2 * s))
-			path = _smooth(raw, 2)
-			# flèche de fin de parcours (sous la porte)
-			var e := Vector2(rx, bot + 2 * s)
-			draw_colored_polygon(PackedVector2Array([e + Vector2(-5 * s, -8 * s), e + Vector2(5 * s, -8 * s), e + Vector2(0, 2 * s)]), col)
+			# remontée : une sinusoïde (3 demi-bords), amplitude qui s'éteint aux deux bouts
+			var a0 := Vector2(lx, bot)
+			var a1 := Vector2(wm.x - r, wm.y)
+			var amp := w * 0.26
+			for i in 49:
+				var u := float(i) / 48.0
+				var q := a0.lerp(a1, u)
+				q.x += amp * sin(u * PI * 3.0) * sin(u * PI) * 1.15
+				path.append(q)
+			# contournement : demi-cercle par le haut (de la gauche vers la droite)
+			for i in range(1, 25):
+				var an := PI + PI * float(i) / 24.0
+				path.append(wm + Vector2(cos(an), sin(an)) * r)
+			# descente droite au milieu de la porte, jusque sous la porte
+			var yb := bot + 2 * s
+			for i in range(1, 13):
+				path.append(Vector2(rx, lerpf(wm.y, yb, float(i) / 12.0)))
+			var e := Vector2(rx, yb + 4 * s)
+			draw_colored_polygon(PackedVector2Array([e + Vector2(-5 * s, -9 * s), e + Vector2(5 * s, -9 * s), e + Vector2(0, 1 * s)]), col)
 		"downwind":
 			var n := 4
 			for i in n:

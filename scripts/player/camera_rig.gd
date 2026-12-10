@@ -106,6 +106,7 @@ func _build_streaks() -> void:
 
 var _surge := 0.0
 var _look_s := Vector3.INF
+var _rear := false            # vue arrière (touche « derriere » maintenue)
 
 ## Coup d'accélérateur (déjaugeage, rafale, descente de vague) : le champ s'ouvre d'un coup
 ## puis se referme, la caméra recule un peu, sensation d'être aspiré vers l'avant.
@@ -206,7 +207,15 @@ func follow(dt: float) -> void:
 	_air = lerpf(_air, 1.0 if in_air else 0.0, 1.0 - exp(-(3.0 if in_air else 1.5) * dt))
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		orbit = orbit.lerp(Vector2.ZERO, 1.0 - exp(-0.8 * dt))
-	var yaw := _yaw_s + orbit.x
+	# regarder derrière soi (touche maintenue) : caméra retournée d'un coup, dans toutes les vues
+	var rear_now := InputMap.has_action("derriere") and Input.is_action_pressed("derriere") and (intro == null or not intro.active)
+	if rear_now != _rear:
+		_rear = rear_now
+		_snap = true
+		_look_s = Vector3.INF
+		_pov_ok = false
+	var rear_a := PI if _rear else 0.0
+	var yaw := _yaw_s + orbit.x + rear_a
 	var back := Vector3(sin(yaw), 0, cos(yaw))
 	var side_dir := Vector3(cos(yaw), 0, -sin(yaw))
 	var target := player.global_position + Vector3(0, 1.6, 0)
@@ -316,13 +325,14 @@ func follow(dt: float) -> void:
 		streaks.emitting = Settings.get_q("speed_lines") and fast > 0.05 and player.on_water
 		streaks.amount_ratio = clampf(fast, 0.05, 1.0)
 	# près de l'eau, regard porté loin devant (vers l'horizon)
-	var look := target + Vector3(-sin(player.yaw), 0, -cos(player.yaw)) * (9.0 + s01 * 6.0) + Vector3(0, -0.5, 0)
+	var look_yaw := player.yaw + rear_a
+	var look := target + Vector3(-sin(look_yaw), 0, -cos(look_yaw)) * (9.0 + s01 * 6.0) + Vector3(0, -0.5, 0)
 	if _air > 0.01 and mode == 0:
 		# regarde entre le rider et l'eau en dessous : la réception reste visible
 		look = look.lerp(player.global_position + Vector3(0, 0.6, 0), 0.35 * _air)
 	if mode >= 3:
 		# vue embarquée : tourne avec la planche ; la souris permet de regarder autour
-		var ly := player.yaw + orbit.x
+		var ly := player.yaw + orbit.x + rear_a
 		look = player.global_position + Vector3(0, 0.9 + orbit.y * 6.0, 0) + Vector3(-sin(ly), 0.0, -cos(ly)) * 9.0
 		if mode == 4:
 			# regard vers l'avant, un peu au vent du mât : la voile reste sur le côté de l'image
@@ -338,7 +348,7 @@ func follow(dt: float) -> void:
 		# POV : la caméra suit le regard du rider, collée à la planche, y compris en looping,
 		# vrille ou rotation (orientation complète, pas seulement le cap)
 		var hb: Basis = player.hull.global_transform.basis.orthonormalized()
-		var want := hb * Basis(Vector3.UP, player.side * 0.12 + orbit.x) * Basis(Vector3.RIGHT, -0.16 + orbit.y)
+		var want := hb * Basis(Vector3.UP, player.side * 0.12 + orbit.x + rear_a) * Basis(Vector3.RIGHT, -0.16 + orbit.y)
 		var qa := Quaternion(_pov_q if _pov_ok else want).normalized()
 		_pov_q = Basis(qa.slerp(Quaternion(want.orthonormalized()), 1.0 - exp(-14.0 * dt)))
 		_pov_ok = true

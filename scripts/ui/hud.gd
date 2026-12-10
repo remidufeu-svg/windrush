@@ -1071,6 +1071,7 @@ const _HINTS_COMMON := [
 	[["manoeuvre"], "", "Manœuvre"],
 	[["harnais"], "", "Harnais"],
 	[["vue"], "", "Vue"],
+	[["derriere"], "", "Regarder derrière"],
 	[["carte"], "", "Carte"],
 	[["pause"], "", "Pause"],
 ]

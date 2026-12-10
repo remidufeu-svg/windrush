@@ -215,6 +215,10 @@ func _setup_inputs() -> void:
 		_joy_axis("droite", JOY_AXIS_LEFT_X, 1.0)
 	_joy_axis("border", JOY_AXIS_TRIGGER_RIGHT, 1.0)
 	_joy_axis("deborder", JOY_AXIS_TRIGGER_LEFT, 1.0)
+	# regarder derrière soi : V (même place en AZERTY et QWERTY), clic du stick droit
+	if not InputMap.has_action("derriere"):
+		_phys("derriere", [KEY_V])
+		_joy_btn("derriere", JOY_BUTTON_RIGHT_STICK)
 	if InputMap.has_action("saut") and not InputMap.action_get_events("saut").is_empty():
 		return
 	_phys("saut", [KEY_SPACE])

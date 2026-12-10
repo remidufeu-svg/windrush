@@ -40,6 +40,7 @@ func _controls_list() -> Array:
 	out.append([k.call("harnais", "F"), "Harnais"])
 	out.append([k.call("figure", "G"), "Figure freestyle (+ direction)"])
 	out.append([k.call("vue", "C"), "Changer de vue"])
+	out.append([k.call("derriere", "V"), "Regarder derrière (maintenir)"])
 	out.append([k.call("carte", "M"), "Carte"])
 	out.append([k.call("recommencer", "R"), "Recommencer"])
 	out.append([k.call("debug", "F3"), "Menu debug"])
