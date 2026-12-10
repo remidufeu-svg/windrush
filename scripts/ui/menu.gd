@@ -9,6 +9,7 @@ signal resume
 signal restart
 signal quit_to_menu
 signal open_setup
+signal open_photo
 
 enum Page { NONE, MAIN, PAUSE, SETTINGS }
 
@@ -209,6 +210,7 @@ func _make_pause() -> Control:
 	v.add_child(_spacer(18))
 	v.add_child(_button("Reprendre", _emit.bind("resume"), "AccentButton"))
 	v.add_child(_button("Recommencer", _restart))
+	v.add_child(_button("Mode photo", _emit.bind("open_photo")))
 	v.add_child(_button("Matériel", _emit.bind("open_setup")))
 	v.add_child(_button("Réglages", _open_settings))
 	v.add_child(_button("Menu principal", _emit.bind("quit_to_menu")))

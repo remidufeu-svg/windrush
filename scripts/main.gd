@@ -28,6 +28,8 @@ var _setup_from := "menu"   # menu ou pause
 var _focus := ""
 var post: ColorRect
 var post_mat: ShaderMaterial
+var photo: PhotoMode
+var _photo_from_pause := false
 
 var mode := "menu"       # menu, free, race, setup
 var nazare := false      # mode libre avec houle géante (Nazaré)
@@ -263,6 +265,18 @@ func _build() -> void:
 	debug_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(debug_menu)
 	debug_menu.visible = false
+	menu.open_photo.connect(_open_photo.bind(true))
+
+	# mode photo : calque à part, au-dessus de tout ; inactif il ne tourne pas
+	PhotoMode.ensure_action()
+	var photo_layer := CanvasLayer.new()
+	photo_layer.layer = 3
+	add_child(photo_layer)
+	photo = PhotoMode.new()
+	photo.main = self
+	photo.camera = camera
+	photo_layer.add_child(photo)
+	photo.closed.connect(_on_photo_closed)
 
 	add_child(preload("res://scripts/core/perf_log.gd").new())
 	Settings.changed.connect(_on_setting_changed)
@@ -397,6 +411,22 @@ func _restart() -> void:
 		start_nazare()
 	else:
 		start_free()
+
+# --- Mode photo -------------------------------------------------------------------
+
+func _open_photo(from_pause: bool) -> void:
+	if photo.active or _respawn_t >= 0.0 or not (mode == "free" or mode == "race"):
+		return
+	_photo_from_pause = from_pause
+	paused = true
+	menu.hide_all()
+	photo.open()
+
+func _on_photo_closed() -> void:
+	if _photo_from_pause:
+		menu.show_pause()
+	else:
+		paused = false
 
 func _open_forecast() -> void:
 	_map_from_game = false
@@ -539,6 +569,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and (e.physical_keycode == KEY_F11 or (e.physical_keycode == KEY_ENTER and e.alt_pressed)):
 		Settings.set_value("fullscreen", not Settings.get_q("fullscreen"))
 		return
+	if photo and photo.active:
+		return
 	if mode == "setup":
 		if e.is_action_pressed("pause"):
 			_setup_back()
@@ -565,6 +597,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			camera.reset()
 		elif e.is_action_pressed("vue"):
 			camera.cycle()
+		elif e.is_action_pressed("photo"):
+			_open_photo(false)
 
 func _process(delta: float) -> void:
 	if not built:
@@ -589,7 +623,8 @@ func _process(delta: float) -> void:
 			player.tick(dt)
 			if mode == "race":
 				race.update(dt, player.pos)
-		camera.follow(dt)
+		if not photo.active:
+			camera.follow(dt)
 	if _respawn_t >= 0.0:
 		# temps réel (le ralenti ne doit pas rallonger la transition)
 		var rd := delta / maxf(Engine.time_scale, 0.05)
