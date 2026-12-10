@@ -325,6 +325,7 @@ func _opponents_row(v: VBoxContainer, width: float) -> void:
 		b.custom_minimum_size = Vector2(0, _p(42))
 		b.set_pressed_no_signal(cur == int(o[0]))
 		b.pressed.connect(func() -> void: UITheme.sset("ai_race", int(o[0])))
+		_white_toggle(b)
 		sh.add_child(b)
 	v.add_child(sh)
 
@@ -513,8 +514,23 @@ func _scheme_row(v: VBoxContainer) -> void:
 		b.pressed.connect(func() -> void:
 			if UITheme.controls_scheme() != sc[0]:
 				UITheme.sset("controls", sc[0]))
+		_white_toggle(b)
 		sh.add_child(b)
 	v.add_child(sh)
+
+## Bouton à bascule (choix exclusif) : sélection en blanc, comme le reste de l'UI, sans rouge.
+func _white_toggle(b: Button) -> void:
+	var sc := _s
+	var n := SetupPanel._GradBox.make(Color(1, 1, 1, 0.1), Color(1, 1, 1, 0.02), sc, 16.0, 8.0)
+	var h := SetupPanel._GradBox.make(Color(1, 1, 1, 0.22), Color(1, 1, 1, 0.06), sc, 16.0, 8.0)
+	var on := SetupPanel._GradBox.make(Color(1, 1, 1, 0.4), Color(1, 1, 1, 0.14), sc, 16.0, 8.0)
+	b.add_theme_stylebox_override("normal", n)
+	b.add_theme_stylebox_override("hover", h)
+	b.add_theme_stylebox_override("pressed", on)
+	b.add_theme_stylebox_override("hover_pressed", on)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, Color.WHITE)
 
 ## Listes déroulantes et interrupteurs en blanc, angles vifs (en plus de SetupPanel._whiten).
 static func _whiten_menu(t: Theme, s: float) -> void:

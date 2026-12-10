@@ -37,6 +37,7 @@ const HINT_SHOW := 7.0
 # Pops près du rider (boost, figures), risée annoncée, score et combo
 const POP_LIFE := 1.1
 const GUST_LIFE := 4.5
+const GUST_LEAD := 3.0         # l'annonce n'apparaît qu'à 3 s de la risée
 const GUST_HIT := 1.4          # "RISÉE !" reste affiché après l'arrivée de la risée
 var _pops: Array = []           # {text, kind, t}
 var _gust := {}                 # {text, t}
@@ -297,6 +298,7 @@ func _draw() -> void:
 		_draw_prompt(vp)
 		_draw_pops(vp)
 		_draw_planing(vp)
+		_draw_fps(vp)
 	_draw_notifs(vp)
 
 # --- Bas gauche : vitesse, jauge, pictos, alertes ------------------------------
@@ -805,9 +807,6 @@ func _draw_top_left(_vp: Vector2) -> void:
 			var ga := clampf((1.6 - _gain_t) / 0.5, 0.0, 1.0)
 			_t(Vector2(cx, y + _p(38) - _p(10) * _gain_t), "+" + _thousands(_gain), 14, Color(WHITE, ga), -1, 1)
 		y += _p(54)
-	var dbg = _main.get("debug_menu") if _main != null else null
-	if dbg is Control and dbg.visible:
-		_draw_fps(Vector2(m, y))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 ## STORM CHALLENGE : temps restant de la manche et record, texte blanc simple.
@@ -1124,8 +1123,11 @@ func _draw_hints(vp: Vector2) -> void:
 		_t(Vector2(x0 - _p(10), y), str(h[1]), 12, Color(WHITE, 0.75 * a), 1, 0)
 		y += row
 
-## Compteur d'images par seconde, lisible, en haut à gauche (sous le score s'il est affiché).
-func _draw_fps(pos: Vector2) -> void:
+## Compteur d'images par seconde en haut à droite, seulement si l'option « Afficher les FPS » est active.
+func _draw_fps(vp: Vector2) -> void:
+	if not bool(UITheme.qget("show_fps", true)):
+		_fps_smooth = 0.0
+		return
 	var fps := _f("fps", Engine.get_frames_per_second())
 	_fps_smooth = fps if _fps_smooth <= 0.0 else lerpf(_fps_smooth, fps, 0.1)
 	var col := WHITE
@@ -1133,8 +1135,10 @@ func _draw_fps(pos: Vector2) -> void:
 		col = WHITE.lerp(UITheme.CORAL, 0.75)
 	elif _fps_smooth < 50.0:
 		col = WHITE.lerp(UITheme.CORAL, 0.3)
-	var w := _t(Vector2(pos.x, pos.y + _p(24)), str(roundi(_fps_smooth)), 24, col, -1, 1)
-	_t(Vector2(pos.x + w + _p(6), pos.y + _p(24)), "fps", 11, WHITE_DIM, -1, 2)
+	var x := vp.x - _p(MARGIN)
+	var y := _p(MARGIN) + _p(24)
+	var lw := _t(Vector2(x, y), "fps", 11, WHITE_DIM, 1, 2)
+	_t(Vector2(x - lw - _p(6), y), str(roundi(_fps_smooth)), 24, col, 1, 1)
 
 # --- Notifications (haut, texte seul) -------------------------------------------
 
@@ -1464,7 +1468,10 @@ func _draw_gust(vp: Vector2) -> void:
 	var t: float = _gust.t
 	var eta: float = _gust.get("eta", 4.0)
 	var left := eta - t
-	var a := clampf(t / 0.25, 0.0, 1.0) * clampf((eta + GUST_HIT - t) / 0.5, 0.0, 1.0)
+	# annonce au plus 3 s avant l'arrivée de la risée
+	if left > GUST_LEAD:
+		return
+	var a := clampf((GUST_LEAD - left) / 0.25, 0.0, 1.0) * clampf((eta + GUST_HIT - t) / 0.5, 0.0, 1.0)
 	# direction d'où vient le vent, dans le repère de la rose (étrave en haut)
 	var m := _p(MARGIN)
 	var R := _p(96)
@@ -1482,16 +1489,16 @@ func _draw_gust(vp: Vector2) -> void:
 		sc = 1.0 + 0.18 * clampf(1.0 - (t - eta) / 0.3, 0.0, 1.0)
 	var col := Color(WHITE, a)
 	draw_set_transform(at, 0.0, Vector2(sc, sc))
-	_t(Vector2.ZERO, txt, 40, col, 0, 0)
+	_t(Vector2.ZERO, txt, 26, col, 0, 0)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# flèche du vent sous le texte : elle part du côté d'où vient le vent
 	var u := -d
-	var p0 := at + Vector2(0, _p(18)) - u * _p(26)
-	var p1 := at + Vector2(0, _p(18)) + u * _p(26)
-	_ln(p0, p1, col, 2.2)
+	var p0 := at + Vector2(0, _p(13)) - u * _p(18)
+	var p1 := at + Vector2(0, _p(13)) + u * _p(18)
+	_ln(p0, p1, col, 1.8)
 	var nrm := Vector2(-u.y, u.x)
-	var tip := p1 + u * _p(8)
-	draw_colored_polygon(PackedVector2Array([tip, p1 + nrm * _p(7), p1 - nrm * _p(7)]), col)
+	var tip := p1 + u * _p(6)
+	draw_colored_polygon(PackedVector2Array([tip, p1 + nrm * _p(5), p1 - nrm * _p(5)]), col)
 
 
 # --- Planing : bandeau au déjaugeage, puis pastille tant qu'on plane ---------------------
