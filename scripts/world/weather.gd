@@ -24,6 +24,7 @@ const LEVELS := [
 var main: Node
 var level := 4
 var _offset := 0                  # dérive autour du niveau choisi (évolutive)
+var min_level := 0  # plancher de la dérive (FREE aléatoire : 4 = 18 nds, remi 17h21)
 var _next_drift := 240.0
 var _custom := {}                 # vent / rafales / houle réglés à la main (carte des prévisions)
 var grain_t := -1.0               # temps écoulé dans le grain en cours (-1 : pas de grain)
@@ -60,10 +61,11 @@ func label() -> String:
 	return n
 
 func _lvl() -> int:
-	return clampi(level + _offset, 0, LEVELS.size() - 1)
+	return clampi(level + _offset, mini(min_level, level), LEVELS.size() - 1)
 
 ## Niveau choisi dans le menu : on y va tout de suite.
 func set_level(l: int) -> void:
+	min_level = 0
 	level = clampi(l, 0, LEVELS.size() - 1)
 	_offset = 0
 	_custom = {}

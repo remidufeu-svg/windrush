@@ -381,17 +381,37 @@ func _draw_power(vp: Vector2) -> void:
 		return
 	var bal := clampf((_f("force_ratio", 1.0) - 1.0) / 0.6, -1.0, 1.0)
 	var gw := minf(_p(420), vp.x * 0.32)
-	var th := _p(4)
+	var th := _p(9)
 	var x0 := vp.x * 0.5 - gw * 0.5
 	var y := vp.y - _p(MARGIN) - _p(18)
 	var warn := absf(bal) > 0.62
 	_t(Vector2(vp.x * 0.5, y - th - _p(10)), str(_d.get("power_label", "")), 13, WHITE_DIM, 0, 2)
-	draw_rect(Rect2(x0, y - th, gw, th), Color(1, 1, 1, 0.18))
-	draw_rect(Rect2(x0, y - th, gw * 0.15, th), Color(UITheme.CORAL, 0.35))
-	draw_rect(Rect2(x0 + gw * 0.85, y - th, gw * 0.15, th), Color(UITheme.CORAL, 0.35))
+	# même style que la jauge d'énergie : segments en parallélogrammes, bords penchés ;
+	# les segments des extrémités (sous-toilé / surtoilé) teintés corail
+	var n := 24
+	var gap := _p(3.5)
+	var sk := _p(4)
+	var sw := (gw - gap * float(n - 1)) / float(n)
+	for i in n:
+		var sx0 := x0 + (sw + gap) * i
+		var k := (float(i) + 0.5) / float(n)
+		var edge := k < 0.15 or k > 0.85
+		var col := Color(UITheme.CORAL, 0.42) if edge else Color(1, 1, 1, 0.2)
+		draw_colored_polygon(PackedVector2Array([Vector2(sx0 + sk, y - th), Vector2(sx0 + sw + sk, y - th),
+				Vector2(sx0 + sw - sk, y), Vector2(sx0 - sk, y)]), col)
+	# curseur : barre penchée plus haute que la piste, avec ombre
 	var bx := x0 + gw * (0.5 + 0.5 * bal)
 	var mc := WHITE if not warn else WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * sin(_time * 14.0))
-	draw_rect(Rect2(bx - _p(1.5), y - th - _p(5), _p(3), th + _p(10)), mc)
+	var mw := _p(3)
+	var my0 := y - th - _p(6)
+	var my1 := y + _p(6)
+	var msk := _p(6)
+	var mk := PackedVector2Array([Vector2(bx - mw + msk, my0), Vector2(bx + mw + msk, my0), Vector2(bx + mw - msk, my1), Vector2(bx - mw - msk, my1)])
+	var mks := PackedVector2Array()
+	for q in mk:
+		mks.append(q + Vector2(_p(1.5), _p(2)))
+	draw_colored_polygon(mks, Color(SHADE, 0.6))
+	draw_colored_polygon(mk, mc)
 	var smax := clampf(_f("sheet_max", 1.0), 0.0, 1.0)
 	if smax < 0.97:
 		_t(Vector2(vp.x * 0.5, y - th - _p(32)), "surtoilé : choquez", 14, Color(WHITE.lerp(UITheme.CORAL, 0.4), 0.95), 0, 2)
@@ -411,8 +431,9 @@ func _energy_process(delta: float) -> void:
 		else:
 			_en_still += delta
 		_en_prev = v
+		# toujours affichée quand elle est active ; plus discrète quand elle ne bouge pas
 		var show := _en_still < 2.2 or v < 0.3 or bool(e.get("out", false))
-		_en_a = move_toward(_en_a, 1.0 if show else 0.0, delta * (5.0 if show else 1.5))
+		_en_a = move_toward(_en_a, 1.0 if show else 0.6, delta * (5.0 if show else 1.5))
 	_en_flash = maxf(_en_flash - delta * 2.5, 0.0)
 	var pt := float(e.get("pump_t", 9.0)) if e is Dictionary else 9.0
 	if _en_a > 0.0 or pt < 1.2:
@@ -439,7 +460,7 @@ func _draw_energy(vp: Vector2) -> void:
 	var n := 10
 	var gap := _p(3.5)
 	var sw := _p(12)
-	var sh := _p(6)
+	var sh := _p(8)
 	var total := sw * n + gap * (n - 1)
 	var x := cx - total * 0.5
 	var blink := 0.5 + 0.5 * sin(_time * 9.0) if out else 1.0

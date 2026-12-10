@@ -60,6 +60,10 @@ const BREATH_DB := -4.0
 ## Sons coupés à la demande de remi : « planing_on » (souffle aigu 2,2-3,8 kHz joué au
 ## déjaugeage, au début de chaque bord) jugé strident.
 const MUTED := ["planing_on"]
+## Grincement du wishbone et sifflement de chute : coupés, remi y entendait des « cordes »
+## bizarres (résonateurs synthétiques). On garde seulement la toile qui se charge.
+const CREAK_ON := false
+const LEECH_ON := false
 ## Mastering du bus Master : coupe-bas, air, compression douce, limiteur -1 dB.
 const MASTER_PRE_DB := 1.5
 
@@ -235,7 +239,7 @@ func update(d: Dictionary) -> void:
 	# la chute siffle quand la voile est bordée et tire fort (vent apparent soutenu)
 	var fr: float = clampf(float(pl.force_ratio), 0.0, 1.5) if pl != null else 0.0
 	var leech := smoothstep(0.45, 1.1, fr) * smoothstep(5.0, 13.0, app) * (1.0 - flutter)
-	_amb_set("leech_loop", leech if active and st == Windsurfer.S.SAILING else 0.0,
+	_amb_set("leech_loop", leech if LEECH_ON and active and st == Windsurfer.S.SAILING else 0.0,
 		clampf(0.85 + 0.2 * fr + app * 0.008, 0.85, 1.35), dt, 1.5, 2.0)
 	# faseyement continu (prise de remi) : plus on choque ou plus on est dévent, plus il bat
 	_amb_set("sail_flutter_loop", pow(flutter, 0.8) * clampf(app / 8.0, 0.25, 1.3) if active else 0.0,
@@ -407,6 +411,8 @@ func _duck_on(sound_name: String, volume_db: float) -> void:
 
 ## Joue un son en 3D à une position du monde.
 func play_at(sound_name: String, at: Vector3, volume_db := 0.0) -> void:
+	if sound_name in MUTED:
+		return
 	var st := _pick(sound_name)
 	if st == null or _pool3d.is_empty() or not is_inside_tree():
 		return
@@ -680,7 +686,7 @@ func _ratchet(pl) -> void:
 	# tout seul quand la voile tire fort
 	var moved := _sheet_acc > 0.1 and f > 0.35
 	var held := f > 0.85 and randf() < dt * 0.22
-	if (moved or held) and _creak_cd <= 0.0:
+	if CREAK_ON and (moved or held) and _creak_cd <= 0.0:
 		play_at("rig_creak", _rig_pos(pl), -18.0 + 9.0 * clampf(f, 0.0, 1.2) - (4.0 if held else 0.0))
 		_creak_cd = randf_range(0.8, 1.8)
 		_sheet_acc = 0.0

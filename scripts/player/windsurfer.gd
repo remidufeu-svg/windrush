@@ -229,6 +229,76 @@ func _vib(weak: float, strong: float, dur: float) -> void:
 	if ai == null:
 		Input.start_joy_vibration(0, weak, strong, dur)
 
+# --- Vibration de chute (joueur seulement) -----------------------------------
+# Une chute doit faire mal : un choc sec, un second coup, l'impact du corps dans l'eau,
+# puis un grondement qui s'éteint. Tout est dosé par _fv_k (0 chute molle, 1 crash violent).
+var _fv_q: Array = []    # [délai s, faible, fort, durée] restants, joués dans l'ordre
+var _fv_t := 0.0
+var _fv_k := 0.0
+
+func _fall_vib_pad(weak: float, strong: float, dur: float) -> void:
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		pads.append(0)
+	for d in pads:
+		Input.start_joy_vibration(d, clampf(weak, 0.0, 1.0), clampf(strong, 0.0, 1.0), dur)
+
+func _fall_vib_start(kind: String, pre_speed: float) -> void:
+	if ai != null:
+		return
+	var k := smoothstep(1.5, 13.0, pre_speed)
+	if kind == "catapult":
+		k = 0.35 + 0.65 * k
+	else:
+		k = 0.15 + 0.6 * k
+	if _crash_air:
+		k = 1.0
+	_fv_k = clampf(k, 0.0, 1.0)
+	_fv_t = 0.0
+	# choc immédiat : moteur fort à fond, sec
+	_fall_vib_pad(0.6 + 0.4 * _fv_k, 0.55 + 0.45 * _fv_k, 0.1 + 0.16 * _fv_k)
+	_fv_q = [
+		# coupure nette puis second coup (le gréement qui arrache les bras)
+		[0.07 + 0.1 * _fv_k, 0.0, 0.0, 0.05],
+		[0.05, 0.35 + 0.4 * _fv_k, 0.4 + 0.6 * _fv_k, 0.08 + 0.12 * _fv_k],
+	]
+	# grondement qui s'éteint, haché pour être désagréable
+	var steps := int(3 + 6 * _fv_k)
+	for i in steps:
+		var f := 1.0 - float(i) / steps
+		_fv_q.append([0.11, (0.25 + 0.5 * _fv_k) * f, (0.45 * _fv_k) * f * (1.0 if i % 2 == 0 else 0.3), 0.1])
+
+## Le corps tape l'eau à la fin du vol : gros impact sourd.
+func _fall_vib_impact(v: float) -> void:
+	if ai != null or state != S.FALL:
+		return
+	var k := clampf(maxf(_fv_k, v / 12.0), 0.0, 1.0)
+	_fv_q.clear()
+	_fv_t = 0.0
+	_fall_vib_pad(0.7 + 0.3 * k, 0.5 + 0.5 * k, 0.16 + 0.22 * k)
+	var steps := int(2 + 5 * k)
+	_fv_q.append([0.16 + 0.22 * k, 0.0, 0.0, 0.04])
+	for i in steps:
+		var f := 1.0 - float(i) / steps
+		_fv_q.append([0.1, (0.3 + 0.5 * k) * f, 0.35 * k * f * (1.0 if i % 2 == 0 else 0.25), 0.1])
+
+func _fall_vib_tick(dt: float) -> void:
+	if _fv_q.is_empty():
+		return
+	if ai != null or (state != S.FALL and state != S.WATER):
+		_fv_q.clear()
+		_fall_vib_pad(0.0, 0.0, 0.01)
+		return
+	_fv_t += dt
+	while not _fv_q.is_empty() and _fv_t >= float(_fv_q[0][0]):
+		var e: Array = _fv_q.pop_front()
+		_fv_t -= float(e[0])
+		if float(e[1]) <= 0.0 and float(e[2]) <= 0.0:
+			for d in Input.get_connected_joypads():
+				Input.stop_joy_vibration(d)
+		else:
+			_fall_vib_pad(e[1], e[2], e[3])
+
 ## Réglage de matériel : celui de l'IA s'il existe, sinon celui de l'écran Matériel.
 func _gs(k: String) -> Variant:
 	return gear_over[k] if gear_over.has(k) else Settings.get(k)
@@ -491,6 +561,7 @@ func tick(dt: float) -> void:
 	var n := 1 if dt <= 1.0 / 55.0 else 2
 	for i in n:
 		_step(dt / n)
+	_fall_vib_tick(dt)
 	_update_visuals(dt)
 
 func _step(dt: float) -> void:
@@ -1295,6 +1366,7 @@ func _fly_update(dt: float) -> void:
 		if fly_off.y <= 0.0 and fly_v.y < 0.0:
 			fly_off.y = 0.0
 			_fly_landed = true
+			_fall_vib_impact(fly_v.length())
 			_splash_at(to_global(fly_off), clampf(0.45 + fly_v.length() / 9.0, 0.5, 1.0))
 			_splash_at(to_global(fly_off + Vector3(0.0, 0.0, -0.6)), clampf(fly_v.length() / 10.0, 0.35, 0.9))
 			sound.emit("splash_big")
@@ -1432,6 +1504,7 @@ func _fall(kind: String, msg: String) -> void:
 		fly_v = Vector3(-side * 0.2, 0.0, -1.0).normalized() * pre_speed * 0.45 + Vector3(0.0, 1.4 + pre_speed * 0.06, 0.0)
 		_fly_landed = false
 	notify.emit(msg, "bad")
+	_fall_vib_start(kind, pre_speed)
 	sound.emit("catapult" if kind == "catapult" else "splash_big")
 	_splash_at(pos, clampf(pre_speed / 9.0, 0.3, 1.0) * (1.0 if kind == "catapult" else 0.85))
 	if pre_speed > 6.0:

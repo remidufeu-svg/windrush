@@ -341,7 +341,10 @@ func start_free(level: int = -1) -> void:
 	race.stop()
 	mode = "free"
 	_enter_game()
-	weather.set_level(level if level >= 0 else (int(Settings.meteo) if Settings.meteo_custom else randi_range(2, 6)))
+	weather.set_level(level if level >= 0 else (int(Settings.meteo) if Settings.meteo_custom else randi_range(4, 6)))
+	# remi 17h21 : FREE aléatoire, au moins 17 nds à chaque fois (niveau 4 = 18 nds, la dérive ne descend pas dessous)
+	if not Settings.meteo_custom:
+		weather.min_level = 4
 	player.respawn(free_spawn())
 	crowd.start_free()
 	camera.reset()
@@ -528,8 +531,10 @@ func open_launch(sig: String) -> void:
 	match sig:
 		"start_free":
 			# météo choisie par le joueur dans Réglages, sinon tirée au hasard
-			_launch_level = int(Settings.meteo) if Settings.meteo_custom else randi_range(2, 6)
+			_launch_level = int(Settings.meteo) if Settings.meteo_custom else randi_range(4, 6)
 			weather.set_level(_launch_level)
+			if not Settings.meteo_custom:
+				weather.min_level = 4
 		"start_race":
 			weather.set_level(int(Settings.meteo))
 			title = "RACE"
@@ -604,44 +609,22 @@ func _forecast_rows() -> Dictionary:
 	forecast._generate()
 	return {"rows": forecast._rows, "now": forecast._now_i}
 
-## Fond de l'accueil (remi 16h29) : un planchiste file en ligne droite, piloté automatiquement,
-## filmé en plans de cinématique qui s'enchaînent : gros plan devant lui en contre-plongée,
-## de derrière, de loin au téléobjectif, travelling de côté. Relancé au large toutes les 36 s.
-const MENU_SHOT_S := 6.0
+## Fond de l'accueil (remi 17h16) : plus de planchiste, seulement des plans aériens de la mer en
+## travelling, au ras de l'eau (1 à 5 m), qui s'enchaînent. Les trajets passent tous par un point
+## au large (free_spawn), loin des côtes.
+const MENU_SHOT_S := 7.0
 var _menu_demo := false
 var _menu_cam_t := 0.0
-var _menu_run_t := 0.0
-var _menu_yaw := 0.0
 var _menu_shot := -1
-var _menu_far := Vector3.ZERO
+var _menu_anchor := Vector3.ZERO
 
 func _menu_scene(dt: float) -> void:
 	if not _menu_demo:
 		_menu_demo_start()
 	_menu_cam_t += dt
-	_menu_run_t += dt
-	# pilote : borde jusqu'à ~80 % de la capacité, harnais crocheté, cap tenu
-	var fr := player.force_ratio
-	Input.action_release("border")
-	Input.action_release("deborder")
-	if fr < 0.75:
-		Input.action_press("border", 0.7)
-	elif fr > 0.9:
-		Input.action_press("deborder", 0.7)
-	if not player.hooked and player.lean > 0.2:
-		player.hooked = true
-	player.yaw = lerp_angle(player.yaw, _menu_yaw, 1.0 - exp(-2.0 * dt))
-	player.yaw_rate *= 0.8
-	player.tick(dt)
-	if player.state_name() != "sailing" and player.state_name() != "air":
-		_menu_demo_start()
 	var shot := int(_menu_cam_t / MENU_SHOT_S) % 4
-	# relance au large pendant un changement de plan, pour ne jamais voir la téléportation
-	if shot != _menu_shot and _menu_run_t > 36.0:
-		_menu_respawn()
 	if shot != _menu_shot:
 		_menu_shot = shot
-		_menu_far = Vector3.ZERO
 	_menu_camera(shot, dt)
 
 ## Mer plate pour la scène de l'accueil (remi 16h40) : houle presque nulle, léger clapot, pas de
@@ -668,20 +651,30 @@ func _menu_demo_start() -> void:
 	_menu_demo = true
 	_menu_sea(true)
 	stage.visible = false
-	player.visible = true
-	_menu_respawn()
-
-func _menu_respawn() -> void:
-	_menu_run_t = 0.0
 	var sp := free_spawn()
 	player.respawn(sp)
-	_menu_yaw = float(sp.get("yaw", 0.0))
-	var fw := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
-	# déjà lancé au planing
-	player.vf = 11.0
-	player.vh = fw * 11.0
-	player.planing = 0.6
-	player.hooked = true
+	player.vf = 0.0
+	player.vh = Vector3.ZERO
+	player.visible = false
+	_menu_anchor = _menu_open_water(sp.get("pos", player.global_position))
+
+## Point au large pour les plans de l'accueil : fond à plus de 4 m sur 50 m autour, sinon on
+## cherche plus loin en étoile autour du départ.
+func _menu_open_water(p0: Vector3) -> Vector3:
+	for r in [0.0, 120.0, 240.0, 400.0, 600.0]:
+		for k in range(8 if r > 0.0 else 1):
+			var a := k * TAU / 8.0
+			var c: Vector3 = p0 + Vector3(sin(a), 0.0, cos(a)) * r
+			var ok := true
+			for j in 8:
+				var b := j * TAU / 8.0
+				var q: Vector3 = c + Vector3(sin(b), 0.0, cos(b)) * 50.0
+				if terrain.height(q.x, q.z) > -4.0 or terrain.height(c.x, c.z) > -4.0:
+					ok = false
+					break
+			if ok:
+				return Vector3(c.x, 0.0, c.z)
+	return Vector3(p0.x, 0.0, p0.z)
 
 func _menu_demo_stop() -> void:
 	if not _menu_demo:
@@ -689,51 +682,52 @@ func _menu_demo_stop() -> void:
 	_menu_demo = false
 	_menu_sea(false)
 	_menu_shot = -1
-	Input.action_release("border")
-	Input.action_release("deborder")
+	player.visible = true
 	camera.h_offset = 0.0
 
-func _menu_camera(shot: int, dt: float) -> void:
-	var p := player.global_position
-	var fw := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
-	var side := fw.cross(Vector3.UP).normalized()
-	# côté au vent : c'est là que se tient le planchiste (la voile ne le cache pas)
-	var wt := Settings.wind_to_dir()
-	if side.dot(Vector3(-wt.x, 0.0, -wt.y)) < 0.0:
-		side = -side
+## Plans de 7 s : chaque trajet traverse le point au large, dans une direction différente.
+## 0 = travelling avant au ras de l'eau, 1 = travelling latéral regard de côté,
+## 2 = montée douce face à l'horizon, 3 = rase-mottes rapide regard plongeant.
+func _menu_camera(shot: int, _dt: float) -> void:
 	var u := fposmod(_menu_cam_t, MENU_SHOT_S) / MENU_SHOT_S   # avancement du plan 0..1
-	var eye: Vector3
-	var look: Vector3
-	var fov := 50.0
+	var wt := Settings.wind_to_dir()
+	var base := atan2(wt.x, wt.y)
+	var ang: float = base + [0.35, 2.1, 3.6, 5.0][shot]
+	var dir := Vector3(sin(ang), 0.0, cos(ang))
+	var side := dir.cross(Vector3.UP).normalized()
+	var speed: float = [7.0, 5.0, 4.0, 11.0][shot]
+	var travel := speed * MENU_SHOT_S
+	var pos := _menu_anchor + dir * lerpf(-travel * 0.5, travel * 0.5, u)
+	var eye := pos
+	var look := pos
+	var fov := 55.0
 	match shot:
 		0:
-			# gros plan devant lui, en contre-plongée, qui recule doucement
-			eye = p + fw * lerpf(5.5, 7.5, u) + side * 2.4 + Vector3.UP * 0.55
-			look = p + Vector3.UP * 2.4
-			fov = 48.0
+			eye.y = 1.8 + 0.25 * sin(u * TAU)
+			look = pos + dir * 30.0 + Vector3.UP * -1.5
+			fov = 58.0
 		1:
-			# de derrière, légèrement au-dessus, qui se rapproche
-			eye = p - fw * lerpf(11.0, 8.0, u) + side * 2.2 + Vector3.UP * 2.6
-			look = p + fw * 4.0 + Vector3.UP * 1.4
-			fov = 55.0
+			eye.y = 3.0
+			look = pos + side * 25.0 + dir * 6.0 + Vector3.UP * -2.0
+			fov = 50.0
 		2:
-			# de loin, au téléobjectif : caméra fixe qui panote
-			if _menu_far == Vector3.ZERO:
-				_menu_far = p + fw * 60.0 + side * 35.0 + Vector3.UP * 4.0
-			eye = _menu_far
-			look = p + Vector3.UP * 1.8
-			fov = 15.0
+			eye.y = lerpf(1.2, 5.0, smoothstep(0.0, 1.0, u))
+			look = pos + dir * 80.0 + Vector3.UP * 1.5
+			fov = 48.0
 		_:
-			# travelling de côté, au ras de l'eau
-			eye = p + side * lerpf(9.0, 8.0, u) - fw * lerpf(3.0, -3.0, u) + Vector3.UP * 1.1
-			look = p + Vector3.UP * 1.9
-			fov = 46.0
-	eye.y = maxf(eye.y, p.y + 0.35)
+			eye.y = 1.0
+			look = pos + dir * 14.0 + Vector3.UP * -2.2
+			fov = 64.0
+	# jamais sous la surface ni dans une crête
+	var sea := waves.height(eye.x, eye.z, time_s) if waves.has_method("height") else 0.0
+	eye.y = maxf(eye.y, sea + 0.6)
 	camera.global_position = eye
 	camera.look_at(look, Vector3.UP)
+	# léger roulis sur le rase-mottes
+	if shot == 3:
+		camera.rotate_object_local(Vector3.BACK, 0.06 * sin(u * PI))
 	camera.fov = fov
-	# le menu occupe la gauche : le sujet est décalé vers la droite de l'image
-	camera.h_offset = -clampf(eye.distance_to(look) * 0.18, 0.0, 3.0) if shot != 2 else 0.0
+	camera.h_offset = 0.0
 
 func _close_setup() -> void:
 	setup_panel.visible = false

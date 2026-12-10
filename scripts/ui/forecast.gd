@@ -82,6 +82,8 @@ var _cam_z := 0.5              # pixels par mètre
 var _tc := Vector2.ZERO
 var _tz := 0.5
 var _dragging := false
+var _press_pos := Vector2.INF   # appui souris sur la carte (clic sans glisser = téléportation)
+var _tp_marks: Array = []       # {p: Vector2 monde, t: float, ok: bool} retours visuels de téléportation
 var _last_click_ms := 0
 var _last_click_i := -1
 
@@ -557,6 +559,8 @@ func _process(delta: float) -> void:
 		return
 	var dt := minf(delta, 0.05)
 	_time += dt
+	for m in _tp_marks:
+		m.t += dt
 	_s = UITheme.ui_scale(self)
 	# transition
 	if _closing:
@@ -708,6 +712,7 @@ func _paint_top(ci: CanvasItem) -> void:
 	_paint_places(ci)
 	_paint_course(ci)
 	_paint_player(ci)
+	_paint_tp_marks(ci)
 
 ## Indicateurs de vent façon Windy : petits triangles pleins (6 px à 1080p), pointe vers où va
 ## le vent, sur une grille espacée fixée au monde (ils ne glissent pas quand on déplace la carte).
@@ -1118,7 +1123,64 @@ func _gui_input(e: InputEvent) -> void:
 			if mb.pressed:
 				_tc = _cam_c
 				_tz = _cam_z
+			# debug : clic gauche ou droit sans glisser (< 6 px) sur la carte = téléportation
+			if mb.button_index != MOUSE_BUTTON_MIDDLE:
+				if mb.pressed:
+					_press_pos = mb.position if not _over_panel(mb.position) else Vector2.INF
+				elif _press_pos != Vector2.INF:
+					if _press_pos.distance_to(mb.position) < 6.0:
+						_teleport_at(mb.position)
+					_press_pos = Vector2.INF
 		accept_event()
+
+## Debug : téléporte le joueur au point cliqué (sur l'eau ; sur la terre, recalé au point d'eau
+## le plus proche dans un rayon de 150 m, sinon refusé). Cap conservé ; la régate garde son état.
+func _teleport_at(sp: Vector2) -> void:
+	if _main == null or not (str(_main.get("mode")) in ["free", "race"]):
+		return
+	var p := _player()
+	if p == null or not p.has_method("respawn"):
+		return
+	var wp := _to_world(sp)
+	if _land_at(wp):
+		var found := false
+		var r := 4.0
+		while r <= 150.0 and not found:
+			var n := maxi(8, ceili(TAU * r / 4.0))
+			for k in n:
+				var q := wp + Vector2.from_angle(TAU * float(k) / float(n)) * r
+				if not _land_at(q):
+					wp = q
+					found = true
+					break
+			r += 4.0
+		if not found:
+			_tp_marks.append({"p": wp, "t": 0.0, "ok": false})
+			return
+	var yaw := float(p.get("yaw")) if p.get("yaw") != null else p.rotation.y
+	p.call("respawn", {"pos": Vector3(wp.x, 0.0, wp.y), "yaw": yaw})
+	# la flèche bouge tout de suite, même jeu en pause (le tick du joueur recale ensuite)
+	p.global_position = Vector3(wp.x, p.global_position.y, wp.y)
+	var cam = _main.get("camera")
+	if cam is Object and cam.has_method("reset"):
+		cam.call("reset")
+	_tp_marks.append({"p": wp, "t": 0.0, "ok": true})
+
+## Retour visuel : carré orange qui pulse 0,4 s (rouge si refusé).
+func _paint_tp_marks(ci: CanvasItem) -> void:
+	var keep: Array = []
+	for m in _tp_marks:
+		var t: float = m.t
+		if t >= 0.4:
+			continue
+		keep.append(m)
+		var k := t / 0.4
+		var half := (5.0 + 9.0 * k) * _s
+		var c := _to_px(m.p)
+		var col := ACCENT if m.ok else Color(0.9, 0.2, 0.2)
+		ci.draw_rect(Rect2(c - Vector2(half, half), Vector2(half, half) * 2.0), Color(col, 1.0 - k), false, maxf(1.5, 2.5 * _s))
+		ci.draw_rect(Rect2(c - Vector2(3.0, 3.0) * _s, Vector2(6.0, 6.0) * _s), Color(col, 1.0 - k * 0.5))
+	_tp_marks = keep
 
 func _input(e: InputEvent) -> void:
 	if not visible or _closing:

@@ -33,14 +33,13 @@ func _controls_list() -> Array:
 		out.append([k.call("deborder", "S") + " / ↓", "Choquer"])
 		out.append([k.call("gauche", "Q") + " / ←", "Tourner à gauche"])
 		out.append([k.call("droite", "D") + " / →", "Tourner à droite"])
-	out.append([k.call("saut", "Espace"), "Sauter. Maintenez pour charger."])
-	out.append([k.call("manoeuvre", "E"), "Virement ou empannage."])
-	out.append([k.call("manoeuvre", "E"), "Au bon moment : changez la voile de bord."])
+	out.append([k.call("saut", "Espace"), "Saut (maintenir)"])
+	out.append([k.call("manoeuvre", "E"), "Virement / empannage"])
 	out.append([k.call("pomper", "A"), "Pomper"])
 	out.append([k.call("harnais", "F"), "Harnais"])
-	out.append([k.call("figure", "G"), "Figure freestyle (+ direction)"])
-	out.append([k.call("vue", "C"), "Changer de vue"])
-	out.append([k.call("derriere", "V"), "Regarder derrière (maintenir)"])
+	out.append([k.call("figure", "G"), "Figure freestyle"])
+	out.append([k.call("vue", "C"), "Vue"])
+	out.append([k.call("derriere", "V"), "Regarder derrière"])
 	out.append([k.call("carte", "M"), "Carte"])
 	out.append([k.call("recommencer", "R"), "Recommencer"])
 	out.append([k.call("debug", "F3"), "Menu debug"])
@@ -593,51 +592,56 @@ func _make_weather(v: VBoxContainer) -> void:
 	v.add_child(_meteo_auto)
 
 func _make_controls() -> Control:
-	# Commandes : discrètes, en bas à droite, texte blanc translucide, sans fond ni cadre.
-	var v := VBoxContainer.new()
-	v.anchor_left = 1.0
-	v.anchor_right = 1.0
-	v.anchor_top = 1.0
-	v.anchor_bottom = 1.0
-	v.offset_right = -_p(64)
-	v.offset_left = -_p(64) - _p(420)
-	v.offset_top = -_p(48) - _p(520)
-	v.offset_bottom = -_p(48)
-	v.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	v.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	v.alignment = BoxContainer.ALIGNMENT_END
-	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.modulate = Color(1, 1, 1, 0.5)
-	v.add_theme_constant_override("separation", roundi(_p(3)))
-	var title := _label("COMMANDES", "CapsLabel")
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	title.add_theme_color_override("font_color", Color(1, 1, 1, 0.75))
-	v.add_child(title)
-	for c in _controls_list():
-		var row := HBoxContainer.new()
-		row.alignment = BoxContainer.ALIGNMENT_END
-		row.add_theme_constant_override("separation", roundi(_p(14)))
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var dl := _label(str(c[1]))
-		dl.add_theme_font_size_override("font_size", UITheme.px(15, _s))
-		dl.add_theme_color_override("font_color", Color(1, 1, 1, 0.88))
-		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		row.add_child(dl)
-		var kl := _label(str(c[0]), "KeyLabel")
-		kl.add_theme_color_override("font_color", Color.WHITE)
-		kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		kl.custom_minimum_size = Vector2(_p(64), 0)
-		kl.add_theme_font_override("font", UITheme.font_num())
-		kl.add_theme_font_size_override("font_size", UITheme.px(16, _s))
-		row.add_child(kl)
-		v.add_child(row)
-	v.add_child(_spacer(4))
-	var pad := _label("Manette : stick gauche, gâchettes pour border et choquer.")
-	pad.add_theme_font_size_override("font_size", UITheme.px(14, _s))
-	pad.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
-	pad.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	v.add_child(pad)
-	return v
+	# Commandes de la pause (remi 17h27) : même dessin que l'aide des touches en jeu (hud.gd,
+	# _draw_hints) : touche dans un parallélogramme blanc, libellé en capitales à gauche,
+	# en bas à droite.
+	var c := _KeyHints.new()
+	c.rows = _controls_list()
+	c.s = _s
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+## Aide des touches dessinée comme dans le HUD (parallélogrammes, Barlow, capitales).
+class _KeyHints extends Control:
+	const SHADE := Color(0.0, 0.03, 0.08, 0.62)
+	var rows: Array = []
+	var s := 1.0
+
+	func _p(v: float) -> float:
+		return v * s
+
+	func _fs(v: float) -> int:
+		return maxi(9, roundi(v * s * 1.2))
+
+	func _txt(pos: Vector2, text: String, size: float, col: Color, align: int) -> void:
+		var f: Font = UITheme.font_hud()
+		text = text.to_upper()
+		var fs := _fs(size)
+		var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var x := pos.x - (w * 0.5 if align == 0 else (w if align > 0 else 0.0))
+		draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(2, roundi(_p(3))), Color(SHADE, SHADE.a * col.a))
+		draw_string(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+	func _draw() -> void:
+		var a := 0.8
+		var x := size.x - _p(64)
+		var row := _p(24)
+		var y := size.y - _p(56) - row * float(rows.size() - 1)
+		var sk := _p(4)
+		_txt(Vector2(x, y - row * 1.3), "Commandes", 11, Color(1, 1, 1, 0.6 * a), 1)
+		for h in rows:
+			var key := str(h[0])
+			var kw := UITheme.font_hud().get_string_size(key.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(12)).x + _p(14)
+			var x1 := x
+			var x0 := x - kw
+			var y0 := y - _p(14)
+			var y1 := y + _p(5)
+			var box := PackedVector2Array([Vector2(x0 + sk, y0), Vector2(x1 + sk, y0), Vector2(x1 - sk, y1), Vector2(x0 - sk, y1), Vector2(x0 + sk, y0)])
+			draw_polyline(box, Color(1, 1, 1, 0.5 * a), maxf(1.0, _p(1.0)), true)
+			_txt(Vector2((x0 + x1) * 0.5, y), key, 12, Color(1, 1, 1, 0.9 * a), 0)
+			_txt(Vector2(x0 - _p(10), y), str(h[1]), 13, Color(1, 1, 1, 0.75 * a), 1)
+			y += row
 
 func _on_setting_changed(key: String) -> void:
 	# Le schéma de commandes change les touches affichées : on reconstruit.
