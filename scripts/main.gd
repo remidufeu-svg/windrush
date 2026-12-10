@@ -457,8 +457,10 @@ func _set_storm(on: bool) -> void:
 		player.rig.set_sticker(null)
 	waves.shore_on = true if on else Settings.get_q("shore_waves")
 	# remi 16h22 : vagues bien plus grosses, tempête plus forte, plus de brume
-	waves.swell_boost = 1.8 if on else 1.0
-	waves.surf = 2.0 if on else 1.0
+	# remi 20h58 : le Storm était trop gentil -> houle et shorebreak bien plus gros, clapot fort
+	waves.swell_boost = 2.6 if on else 1.0
+	waves.surf = 2.9 if on else 1.0
+	waves.chop = 1.3 if on else 1.0
 	if sky:
 		sky.set_mist(0.7 if on else 0.0)
 	if weather:

@@ -414,12 +414,15 @@ func _draw_power(vp: Vector2) -> void:
 	# Matériel). Avant il suivait la charge instantanée, qui baisse quand on est surtoilé et
 	# choqué : 7,8 m² par 30 nds tombait dans « sous-toilé ».
 	var bal := clampf(_f("power", 0.0), -1.0, 1.0)
-	var gw := minf(_p(420), vp.x * 0.32)
+	# remi 22h03 : tension de la voile décalée à gauche, énergie juste à sa droite
+	var lay := _bottom_layout(vp)
+	var gw: float = lay.gw
 	var th := _p(9)
-	var x0 := vp.x * 0.5 - gw * 0.5
-	var y := vp.y - _p(MARGIN) - _p(18)
+	var x0: float = lay.px
+	var pcx := x0 + gw * 0.5
+	var y: float = lay.y
 	var warn := absf(bal) > 0.62
-	_t(Vector2(vp.x * 0.5, y - th - _p(10)), str(_d.get("power_label", "")), 13, WHITE_DIM, 0, 2)
+	_t(Vector2(pcx, y - th - _p(10)), str(_d.get("power_label", "")), 13, WHITE_DIM, 0, 2)
 	# même style que la jauge d'énergie : segments en parallélogrammes, bords penchés ;
 	# les segments des extrémités (sous-toilé / surtoilé) teintés corail
 	var n := 24
@@ -448,7 +451,20 @@ func _draw_power(vp: Vector2) -> void:
 	draw_colored_polygon(mk, mc)
 	var smax := clampf(_f("sheet_max", 1.0), 0.0, 1.0)
 	if smax < 0.97:
-		_t(Vector2(vp.x * 0.5, y - th - _p(32)), "surtoilé : choquez", 14, Color(WHITE.lerp(UITheme.CORAL, 0.4), 0.95), 0, 2)
+		_t(Vector2(pcx, y - th - _p(32)), "surtoilé : choquez", 14, Color(WHITE.lerp(UITheme.CORAL, 0.4), 0.95), 0, 2)
+
+## Bas centre : jauge de tension de la voile puis, juste à sa droite, l'énergie ; le
+## groupe est centré. Sans énergie (course, VITESSE, STORM), la tension reste seule au centre.
+const EN_N := 10
+func _bottom_layout(vp: Vector2) -> Dictionary:
+	var gw := minf(_p(420), vp.x * 0.32)
+	var e = _d.get("energy", {})
+	var en_on: bool = e is Dictionary and bool(e.get("on", false))
+	var ew := _p(14) * EN_N + _p(3.5) * (EN_N - 1)
+	var gap := _p(34)
+	var total := gw + (gap + ew if en_on else 0.0)
+	var px := vp.x * 0.5 - total * 0.5
+	return {"px": px, "gw": gw, "ex": px + gw + gap, "ew": ew, "y": vp.y - _p(MARGIN) - _p(18)}
 
 func _energy_process(delta: float) -> void:
 	var e = _d.get("energy", {})
@@ -473,30 +489,27 @@ func _energy_process(delta: float) -> void:
 	if _en_a > 0.0 or pt < 1.2:
 		queue_redraw()
 
-## Énergie sous le compteur de vitesse : 10 segments en parallélogrammes, blancs ;
+## Énergie à droite de la jauge de tension : 10 segments en parallélogrammes, blancs ;
 ## la touche de pompage pulse dans l'aide d'action (_draw_prompt), une seule fois à l'écran.
 func _draw_energy(vp: Vector2) -> void:
 	var e = _d.get("energy", {})
 	if not (e is Dictionary):
 		return
-	# zone à elle : sous le compteur de vitesse (dans l'ouverture de l'arc), loin des aides
-	# de touches du centre et de la jauge de puissance
-	var R := _p(96)
-	var m := _p(MARGIN)
-	var cx := m + R + _p(30)
-	var y := vp.y - m - _p(30) + _p(14)
-	var sk := _p(3)
+	# juste à droite de la jauge de tension, même ligne, même épaisseur
+	var lay := _bottom_layout(vp)
+	var y: float = lay.y
+	var sk := _p(4)
 	if _en_a <= 0.01 or not bool(e.get("on", false)):
 		return
 	var v := clampf(float(e.get("v", 1.0)), 0.0, 1.0)
 	var out := bool(e.get("out", false))
 	var a2 := _en_a
-	var n := 10
+	var n := EN_N
 	var gap := _p(3.5)
-	var sw := _p(12)
-	var sh := _p(8)
-	var total := sw * n + gap * (n - 1)
-	var x := cx - total * 0.5
+	var sw := _p(14)
+	var sh := _p(9)
+	var x: float = lay.ex
+	var cx: float = x + float(lay.ew) * 0.5
 	var blink := 0.5 + 0.5 * sin(_time * 9.0) if out else 1.0
 	for i in n:
 		var f := clampf(v * n - i, 0.0, 1.0)
@@ -508,7 +521,7 @@ func _draw_energy(vp: Vector2) -> void:
 			var fg := PackedVector2Array([Vector2(sx0 + sk, y - sh), Vector2(fx + sk, y - sh), Vector2(fx - sk, y), Vector2(sx0 - sk, y)])
 			draw_colored_polygon(fg, Color(1, 1, 1, (0.85 + 0.15 * _en_flash) * a2))
 	var label := "à bout de souffle" if out else "énergie"
-	_t(Vector2(cx, y - sh - _p(6)), label, 10, Color(WHITE, (0.75 if not out else 0.6 + 0.4 * blink) * a2), 0, 2)
+	_t(Vector2(cx, y - sh - _p(10)), label, 13, Color(WHITE, (0.75 if not out else 0.6 + 0.4 * blink) * a2), 0, 2)
 
 func _icon_harness(c: Vector2, hooked: bool) -> void:
 	var col := WHITE if hooked else WHITE_FAINT
@@ -1257,7 +1270,7 @@ func _draw_notifs(vp: Vector2) -> void:
 		var a := appear * fade
 		var dy := _p(8) * (1.0 - appear)
 		var col := Color(WHITE, a)
-		var size := 18.0
+		var size := 15.0
 		var style := 1
 		match kind:
 			"good":
@@ -1265,10 +1278,10 @@ func _draw_notifs(vp: Vector2) -> void:
 			"warn", "bad":
 				col = Color(WHITE.lerp(UITheme.CORAL, 0.45), a)
 			"trick":
-				size = 24.0
+				size = 18.0
 				style = 2
 		_t(Vector2(vp.x * 0.5, y - dy), str(n.text), size, col, 0, style)
-		y += _p(size + 10.0)
+		y += _p(size + 8.0)
 
 ## Parcours de slalom sur la mini-carte : bouées d'empannage 1..N-1, puis ligne de départ
 ## (2 cônes) et ligne d'arrivée (2 cônes). La cible du moment est mise en avant.
@@ -1601,11 +1614,11 @@ func _draw_pops(vp: Vector2) -> void:
 		var a := clampf(t / 0.08, 0.0, 1.0) * clampf((POP_LIFE - t) / 0.35, 0.0, 1.0)
 		# sous la planche, empilés vers le bas, avec une légère descente en s'effaçant
 		var drop := _p(18) * ease(clampf(t / POP_LIFE, 0.0, 1.0), 0.6)
-		var stack := _p(40) * float(n - 1 - i)
+		var stack := _p(28) * float(n - 1 - i)
 		var pos := base + Vector2(0, _p(55) + drop + stack)
 		var col := UITheme.CORAL if pop.kind == "boost" else WHITE.lerp(UITheme.CORAL, 0.55)
 		col.a = a
-		var size := 40.0 if pop.kind == "boost" else 32.0
+		var size := 27.0 if pop.kind == "boost" else 21.0
 		draw_set_transform(pos, 0.0, Vector2(sc, sc))
 		_t(Vector2.ZERO, str(pop.text), size, col, 0, 1)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

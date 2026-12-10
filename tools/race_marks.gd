@@ -146,7 +146,7 @@ func _test() -> void:
 		7:
 			if _t > 1.0:
 				var w: WaveField = main.waves
-				_check(w.swell_style == "jump" and w.chop < 0.5, "freestyle : houle de saut, peu de clapot")
+				_check(w.swell_style == "" and w.chop >= 1.0, "freestyle : houle + clapot de mer de vent")
 				var mx := -9.0
 				var mn := 9.0
 				var p0: Vector3 = main.player.pos

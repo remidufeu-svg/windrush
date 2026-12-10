@@ -16,10 +16,11 @@ const MS_TO_KTS := 1.0 / 0.514444
 ## vagues de bord, voile imposée (0 = matériel du joueur).
 const ENV := {
 	"speed": {"level": 5, "kts": 27.0, "gust": 12.0, "swell": 0.12, "shore": false, "sail": 0.0},
-	"wave": {"level": 5, "kts": 24.0, "gust": 22.0, "swell": 1.7, "shore": true, "sail": 5.0,
-		"chop": 0.6, "surf": 2.2},
-	"freestyle": {"level": 4, "kts": 19.0, "gust": 10.0, "swell": 2.6, "shore": false, "sail": 0.0,
-		"chop": 0.3, "swell_style": "jump"},
+	# remi 20h58 : avec autant de vent, la mer est forcément hachée : plein clapot par-dessus
+	"wave": {"level": 5, "kts": 24.0, "gust": 22.0, "swell": 2.1, "shore": true, "sail": 5.0,
+		"chop": 1.15, "surf": 2.4},
+	"freestyle": {"level": 4, "kts": 19.0, "gust": 10.0, "swell": 1.9, "shore": false, "sail": 0.0,
+		"chop": 1.1},
 }
 const TITLES := {"speed": "VITESSE", "wave": "VAGUE", "freestyle": "FREESTYLE"}
 
@@ -147,7 +148,7 @@ func _apply_env(e: Dictionary) -> void:
 	for k in w.cur:
 		w.cur[k] = t[k]
 	main.waves.shore_on = bool(e.shore)
-	# freestyle : peu de clapot, houle régulière qui fait des tremplins
+	# clapot, style de houle et vagues de bord propres à chaque discipline
 	main.waves.chop = float(e.get("chop", 1.0))
 	main.waves.swell_style = str(e.get("swell_style", ""))
 	main.waves.surf = float(e.get("surf", 1.0))

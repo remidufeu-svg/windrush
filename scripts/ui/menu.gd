@@ -16,7 +16,7 @@ signal open_replay
 ## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 
-enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES, RACES }
+enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES, RACES, FREE }
 
 ## Liste des commandes affichée à droite, selon le schéma choisi et la disposition du clavier.
 func _controls_list() -> Array:
@@ -73,6 +73,7 @@ var _settings_box: Control
 var _controls_box: Control
 var _modes_box: Control
 var _races_box: Control
+var _free_box: Control
 var race_format := "classic"
 var _cards: Array = []
 var _sliders: Dictionary = {}       # clé -> HSlider
@@ -158,7 +159,8 @@ func _build() -> void:
 	_controls_box = _make_controls()
 	_modes_box = _make_modes()
 	_races_box = _make_races()
-	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box, _races_box]:
+	_free_box = _make_free()
+	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box, _races_box, _free_box]:
 		add_child(b)
 		b.visible = false
 	# tous les boutons en MAJUSCULES, gras
@@ -239,18 +241,14 @@ func _make_main() -> Control:
 	return v
 
 ## Les modes, sur la même map pour l'instant : [action, titre, logo, description, aperçu].
-## action = signal du menu, ou "disc:<id>" pour une discipline lancée sur main.start_discipline.
-## Deux rangées : GLISSE ET COURSE (balade, régate, vitesse pure) et EXPRESSION (notées sur les
-## figures : vague, freestyle, storm challenge).
+## action = signal du menu, page ("races", "free") ou "disc:<id>" pour une discipline.
+## remi 22h05 : quatre modes seulement, sur une rangée (vitesse rangée dans RACE, vague et
+## freestyle réunis).
 const MODE_ROWS := [
-	["GLISSE ET COURSE", [
-		["start_free", "FREE", "", "Balade libre, sans chrono ni bouées. Météo tirée au hasard à chaque sortie.", "res://assets/ui/preview_free.jpg"],
-		["races", "RACE", "", "Trois formats de course : régate classique, Downwind Slalom ou Figure 8 Slalom. Chrono et records.", "res://assets/ui/preview_race.jpg"],
-		["disc:speed", "VITESSE", "", "Couloir de 500 m sur eau plate, au largue, par 27 nds : vitesse moyenne, pointe et records.", "res://assets/ui/preview_speed.jpg"],
-	]],
-	["EXPRESSION", [
-		["disc:wave", "VAGUE", "", "Manche de 5 min dans les déferlantes : bottom turns, cutbacks, aerials et sauts notés sur 30.", "res://assets/ui/preview_wave.jpg"],
-		["disc:freestyle", "FREESTYLE", "", "Belle houle régulière et peu de clapot, 3 min : sauts, spock, vulcan, culo, flaka, enchaînés en combos.", "res://assets/ui/preview_freestyle.jpg"],
+	["", [
+		["free", "LIBRE", "", "Balade libre, sans chrono ni bouées. Choisissez la météo ou laissez le hasard.", "res://assets/ui/preview_free.jpg"],
+		["races", "RACE", "", "Régate classique, Downwind Slalom, Figure 8 Slalom ou vitesse en ligne droite, contre les autres planchistes.", "res://assets/ui/preview_race.jpg"],
+		["disc:wave", "VAGUE ET FREESTYLE", "", "Manche notée dans les vagues : bottom turns, cutbacks, aerials, sauts et figures freestyle enchaînées.", "res://assets/ui/preview_wave.jpg"],
 		["start_storm", "STORM CHALLENGE", "res://assets/ui/storm_challenge_logo.png", "Énorme tempête au ras des côtes : 3 minutes pour marquer un max de points en figures dans les vagues.", "res://assets/ui/preview_storm.jpg"],
 	]],
 ]
@@ -260,6 +258,7 @@ const RACES := [
 	["classic", "CLASSIQUE", "classic", "Une bouée au vent, une porte sous le vent : on remonte en tirant des bords, on redescend au portant. Deux tours."],
 	["downwind", "DOWNWIND SLALOM", "downwind", "Bouées en zigzag qui descendent sous le vent : un jibe à chaque bouée, au planing."],
 	["fig8", "FIGURE 8 SLALOM", "fig8", "Deux bouées en travers du vent : deux tours en huit, un jibe autour de chacune."],
+	["speed", "VITESSE", "", "Ligne droite de 500 m sur eau plate, au largue : vitesse moyenne, pointe et records."],
 ]
 
 ## Choix du format de course : mêmes vignettes, schéma du parcours dessiné sur l'aperçu.
@@ -284,7 +283,7 @@ func _make_races() -> Control:
 	v.add_child(row)
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(560), vp.y * 0.56)
-	var cw := minf(ch * 0.82, (vp.x - _p(220) - _p(36)) / 3.0)
+	var cw := minf(ch * 0.82, (vp.x - _p(220) - _p(54)) / float(RACES.size()))
 	_race_cards.clear()
 	for r in RACES:
 		var c := ModeCard.new()
@@ -292,14 +291,18 @@ func _make_races() -> Control:
 		c.subtitle = "Race"
 		c.detail = r[3]
 		c.diagram = r[2]
-		if ResourceLoader.exists("res://assets/ui/preview_race.jpg"):
-			c.preview = load("res://assets/ui/preview_race.jpg")
+		var pv := "res://assets/ui/preview_speed.jpg" if r[0] == "speed" else "res://assets/ui/preview_race.jpg"
+		if ResourceLoader.exists(pv):
+			c.preview = load(pv)
 		c.custom_minimum_size = Vector2(cw, ch)
-		c.chosen.connect(_start_race_format.bind(str(r[0])))
+		if r[0] == "speed":
+			c.chosen.connect(_emit.bind("disc:speed"))
+		else:
+			c.chosen.connect(_start_race_format.bind(str(r[0])))
 		row.add_child(c)
 		_race_cards.append(c)
 	v.add_child(_spacer(18))
-	_opponents_row(v, cw * 3.0 + _p(36))
+	_opponents_row(v, cw * float(RACES.size()) + _p(54))
 	v.add_child(_spacer(18))
 	v.add_child(_button("Retour", func() -> void: _show(Page.MODES)))
 	return root
@@ -330,6 +333,63 @@ func _opponents_row(v: VBoxContainer, width: float) -> void:
 		sh.add_child(b)
 	v.add_child(sh)
 
+## LIBRE (remi 22h05) : choix de la météo avant de partir. « Aléatoire » = tirage 18-30 nds.
+func _make_free() -> Control:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.offset_left = _p(110)
+	v.offset_right = -_p(110)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", roundi(_p(10)))
+	root.add_child(v)
+	var tag := _label("LIBRE  ·  " + MAP_NAME.to_upper(), "AccentLabel")
+	tag.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
+	v.add_child(tag)
+	v.add_child(_label("CHOISIR LA MÉTÉO", "HeaderLabel"))
+	v.add_child(_spacer(18))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", roundi(_p(8)))
+	grid.add_theme_constant_override("v_separation", roundi(_p(8)))
+	grid.custom_minimum_size = Vector2(_p(760), 0)
+	grid.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	v.add_child(grid)
+	var grp := ButtonGroup.new()
+	var custom := bool(UITheme.sget("meteo_custom", false))
+	var cur := int(UITheme.sget("meteo", 4))
+	var opts: Array = [[-1, "Aléatoire · 18 à 30 nds"]]
+	var levels := UITheme.weather_levels()
+	for i in levels.size():
+		opts.append([i, UITheme.weather_line(levels[i])])
+	for o in opts:
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = grp
+		b.text = str(o[1])
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, _p(42))
+		var lv := int(o[0])
+		b.set_pressed_no_signal((lv < 0 and not custom) or (custom and lv == cur))
+		b.pressed.connect(func() -> void:
+			if lv < 0:
+				UITheme.sset("meteo_custom", false)
+			else:
+				UITheme.sset("meteo_custom", true)
+				UITheme.sset("meteo", lv))
+		_white_toggle(b)
+		grid.add_child(b)
+	v.add_child(_spacer(18))
+	var acts := HBoxContainer.new()
+	acts.add_theme_constant_override("separation", roundi(_p(10)))
+	acts.add_child(_button("Retour", func() -> void: _show(Page.MODES)))
+	acts.add_child(_button("Continuer", _emit.bind("start_free"), "AccentButton"))
+	v.add_child(acts)
+	return root
+
 func _start_race_format(fmt: String) -> void:
 	race_format = fmt
 	_emit("start_race")
@@ -349,13 +409,14 @@ func _make_modes() -> Control:
 	v.add_child(_label("CHOISIR UNE MAP", "HeaderLabel"))
 	v.add_child(_spacer(8))
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
-	var ch := minf(_p(300), vp.y * 0.29)
-	var cw := minf(ch * 1.5, (vp.x - _p(220) - _p(36)) / 3.0)
+	var ch := minf(_p(520), vp.y * 0.5)
+	var cw := minf(ch * 0.82, (vp.x - _p(220) - _p(54)) / 4.0)
 	_cards.clear()
 	for r in MODE_ROWS:
-		var cap := _label(str(r[0]), "HeaderLabel")
-		cap.modulate = Color(1, 1, 1, 0.7)
-		v.add_child(cap)
+		if str(r[0]) != "":
+			var cap := _label(str(r[0]), "HeaderLabel")
+			cap.modulate = Color(1, 1, 1, 0.7)
+			v.add_child(cap)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", roundi(_p(18)))
 		v.add_child(row)
@@ -371,6 +432,8 @@ func _make_modes() -> Control:
 			c.custom_minimum_size = Vector2(cw, ch)
 			if m[0] == "races":
 				c.chosen.connect(func() -> void: _show(Page.RACES))
+			elif m[0] == "free":
+				c.chosen.connect(func() -> void: _show(Page.FREE))
 			else:
 				c.chosen.connect(_emit.bind(m[0]))
 			row.add_child(c)
@@ -708,6 +771,7 @@ func _apply_page() -> void:
 	_settings_box.visible = _page == Page.SETTINGS
 	_modes_box.visible = _page == Page.MODES
 	_races_box.visible = _page == Page.RACES
+	_free_box.visible = _page == Page.FREE
 	_controls_box.visible = _page == Page.PAUSE
 	queue_redraw()
 	var first: Control = null
@@ -716,6 +780,8 @@ func _apply_page() -> void:
 			first = _first_button(_main_box)
 		Page.PAUSE:
 			first = _first_button(_pause_box)
+		Page.FREE:
+			pass
 		Page.MODES, Page.RACES:
 			# aucune vignette sélectionnée par défaut : le focus part seulement au clavier
 			var fo := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
@@ -828,7 +894,7 @@ func _input(e: InputEvent) -> void:
 	var esc := e.is_action_pressed("ui_cancel") or (InputMap.has_action("pause") and e.is_action_pressed("pause"))
 	if not esc or e.is_echo():
 		return
-	if _page in [Page.SETTINGS, Page.MODES, Page.RACES]:
+	if _page in [Page.SETTINGS, Page.MODES, Page.RACES, Page.FREE]:
 		UI_SFX.play("back")
 	if _page == Page.SETTINGS:
 		_close_settings()
@@ -836,7 +902,7 @@ func _input(e: InputEvent) -> void:
 	elif _page == Page.MODES:
 		_show(Page.MAIN)
 		get_viewport().set_input_as_handled()
-	elif _page == Page.RACES:
+	elif _page == Page.RACES or _page == Page.FREE:
 		_show(Page.MODES)
 		get_viewport().set_input_as_handled()
 	elif _page == Page.PAUSE:

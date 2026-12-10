@@ -8,6 +8,17 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# menu à quatre modes (remi 22h05)
+	"LIBRE": "FREE RIDE",
+	"VAGUE ET FREESTYLE": "WAVE & FREESTYLE",
+	"Balade libre, sans chrono ni bouées. Choisissez la météo ou laissez le hasard.": "Free ride, no timer and no buoys. Pick the weather or leave it to chance.",
+	"Régate classique, Downwind Slalom, Figure 8 Slalom ou vitesse en ligne droite, contre les autres planchistes.": "Classic regatta, Downwind Slalom, Figure 8 Slalom or straight-line speed, against the other windsurfers.",
+	"Manche notée dans les vagues : bottom turns, cutbacks, aerials, sauts et figures freestyle enchaînées.": "Judged heat in the waves: bottom turns, cutbacks, aerials, jumps and chained freestyle moves.",
+	"Ligne droite de 500 m sur eau plate, au largue : vitesse moyenne, pointe et records.": "500 m straight line on flat water, on a broad reach: average speed, top speed and records.",
+	"CHOISIR LA MÉTÉO": "CHOOSE THE WEATHER",
+	"Aléatoire · 18 à 30 nds": "Random · 18 to 30 kts",
+	"Continuer": "Continue",
+	"identique pour tous": "same for everyone",
 	"Trop longtemps": "Too long",
 	"Perdu": "Lost",
 	"%s : %s  ·  %s": "%s: %s  ·  %s",
