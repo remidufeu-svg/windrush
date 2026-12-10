@@ -7,7 +7,7 @@ signal focus_part(name: String)
 signal done
 signal back
 
-const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
+const SAIL_SIZES := [4.5, 5.0, 5.8, 6.8, 7.8, 8.4]  # 4,5 et 5,0 pour la brise forte (remi 20h53)
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
 const BOARD_LABELS := {"slalom": "BABOU SLALOM", "rocket": "BABOU STARSHIPS"}
 const SAIL_LABELS := {"slalom": "SHOTSAIL FREERIDE", "race": "SHOTSAIL RACE CAM", "rafale": "SHOTSAIL SLALOM CAM"}
@@ -651,9 +651,11 @@ func _update_texts() -> void:
 	else:
 		_set_hint("mastfoot", "Pied de mât au milieu : compromis entre vitesse et contrôle.")
 
-## Taille de voile conseillée : poids du rider et vent moyen (règle usuelle ~ kg x 1,85 / nœuds).
+## Taille de voile conseillée : poids du rider et vent moyen.
+## Calée sur la physique du jeu (windsurfer.estimate) : la voile conseillée donne « bien toilé »
+## (indice de toilage ~0) au travers. 18 nds -> 7,4 ; 22 -> 5,6 ; 26 -> 4,5 (remi 20h53).
 static func advised_sail(kg: float, wind_kts: float) -> float:
-	return clampf(kg * 1.85 / maxf(wind_kts, 6.0), 4.5, 9.0)
+	return clampf(kg / 70.0 * 451.0 / pow(maxf(wind_kts, 6.0), 1.42), 4.5, 9.0)
 
 func _refresh_forecast() -> void:
 	if _fc == null:

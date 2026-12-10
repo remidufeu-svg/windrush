@@ -21,9 +21,9 @@ const DECK_TINTS := [
 	Color(0.35, 0.35, 0.4), Color(1.0, 0.85, 0.35), Color(0.8, 0.55, 1.0), Color(0.95, 0.95, 0.9),
 ]
 
-## Voile « idéale » pour un poids et un vent (même règle que l'écran Matériel : kg x 1,85 / nds).
+## Voile « idéale » pour un poids et un vent (même règle que l'écran Matériel, SetupPanel.advised_sail).
 static func ideal_m2(kg: float, kts: float) -> float:
-	return clampf(kg * 1.85 / maxf(kts, 6.0), 3.8, 9.5)
+	return clampf(kg / 70.0 * 451.0 / pow(maxf(kts, 6.0), 1.42), 3.8, 9.5)
 
 ## Tirage gaussien (Box-Muller).
 static func gauss(rng: RandomNumberGenerator, mu: float, sigma: float) -> float:

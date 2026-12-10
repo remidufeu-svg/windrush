@@ -383,9 +383,10 @@ func _capacity(hk: bool, straps: float, speed: float) -> float:
 	cap *= 1.0 - clampf((speed - 10.0) / 8.0, 0.0, 1.0) * maxf(fin_k - 0.9, 0.0) * 0.6
 	return cap
 
+## Poids unique pour tous, joueur et IA (remi 20h36 : un poids réglable avantage).
+const RIDER_KG := 70.0
 func _rider_kg() -> float:
-	var v = _gs("rider_kg")
-	return clampf(float(v), 40.0, 130.0) if v != null else 75.0
+	return RIDER_KG
 
 ## Estimations au travers (TWA 100°) pour l'écran de réglage, avec le vent moyen actuel.
 func estimate() -> Dictionary:
@@ -947,8 +948,11 @@ func _step(dt: float) -> void:
 		# voile dans l'eau pendant une figure : au-delà d'un bout de voile, elle accroche et
 		# casse le mouvement (chute) ; si seule une petite part touche, juste de l'écume
 		_sail_splash_cd -= dt
+		# tolérance : seule une voile franchement plongée (35 cm sous la surface) accroche
 		var wet := _sail_wet(t)
-		if wet.x > 0.18:
+		var wet_deep := _sail_wet(t, 0.35)
+		# jamais au décollage ni en montée (sur la face d'une vague, le bas de voile frôle l'eau)
+		if wet_deep.x > 0.3 and air_time > 0.6 and vy < 0.0:
 			_fall("catapult", "La voile a accroché l'eau")
 		elif wet.x > 0.02 and _sail_splash_cd <= 0.0:
 			_sail_splash_cd = 0.35
@@ -1635,7 +1639,7 @@ var _jump_wk := 0.0            # part du vent fort dans le dernier saut (0..1)
 var _jibe_dip_cd := 0.4       # pas de chute voile plantée juste en entrant dans l'empannage
 
 ## Part de la voile sous la surface (0..1) et point moyen du contact : Vector3(part, x, z).
-func _sail_wet(t: float) -> Vector3:
+func _sail_wet(t: float, depth := 0.0) -> Vector3:
 	if rig == null:
 		return Vector3.ZERO
 	# IA (sauf tout près de la caméra) : moins de points testés, et seulement ceux assez bas
@@ -1647,7 +1651,7 @@ func _sail_wet(t: float) -> Vector3:
 	for p in pts:
 		if cheap and p.y > water_h + 2.5:
 			continue
-		if p.y < main.waves.height(p.x, p.z, t):
+		if p.y < main.waves.height(p.x, p.z, t) - depth:
 			n += 1
 			sx += p.x
 			sz += p.z
@@ -2120,7 +2124,7 @@ func _update_visuals(dt: float) -> void:
 		# empannage : la voile frôle ou claque à plat sur l'eau mais ne la traverse jamais.
 		# Si le virage est trop serré et qu'elle plonge franchement, elle accroche : chute.
 		var wt := _sail_wet(main.time_s)
-		if wt.x > 0.22 and absf(yaw_rate) > 1.25 and _jibe_dip_cd <= 0.0:
+		if _sail_wet(main.time_s, 0.35).x > 0.3 and absf(yaw_rate) > 1.25 and _jibe_dip_cd <= 0.0:
 			_fall("catapult", "Virage trop serré : la voile a planté dans l'eau")
 		_sail_splash_cd -= dt
 		var it := 0

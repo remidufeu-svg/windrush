@@ -49,6 +49,8 @@ var _score_shown := 0.0
 var _gain := 0                  # points gagnés récemment, cumulés
 var _gain_t := 9.0
 var _main: Node = null
+var _fall_msg: Dictionary = {}     # cause de la chute, en grand au centre {head, sub, t}
+const FALL_MSG_LIFE := 3.4
 var hold_override: Dictionary = {}   # bulle de maintien imposée (ex. R = recommencer)
 var _prompt_id := ""            # cercle d'action : identifiant affiché
 var _prompt_t := 0.0            # temps depuis son apparition
@@ -99,6 +101,20 @@ func notify(text: String, kind: String = "info") -> void:
 		if mt != null:
 			eta = float(mt.get_string(1))
 		_gust = {"text": text, "t": 0.0, "eta": clampf(eta, 1.0, 40.0)}
+		queue_redraw()
+		return
+	if kind == "bad" and not text.begins_with("DÉPART VOLÉ"):
+		# chute : la cause en grand au centre (en haut, on ne la lit pas en jouant)
+		var full := tr(text)
+		var head := full
+		var sub := ""
+		for sep in ["! ", " : ", ": "]:
+			var i := full.find(sep)
+			if i > 0:
+				head = full.substr(0, i + (1 if sep == "! " else 0)).strip_edges()
+				sub = full.substr(i + sep.length()).strip_edges()
+				break
+		_fall_msg = {"head": head, "sub": sub, "t": 0.0}
 		queue_redraw()
 		return
 	for n in _notifs:
@@ -238,6 +254,11 @@ func _process(delta: float) -> void:
 		_score_shown = move_toward(_score_shown, sc, rate * delta)
 	_gain_t += delta
 	_energy_process(delta)
+	if not _fall_msg.is_empty():
+		_fall_msg.t += delta
+		if _fall_msg.t > FALL_MSG_LIFE:
+			_fall_msg = {}
+		queue_redraw()
 	_prompt_t += delta
 	_prompt_out = minf(_prompt_out + delta * 4.0, 1.0)
 	if not _pops.is_empty() or not _gust.is_empty() or _gain_t < 1.6 or _f("combo", 1.0) > 1.0:
@@ -314,6 +335,7 @@ func _draw() -> void:
 		_draw_planing(vp)
 		_draw_fps(vp)
 	_draw_notifs(vp)
+	_draw_fall_msg(vp)
 
 # --- Bas gauche : vitesse, jauge, pictos, alertes ------------------------------
 
@@ -388,7 +410,10 @@ func _draw_power(vp: Vector2) -> void:
 	var st := str(_d.get("state", "sailing"))
 	if not (st in ["sailing", "tack", "jibe", "air"]):
 		return
-	var bal := clampf((_f("force_ratio", 1.0) - 1.0) / 0.6, -1.0, 1.0)
+	# remi 20h53 : le curseur suit l'indice de toilage (même calcul que le libellé et l'écran
+	# Matériel). Avant il suivait la charge instantanée, qui baisse quand on est surtoilé et
+	# choqué : 7,8 m² par 30 nds tombait dans « sous-toilé ».
+	var bal := clampf(_f("power", 0.0), -1.0, 1.0)
 	var gw := minf(_p(420), vp.x * 0.32)
 	var th := _p(9)
 	var x0 := vp.x * 0.5 - gw * 0.5
@@ -1207,6 +1232,21 @@ func _draw_fps(vp: Vector2) -> void:
 
 # --- Notifications (haut, texte seul) -------------------------------------------
 
+func _draw_fall_msg(vp: Vector2) -> void:
+	if _fall_msg.is_empty():
+		return
+	var t: float = _fall_msg.t
+	var appear := clampf(t / 0.18, 0.0, 1.0)
+	var a := appear * clampf((FALL_MSG_LIFE - t) / 0.5, 0.0, 1.0)
+	var sc := 1.0 + 0.25 * (1.0 - appear)
+	var c := Vector2(vp.x * 0.5, vp.y * 0.36)
+	draw_set_transform(c, 0.0, Vector2(sc, sc))
+	_t(Vector2.ZERO, str(_fall_msg.head), 52, Color(WHITE, a), 0, 2)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var sub := str(_fall_msg.sub)
+	if sub != "":
+		_t(c + Vector2(0, _p(46)), sub, 26, Color(WHITE, 0.9 * a), 0, 1)
+
 func _draw_notifs(vp: Vector2) -> void:
 	var y := _p(MARGIN) + _p(20)
 	for n in _notifs:
@@ -1584,15 +1624,29 @@ func _draw_gust(vp: Vector2) -> void:
 	if left > GUST_LEAD:
 		return
 	var a := clampf((GUST_LEAD - left) / 0.25, 0.0, 1.0) * clampf((eta + GUST_HIT - t) / 0.5, 0.0, 1.0)
-	# direction d'où vient le vent, dans le repère de la rose (étrave en haut)
-	var m := _p(MARGIN)
-	var R := _p(96)
-	var c := Vector2(vp.x - m - R - _p(30), vp.y - m - R - _p(30))
-	var ang := deg_to_rad(_wind_from() - _f("heading_deg"))
-	var d := Vector2(sin(ang), -cos(ang))
-	var at := (c + d * (R + _p(40))).lerp(vp * Vector2(0.5, 0.5), 0.38)
-	at.x = clampf(at.x, _p(220), vp.x - _p(220))
-	at.y = clampf(at.y, _p(140), vp.y - _p(300))
+	# côté de l'écran d'où arrive le vent, vu de la caméra : à gauche, à droite, en haut
+	# (devant) ou en bas (derrière) ; le texte se place sur ce bord de l'écran
+	var bw := deg_to_rad(_wind_from())
+	var from_w := Vector2(sin(bw), -cos(bw))        # (x, z) : nord = -Z
+	var d := Vector2(0.0, -1.0)
+	var cam := _hud_camera()
+	if cam != null:
+		var bx := cam.global_transform.basis.x
+		var bz := cam.global_transform.basis.z
+		var rgt := Vector2(bx.x, bx.z).normalized()
+		var fwd := -Vector2(bz.x, bz.z).normalized()
+		d = Vector2(from_w.dot(rgt), -from_w.dot(fwd))
+	else:
+		var ang := deg_to_rad(_wind_from() - _f("heading_deg"))
+		d = Vector2(sin(ang), -cos(ang))
+	d = d.normalized() if d.length() > 1e-4 else Vector2(0.0, -1.0)
+	# projection carrée : on va jusqu'au bord (gauche/droite/haut/bas), coins compris
+	var k := 1.0 / maxf(absf(d.x), absf(d.y))
+	var q := d * k
+	var hx := vp.x * 0.5 - _p(230)
+	var hy_top := vp.y * 0.5 - _p(120)
+	var hy_bot := vp.y * 0.5 - _p(230)   # en bas : au-dessus des cadrans
+	var at := vp * 0.5 + Vector2(q.x * hx, q.y * (hy_top if q.y < 0.0 else hy_bot))
 	var txt := "RISÉE DANS %d" % int(ceil(left)) if left > 0.0 else "RISÉE !"
 	# petit rebond à chaque seconde
 	var fr := fposmod(left, 1.0) if left > 0.0 else 0.0
