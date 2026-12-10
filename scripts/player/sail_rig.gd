@@ -26,8 +26,8 @@ const ROWS := 29
 const BATTENS := [0.1, 0.26, 0.42, 0.57, 0.71, 0.85]
 const SHORT_FROM := 4          # lattes du haut (index >= 4) : ne vont pas jusqu'au mât
 const SHORT_C := 2             # colonne où elles commencent
-const HAND_S_FRONT := 0.14    # position des mains le long du wishbone (0 = tête, 1 = arrière)
-const HAND_S_BACK := 0.42
+const HAND_S_FRONT := 0.18    # position des mains le long du wishbone (0 = tête, 1 = arrière)
+const HAND_S_BACK := 0.40
 const HARNESS_S0 := 0.27      # attaches du bout de harnais (sangles autour du tube)
 const HARNESS_S1 := 0.315
 const SLEEVE_P := 8           # points par section du fourreau
@@ -101,6 +101,10 @@ var _suv2 := PackedVector2Array()
 ## Agitation du haut de chute sans latte (0 = vent nul, ~1 = vent apparent 14 m/s).
 var head_flick := 0.4
 var _hands := {"front": Vector3.ZERO, "back": Vector3.ZERO}
+## glissement des mains le long du wishbone (0 = prise de base, 1 = mains reculées, voile bordée
+## et vitesse) ; la main arrière part d'abord, l'avant suit : petits pas de main, pas de glissade
+var _hs_f := 0.0
+var _hs_b := 0.0
 var _harness := [Vector3.ZERO, Vector3.ZERO]
 
 
@@ -113,6 +117,10 @@ func _init() -> void:
 	_spars.name = "Spars"
 	_spars.mesh = _build_spars()
 	_turn.add_child(_spars)
+	var fj := MeshInstance3D.new()
+	fj.name = "FootJoint"
+	fj.mesh = G.build_foot_joint()
+	_turn.add_child(fj)
 	_mesh = ArrayMesh.new()
 	_sail_mi = MeshInstance3D.new()
 	_sail_mi.name = "Sail"
@@ -210,7 +218,8 @@ func set_state(side: float, sheet_angle: float, camber: float, twist: float, flu
 		_rot = target
 		_belly = -_side
 	else:
-		_rot = lerpf(_rot, target, 1.0 - exp(-dt * 14.0))
+		# chemin le plus court (l'empannage fait passer le wishbone par-dessus le nez : ±PI)
+		_rot = wrapf(_rot + wrapf(target - _rot, -PI, PI) * (1.0 - exp(-dt * 14.0)), -PI, PI)
 		# voiles à cambers : profil figé, il bascule d'un coup au changement d'amure
 		_belly = move_toward(_belly, -_side, dt * (12.0 if _race else 2.5))
 		_clock += dt
@@ -222,10 +231,19 @@ func set_state(side: float, sheet_angle: float, camber: float, twist: float, flu
 
 
 ## Poignées du bras au vent du wishbone, en coordonnées globales.
+func update_hands(target: float, dt: float) -> void:
+	target = clampf(target, 0.0, 1.0)
+	# main arrière d'abord, puis la main avant quand l'arrière est en place
+	if absf(_hs_b - target) > 0.12 or absf(_hs_f - _hs_b) < 0.05:
+		_hs_b = move_toward(_hs_b, target, dt * 1.6)
+	if absf(_hs_b - target) < 0.05:
+		_hs_f = move_toward(_hs_f, _hs_b, dt * 1.6)
+
+
 func hand_targets(side: float) -> Dictionary:
 	var sg := 1.0 if side >= 0.0 else -1.0
-	_hands["front"] = _to_global_turn(boom_point(HAND_S_FRONT, sg))
-	_hands["back"] = _to_global_turn(boom_point(HAND_S_BACK, sg))
+	_hands["front"] = _to_global_turn(boom_point(HAND_S_FRONT + 0.05 * _hs_f, sg))
+	_hands["back"] = _to_global_turn(boom_point(HAND_S_BACK + 0.12 * _hs_b, sg))
 	return _hands
 
 
@@ -266,13 +284,24 @@ func boom_point(s: float, sg: float) -> Vector3:
 	var z0 := mast_z(BOOM_H) - 0.08
 	# forme en goutte (wishbone de slalom) : tête ronde, plus large vers 22 % (≈ 50 cm),
 	# puis bras presque droits qui se resserrent jusqu'à un arrière étroit (≈ 11 cm)
-	var sc := clampf(s, 0.0, 1.0)
+	# s reste en fraction de _boom_len (mains, harnais) ; la forme suit le bras raccourci
+	var sc := clampf(s / boom_end_s(), 0.0, 1.0)
 	var hw: float
 	if sc < 0.22:
 		hw = 0.25 * pow(sin(PI * 0.5 * sc / 0.22), 0.6)
 	else:
 		hw = lerpf(0.25, 0.055, pow((sc - 0.22) / 0.78, 0.9))
-	return Vector3(sg * hw, BOOM_H + 0.08 * s, z0 + s * _boom_len)
+	return Vector3(sg * hw, BOOM_H + 0.08 * sc, z0 + s * _boom_len)
+
+
+## Fin du wishbone (fraction de _boom_len) : il s'arrête au coin de l'encoche du point d'écoute.
+func boom_end_s() -> float:
+	return 1.0 - (_clew_gap + 0.1 * _boom_len - 0.012 * _k) / _boom_len
+
+
+## Coin de l'encoche, où le point d'écoute est frappé sur le bout du wishbone.
+func _clew_attach() -> Vector3:
+	return _clew_point() + Vector3(0.0, -0.02 * _k, -0.1 * _boom_len)
 
 
 ## Corde du fourreau (large à 4 cambers sur la voile course).
@@ -436,11 +465,12 @@ func _rebuild() -> void:
 		depth_frac = (0.075 + 0.035 * _camber) * (1.0 - 0.1 * fl)
 	if _rafale:
 		depth_frac *= 1.12
-	var twist_max := (0.04 + 0.42 * _twist + lerpf(-0.05, 0.12, outhaul) + 0.1 * fl) * (0.7 if _rafale else 1.0)
+	# vrillage accentué : bas bien creux et bordé, haut qui s'ouvre franchement
+	var twist_max := (0.07 + 0.62 * _twist + lerpf(-0.05, 0.16, outhaul) + 0.1 * fl) * (0.75 if _rafale else 1.0)
 	# vent apparent fort (vitesse) : le bas reste bordé, le haut s'ouvre et s'efface sous le vent ;
 	# beaucoup plus marqué sans cambers (profil libre) qu'avec (profil figé)
 	var gust_open := smoothstep(0.55, 1.4, head_flick)
-	twist_max += gust_open * (0.12 if _race else 0.22)
+	twist_max += gust_open * (0.18 if _race else 0.32)
 	var tt := _clock * TAU
 	var a_block := 0.025 * fl * _k     # déplacement d'ensemble d'une latte
 	var a_panel := 0.035 * fl          # frémissement entre lattes
@@ -457,7 +487,8 @@ func _rebuild() -> void:
 		var sb := sin(beta)
 		var cb := cos(beta)
 		var chord := lp.distance_to(rp)
-		var env := (0.6 + 0.4 * sin(PI * clampf(v * 1.05, 0.0, 1.0))) * (1.0 - 0.55 * v * v * v)
+		# creux surtout en bas, profil qui s'aplatit vers le haut
+		var env := (0.95 + 0.2 * sin(PI * clampf(v * 1.05, 0.0, 1.0))) * (1.0 - 0.62 * v * v)
 		var depth := chord * depth_frac * env
 		# Poids « panneau » : 0 sur une latte, 1 au milieu de deux lattes ; bordure libre sous la 1re.
 		var w_panel := 0.0
@@ -643,6 +674,12 @@ func _rebuild() -> void:
 
 ## Points de la voile en coordonnées globales : grille régulière du triangle
 ## amure / tête / point d'écoute (sert à savoir quelle part de la voile touche l'eau).
+## Triangle de la voile en global : point d'amure, tête, point d'écoute.
+func sail_tri() -> PackedVector3Array:
+	return PackedVector3Array([_to_global_turn(Vector3(0.0, TACK_Y, mast_z(TACK_Y))),
+		_to_global_turn(Vector3(0.0, _head_y, mast_z(_head_y))), _to_global_turn(_clew_point())])
+
+
 func sail_points(n: int = 6) -> PackedVector3Array:
 	var a := Vector3(0.0, TACK_Y, mast_z(TACK_Y))
 	var h := Vector3(0.0, _head_y, mast_z(_head_y))
@@ -809,8 +846,10 @@ func _build_spars() -> ArrayMesh:
 	G.loft(st, [Vector4(EXT_Y0, 0.02, 0.02, 0.0), Vector4(_mast_base_y + 0.02, 0.0215, 0.0215, 0.0)],
 			12, id, func(y: float, _a: float) -> Color: return alu if y > _mast_base_y - 0.06 else carbon,
 			Callable(), true)
-	G.loft(st, [Vector4(0.09, 0.03, 0.03, 0.0), Vector4(0.13, 0.03, 0.03, 0.0)], 10, id,
-			func(_y: float, _a: float) -> Color: return plastic, Callable(), true)
+	# collier de pied de mât en carbone, chanfreiné, avec un jonc alu fin en haut
+	G.loft(st, [Vector4(0.088, 0.0235, 0.0235, 0.0), Vector4(0.094, 0.029, 0.029, 0.0),
+			Vector4(0.124, 0.029, 0.029, 0.0), Vector4(0.13, 0.0235, 0.0235, 0.0)], 24, id,
+			func(y: float, _a: float) -> Color: return alu if y > 0.127 else carbon, Callable(), true)
 
 	# Mât cintré.
 	var path := PackedVector3Array()
@@ -824,18 +863,20 @@ func _build_spars() -> ArrayMesh:
 	G.sweep(st, path, radii, ref_x, 10, id, func(_i: int, _a: float) -> Color: return carbon, true)
 
 	# Wishbone : deux bras carbone, grips, tête et arrière.
+	var se := boom_end_s()
+	var ze := mast_z(BOOM_H) - 0.08 + se * _boom_len
 	for sg: float in [1.0, -1.0]:
 		var ap := PackedVector3Array()
 		var ar := PackedVector2Array()
 		var m := 30
 		for i in m + 1:
-			var s := 0.035 + 0.965 * float(i) / m
+			var s := 0.035 + (se - 0.035) * float(i) / m
 			ap.append(boom_point(s, sg))
 			var g := s > 0.06 and s < 0.6
 			var rr := 0.019 if g else 0.0145
 			ar.append(Vector2(rr, rr))
 		var colf := func(i: int, _a: float) -> Color:
-			var s2 := 0.035 + 0.965 * float(i) / m
+			var s2 := 0.035 + (se - 0.035) * float(i) / m
 			return grip if (s2 > 0.06 and s2 < 0.6) else carbon
 		G.sweep(st, ap, ar, Vector3.UP, 8, id, colf, false)
 	# sangles des bouts de harnais enroulées autour des bras
@@ -851,13 +892,50 @@ func _build_spars() -> ArrayMesh:
 					func(y: float, _a: float) -> Color: return Color(0.86, 0.78, 0.1) if absf(y) < 0.009 else Color(0.05, 0.05, 0.055),
 					Callable(), true)
 	var z0 := mast_z(BOOM_H) - 0.08
-	var hp := PackedVector3Array([boom_point(0.05, -1.0), Vector3(-0.045, BOOM_H, z0 + 0.02),
-			Vector3(0.0, BOOM_H, z0 - 0.015), Vector3(0.045, BOOM_H, z0 + 0.02), boom_point(0.05, 1.0)])
-	var hr := PackedVector2Array([Vector2(0.02, 0.02), Vector2(0.028, 0.03), Vector2(0.03, 0.032),
-			Vector2(0.028, 0.03), Vector2(0.02, 0.02)])
-	G.sweep(st, hp, hr, Vector3.UP, 10, id, func(_i: int, _a: float) -> Color: return plastic, true)
-	var tp := PackedVector3Array([boom_point(0.97, -1.0), Vector3(-0.02, BOOM_H + 0.08, z0 + _boom_len + 0.015),
-			Vector3(0.02, BOOM_H + 0.08, z0 + _boom_len + 0.015), boom_point(0.97, 1.0)])
+	# tête : courbe lisse (Bézier) d'un bras à l'autre devant le mât, plus épaisse au milieu
+	var hl := boom_point(0.05, -1.0)
+	var hrr := boom_point(0.05, 1.0)
+	var hc := Vector3(0.0, BOOM_H, z0 - 0.05)
+	var hp := PackedVector3Array()
+	var hr := PackedVector2Array()
+	for i in 17:
+		var t := float(i) / 16.0
+		hp.append(hl.lerp(hc, t).lerp(hc.lerp(hrr, t), t))
+		var m := sin(PI * t)
+		hr.append(Vector2(lerpf(0.02, 0.03, m), lerpf(0.02, 0.034, m)))
+	var shell := Color(0.8, 0.81, 0.82)
+	G.sweep(st, hp, hr, Vector3.UP, 16, id, func(_i: int, _a: float) -> Color: return shell, true)
+	# Tête moulée claire : col qui rejoint le mât, mâchoire noire articulée serrée par une vis.
+	var zm := mast_z(BOOM_H)
+	var rm := mast_r(BOOM_H)
+	var neck := Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, BOOM_H + 0.004, 0.0))
+	G.loft(st, [Vector4(z0 - 0.02, 0.03, 0.036, 0.0), Vector4(z0 + 0.02, 0.028, 0.034, 0.0),
+			Vector4(zm - rm - 0.004, 0.022, 0.03, 0.0), Vector4(zm, 0.021, 0.029, 0.0)], 20, neck,
+			func(_y: float, _a: float) -> Color: return shell, Callable(), true)
+	var rc := rm + 0.011
+	var jaw := Color(0.05, 0.05, 0.055)
+	G.loft(st, [Vector4(BOOM_H - 0.03, rc, rc, zm), Vector4(BOOM_H + 0.035, rc, rc, zm),
+			Vector4(BOOM_H + 0.042, rc - 0.004, rc - 0.004, zm)], 20, id,
+			func(_y: float, a: float) -> Color: return jaw if sin(a) > -0.05 else shell,
+			func(_y: float, a: float) -> float: return 1.0 + 0.09 * smoothstep(-0.05, 0.5, sin(a)), true)
+	# levier de la mâchoire, couché à l'arrière du mât
+	G.loft(st, [Vector4(-0.035, 0.012, 0.007, 0.0), Vector4(0.035, 0.012, 0.007, 0.0)], 8,
+			Transform3D(Basis(), Vector3(0.0, BOOM_H + 0.003, zm + rc + 0.006)),
+			func(_y: float, _a: float) -> Color: return jaw, Callable(), true)
+	# vis de serrage inox sur le flanc
+	for sgx: float in [1.0, -1.0]:
+		var bx := Basis(Vector3.FORWARD, -PI * 0.5 * sgx)
+		G.loft(st, [Vector4(0.0, 0.006, 0.006, 0.0), Vector4(0.004, 0.006, 0.006, 0.0),
+				Vector4(0.005, 0.0035, 0.0035, 0.0)], 10,
+				Transform3D(bx, Vector3(sgx * (rc - 0.002), BOOM_H + 0.004, zm + 0.006)),
+				func(_y: float, _a: float) -> Color: return alu, Callable(), true)
+	# bout d'étarquage/hale-bas qui sort sous la tête
+	var dp := PackedVector3Array([Vector3(0.0, BOOM_H - 0.02, z0 + 0.0), Vector3(0.006, BOOM_H - 0.07, z0 - 0.01),
+			Vector3(0.0, BOOM_H - 0.16, z0 + 0.01)])
+	G.sweep(st, dp, PackedVector2Array([Vector2(0.004, 0.004), Vector2(0.004, 0.004), Vector2(0.004, 0.004)]),
+			Vector3.RIGHT, 6, id, func(_i: int, _a: float) -> Color: return Color(0.07, 0.07, 0.08), true)
+	var tp := PackedVector3Array([boom_point(se - 0.03, -1.0), Vector3(-0.02, BOOM_H + 0.08, ze + 0.015),
+			Vector3(0.02, BOOM_H + 0.08, ze + 0.015), boom_point(se - 0.03, 1.0)])
 	var tr := PackedVector2Array([Vector2(0.016, 0.016), Vector2(0.02, 0.02), Vector2(0.02, 0.02),
 			Vector2(0.016, 0.016)])
 	G.sweep(st, tp, tr, Vector3.UP, 8, id, func(_i: int, _a: float) -> Color: return alu, true)
@@ -866,16 +944,16 @@ func _build_spars() -> ArrayMesh:
 		# Palan d'étarqueur visible : deux brins entre point d'écoute et poulie arrière,
 		# puis le bout revient le long du bras tribord jusqu'au taquet.
 		var rope := Color(0.82, 0.92, 0.92)
-		var cl := _clew_point()
-		var tail := Vector3(0.0, BOOM_H + 0.08, z0 + _boom_len + 0.01)
+		var cl := _clew_attach()
+		var tail := Vector3(0.0, BOOM_H + 0.08, ze + 0.01)
 		var rcol := func(_i: int, _a: float) -> Color: return rope
 		for dy: float in [-0.012, 0.012]:
 			var rp := PackedVector3Array([cl + Vector3(0.0, dy, 0.0), tail + Vector3(0.0, dy * 0.5, -0.01)])
 			G.sweep(st, rp, PackedVector2Array([Vector2(0.0035, 0.0035), Vector2(0.0035, 0.0035)]),
 					Vector3.UP, 5, id, rcol, false)
 		var up := Vector3(0.0, 0.024, 0.0)
-		var back := PackedVector3Array([tail + Vector3(0.012, 0.0, 0.0), boom_point(0.93, 1.0) + up,
-				boom_point(0.82, 1.0) + up, boom_point(0.72, 1.0) + up])
+		var back := PackedVector3Array([tail + Vector3(0.012, 0.0, 0.0), boom_point(se - 0.05, 1.0) + up,
+				boom_point(se - 0.15, 1.0) + up, boom_point(0.72, 1.0) + up])
 		var br := PackedVector2Array()
 		for _i in back.size():
 			br.append(Vector2(0.0035, 0.0035))
@@ -891,7 +969,7 @@ func _build_spars() -> ArrayMesh:
 	st.generate_normals()
 	st.index()
 	# carbone tissé verni sur mât, rallonge et bras de wishbone ; le reste garde sa couleur
-	st.set_material(G.carbon_material(34.0, false))
+	st.set_material(G.carbon_material(6.8, false))
 	return st.commit()
 
 

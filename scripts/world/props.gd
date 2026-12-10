@@ -200,34 +200,144 @@ func _slipway() -> void:
 	mi.material_override = _pbr("gravel", Color(0.9, 0.9, 0.88), 0.9, 0.5)
 	add_child(mi)
 
-func _rock_mesh() -> ArrayMesh:
-	var sm := SphereMesh.new()
-	sm.radial_segments = 10
-	sm.rings = 6
-	var arr := sm.get_mesh_arrays()
-	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var n := FastNoiseLite.new()
-	n.frequency = 1.6
-	for i in v.size():
-		var p := v[i]
-		v[i] = p * (1.0 + n.get_noise_3dv(p * 1.3) * 0.35) * Vector3(1.2, 0.75, 1.0)
-	arr[Mesh.ARRAY_VERTEX] = v
-	var st := SurfaceTool.new()
-	st.create_from_arrays(arr)
-	st.generate_normals()
-	return st.commit()
+## Formes de blocs de granit. Les quatre grandes ont des niveaux de détail (LOD) générés,
+## les deux petites restent légères et disparaissent au loin.
+enum RockKind { ROUND, BLOCK, SLAB, SPIRE, SCREE, PEBBLE }
+## Taille des cases de regroupement des blocs (m) : chaque case est un MultiMesh, pour que la
+## caméra n'envoie que les cases visibles et que le LOD se règle case par case.
+const ROCK_CELL := 600.0
+const ROCK_SQUASH := [Vector3(1.15, 0.78, 1.0), Vector3(1.0, 0.9, 0.92), Vector3(1.35, 0.5, 1.1), Vector3(0.6, 1.0, 0.55), Vector3(1.1, 0.8, 1.0), Vector3(1.2, 0.75, 1.0)]
 
+## Bloc de granit : sphère bosselée, puis tranchée par des plans (diaclases du granit, arêtes
+## franches) et grêlée de petits creux. Rayon ~1 avant ROCK_SQUASH.
+func _rock_mesh(kind: int, rock_seed: int, rings: int, segs: int, lods: bool) -> ArrayMesh:
+	var sm := SphereMesh.new()
+	sm.radial_segments = segs
+	sm.rings = rings
+	var src := sm.get_mesh_arrays()
+	var v: PackedVector3Array = src[Mesh.ARRAY_VERTEX]
+	var n := FastNoiseLite.new()
+	n.seed = rock_seed
+	n.frequency = 0.75
+	n.fractal_octaves = 3
+	var fine := FastNoiseLite.new()
+	fine.seed = rock_seed + 5
+	fine.frequency = 2.6
+	fine.fractal_octaves = 3
+	var rng := RandomNumberGenerator.new()
+	rng.seed = rock_seed
+	var planes := []
+	var n_cut: int = [4, 8, 5, 7, 6, 0][kind]
+	for i in n_cut:
+		var pn := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-0.5, 1.0), rng.randf_range(-1.0, 1.0)).normalized()
+		planes.append([pn, rng.randf_range(0.6, 0.86)])
+	var cut_k := 0.45 if kind == RockKind.ROUND else 0.9
+	var sq: Vector3 = ROCK_SQUASH[kind]
+	for i in v.size():
+		var p := v[i] * 2.0
+		p *= 1.0 + n.get_noise_3dv(p) * (0.3 if kind != RockKind.PEBBLE else 0.15)
+		for pl in planes:
+			var e: float = p.dot(pl[0]) - pl[1]
+			if e > 0.0:
+				p -= pl[0] * e * cut_k
+		if kind == RockKind.SPIRE:
+			# aiguille : s'affine vers le haut, sommet décalé
+			var t := clampf(p.y * 0.5 + 0.5, 0.0, 1.0)
+			p.x = p.x * lerpf(1.15, 0.5, t) + 0.25 * t * t
+			p.z *= lerpf(1.1, 0.6, t)
+		if kind < RockKind.SCREE:
+			p += p.normalized() * fine.get_noise_3dv(p) * 0.06
+		v[i] = p * sq
+	# ne garder que les positions, souder les coutures de la sphère, puis normales lisses
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var idx: PackedInt32Array = src[Mesh.ARRAY_INDEX]
+	for i in idx:
+		st.add_vertex(v[i])
+	st.index()
+	st.generate_normals()
+	var arr := st.commit_to_arrays()
+	if not lods:
+		var m := ArrayMesh.new()
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		return m
+	var im := ImporterMesh.new()
+	im.add_surface(Mesh.PRIMITIVE_TRIANGLES, arr)
+	im.generate_lods(60.0, 60.0, [])
+	return im.get_mesh()
+
+## Demi-hauteur d'un bloc de ce type, pour une échelle verticale sy.
+func _rock_ext(kind: int, sy: float) -> float:
+	return (ROCK_SQUASH[kind] as Vector3).y * sy * 1.1
+
+## Échelle verticale pour qu'un bloc posé sur un fond à hh dépasse de `top` au-dessus de l'eau.
+func _emerge(kind: int, sy: float, hh: float, top: float) -> float:
+	var need := (top - hh) * 0.5 / ((ROCK_SQUASH[kind] as Vector3).y * 1.1) + 0.15
+	return maxf(sy, need)
+
+## Liste des blocs [Transform3D, forme], gardée pour basculer cubes / rochers détaillés.
+var _rock_list: Array = []
+var _rock_root: Node3D
+
+## Rochers : simples cubes par défaut (1 seul MultiMesh, 12 triangles par bloc) ; les rochers
+## détaillés se réactivent dans le menu debug (F3, « Rochers détaillés »).
 func _boulders() -> void:
-	var mmi := MultiMeshInstance3D.new()
+	_rock_list = _rock_layout()
+	_show_rocks()
+	Settings.changed.connect(func(key: String) -> void:
+		if key == "rocks_detail":
+			_show_rocks())
+
+func _show_rocks() -> void:
+	if _rock_root:
+		_rock_root.queue_free()
+	_rock_root = Node3D.new()
+	_rock_root.name = "Rocks"
+	add_child(_rock_root)
+	if Settings.get_q("rocks_detail"):
+		var meshes := [
+			_rock_mesh(RockKind.ROUND, 3, 12, 22, true),
+			_rock_mesh(RockKind.BLOCK, 8, 12, 22, true),
+			null,
+			_rock_mesh(RockKind.SPIRE, 21, 14, 18, true),
+			_rock_mesh(RockKind.SCREE, 31, 6, 10, false),
+			null,
+		]
+		_build_rock_cells(_rock_list, meshes)
+	else:
+		_build_rock_cubes(_rock_list)
+
+## Version légère : un cube par gros bloc (pierrailles et galets omis), un seul MultiMesh.
+func _build_rock_cubes(list: Array) -> void:
+	var ts := []
+	for e in list:
+		var kind: int = e[1]
+		if kind == RockKind.SCREE or kind == RockKind.PEBBLE:
+			continue
+		var sq: Vector3 = ROCK_SQUASH[kind]
+		var t: Transform3D = e[0]
+		ts.append(Transform3D(t.basis * Basis.from_scale(sq), t.origin))
+	var box := BoxMesh.new()
+	box.size = Vector3(2.0, 2.0, 2.0)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = _rock_mesh()
+	mm.mesh = box
+	mm.instance_count = ts.size()
+	for i in ts.size():
+		mm.set_instance_transform(i, ts[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = _mat(Color(0.42, 0.39, 0.37), 0.9)
+	_rock_root.add_child(mmi)
+
+func _rock_layout() -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 77
-	var list := []
+	var list := []   # [Transform3D, kind]
 	var tries := 0
-	# chaos de granit : amas de blocs arrondis empilés le long des côtes rocheuses
-	while list.size() < 520 and tries < 9000:
+	# chaos de granit : amas de blocs arrondis ou à facettes le long des côtes rocheuses ;
+	# le bloc principal des amas posés dans l'eau sort franchement (écueils)
+	while list.size() < 260 and tries < 9000:
 		tries += 1
 		var x := rng.randf_range(-1000.0, 1000.0)
 		if absf(x) < 235.0:
@@ -236,58 +346,181 @@ func _boulders() -> void:
 		var h := terrain.height(x, z)
 		if h < -2.0 or h > 6.0:
 			continue
-		var n := rng.randi_range(2, 6)
+		var n := rng.randi_range(1, 3)
 		for k in n:
-			var s := rng.randf_range(0.6, 4.2) * (1.0 if k == 0 else 0.7)
+			var s := rng.randf_range(1.2, 4.2) * (1.0 if k == 0 else 0.7)
 			var off := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * s * 1.6
 			var hh := terrain.height(x + off.x, z + off.z)
-			var b := Basis().rotated(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(-0.25, 0.25)).scaled(Vector3(s, s * rng.randf_range(0.7, 1.1), s))
-			list.append(Transform3D(b, Vector3(x + off.x, hh - s * 0.25 + (s * 0.5 if k > 2 else 0.0), z + off.z)))
+			var r := rng.randf()
+			var kind := RockKind.SCREE if s < 1.1 else (RockKind.ROUND if r < 0.5 else (RockKind.BLOCK if r < 0.85 else RockKind.SLAB))
+			var sy := s * rng.randf_range(0.7, 1.1)
+			var y := hh - s * 0.25 + (s * 0.5 if k > 2 else 0.0)
+			if k == 0 and hh < 0.8 and rng.randf() < 0.55:
+				kind = RockKind.BLOCK if rng.randf() < 0.6 else RockKind.ROUND
+				s = maxf(s, 2.0)
+				var top := rng.randf_range(1.0, 3.6)
+				sy = _emerge(kind, sy, hh, top)
+				y = top - _rock_ext(kind, sy)
+			var b := Basis().rotated(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(-0.25, 0.25)).scaled(Vector3(s, sy, s))
+			list.append([Transform3D(b, Vector3(x + off.x, y, z + off.z)), kind])
+	# écueils isolés sur le platier, devant les falaises : roches qui découvrent de 1 à 4 m
+	tries = 0
+	var reefs := 0
+	while reefs < 80 and tries < 6000:
+		tries += 1
+		var x := rng.randf_range(-1100.0, 1100.0)
+		if absf(x) < 300.0:
+			continue
+		var z := terrain.shore_z(x) - rng.randf_range(8.0, 45.0)
+		var hh := terrain.height(x, z)
+		if hh < -2.2 or hh > 0.2:
+			continue
+		reefs += 1
+		var kind := RockKind.BLOCK if rng.randf() < 0.55 else (RockKind.ROUND if rng.randf() < 0.6 else RockKind.SPIRE)
+		var s := rng.randf_range(2.2, 5.0)
+		var top := rng.randf_range(1.5, 5.5)
+		var sy := _emerge(kind, s * 0.8, hh, top)
+		var b := Basis().rotated(Vector3.UP, rng.randf() * TAU).rotated(Vector3.FORWARD, rng.randf_range(-0.2, 0.2)).scaled(Vector3(s, sy, s * rng.randf_range(0.8, 1.2)))
+		list.append([Transform3D(b, Vector3(x, top - _rock_ext(kind, sy), z)), kind])
+		for k in rng.randi_range(0, 1):
+			var s2 := s * rng.randf_range(0.35, 0.6)
+			var a := rng.randf() * TAU
+			var p := Vector3(x + cos(a) * s * 1.3, 0.0, z + sin(a) * s * 1.3)
+			var h2 := terrain.height(p.x, p.z)
+			var kk := RockKind.ROUND if s2 > 1.1 else RockKind.SCREE
+			list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s2, s2 * 0.8, s2)), Vector3(p.x, maxf(h2, -0.6) - s2 * 0.2, p.z)), kk])
 	# galets en haut de plage, aux deux extrémités
-	for i in 160:
+	for i in 50:
 		var x := rng.randf_range(-245.0, 245.0) * (1.0 if rng.randf() < 0.5 else -1.0)
 		if absf(x) < 150.0:
 			continue
 		var z := terrain.shore_z(x) + rng.randf_range(18.0, 40.0)
-		var s := rng.randf_range(0.12, 0.35)
-		list.append(Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, terrain.height(x, z) - s * 0.2, z)))
+		var s := rng.randf_range(0.2, 0.45)
+		list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, terrain.height(x, z) - s * 0.2, z)), RockKind.PEBBLE])
 	# éboulis au pied des parois : gros blocs tombés et pierrailles, plus denses sous les ravines
-	for fp: Vector3 in terrain.cliff_foot:
-		var n_sc := rng.randi_range(3, 7)
+	for fi in terrain.cliff_foot.size():
+		if fi % 2 == 1:
+			continue
+		var fp: Vector3 = terrain.cliff_foot[fi]
+		var n_sc := rng.randi_range(1, 2)
 		for k in n_sc:
-			var big := k == 0 and rng.randf() < 0.45
-			var s := rng.randf_range(2.2, 4.5) if big else rng.randf_range(0.35, 1.6)
+			var big := k == 0 and rng.randf() < 0.6
+			var s := rng.randf_range(2.2, 4.5) if big else rng.randf_range(0.8, 1.8)
 			var x := fp.x + rng.randf_range(-3.5, 3.5)
 			var z := fp.z + rng.randf_range(-7.0, 1.0)
 			var hh := maxf(terrain.height(x, z), fp.y - 2.0)
+			var kind := (RockKind.BLOCK if rng.randf() < 0.6 else RockKind.ROUND) if s > 1.1 else RockKind.SCREE
 			var b := Basis().rotated(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(-0.4, 0.4)) \
 				.scaled(Vector3(s * rng.randf_range(0.8, 1.3), s * rng.randf_range(0.55, 0.9), s))
-			list.append(Transform3D(b, Vector3(x, hh - s * 0.2, z)))
-	# têtes de roche des récifs : amas serrés qui découvrent, posés sur les têtes solides
+			list.append([Transform3D(b, Vector3(x, hh - s * 0.2, z)), kind])
+	# têtes de roche des récifs : amas serrés qui découvrent, dominés par un ou deux gros blocs
 	for rf in Terrain.REEF_HEADS:
-		for k in 14:
+		var main_n := 2 if rf.z > 14.0 else 1
+		for k in main_n:
 			var a := rng.randf() * TAU
-			var rr: float = rf.z * sqrt(rng.randf()) * 0.6
+			var x: float = rf.x + cos(a) * rf.z * 0.18 * k
+			var z: float = rf.y + sin(a) * rf.z * 0.18 * k
+			var hh := terrain.height(x, z)
+			var kind := RockKind.BLOCK if k == 0 else RockKind.SPIRE
+			var s: float = rf.z * rng.randf_range(0.26, 0.34) * (1.0 if k == 0 else 0.6)
+			var top: float = rf.w + rng.randf_range(0.8, 2.0) - k * 0.6
+			var sy := _emerge(kind, s * 0.7, hh, top)
+			var b := Basis().rotated(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(-0.15, 0.15)).scaled(Vector3(s, sy, s * 0.85))
+			list.append([Transform3D(b, Vector3(x, top - _rock_ext(kind, sy), z)), kind])
+		for k in 7:
+			var a := rng.randf() * TAU
+			var rr: float = rf.z * sqrt(rng.randf()) * 0.75
 			var x: float = rf.x + cos(a) * rr
 			var z: float = rf.y + sin(a) * rr
 			var h := terrain.height(x, z)
-			var s := rng.randf_range(0.8, 2.6)
-			list.append(Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * 1.3, s * 0.8, s)), Vector3(x, h - s * 0.15, z)))
+			var s := rng.randf_range(1.4, 3.2)
+			var kind := RockKind.ROUND if rng.randf() < 0.5 else (RockKind.BLOCK if rng.randf() < 0.6 else RockKind.SLAB)
+			list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * 1.3, s * 0.8, s)), Vector3(x, h - s * 0.15, z)), kind])
+	# îlots et cailloux du large ; aiguilles de granit au pied des falaises
 	for r in Terrain.ROCKS:
-		for k in 8:
+		var needle: bool = r.w > r.z * 0.6
+		if needle:
+			# aiguille principale qui enveloppe le pic du relief, plus deux ou trois blocs à sa base
+			var hh := terrain.height(r.x, r.y + r.z * 0.3)
+			var top: float = r.w + rng.randf_range(1.0, 2.5)
+			var s: float = r.z * 0.65
+			var sy := _emerge(RockKind.SPIRE, s, minf(hh, -2.0), top)
+			list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, sy, s)), Vector3(r.x, top - _rock_ext(RockKind.SPIRE, sy), r.y)), RockKind.SPIRE])
+			for k in rng.randi_range(2, 4):
+				var a := rng.randf() * TAU
+				var p := Vector3(r.x + cos(a) * r.z * 0.75, 0.0, r.y + sin(a) * r.z * 0.75)
+				var s2: float = r.z * rng.randf_range(0.22, 0.4)
+				var t2: float = rng.randf_range(0.8, r.w * 0.45)
+				var sy2 := _emerge(RockKind.BLOCK, s2 * 0.8, terrain.height(p.x, p.z), t2)
+				list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s2, sy2, s2)), Vector3(p.x, t2 - _rock_ext(RockKind.BLOCK, sy2), p.z)), RockKind.BLOCK])
+			continue
+		var islet: bool = r.z > 40.0
+		var count := 18 if islet else 6
+		for k in count:
 			var a := rng.randf() * TAU
-			var rr: float = r.z * rng.randf_range(0.6, 1.05)
+			var rr: float = r.z * (rng.randf_range(0.6, 1.05) if islet else sqrt(rng.randf()) * 0.85)
 			var x: float = r.x + cos(a) * rr
 			var z: float = r.y + sin(a) * rr
+			if Vector2(x, z).distance_to(Terrain.LIGHTHOUSE) < 16.0:
+				continue
 			var h := terrain.height(x, z)
-			var s := rng.randf_range(1.0, 3.0)
-			list.append(Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, h - s * 0.3, z)))
-	mm.instance_count = list.size()
-	for i in list.size():
-		mm.set_instance_transform(i, list[i])
-	mmi.multimesh = mm
-	mmi.material_override = _pbr("boulder", Color(1.0, 0.9, 0.86), 0.9, 0.4)
-	add_child(mmi)
+			var s := rng.randf_range(1.6, 3.2 if islet else 3.4)
+			var kind := RockKind.ROUND if rng.randf() < 0.45 else (RockKind.BLOCK if rng.randf() < 0.7 else RockKind.SLAB)
+			var sy := s * rng.randf_range(0.7, 1.0)
+			var y := h - s * 0.3
+			if k < 3 and not islet:
+				# gros blocs qui font dépasser le caillou bien au-dessus de l'eau
+				kind = RockKind.BLOCK
+				s = r.z * rng.randf_range(0.3, 0.42)
+				var top: float = r.w + rng.randf_range(0.5, 2.0)
+				sy = _emerge(kind, s * 0.7, h, top)
+				y = top - _rock_ext(kind, sy)
+			list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, sy, s)), Vector3(x, y, z)), kind])
+	return list
+
+## Range les blocs en MultiMesh par case et par forme ; les petites formes ne projettent pas
+## d'ombre et s'effacent avec la distance.
+func _build_rock_cells(list: Array, meshes: Array) -> void:
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/rock.gdshader")
+	var p := Terrain.load_pbr("boulder")
+	if p.has("albedo"):
+		mat.set_shader_parameter("tex_albedo", p["albedo"])
+		mat.set_shader_parameter("use_tex", true)
+		if p.has("normal"):
+			mat.set_shader_parameter("tex_normal", p["normal"])
+		if p.has("rough"):
+			mat.set_shader_parameter("tex_rough", p["rough"])
+	var cells := {}
+	for e in list:
+		var t: Transform3D = e[0]
+		var kind: int = e[1]
+		# dalles avec les boules, galets avec les pierrailles : moins de MultiMesh
+		if kind == RockKind.SLAB:
+			kind = RockKind.ROUND
+		elif kind == RockKind.PEBBLE:
+			kind = RockKind.SCREE
+		var key := Vector3i(floori(t.origin.x / ROCK_CELL), floori(t.origin.z / ROCK_CELL), kind)
+		if not cells.has(key):
+			cells[key] = []
+		cells[key].append(t)
+	var root := _rock_root
+	for key: Vector3i in cells:
+		var ts: Array = cells[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = meshes[key.z]
+		mm.instance_count = ts.size()
+		for i in ts.size():
+			mm.set_instance_transform(i, ts[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		if key.z == RockKind.SCREE:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = 450.0
+		mmi.visibility_range_end_margin = 30.0
+		root.add_child(mmi)
 
 func _flag() -> void:
 	var base := Vector3(-128.0, 0.0, 30.0)

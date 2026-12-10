@@ -66,6 +66,7 @@ var q := {
 	"camera_shake": true,
 	"rider": true,
 	"props": true,
+	"rocks_detail": false,      # rochers en granit détaillés (sinon simples cubes, plus léger)
 	"msaa": 1,                  # 0 off, 1 2x, 2 4x : lisse les arêtes (mât, wishbone, rails, bouts)
 	"fxaa": true,
 	"taa": false,

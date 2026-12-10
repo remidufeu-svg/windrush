@@ -205,7 +205,7 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	var st_fin := SurfaceTool.new()
 	st_fin.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_build_fin(st_fin, fin_cm)
-	_commit(st_fin, mesh, carbon_material(26.0, true))
+	_commit(st_fin, mesh, carbon_material(5.2, true))
 
 	var st_hw := SurfaceTool.new()
 	st_hw.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -226,7 +226,11 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	st_mf.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_build_mast_foot(st_mf)
 	var mf_mesh := ArrayMesh.new()
-	_commit(st_mf, mf_mesh, hw_mat)
+	var mf_mat := StandardMaterial3D.new()
+	mf_mat.vertex_color_use_as_albedo = true
+	mf_mat.roughness = 0.85
+	add_micro_tri(mf_mat, "grain", 3.0, 60.0, 0.25)
+	_commit(st_mf, mf_mesh, mf_mat)
 	var mf := MeshInstance3D.new()
 	mf.name = "MastFoot"
 	mf.mesh = mf_mesh
@@ -525,29 +529,156 @@ static func _naca(x: float, tc: float) -> float:
 
 ## Pied de mât : embase, cardan caoutchouc, tête (repère local, origine = centre de l'embase).
 static func _build_mast_foot(st: SurfaceTool) -> void:
-	var black := Color(0.035, 0.035, 0.04)
-	var grey := Color(0.5, 0.52, 0.55)
-	var xf := Transform3D()
+	# Base caoutchouc noire ovale vissée dans le rail : dessus bombé avec 4 nervures en croix,
+	# lèvre fine en bas, puits central d'où sort la partie basse du joint.
+	var rubber := Color(0.055, 0.055, 0.06)
+	var lip := Color(0.018, 0.018, 0.02)
+	var RX := 0.066
+	var RZ := 0.074
+	var NA := 72
+	var NR := 20
 	st.set_smooth_group(0)
-	var plate := Color(0.09, 0.09, 0.1)
-	var rubber := Color(0.03, 0.03, 0.033)
-	var alu := Color(0.6, 0.62, 0.66)
-	# platine ronde large et fine (13 cm, 6 mm) vissée dans le rail, bord chanfreiné
-	loft(st, [Vector4(-0.003, 0.065, 0.065, 0.0), Vector4(0.003, 0.065, 0.065, 0.0),
-			Vector4(0.0055, 0.061, 0.061, 0.0), Vector4(0.0065, 0.054, 0.054, 0.0)], 36, xf,
-			func(y: float, _a: float) -> Color: return plate if y < 0.006 else Color(0.14, 0.14, 0.15),
-			Callable(), true)
-	# tendon caoutchouc en cône court, nervuré
+	var grid: Array[PackedVector3Array] = []
+	for i in NR + 1:
+		var r := lerpf(0.26, 1.0, float(i) / float(NR))
+		var row := PackedVector3Array()
+		for j in NA + 1:
+			var a := TAU * float(j % NA) / float(NA)
+			row.append(Vector3(cos(a) * RX * r, _mf_h(r, a), sin(a) * RZ * r))
+		grid.append(row)
+	for i in NR:
+		for j in NA:
+			var c: Color = rubber
+			st.set_color(c)
+			_tri(st, grid[i + 1][j], grid[i + 1][j + 1], grid[i][j])
+			_tri(st, grid[i][j], grid[i + 1][j + 1], grid[i][j + 1])
+	# flanc, lèvre et dessous
+	var rim := grid[NR]
+	var walls: Array[PackedVector3Array] = [rim]
+	for yk: float in [0.0045, 0.0035, 0.0]:
+		var row := PackedVector3Array()
+		var g := 1.0 if yk > 0.004 else 1.015
+		for j in NA + 1:
+			var a := TAU * float(j % NA) / float(NA)
+			row.append(Vector3(cos(a) * RX * g, yk, sin(a) * RZ * g))
+		walls.append(row)
+	for k in walls.size() - 1:
+		st.set_color(rubber if k == 0 else lip)
+		for j in NA:
+			_tri(st, walls[k + 1][j], walls[k + 1][j + 1], walls[k][j])
+			_tri(st, walls[k][j], walls[k + 1][j + 1], walls[k][j + 1])
+	var bot := walls[walls.size() - 1]
+	for j in NA:
+		_tri(st, Vector3.ZERO, bot[j + 1], bot[j])
+	# puits : collerette intérieure qui descend autour du joint
+	var inner := grid[0]
+	var well := PackedVector3Array()
+	for j in NA + 1:
+		var a := TAU * float(j % NA) / float(NA)
+		well.append(Vector3(cos(a) * 0.0195, 0.009, sin(a) * 0.0195))
+	st.set_color(Color(0.02, 0.02, 0.022))
+	for j in NA:
+		_tri(st, inner[j + 1], inner[j], well[j])
+		_tri(st, inner[j + 1], well[j], well[j + 1])
+	# partie basse du joint (fixe sur la base) avec sa vis inox
+	var xf := Transform3D()
+	var joint := Color(0.045, 0.045, 0.05)
+	loft(st, [Vector4(0.008, 0.0175, 0.0175, 0.0), Vector4(0.03, 0.0175, 0.0175, 0.0),
+			Vector4(0.034, 0.0165, 0.0165, 0.0), Vector4(0.036, 0.013, 0.013, 0.0)], 24, xf,
+			func(_y: float, _a: float) -> Color: return joint, Callable(), true)
+	_mf_screw(st, Vector3(0.0, 0.021, 0.0), 0.0175, PI * 0.25)
+
+
+## Hauteur du dessus de la base (r normalisé 0.26..1, angle a).
+static func _mf_h(r: float, a: float) -> float:
+	var dome := lerpf(0.019, 0.0068, pow(smoothstep(0.26, 1.0, r), 0.8))
+	dome -= 0.0035 * exp(-pow((r - 0.64) / 0.14, 2.0))       # creux entre les nervures
+	var arm := pow(0.5 + 0.5 * cos(4.0 * (a - PI * 0.25)), 7.0)
+	var reach := smoothstep(0.3, 0.42, r) * (1.0 - smoothstep(0.82, 0.95, r))
+	var rimb := 0.0014 * smoothstep(0.9, 0.97, r) * (1.0 - smoothstep(0.985, 1.0, r))
+	return dome + 0.011 * arm * reach + rimb
+
+
+## Vis inox à six pans creux, posée sur le flanc d'un cylindre de rayon rad, à l'angle a.
+static func _mf_screw(st: SurfaceTool, c: Vector3, rad: float, a: float) -> void:
+	var out := Vector3(cos(a), 0.0, sin(a))
+	var bz := out.cross(Vector3.UP).normalized()
+	var xf := Transform3D(Basis(bz, out, Vector3.UP), c + out * (rad - 0.001))
+	var steel := Color(0.62, 0.63, 0.66)
+	loft(st, [Vector4(0.0, 0.0042, 0.0042, 0.0), Vector4(0.0016, 0.0042, 0.0042, 0.0),
+			Vector4(0.0022, 0.0034, 0.0034, 0.0)], 14, xf,
+			func(_y: float, _ang: float) -> Color: return steel, Callable(), false)
+	loft(st, [Vector4(0.0022, 0.0034, 0.0034, 0.0), Vector4(0.0022, 0.0019, 0.0019, 0.0),
+			Vector4(0.0008, 0.0019, 0.0019, 0.0)], 6, xf,
+			func(_y: float, _ang: float) -> Color: return Color(0.05, 0.05, 0.055), Callable(), true)
+
+
+## Partie haute du joint (suit le gréement) : cône noir, vis, petite drisse blanche,
+## rondelle inox sous la rallonge. Surface 0 caoutchouc/plastique, surface 1 inox.
+static func build_foot_joint() -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	var xf := Transform3D()
+	var joint := Color(0.045, 0.045, 0.05)
+	# col souple entre les deux parties
+	loft(st, [Vector4(0.033, 0.0125, 0.0125, 0.0), Vector4(0.038, 0.0128, 0.0128, 0.0)], 20, xf,
+			func(_y: float, _a: float) -> Color: return Color(0.02, 0.02, 0.022), Callable(), false)
+	# cône qui s'évase jusqu'à la rondelle
 	var rings := []
 	for i in 9:
-		var y := 0.006 + 0.048 * float(i) / 8.0
-		var r := lerpf(0.028, 0.0165, float(i) / 8.0) * (1.0 + (0.06 if i % 2 == 1 else 0.0))
+		var t := float(i) / 8.0
+		var y := lerpf(0.037, 0.064, t)
+		var r := lerpf(0.0155, 0.0235, pow(t, 1.3))
+		if i == 0:
+			r = 0.014
 		rings.append(Vector4(y, r, r, 0.0))
-	loft(st, rings, 18, xf, func(_y: float, _a: float) -> Color: return rubber, Callable(), true)
-	# tête alu où s'emboîte la rallonge
-	loft(st, [Vector4(0.052, 0.018, 0.018, 0.0), Vector4(0.068, 0.018, 0.018, 0.0),
-			Vector4(0.072, 0.015, 0.015, 0.0)], 16, xf,
-			func(_y: float, _a: float) -> Color: return alu, Callable(), true)
+	loft(st, rings, 24, xf, func(_y: float, _a: float) -> Color: return joint, Callable(), true)
+	# drisse blanche : petite boucle passée entre les deux parties
+	var path := PackedVector3Array()
+	var radii := PackedVector2Array()
+	var a0 := -PI * 0.35
+	for i in 17:
+		var t := float(i) / 16.0
+		var ang := a0 + 0.9 * (t - 0.5)
+		var bulge := sin(t * PI)
+		var rr := 0.0165 + 0.009 * bulge
+		path.append(Vector3(cos(ang) * rr, 0.036 - 0.012 * bulge + 0.006 * (t - 0.5), sin(ang) * rr))
+		radii.append(Vector2(0.0016, 0.0016))
+	sweep(st, path, radii, Vector3.UP, 6, xf, func(_i: int, _a: float) -> Color: return Color(0.86, 0.86, 0.82), true)
+	_mf_screw(st, Vector3(0.0, 0.049, 0.0), 0.019, PI * 0.25)
+	st.generate_normals()
+	st.index()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.55
+	st.set_material(mat)
+	st.commit(mesh)
+	# rondelle inox (le pin est caché dans la rallonge)
+	var sm := SurfaceTool.new()
+	sm.begin(Mesh.PRIMITIVE_TRIANGLES)
+	sm.set_smooth_group(0)
+	loft(sm, [Vector4(0.0636, 0.0238, 0.0238, 0.0), Vector4(0.0686, 0.0242, 0.0242, 0.0),
+			Vector4(0.0702, 0.0232, 0.0232, 0.0)], 32, xf,
+			func(_y: float, _a: float) -> Color: return Color(0.78, 0.79, 0.8), Callable(), true)
+	sm.generate_normals()
+	sm.index()
+	sm.set_material(metal_material())
+	sm.commit(mesh)
+	return mesh
+
+
+static var _metal_mat: StandardMaterial3D
+
+
+static func metal_material() -> StandardMaterial3D:
+	if _metal_mat == null:
+		_metal_mat = StandardMaterial3D.new()
+		_metal_mat.vertex_color_use_as_albedo = true
+		_metal_mat.metallic = 1.0
+		_metal_mat.roughness = 0.3
+	return _metal_mat
 
 
 static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
@@ -619,7 +750,7 @@ static func _strap_h(u: float) -> float:
 	var a := 0.072
 	if absf(u) >= a:
 		return 0.0
-	return 0.058 * pow(1.0 - pow(u / a, 2.0), 0.55)
+	return 0.078 * pow(1.0 - pow(u / a, 2.0), 0.55)   # arche haute : le pied entre jusqu'au cou-de-pied
 
 
 ## Couche de strap : tube aplati (superellipse) suivant l'arche de x0 à x1.

@@ -20,7 +20,7 @@ const SOUND_DIR := "res://assets/sounds/"
 const LOOPS := ["wind_loop", "wind_strong_loop", "water_slow_loop", "planing_loop",
 	"shore_waves_loop", "sail_flutter_loop", "board_whistle_loop"]
 const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gulls", "horn",
-	"beep", "land", "catapult", "flip"]
+	"beep", "land", "catapult", "flip", "planing_on"]
 const SHORE_X := [-240.0, -120.0, 0.0, 120.0, 240.0]
 const POOL_SIZE := 6
 
@@ -328,6 +328,12 @@ func _gen_task(i: int) -> void:
 			st = _finish(b, 0, 0.9)
 		"catapult": st = _gen_catapult(r)
 		"flip": st = _gen_flip(r)
+		"planing_on":
+			# déjaugeage : souffle qui monte puis chuintement d'eau qui file sous la carène
+			var b := _alloc(1.3)
+			_add_whoosh(b, r, 0.0, 1.0, 250.0, 1600.0, 900.0, 0.55)
+			_add_whoosh(b, r, 0.25, 1.3, 2200.0, 3800.0, 2600.0, 0.25)
+			st = _finish(b, 0, 0.8)
 	if st != null:
 		_mutex.lock()
 		if full == n:

@@ -14,12 +14,12 @@ const DEPTH_H := 294
 ## Îlot du phare et cailloux : (x, z, rayon, hauteur)
 const ROCKS := [
 	Vector4(430.0, -720.0, 60.0, 10.0),
-	Vector4(372.0, -650.0, 18.0, 3.5),
-	Vector4(505.0, -795.0, 15.0, 2.8),
-	Vector4(-385.0, -520.0, 24.0, 3.6),
-	Vector4(-330.0, -560.0, 9.0, 2.0),
-	Vector4(235.0, -540.0, 10.0, 2.2),
-	Vector4(-60.0, -980.0, 12.0, 2.4),
+	Vector4(372.0, -650.0, 18.0, 5.5),
+	Vector4(505.0, -795.0, 15.0, 4.5),
+	Vector4(-385.0, -520.0, 24.0, 5.5),
+	Vector4(-330.0, -560.0, 9.0, 3.5),
+	Vector4(235.0, -540.0, 10.0, 4.0),
+	Vector4(-60.0, -980.0, 12.0, 4.0),
 	# aiguilles de granit au pied des falaises
 	Vector4(612.0, -398.0, 9.0, 14.0),
 	Vector4(676.0, -384.0, 6.0, 9.0),
@@ -37,13 +37,13 @@ const REEFS := [
 ## Têtes de roche qui découvrent sur les récifs (x, z, rayon, hauteur) : assez larges pour
 ## que l'image de profondeur (~9 m/pixel) les voie, donc solides pour la planche.
 const REEF_HEADS := [
-	Vector4(-342.0, -410.0, 16.0, 2.4),
-	Vector4(-311.0, -386.0, 13.0, 1.8),
-	Vector4(-360.0, -379.0, 12.0, 1.3),
-	Vector4(642.0, -1034.0, 17.0, 2.3),
-	Vector4(672.0, -1004.0, 13.0, 1.5),
-	Vector4(178.0, -482.0, 15.0, 2.1),
-	Vector4(208.0, -453.0, 12.0, 1.3),
+	Vector4(-342.0, -410.0, 16.0, 4.0),
+	Vector4(-311.0, -386.0, 13.0, 3.0),
+	Vector4(-360.0, -379.0, 12.0, 2.2),
+	Vector4(642.0, -1034.0, 17.0, 3.8),
+	Vector4(672.0, -1004.0, 13.0, 2.5),
+	Vector4(178.0, -482.0, 15.0, 3.6),
+	Vector4(208.0, -453.0, 12.0, 2.3),
 ]
 ## Balisage IALA des récifs : Vector3(x, z, type) ; type 0 danger isolé (posé sur le récif),
 ## 1 cardinale nord, 2 est, 3 sud, 4 ouest (chacune du côté des eaux saines). Nord = -Z, est = +X.
@@ -85,6 +85,9 @@ var map_img: Image
 var map_tex: ImageTexture
 var mesh_inst: MeshInstance3D
 var material: ShaderMaterial
+## Plafond des aiguilles dans le maillage du relief : les aiguilles 3D de Props les dessinent,
+## le relief ne garde qu'un socle (sinon des lames étirées dépassent). Le fond (collisions) reste entier.
+var _needle_cap := INF
 
 func _init() -> void:
 	noise.seed = 7
@@ -220,7 +223,8 @@ func _height(x: float, z: float, recess: float) -> float:
 		var dist := Vector2(x - r.x, z - r.y).length()
 		if dist < r.z:
 			var k := 1.0 - dist / r.z
-			h = maxf(h, lerpf(-9.0, r.w, pow(k, 0.45)) + n2 * 2.2 * k)
+			var top := r.w if r.w <= r.z * 0.6 else minf(r.w, _needle_cap)
+			h = maxf(h, lerpf(-9.0, top, pow(k, 0.45)) + n2 * 2.2 * k)
 	for r: Vector4 in REEF_HEADS:
 		var dist := Vector2(x - r.x, z - r.y).length()
 		if dist < r.z:
@@ -259,8 +263,10 @@ func slope_at(x: float, z: float) -> float:
 func build() -> void:
 	_build_depth()
 	_build_map()
+	_needle_cap = 2.5
 	_build_mesh()
 	_build_cliffs()
+	_needle_cap = INF
 
 func _build_depth() -> void:
 	# r = hauteur du fond, g = distance à la côte lissée, b = présence des vagues de bord,

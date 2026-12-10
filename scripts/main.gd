@@ -38,8 +38,11 @@ var _fade := 0.0
 var _respawn_t := -1.0
 var _death := 0.0
 var _forecast_from_menu := false
+var _map_from_game := false
 
 func _ready() -> void:
+	# police du jeu (Barlow Condensed) partout, y compris pour tout texte sans thème explicite
+	ThemeDB.fallback_font = UITheme.font()
 	var load_layer := CanvasLayer.new()
 	load_layer.layer = 10
 	add_child(load_layer)
@@ -58,6 +61,13 @@ func _ready() -> void:
 			start_nazare()
 		else:
 			start_free()
+		if OS.get_cmdline_user_args().has("surf"):
+			# test : dans les vagues de bord, devant la plage, cap le long du rivage
+			Settings.swell_m = 2.0
+			waves.shore_on = true
+			waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+			player.respawn({"pos": Vector3(60.0, 0.0, -70.0), "yaw": 0.35})
+			camera.reset()
 		if OS.get_cmdline_user_args().has("reef"):
 			# test : départ face au récif R2
 			player.respawn({"pos": Vector3(190.0, 0.0, -365.0), "yaw": 0.0})
@@ -84,6 +94,15 @@ func _shot_tick(delta: float) -> void:
 		Input.action_press("deborder", 0.7)
 	if not player.hooked and player.lean > 0.2:
 		player.hooked = true
+	if OS.get_cmdline_user_args().has("fast") and _shot_t > 2.5 and _shot_t - delta <= 2.5:
+		# test : lancé au planing pour voir le déjaugeage, le sillage et l'indicateur
+		var fw := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
+		player.vf = 12.5
+		player.vh = fw * 12.5
+		player.planing = 0.45
+	if OS.get_cmdline_user_args().has("jump") and _shot_t > 3.0 and _shot_t - delta <= 3.0:
+		player.vy = 4.0
+		player._take_off()
 	# chute forcée juste avant la 2e capture pour voir la gerbe
 	if _shot_t > 8.55 and _shot_t - delta <= 8.55:
 		player._fall("catapult", "Test de chute")
@@ -379,12 +398,18 @@ func _restart() -> void:
 		start_free()
 
 func _open_forecast() -> void:
+	_map_from_game = false
 	_forecast_from_menu = mode == "menu" or paused
 	menu.hide_all()
 	forecast.open()
 
 func _on_forecast_closed() -> void:
 	forecast.visible = false
+	if _map_from_game:
+		# carte ouverte en jeu (touche Carte) : on reprend la navigation directement
+		_map_from_game = false
+		paused = false
+		return
 	if mode == "menu":
 		menu.show_main()
 	elif paused:
@@ -407,9 +432,9 @@ func _on_notify(text: String, kind: String) -> void:
 	if hud:
 		hud.notify(text, kind)
 
-func _on_sound(name: String) -> void:
+func _on_sound(snd: String) -> void:
 	if sfx:
-		sfx.play(name)
+		sfx.play(snd)
 	if name == "land":
 		camera.impulse(0.7)
 		if weather and camera.mode == 3:
@@ -496,7 +521,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		debug_menu.toggle()
 	elif e.is_action_pressed("pause") and mode != "menu":
 		if forecast.visible:
-			_on_forecast_closed()
+			forecast.close()
 		elif paused:
 			_resume()
 		else:
@@ -506,6 +531,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.is_action_pressed("carte"):
 			paused = true
 			_open_forecast()
+			_map_from_game = true
 		elif e.is_action_pressed("recommencer"):
 			player.respawn(race.get_spawn() if mode == "race" else free_spawn())
 			camera.reset()

@@ -6,8 +6,8 @@ extends Node3D
 ## l'écume qui se dissout en vieillissant. Ici on ne fait que mémoriser la trace.
 
 const N := 24          # points envoyés au shader (le plus récent en premier)
-const SPACING := 1.0
-const LIFE := 6.0
+const SPACING := 1.8   # 24 points -> ~40 m de traînée
+const LIFE := 9.0
 
 var pts: Array = []    # [Vector2 pos, age, force]
 var _last := Vector2(INF, INF)
@@ -26,7 +26,7 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 		pts.pop_front()
 	# point de départ : le tableau arrière, là où l'eau quitte la carène
 	var tail := Vector2(p.x + back.x * 1.0, p.z + back.z * 1.0)
-	var force := clampf((speed - 1.5) / 11.0, 0.0, 1.0)
+	var force := clampf((speed - 0.5) / 6.0, 0.0, 1.0)
 	if active and force > 0.0 and tail.distance_to(_last) > SPACING:
 		_tw += SPACING
 		# intensité qui varie un peu au rythme des chocs sur le clapot

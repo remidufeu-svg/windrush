@@ -15,8 +15,10 @@ func build() -> void:
 	sun.light_color = Color(0.94, 0.95, 0.96)
 	sun.light_energy = 0.8
 	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 180.0
+	# perf + netteté : 2 cascades sur 90 m suffisent (l'ombre qui compte est celle du planchiste)
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 90.0
+	sun.directional_shadow_split_1 = 0.25
 	sun.shadow_blur = 1.2
 	sun.light_angular_distance = 0.6
 	add_child(sun)

@@ -1,0 +1,369 @@
+class_name MeshyRider
+extends Rider
+## Planchiste Meshy (squelette type Mixamo avec doigts) qui remplace le rider procédural.
+## Rider calcule toujours la pose (planing, empannage, saut, chutes, waterstart) avec ses
+## segments, qu'on cache ; on en relit le bassin, le buste, la tête, les pieds et les mains,
+## puis on pose le squelette Meshy par IK à ses propres longueurs (pieds dans les straps,
+## mains sur les tubes). Le personnage regarde +Z au repos (T-pose, combinaison, v5).
+
+const SCENE := "res://assets/characters/windsurfer.glb"
+const HARNESS := "res://assets/characters/harnais.glb"
+const HARNESS_SCALE := Vector3(0.93, 0.9, 0.93)       # harnais ajusté à la taille (perso v5 en combinaison)
+const HARNESS_SHIFT := Vector3(0.0, 0.02, 0.01)
+const HARNESS_CENTER := Vector3(-0.01, 0.97, -0.03)    # centre du bassin (repos)
+const HOOK_REST := Vector3(-0.02, 0.985, 0.215)        # crochet du harnais d'origine (repos)
+const ANKLE_H := 0.124                                 # cheville au-dessus de la semelle
+const ANKLE_BACK := 0.065                             # cheville derrière le strap (strap sur le cou-de-pied)
+const M_HIP_HALF := 0.09
+const M_SHOULDER_HALF := 0.193
+const STAND_UP := 0.45                                # part de redressement du bassin
+const BOOM_R := 0.017                                  # rayon du tube (grip compris)
+const WRIST_BACK := 0.08                               # poignet en retrait du tube, dans l'axe de l'avant-bras
+const WRIST_UP := 0.04                                 # poignet au-dessus de l'axe du tube (paume sur le tube)
+const ARM_EXT := 0.93                                  # bras quasi tendus au planing
+const FRONT_LEG := 0.96                                # extension de la jambe avant au planing
+const HIPS_TO_CHEST := 0.7                             # bassin aligné sur le buste (dos moins creusé)
+
+var _sk: Skeleton3D
+var _rest: Array[Transform3D] = []
+var _rest_local: Array[Transform3D] = []
+var _par: PackedInt32Array
+var _idx := {}
+var _names: PackedStringArray
+var _m_thigh := 0.386
+var _m_shin := 0.386
+var _m_uarm := 0.267
+var _m_farm := 0.244
+var _m_torso := 0.41
+var _hook_rest := HOOK_REST
+var _mlines: Array[MeshInstance3D] = []
+var _g: Array[Transform3D] = []
+var _ready_m := false
+## écart entre la prise visée et le poignet (m), et entre la cheville visée et la cheville
+var reach_error := 0.0
+var foot_error := 0.0
+
+
+func _init() -> void:
+	super._init()
+	name = "MeshyRider"
+	# on garde les calculs du Rider mais pas ses maillages
+	for c in _body.get_children():
+		if c is MeshInstance3D:
+			(c as MeshInstance3D).visible = false
+	if _hair_mi:
+		_hair_mi.visible = false
+	set_process(false)
+	var sc: Node3D = (load(SCENE) as PackedScene).instantiate()
+	add_child(sc)
+	_sk = sc.find_children("*", "Skeleton3D", true, false)[0]
+	for i in _sk.get_bone_count():
+		_idx[_sk.get_bone_name(i)] = i
+		_names.append(_sk.get_bone_name(i))
+		_par.append(_sk.get_bone_parent(i))
+		_rest.append(_sk.get_bone_global_rest(i))
+		_rest_local.append(_sk.get_bone_rest(i))
+	_g.resize(_rest.size())
+	_m_thigh = _rp("LeftUpLeg").distance_to(_rp("LeftLeg"))
+	_m_shin = _rp("LeftLeg").distance_to(_rp("LeftFoot"))
+	_m_uarm = _rp("LeftArm").distance_to(_rp("LeftForeArm"))
+	_m_farm = _rp("LeftForeArm").distance_to(_rp("LeftHand"))
+	_m_torso = (_rp("LeftArm").y + _rp("RightArm").y) * 0.5 - _rp("Hips").y
+	# harnais : fixé sur le bassin, réduit autour du centre du bassin
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = "Hips"
+	_sk.add_child(ba)
+	var hn: Node3D = (load(HARNESS) as PackedScene).instantiate()
+	ba.add_child(hn)
+	var shrink := Transform3D(Basis.from_scale(HARNESS_SCALE), HARNESS_CENTER - HARNESS_SCALE * HARNESS_CENTER + HARNESS_SHIFT)
+	hn.transform = _rest[_idx["Hips"]].affine_inverse() * shrink
+	_hook_rest = shrink * HOOK_REST
+	var lm := StandardMaterial3D.new()
+	lm.albedo_color = Color(0.13, 0.13, 0.14)
+	lm.roughness = 0.5
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0075
+	cm.bottom_radius = 0.0075
+	cm.height = 1.0
+	cm.radial_segments = 8
+	cm.rings = 1
+	for k in 2:
+		var mi := MeshInstance3D.new()
+		mi.mesh = cm
+		mi.material_override = lm
+		mi.visible = false
+		add_child(mi)
+		_mlines.append(mi)
+	_ready_m = true
+	_drive()
+
+
+func update_pose(p: Dictionary) -> void:
+	super.update_pose(p)
+	_drive()
+
+
+func set_fall(kind: String, t: float) -> void:
+	var changed := kind != _fall_kind or not is_equal_approx(t, _fall_t)
+	super.set_fall(kind, t)
+	if changed:
+		_drive()
+
+
+func head_global() -> Vector3:
+	if not _ready_m:
+		return super.head_global()
+	var p := _g[_idx["Head"]] * Vector3(0.0, 0.1, 0.02)
+	return global_transform * p if is_inside_tree() else transform * p
+
+
+func _rp(n: String) -> Vector3:
+	return _rest[_idx[n]].origin
+
+
+static func _frame(y: Vector3, z: Vector3) -> Basis:
+	var yy := y.normalized()
+	var zz := z - yy * z.dot(yy)
+	if zz.length_squared() < 1e-8:
+		zz = Vector3.FORWARD - yy * yy.z
+		if zz.length_squared() < 1e-8:
+			zz = Vector3.RIGHT
+	zz = zz.normalized()
+	return Basis(yy.cross(zz), yy, zz)
+
+
+static func _aim_frame(d0: Vector3, p0: Vector3, d1: Vector3, p1: Vector3) -> Basis:
+	return _frame(d1, p1) * _frame(d0, p0).inverse()
+
+
+static func _pole_of(root: Vector3, mid: Vector3, tip: Vector3) -> Vector3:
+	var d := tip - root
+	if d.length_squared() < 1e-8:
+		return mid - root
+	d = d.normalized()
+	return mid - (root + d * (mid - root).dot(d))
+
+
+## Repère d'une pièce du Rider dans le repère du rider.
+func _rx(mi: MeshInstance3D) -> Transform3D:
+	return _body.transform * mi.transform
+
+
+func _drive() -> void:
+	if not _ready_m:
+		return
+	_line_a.visible = false
+	_line_b.visible = false
+	var pel := _rx(_pelvis_mi)
+	var tor := _rx(_torso_mi)
+	var hed := _rx(_head_mi)
+	var pelvis := pel.origin
+	var pup := pel.basis.y
+	var pf := -pel.basis.z
+	var tup := tor.basis.y.normalized()
+	var fwd := -tor.basis.z
+	# pieds : centre de semelle du Rider -> cheville Meshy
+	var ank: Array[Vector3] = []
+	var fdirs: Array[Vector3] = []
+	var fys: Array[Vector3] = []
+	var kpole: Array[Vector3] = []
+	for i in 2:
+		var ft := _rx(_foot[i])
+		var fy := ft.basis.y.normalized()
+		var fd := -ft.basis.z.normalized()
+		var sole := ft.origin - fy * FOOT_H + fd * FOOT_FWD
+		ank.append(sole + fy * ANKLE_H - fd * ANKLE_BACK)
+		fdirs.append(fd)
+		fys.append(fy)
+		var th := _rx(_thigh[i])
+		kpole.append(_pole_of(th.origin, th.origin + th.basis.y * THIGH, ft.origin))
+	# mains : prise du Rider -> poignet Meshy
+	var grip: Array[Vector3] = []
+	var wt: Array[Vector3] = []
+	var epole: Array[Vector3] = []
+	for i in 2:
+		var hx := _rx(_hand[i])
+		var hy := hx.basis.y.normalized()
+		var gp := hx.origin + hy * HAND
+		grip.append(gp)
+		var ua := _rx(_uarm[i])
+		# coudes plus bas et relâchés : le pli du bras part vers le bas
+		var ep := _pole_of(ua.origin, ua.origin + ua.basis.y * UPPER_ARM, hx.origin)
+		ep = ep.normalized() if ep.length_squared() > 1e-8 else Vector3.DOWN
+		epole.append((ep + Vector3.DOWN * 1.3).normalized())
+	var tube := grip[0] - grip[1]
+	tube = tube.normalized() if tube.length_squared() > 1e-6 else Vector3.FORWARD
+	var hdir: Array[Vector3] = [Vector3.FORWARD, Vector3.FORWARD]
+	var hpalm: Array[Vector3] = [Vector3.DOWN, Vector3.DOWN]
+	var lat_h := _rx(_thigh[0]).origin - pelvis
+	lat_h = lat_h.normalized() if lat_h.length_squared() > 1e-8 else Vector3.FORWARD
+	var lat_s := _rx(_uarm[0]).origin - (pelvis + tup * TORSO)
+	lat_s = lat_s - tup * lat_s.dot(tup)
+	lat_s = lat_s.normalized() if lat_s.length_squared() > 1e-8 else Vector3.FORWARD
+
+	# bassin et buste aux longueurs Meshy : pieds atteignables, mains atteignables.
+	# Le corps reste à peu près droit des pieds aux épaules, comme au harnais.
+	var legs := (_m_thigh + _m_shin) * 0.985
+	var arm := (_m_uarm + _m_farm) * 0.98
+	for i in 2:
+		var sh0 := pelvis + tup * _m_torso + lat_s * (M_SHOULDER_HALF if i == 0 else -M_SHOULDER_HALF)
+		wt.append(grip[i] + (sh0 - grip[i]).normalized() * WRIST_BACK + Vector3.UP * WRIST_UP)
+	# moins assis que le rider procédural : bassin plus haut, jambes plus tendues
+	if _fall_kind == "":
+		var su := STAND_UP * (1.0 - _crouch) * (1.0 - clampf(_tuck_d / 0.32, 0.0, 1.0))
+		var midf := (ank[0] + ank[1]) * 0.5
+		var tall := Vector3(midf.x, midf.y + legs, pelvis.z)
+		pelvis = pelvis.lerp(tall, su)
+	# corps gainé : le buste prolonge la jambe avant (suspendu au harnais, pas assis)
+	if _fall_kind == "" and _tuck_d < 0.05:
+		pelvis = _pull(pelvis + lat_h * M_HIP_HALF, ank[0], legs, 1.0) - lat_h * M_HIP_HALF
+		var line := (pelvis - ank[0]).normalized()
+		tup = tup.slerp(line, 0.65 * clampf(_hip_out, 0.0, 1.0)).normalized()
+	var straight := _fall_kind == "" and _tuck_d < 0.05 and _crouch < 0.3
+	for _it in 14:
+		if straight:
+			# jambe avant quasi tendue : le corps reste droit, suspendu au harnais
+			var hf := pelvis + lat_h * M_HIP_HALF
+			var dfl := hf - ank[0]
+			var want := legs * FRONT_LEG
+			if dfl.length() < want and dfl.length_squared() > 1e-6:
+				pelvis += dfl.normalized() * (want - dfl.length()) * 0.6
+		pelvis = _pull(pelvis + lat_h * M_HIP_HALF, ank[0], legs, 1.0) - lat_h * M_HIP_HALF
+		pelvis = _pull(pelvis - lat_h * M_HIP_HALF, ank[1], legs, 1.0) + lat_h * M_HIP_HALF
+		var sc := pelvis + tup * _m_torso
+		var push := Vector3.ZERO
+		for i in 2:
+			var sh := sc + lat_s * (M_SHOULDER_HALF if i == 0 else -M_SHOULDER_HALF)
+			var d := wt[i] - sh
+			var ex := d.length() - arm
+			if ex > 0.0:
+				push += d.normalized() * ex
+			elif straight and d.length() < arm * ARM_EXT:
+				# bras presque tendus : le corps part en arrière, suspendu au wishbone
+				push += d.normalized() * (d.length() - arm * ARM_EXT)
+		if push.length_squared() < 1e-6:
+			break
+		# le buste s'incline vers la prise ; le bassin ne bouge presque pas (jambe avant tendue)
+		tup = (sc + push * 1.1 - pelvis).normalized()
+		pelvis += push * 0.12
+	var front_bone := "Right" if _side > 0.0 else "Left"
+	var base := _frame(Vector3.UP, Vector3.BACK)
+	var r_hips := _frame(pup, pf) * base.inverse()
+	var r_chest := _frame(tup, fwd) * base.inverse()
+	var r_head := _frame(hed.basis.y, -hed.basis.z) * base.inverse()
+	var q_c := Quaternion(r_chest.orthonormalized())
+	var q_h := Quaternion(r_hips.orthonormalized()).slerp(q_c, HIPS_TO_CHEST if _fall_kind == "" else 0.3)
+	r_hips = Basis(q_h)
+	var rot := {
+		"Spine02": Basis(q_h.slerp(q_c, 0.4)),
+		"Spine01": Basis(q_h.slerp(q_c, 0.75)),
+		"Spine": r_chest,
+		"neck": Basis(q_c.slerp(Quaternion(r_head.orthonormalized()), 0.5)),
+		"Head": r_head,
+	}
+	var lim := {}
+	var curl := {}
+	reach_error = 0.0
+	foot_error = 0.0
+	var n := _rest.size()
+	for i in n:
+		var bn := _names[i]
+		var pi := _par[i]
+		var xf: Transform3D
+		if pi < 0:
+			xf = Transform3D(r_hips * _rest[i].basis, pelvis)
+		else:
+			xf = _g[pi] * _rest_local[i]
+			if rot.has(bn):
+				xf.basis = (rot[bn] as Basis) * _rest[i].basis
+		var sd := "Left" if bn.begins_with("Left") else ("Right" if bn.begins_with("Right") else "")
+		if sd != "":
+			var k := 0 if sd == front_bone else 1
+			var part := bn.substr(sd.length())
+			match part:
+				"UpLeg":
+					var hip := xf.origin
+					var knee := _ik(hip, ank[k], _m_thigh, _m_shin, kpole[k])
+					lim[sd + "Leg"] = _pole_of(hip, knee, ank[k])
+					xf.basis = _aim(i, _idx[sd + "Leg"], knee - hip, lim[sd + "Leg"], Vector3.BACK)
+				"Leg":
+					if lim.has(bn):
+						xf.basis = _aim(i, _idx[sd + "Foot"], ank[k] - xf.origin, lim[bn], Vector3.BACK)
+				"Foot":
+					foot_error = maxf(foot_error, (xf.origin - ank[k]).length())
+					var r0 := _rp(sd + "ToeBase") - _rp(sd + "Foot")
+					var hz := Vector2(r0.x, r0.z).length()
+					xf.basis = _aim(i, _idx[sd + "ToeBase"], fdirs[k] * hz + fys[k] * r0.y, fys[k], Vector3.UP)
+				"ToeBase":
+					var r0 := _rp(sd + "Toe_end") - _rp(sd + "ToeBase")
+					var hz := Vector2(r0.x, r0.z).length()
+					xf.basis = _aim(i, _idx[sd + "Toe_end"], fdirs[k] * hz + fys[k] * minf(r0.y, -0.005), fys[k], Vector3.UP)
+				"Arm":
+					# prise par-dessus : paume posée sur le tube, poignet dans l'axe de l'avant-bras
+					var sh := xf.origin
+					var fa := (grip[k] - sh).normalized()
+					var elbow := sh
+					for _r in 2:
+						var pn := tube.cross(fa)
+						pn = pn.normalized() if pn.length_squared() > 1e-6 else Vector3.DOWN
+						if pn.y > 0.0:
+							pn = -pn
+						wt[k] = grip[k] - fa * WRIST_BACK - pn * WRIST_UP
+						hpalm[k] = pn
+						elbow = _ik(sh, wt[k], _m_uarm, _m_farm, epole[k])
+						var nf := wt[k] - elbow
+						if nf.length_squared() > 1e-6:
+							fa = nf.normalized()
+					hdir[k] = fa
+					lim[sd + "ForeArm"] = _pole_of(sh, elbow, wt[k])
+					xf.basis = _aim(i, _idx[sd + "ForeArm"], elbow - sh, lim[sd + "ForeArm"], Vector3.FORWARD)
+				"ForeArm":
+					if lim.has(bn):
+						xf.basis = _aim(i, _idx[sd + "Hand"], wt[k] - xf.origin, lim[bn], Vector3.FORWARD)
+				"Hand":
+					reach_error = maxf(reach_error, (xf.origin - wt[k]).length())
+					var dh := hdir[k]
+					var pn := hpalm[k] - dh * hpalm[k].dot(dh)
+					pn = pn.normalized() if pn.length_squared() > 1e-6 else Vector3.DOWN
+					xf.basis = _aim_frame(_rp(sd + "HandMiddle1") - _rp(sd + "Hand"), _palm(sd), dh, pn) * _rest[i].basis
+					curl[sd] = dh.cross(pn).normalized()
+				_:
+					# doigts enroulés autour du tube
+					if curl.has(sd) and part.begins_with("Hand") and (bn.ends_with("1") or bn.ends_with("2") or bn.ends_with("3")):
+						var ang := 0.4 if bn.contains("Thumb") else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))
+						xf.basis = Basis(curl[sd], ang) * xf.basis
+		_g[i] = xf
+	for i in n:
+		var pi := _par[i]
+		var loc := _g[i] if pi < 0 else _g[pi].affine_inverse() * _g[i]
+		_sk.set_bone_pose_position(i, loc.origin)
+		_sk.set_bone_pose_rotation(i, Quaternion(loc.basis.orthonormalized()))
+	# bout de harnais accroché : V du crochet aux deux attaches du wishbone
+	var show := _hooked and (_fall_kind == "" or _fall_kind == "catapult") and _ha != _hb
+	var hook := _g[_idx["Hips"]] * (_rest[_idx["Hips"]].affine_inverse() * _hook_rest)
+	for k in 2:
+		_mlines[k].visible = show
+		if show:
+			var b: Vector3 = _ha if k == 0 else _hb
+			var d := b - hook
+			if d.length_squared() < 1e-6:
+				_mlines[k].visible = false
+				continue
+			_mlines[k].transform = Transform3D(_frame(d, Vector3.FORWARD).scaled_local(Vector3(1.0, d.length(), 1.0)), (hook + b) * 0.5)
+
+
+func _aim(i: int, c: int, dir: Vector3, pole: Vector3, rest_pole: Vector3) -> Basis:
+	var r0 := _rest[c].origin - _rest[i].origin
+	return _aim_frame(r0, rest_pole, dir, pole) * _rest[i].basis
+
+
+## Normale de paume au repos : en A-pose la paume regarde la cuisse.
+func _palm(sd: String) -> Vector3:
+	var a := _rp(sd + "HandIndex1") - _rp(sd + "HandPinky1")
+	var d := _rp(sd + "HandMiddle1") - _rp(sd + "Hand")
+	var nrm := d.cross(a).normalized()
+	# A-pose : la paume regarde la cuisse ; T-pose (bras à l'horizontale) : elle regarde le sol
+	if absf(nrm.y) > absf(nrm.x):
+		return nrm if nrm.y < 0.0 else -nrm
+	var inward := Vector3(-1.0 if sd == "Left" else 1.0, 0.0, 0.0)
+	return nrm if nrm.dot(inward) > 0.0 else -nrm

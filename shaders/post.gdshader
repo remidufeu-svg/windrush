@@ -103,10 +103,11 @@ void fragment() {
 	vec3 col;
 	float sp = speed01 * lines_on;
 	if (ca_on > 0.5) {
-		float ca = 0.0008 + 0.0035 * speed01;
+		// aberration d'objectif : nulle au centre, discrète sur les bords, un peu plus en vitesse
+		float ca = (0.0045 + 0.006 * speed01) * r;
 		col.r = textureLod(screen, uv + c * ca, 0.0).r;
 		col.g = textureLod(screen, uv, 0.0).g;
-		col.b = textureLod(screen, uv - c * ca, 0.0).b;
+		col.b = textureLod(screen, uv - c * ca * 0.9, 0.0).b;
 	} else {
 		col = textureLod(screen, uv, 0.0).rgb;
 	}
@@ -189,17 +190,30 @@ void fragment() {
 		col = mix(col, mix(b1, b2, e), e * 0.85 * gopro);
 	}
 	if (grading_on > 0.5) {
+		// halo doux (bloom pellicule) : les hautes lumières bavent un peu, une seule lecture floue
+		vec3 hb = textureLod(screen, uv, 4.0).rgb;
+		col += max(hb - vec3(0.7), vec3(0.0)) * vec3(1.0, 0.96, 0.9) * 0.35;
 		float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
 		col *= mix(shadow_tint, high_tint, smoothstep(0.05, 0.75, l));
 		col = (col - 0.42) * contrast + 0.42;
 		float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
 		col = mix(vec3(l2), col, saturation);
+		// noirs légèrement relevés et bleutés, comme un tirage photo
+		col = col * 0.975 + vec3(0.010, 0.014, 0.020);
 	}
 	if (vignette_on > 0.5) {
-		col *= 1.0 - 0.32 * smoothstep(0.35, 0.9, r);
+		float vg = smoothstep(0.3, 0.95, r * (1.0 + 0.15 * abs(c.x)));
+		col *= 1.0 - 0.34 * vg;
+		col = mix(col, col * vec3(0.92, 0.97, 1.04), vg * 0.5);
 	}
 	if (grain_on > 0.5) {
-		col += (hash(uv * 811.0 + fract(TIME) * 37.0) - 0.5) * 0.028;
+		// grain argentique : par pixel, 24 images/s, plus visible dans les tons moyens
+		float gt = floor(TIME * 24.0);
+		vec2 gp = floor(FRAGCOORD.xy);
+		float gn = hash(gp + gt * 13.17) + hash(gp * 1.37 + gt * 7.31) - 1.0;
+		float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		float gw = 0.6 + 1.6 * lum * (1.0 - lum);
+		col += gn * 0.032 * gw * vec3(1.0, 0.98, 1.03);
 	}
 	if (death > 0.01) {
 		// choc : flou radial, aberration, désaturation froide, vignette serrée

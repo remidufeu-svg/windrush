@@ -18,7 +18,7 @@ const TURQ_DIM := Color(0.2, 0.86, 0.83, 0.3)
 const DANGER := Color(0.96, 0.24, 0.28)
 const SHADOW := Color(0.0, 0.02, 0.05, 0.55)
 
-const RADIUS := 10
+const RADIUS := 0                     # angles droits partout dans l'interface (pas d'arrondis)
 const BASE_H := 1080.0
 
 static var _font: Font = null
@@ -224,22 +224,22 @@ static func px(v: float, s: float) -> int:
 
 # --- Styles -----------------------------------------------------------------
 
-static func panel_box(s: float = 1.0, bg: Color = NIGHT, border: Color = LINE, radius: float = RADIUS) -> StyleBoxFlat:
+static func panel_box(s: float = 1.0, bg: Color = NIGHT, border: Color = LINE, _radius: float = RADIUS) -> StyleBoxFlat:
 	var b := StyleBoxFlat.new()
 	b.bg_color = bg
 	b.border_color = border
 	b.set_border_width_all(maxi(1, roundi(s)))
-	b.set_corner_radius_all(roundi(radius * s))
+	b.set_corner_radius_all(0)
 	b.anti_aliasing = true
 	b.set_content_margin_all(14.0 * s)
 	return b
 
-static func _flat(bg: Color, border: Color, s: float, bw: float = 1.0, radius: float = 6.0, margin_h: float = 16.0, margin_v: float = 8.0) -> StyleBoxFlat:
+static func _flat(bg: Color, border: Color, s: float, bw: float = 1.0, _radius: float = 6.0, margin_h: float = 16.0, margin_v: float = 8.0) -> StyleBoxFlat:
 	var b := StyleBoxFlat.new()
 	b.bg_color = bg
 	b.border_color = border
 	b.set_border_width_all(maxi(1, roundi(bw * s)) if bw > 0.0 else 0)
-	b.set_corner_radius_all(roundi(radius * s))
+	b.set_corner_radius_all(0)
 	b.anti_aliasing = true
 	b.content_margin_left = margin_h * s
 	b.content_margin_right = margin_h * s
@@ -257,7 +257,7 @@ static func _slant(b: StyleBox, s: float) -> void:
 		return
 	var f := b as StyleBoxFlat
 	f.skew = Vector2(BUTTON_SKEW, 0.0)
-	f.set_corner_radius_all(roundi(2.0 * s))
+	f.set_corner_radius_all(0)
 	f.content_margin_left += 8.0 * s
 	f.content_margin_right += 8.0 * s
 
@@ -485,19 +485,12 @@ static func _switch_icon(on: bool, s: float) -> ImageTexture:
 	var track := Color(0.2, 0.86, 0.83, 0.45) if on else Color(1, 1, 1, 0.14)
 	var knob := TURQ if on else Color(0.8, 0.82, 0.85)
 	var kx := (w - r) if on else r
+	var m := maxi(1, roundi(2.0 * s))
 	for y in h:
 		for x in w:
-			var px_ := Vector2(x + 0.5, y + 0.5)
-			var cx := clampf(px_.x, r, w - r)
-			var d_track := px_.distance_to(Vector2(cx, r))
-			if d_track <= r:
-				var a := clampf(r - d_track, 0.0, 1.0)
-				img.set_pixel(x, y, Color(track, track.a * a))
-			var d_knob := px_.distance_to(Vector2(kx, r))
-			if d_knob <= r - 2.0 * s:
-				var a2 := clampf(r - 2.0 * s - d_knob, 0.0, 1.0)
-				var base := img.get_pixel(x, y)
-				img.set_pixel(x, y, base.lerp(knob, a2))
+			img.set_pixel(x, y, track)
+			if absf(x + 0.5 - kx) <= r - m and y >= m and y < h - m:
+				img.set_pixel(x, y, knob)
 	return ImageTexture.create_from_image(img)
 
 static func _dot_icon(c: Color, radius: float, s: float) -> ImageTexture:
@@ -508,10 +501,9 @@ static func _dot_icon(c: Color, radius: float, s: float) -> ImageTexture:
 	var ctr := Vector2(n, n) * 0.5
 	for y in n:
 		for x in n:
-			var d := Vector2(x + 0.5, y + 0.5).distance_to(ctr)
-			var a := clampf(r - d, 0.0, 1.0)
-			if a > 0.0:
-				img.set_pixel(x, y, Color(c, c.a * a))
+			var q := (Vector2(x + 0.5, y + 0.5) - ctr).abs()
+			if maxf(q.x, q.y) <= r:
+				img.set_pixel(x, y, c)
 	return ImageTexture.create_from_image(img)
 
 # --- Échelle de vent façon Windguru -------------------------------------------

@@ -1,70 +1,189 @@
 class_name ForecastPanel
 extends Control
-## Prévisions façon Windguru pour la journée (9 h à 19 h) et carte du vent.
-## Un clic sur une colonne émet apply_conditions avec les conditions de cette heure.
+## Carte plein écran façon carte météo : plan d'eau coloré par la force du vent, filets de vent
+## animés, côte en relief, bouées et parcours, planchiste. Navigable (glisser, molette, clavier,
+## manette). En haut à gauche le nom du plan d'eau et le mode ; en bas à gauche les prévisions
+## WindProphet (tableau horaire façon Windguru) ; en bas à droite la frise des heures.
+## Survoler ou cliquer une heure prévisualise son vent sur la carte ; double-clic ou Entrée
+## applique ces conditions (signal apply_conditions, contrat inchangé).
 
 signal apply_conditions(wind_kts: float, wind_from_deg: float, gust_pct: float, swell_m: float)
 signal closed
 
+const MAP_NAME := "Baie du Phare"
+const MAP_REGION := "Bretagne nord"
 const HOURS := [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
-const ROWS := ["wind", "gust", "dir", "swell", "period", "temp", "cloud"]
+const ROWS := ["wind", "gust", "dir", "swell", "temp"]
 const ROW_LABELS := {
 	"wind": ["vent", "nds"],
 	"gust": ["rafales", "nds"],
 	"dir": ["direction", ""],
-	"swell": ["houle", "m"],
-	"period": ["période", "s"],
-	"temp": ["température", "°c"],
-	"cloud": ["nuages", "%"],
+	"swell": ["vagues", "m"],
+	"temp": ["temp.", "°c"],
 }
-const GRID_N := 11            # flèches par côté de la carte
-const FIELD_N := 22           # résolution du champ de couleur (vent lissé)
 const GUST_MIN := 0.20        # écart rafale / vent moyen affiché : +20 à +35 %
 const GUST_MAX := 0.35
-const RESAMPLE_S := 0.4
+const FIELD_W := 72           # champ de vent sur toute la carte (cases d'environ 47 x 47 m)
+const FIELD_H := 55
+const FIELD_UP := 4           # suréchantillonnage bicubique de la texture du champ
+const RESAMPLE_S := 0.5
+const N_PARTICLES := 380
+const TRAIL := 9
+const OPEN_S := 0.55
+const CLOSE_S := 0.36
+const KTS := 0.514444
+## Noms de lieux : [texte, position monde (x, z)].
+const PLACES := [
+	["plage", Vector2(0.0, 40.0)],
+	["phare", Vector2(432.0, -790.0)],
+	["falaises", Vector2(880.0, -250.0)],
+	["pointe ouest", Vector2(-720.0, -200.0)],
+	["récif", Vector2(-330.0, -330.0)],
+	["récif", Vector2(190.0, -400.0)],
+	["au large", Vector2(0.0, -1450.0)],
+]
 
-var _rows: Array = []          # un Dictionary par heure
-var _signature := ""           # réglages qui ont servi à générer
-var _applied_sig := ""         # réglages tels qu'appliqués par un clic
-var _hover := -1
-var _selected := -1
-var _s := 1.0
-var _panel_r := Rect2()
-var _table_r := Rect2()
-var _map_r := Rect2()
-var _label_w := 0.0
-var _cell_w := 0.0
-var _row_h := 0.0
-var _head_h := 0.0
+## Post-effets de la carte (aberration, flou et vignettage vers les bords, grain).
+@export var fx_chroma := 0.001
+@export var fx_blur := 1.6
+@export var fx_inner := 0.45
+@export var fx_vignette := 0.16
+@export var fx_grain := 0.022
 
+# --- Prévisions -----------------------------------------------------------------
+var _rows: Array = []
+var _signature := ""
+var _applied_sig := ""
+var _now_i := 0
+var _hover := -1               # heure survolée (tableau ou frise)
+var _pin := -1                 # heure épinglée par un clic
+var _selected := -1            # heure appliquée
+var _main: Node = null
+
+# --- Carte et champ de vent ------------------------------------------------------
 var _map_tex: Texture2D = null
 var _map_rect := Rect2()
 var _sampler: Callable
-var _arrows: Array = []        # [Vector2 monde, Vector2 vent m/s] (sur l'eau seulement)
-var _map_img: Image = null     # carte source, pour savoir où est la terre
-var _map_style: ImageTexture = null
-var _view := Rect2()           # zone du monde montrée (carré, remplit le cadre)
-var _field: Array = []         # FIELD_N x FIELD_N vitesses lissées (m/s), -1 sur terre
-var _field_dir: Array = []
+var _depth_tex: Texture2D = null
+var _depth_img: Image = null
+var _wind_obj: Object = null
+var _fv: PackedVector2Array = PackedVector2Array()   # vent (m/s) par case
+var _shelter: PackedFloat32Array = PackedFloat32Array()
+var _shelter_key := ""
 var _field_tex: ImageTexture = null
-var _field_ratio := -1.0
-var _now_i := 0                # colonne de l'heure en cours
-var _main: Node = null
+var _field_key := ""
 var _resample_t := 0.0
+var _parts: Array = []         # {p: Vector2 monde, age, life, trail: PackedVector2Array}
+var _rng := RandomNumberGenerator.new()
 
-var _close_btn: Button
+# --- Caméra de la carte ----------------------------------------------------------
+var _cam_c := Vector2.ZERO
+var _cam_z := 0.5              # pixels par mètre
+var _tc := Vector2.ZERO
+var _tz := 0.5
+var _dragging := false
+var _last_click_ms := 0
+var _last_click_i := -1
+
+# --- Transition ------------------------------------------------------------------
+var _t := 0.0                  # 0 fermé, 1 ouvert
+var _closing := false
+var _time := 0.0
+var _prev_mouse := Input.MOUSE_MODE_VISIBLE
+var _s := 1.0
+
+# --- Calques ---------------------------------------------------------------------
+var _back: ColorRect
+var _back_mat: ShaderMaterial
+var _reveal_mat: ShaderMaterial
+var _land_mat: ShaderMaterial
+var _fx_mat: ShaderMaterial
+var _l_field: _Layer
+var _l_land: _Layer
+var _l_top: _Layer
+var _fx: ColorRect
+var _ui: _Layer
+
+# Zones des panneaux (repère écran), recalculées au dessin.
+var _wp_r := Rect2()           # panneau WindProphet
+var _tab_r := Rect2()          # tableau dans le panneau
+var _label_w := 0.0
+var _cell_w := 0.0
+var _head_h := 0.0
+var _row_h := 0.0
+var _frise_r := Rect2()
+
+const LOGO_PATH := "res://assets/ui/windprophet_logo.png"
+var _logo_tex: Texture2D = null
+var _logo_tried := false
+
+## Logo WindProphet : ressource importée, sinon lecture directe du PNG ; null si absent.
+func _logo() -> Texture2D:
+	if _logo_tried:
+		return _logo_tex
+	_logo_tried = true
+	if ResourceLoader.exists(LOGO_PATH):
+		_logo_tex = load(LOGO_PATH) as Texture2D
+	if _logo_tex == null and FileAccess.file_exists(LOGO_PATH):
+		var img := Image.load_from_file(ProjectSettings.globalize_path(LOGO_PATH))
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			_logo_tex = ImageTexture.create_from_image(img)
+	return _logo_tex
+
+## Calque de dessin : délègue à une fonction du panneau.
+class _Layer extends Control:
+	var host: Object
+	var fn := ""
+
+	func _draw() -> void:
+		if host != null:
+			host.call(fn, self)
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	focus_mode = Control.FOCUS_ALL
 	visible = false
-	_close_btn = Button.new()
-	_close_btn.text = "Fermer"
-	_close_btn.focus_mode = Control.FOCUS_ALL
-	_close_btn.pressed.connect(_close)
-	add_child(_close_btn)
-	resized.connect(_layout)
+	set_process(false)
+	_rng.seed = 1234
+	_back_mat = _mat("res://shaders/map_backdrop.gdshader")
+	_reveal_mat = _mat("res://shaders/map_reveal.gdshader")
+	_land_mat = _mat("res://shaders/map_land.gdshader")
+	_fx_mat = _mat("res://shaders/map_fx.gdshader")
+	_back = ColorRect.new()
+	_back.material = _back_mat
+	_add_full(_back)
+	_l_field = _layer("_paint_field", _reveal_mat)
+	_l_land = _layer("_paint_land", _land_mat)
+	_l_top = _layer("_paint_top", _reveal_mat)
+	var bb := BackBufferCopy.new()
+	bb.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+	add_child(bb)
+	_fx = ColorRect.new()
+	_fx.material = _fx_mat
+	_add_full(_fx)
+	_ui = _layer("_paint_ui", null)
+
+func _mat(path: String) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load(path)
+	return m
+
+func _add_full(c: Control) -> void:
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(c)
+
+func _layer(fn: String, m: ShaderMaterial) -> _Layer:
+	var l := _Layer.new()
+	l.host = self
+	l.fn = fn
+	l.material = m
+	l.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_add_full(l)
+	return l
 
 # --- API (contrat) -------------------------------------------------------
 
@@ -72,44 +191,40 @@ func open() -> void:
 	var sig := _settings_sig()
 	if _rows.is_empty() or (sig != _signature and sig != _applied_sig) or _now_index() != _now_i:
 		_generate()
-	visible = true
 	_hover = -1
+	_pin = -1
+	_find_main()
+	_grab_world()
+	if not visible or _t <= 0.01:
+		_t = 0.0
+		_reset_view()
+	_closing = false
+	visible = true
+	set_process(true)
+	_prev_mouse = Input.mouse_mode
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_layout()
 	_resample()
-	if _close_btn != null and _close_btn.is_inside_tree():
-		_close_btn.grab_focus()
-	queue_redraw()
+	_parts.clear()
+	grab_focus()
+	_redraw()
 
 func set_map(tex: Texture2D, rect: Rect2) -> void:
 	_map_tex = tex
 	_map_rect = rect
-	_build_style()
-	_resample()
-	queue_redraw()
+	_tc = rect.get_center()
+	_cam_c = _tc
 
 func set_wind_sampler(c: Callable) -> void:
 	_sampler = c
-	_resample()
-	queue_redraw()
 
-# --- Génération des prévisions ----------------------------------------------
+## Fermeture animée ; le signal closed part à la fin de la transition.
+func close() -> void:
+	if not visible or _closing:
+		return
+	_closing = true
+	_dragging = false
 
-func _settings_sig() -> String:
-	return "%.1f|%.0f|%.0f|%.2f" % [
-		float(UITheme.sget("wind_kts", 18.0)), float(UITheme.sget("wind_from_deg", 250.0)),
-		float(UITheme.sget("gust_pct", 25.0)), float(UITheme.sget("swell_m", 1.0))]
-
-## Heure de jeu si main l'expose (hour, time_h ou time_of_day), sinon l'horloge du système.
-func _now_hour() -> float:
-	_find_main()
-	if _main != null:
-		for k in ["hour", "time_h", "time_of_day"]:
-			var v = _main.get(k)
-			if v is float or v is int:
-				return float(v)
-	var t := Time.get_time_dict_from_system()
-	return float(t.get("hour", 14)) + float(t.get("minute", 0)) / 60.0
+# --- Monde ------------------------------------------------------------------
 
 func _find_main() -> void:
 	if _main != null and is_instance_valid(_main):
@@ -122,11 +237,82 @@ func _find_main() -> void:
 			return
 		n = n.get_parent()
 
+## Relief et vent lus sur main (terrain.depth_tex, wind) sans dépendance dure.
+func _grab_world() -> void:
+	if _main == null:
+		return
+	if _depth_tex == null:
+		var terr = _main.get("terrain")
+		if terr is Object:
+			var dt = terr.get("depth_tex")
+			var di = terr.get("depth_img")
+			if dt is Texture2D:
+				_depth_tex = dt
+			if di is Image:
+				_depth_img = di
+	if _wind_obj == null:
+		var w = _main.get("wind")
+		if w is Object and w.has_method("gust01"):
+			_wind_obj = w
+
+func _player() -> Node3D:
+	if _main == null:
+		return null
+	var p = _main.get("player")
+	if p is Node3D and (p as Node3D).is_inside_tree():
+		return p
+	return null
+
+func _player_pos() -> Vector2:
+	var p := _player()
+	if p == null:
+		return Vector2.INF
+	var g := p.global_position
+	return Vector2(g.x, g.z)
+
+func _land_at(wp: Vector2) -> bool:
+	if _depth_img == null or _map_rect.size.x <= 1.0:
+		return false
+	var uv := (wp - _map_rect.position) / _map_rect.size
+	if uv.x < 0.0 or uv.y < 0.0 or uv.x >= 1.0 or uv.y >= 1.0:
+		return true
+	return _depth_img.get_pixel(int(uv.x * _depth_img.get_width()), int(uv.y * _depth_img.get_height())).r > 0.0
+
+func _mode_label() -> String:
+	if _main == null:
+		return "Aperçu du plan d'eau"
+	if _main.get("nazare") == true and str(_main.get("mode")) == "free":
+		return "Nazaré · Giga houle"
+	match str(_main.get("mode")):
+		"free":
+			return "Mode libre"
+		"race":
+			return "Régate · Slalom"
+		"setup":
+			return "Réglage du matériel"
+	return "Aperçu du plan d'eau"
+
+func _game_hour() -> float:
+	if _main != null:
+		var v = _main.get("hour")
+		if v is float or v is int:
+			return float(v)
+	var t := Time.get_time_dict_from_system()
+	return float(t.get("hour", 14)) + float(t.get("minute", 0)) / 60.0
+
+# --- Prévisions ---------------------------------------------------------------
+
+func _settings_sig() -> String:
+	return "%.1f|%.0f|%.0f|%.2f" % [
+		float(UITheme.sget("wind_kts", 18.0)), float(UITheme.sget("wind_from_deg", 250.0)),
+		float(UITheme.sget("gust_pct", 25.0)), float(UITheme.sget("swell_m", 1.0))]
+
 static func _thermal(hf: float) -> float:
 	return exp(-pow((hf - 15.5) / 3.2, 2.0))
 
 func _now_index() -> int:
-	return clampi(floori(_now_hour()) - int(HOURS[0]), 0, HOURS.size() - 1)
+	_find_main()
+	return clampi(floori(_game_hour()) - int(HOURS[0]), 0, HOURS.size() - 1)
 
 ## Le tableau est calé sur le vent du jeu : la colonne de l'heure en cours donne exactement
 ## le vent, la direction et la rafale réglés ; les autres heures suivent la brise thermique.
@@ -142,443 +328,867 @@ func _generate() -> void:
 	_rows.clear()
 	var phase := rng.randf() * TAU
 	var th_now := _thermal(float(HOURS[_now_i]))
-	# La brise thermique ajoute quelques nœuds l'après-midi, sans doubler le vent.
 	var amp := clampf(base * 0.3, 3.0, 7.0)
 	for idx in HOURS.size():
 		var h: int = HOURS[idx]
 		var hf := float(h)
 		var now := idx == _now_i
-		# Brise thermique : creux le matin, pic vers 15 h 30, retombée en fin de journée.
 		var th := _thermal(hf)
 		var wind := base if now else clampf(base + amp * (th - th_now) + rng.randf_range(-0.9, 0.9), 3.0, 45.0)
-		# La brise thermique fait tourner le vent dans le sens des aiguilles.
 		var dir := dir0 if now else fposmod(dir0 + 22.0 * (th - th_now) + rng.randf_range(-4.0, 4.0), 360.0)
-		# Rafales réalistes : +20 à +35 % du vent moyen, un peu plus fortes avec la brise.
 		var gr := gp if now else clampf(gp * (0.9 + 0.25 * th) + rng.randf_range(-0.02, 0.03), GUST_MIN, GUST_MAX)
-		var gust := wind * (1.0 + gr)
 		var sw := maxf(0.0, swell * (1.0 + 0.08 * sin(phase + hf * 0.35)) + 0.05 * th * base / 20.0)
-		var per := 6.0 + swell * 2.4 + 0.6 * sin(phase * 0.7 + hf * 0.2) + rng.randf_range(-0.3, 0.3)
 		var temp := 13.0 + 6.0 * exp(-pow((hf - 15.0) / 4.0, 2.0)) + rng.randf_range(-0.4, 0.4)
-		var cloud := clampf(72.0 - 55.0 * th + rng.randf_range(-12.0, 12.0), 0.0, 100.0)
-		_rows.append({
-			"hour": h, "wind": wind, "gust": gust, "dir": dir, "swell": sw,
-			"period": maxf(4.0, per), "temp": temp, "cloud": cloud,
-		})
+		_rows.append({"hour": h, "wind": wind, "gust": wind * (1.0 + gr), "dir": dir, "swell": sw, "temp": temp})
 
-# --- Mise en page -----------------------------------------------------------
+## Heure prévisualisée sur la carte (survol, sinon épinglée), -1 = vent en direct.
+func _shown() -> int:
+	var i := _hover if _hover >= 0 else _pin
+	return i if i >= 0 and i < _rows.size() else -1
 
-func _layout() -> void:
-	if not is_inside_tree():
+## Rotation et rapport de force de l'heure prévisualisée par rapport au vent actuel.
+func _preview() -> Vector2:
+	var i := _shown()
+	if i < 0:
+		return Vector2(0.0, 1.0)
+	var cur_dir := float(UITheme.sget("wind_from_deg", 250.0))
+	var cur_kts := maxf(1.0, float(UITheme.sget("wind_kts", 18.0)))
+	return Vector2(deg_to_rad(float(_rows[i].dir) - cur_dir), float(_rows[i].wind) / cur_kts)
+
+func _apply(i: int) -> void:
+	if i < 0 or i >= _rows.size():
 		return
-	if _close_btn == null:
+	var d: Dictionary = _rows[i]
+	_selected = i
+	var w: float = d.wind
+	var gust_pct := roundf(clampf((float(d.gust) / maxf(w, 0.1) - 1.0) * 100.0, 0.0, 60.0))
+	var wind := clampf(roundf(w), 6.0, 40.0)
+	var dir := fposmod(roundf(float(d.dir)), 360.0)
+	var sw := clampf(snappedf(float(d.swell), 0.1), 0.0, 3.0)
+	apply_conditions.emit(wind, dir, gust_pct, sw)
+	_applied_sig = "%.1f|%.0f|%.0f|%.2f" % [wind, dir, gust_pct, sw]
+	_pin = -1
+	_field_key = ""
+	_resample()
+
+# --- Champ de vent ----------------------------------------------------------------
+
+func _cell_world(i: int, j: int) -> Vector2:
+	return _map_rect.position + Vector2((i + 0.5) / FIELD_W * _map_rect.size.x, (j + 0.5) / FIELD_H * _map_rect.size.y)
+
+## Champ sur toute la carte : risées du jeu (Wind.gust01) et dévente sous les reliefs, abri
+## mis en cache tant que la direction du vent ne change pas.
+func _resample() -> void:
+	if _map_rect.size.x <= 1.0:
 		return
+	var n := FIELD_W * FIELD_H
+	_fv.resize(n)
+	var st := UITheme.settings()
+	var to_dir := Vector2(0, -1)
+	var ms := float(UITheme.sget("wind_kts", 18.0)) * KTS
+	if st != null and st.has_method("wind_to_dir"):
+		to_dir = st.call("wind_to_dir")
+		ms = float(st.call("wind_ms"))
+	var gp := float(UITheme.sget("gust_pct", 25.0)) / 100.0
+	if _wind_obj != null:
+		var key := "%.3f|%.3f" % [to_dir.x, to_dir.y]
+		if key != _shelter_key or _shelter.size() != n:
+			_shelter.resize(n)
+			for j in FIELD_H:
+				for i in FIELD_W:
+					var c := _cell_world(i, j)
+					_shelter[j * FIELD_W + i] = float(_wind_obj.call("shelter", c.x, c.y, to_dir))
+			_shelter_key = key
+		for j in FIELD_H:
+			for i in FIELD_W:
+				var c := _cell_world(i, j)
+				var g := float(_wind_obj.call("gust01", c.x, c.y))
+				var d := to_dir.rotated((g - 0.5) * 0.22)
+				_fv[j * FIELD_W + i] = d * ms * (1.0 + gp * (g * 2.0 - 1.0)) * _shelter[j * FIELD_W + i]
+	else:
+		for j in FIELD_H:
+			for i in FIELD_W:
+				var c := _cell_world(i, j)
+				var v = _sampler.call(c.x, c.y) if _sampler.is_valid() else null
+				_fv[j * FIELD_W + i] = v if v is Vector2 else to_dir * ms
+	_field_key = ""
+
+func _wind_at(wp: Vector2) -> Vector2:
+	if _fv.size() != FIELD_W * FIELD_H:
+		return Vector2.ZERO
+	var f := (wp - _map_rect.position) / _map_rect.size * Vector2(FIELD_W, FIELD_H) - Vector2(0.5, 0.5)
+	var i0 := clampi(floori(f.x), 0, FIELD_W - 1)
+	var j0 := clampi(floori(f.y), 0, FIELD_H - 1)
+	var i1 := mini(i0 + 1, FIELD_W - 1)
+	var j1 := mini(j0 + 1, FIELD_H - 1)
+	var fx := clampf(f.x - i0, 0.0, 1.0)
+	var fy := clampf(f.y - j0, 0.0, 1.0)
+	var a := _fv[j0 * FIELD_W + i0].lerp(_fv[j0 * FIELD_W + i1], fx)
+	var b := _fv[j1 * FIELD_W + i0].lerp(_fv[j1 * FIELD_W + i1], fx)
+	var pv := _preview()
+	return a.lerp(b, fy).rotated(pv.x) * pv.y
+
+## Texture du champ, couleur de l'échelle de vent, lissée en bicubique.
+func _field_texture() -> ImageTexture:
+	if _fv.size() != FIELD_W * FIELD_H:
+		return null
+	var pv := _preview()
+	var key := "%.3f|%.3f" % [pv.x, pv.y]
+	if _field_tex != null and key == _field_key:
+		return _field_tex
+	var img := Image.create(FIELD_W, FIELD_H, false, Image.FORMAT_RGBA8)
+	for j in FIELD_H:
+		for i in FIELD_W:
+			var kts := _fv[j * FIELD_W + i].length() * pv.y / KTS
+			img.set_pixel(i, j, _windy(kts))
+	img.resize(FIELD_W * FIELD_UP, FIELD_H * FIELD_UP, Image.INTERPOLATE_CUBIC)
+	if _field_tex == null or _field_tex.get_size() != Vector2(img.get_size()):
+		_field_tex = ImageTexture.create_from_image(img)
+	else:
+		_field_tex.update(img)
+	_field_key = key
+	return _field_tex
+
+## Échelle de vent douce (tons pastel désaturés) : même ordre que l'échelle Windguru du jeu
+## (faible bleu, vert, jaune, orange, rouge, violet fort), lisible sans être criarde.
+## Échelle de vent sobre aux couleurs naturelles (ciel clair, lagon, prairie, sable, ocre, brique,
+## lie-de-vin), sans rose ni violet ; même ordre que l'échelle Windguru du jeu.
+const _SOFT_STOPS := [
+	[0.0, Color(0.84, 0.89, 0.93)],
+	[8.0, Color(0.64, 0.82, 0.90)],
+	[12.0, Color(0.56, 0.78, 0.66)],
+	[16.0, Color(0.78, 0.83, 0.52)],
+	[20.0, Color(0.92, 0.79, 0.47)],
+	[25.0, Color(0.91, 0.61, 0.40)],
+	[30.0, Color(0.81, 0.43, 0.35)],
+	[38.0, Color(0.64, 0.30, 0.29)],
+	[45.0, Color(0.48, 0.23, 0.25)],
+]
+
+static func _windy(kts: float) -> Color:
+	if kts <= 0.0:
+		return _SOFT_STOPS[0][1]
+	for i in range(1, _SOFT_STOPS.size()):
+		var k1: float = _SOFT_STOPS[i][0]
+		if kts <= k1:
+			var k0: float = _SOFT_STOPS[i - 1][0]
+			return (_SOFT_STOPS[i - 1][1] as Color).lerp(_SOFT_STOPS[i][1], (kts - k0) / (k1 - k0))
+	return _SOFT_STOPS[_SOFT_STOPS.size() - 1][1]
+
+const INK := Color(0.13, 0.17, 0.22)        # texte sombre sur la carte claire
+
+## Texte blanc simple avec une ombre douce, lisible sur la carte claire.
+func _wtext(ci: CanvasItem, f: Font, p: Vector2, s: String, fsize: int, a: float, align: int = -1, col: Color = Color.WHITE) -> float:
+	UITheme.text(ci, f, p + Vector2(0, 1.5) * _s, s, fsize, Color(0.05, 0.08, 0.12, 0.45 * a), align)
+	return UITheme.text(ci, f, p, s, fsize, Color(col, col.a * a), align)
+
+## Fond doux sans contour derrière un panneau.
+func _soft_box(ci: CanvasItem, r: Rect2, a: float) -> void:
+	ci.draw_rect(r, Color(0.10, 0.14, 0.20, 0.42 * a))
+
+# --- Caméra -------------------------------------------------------------------
+
+func _zoom_min() -> float:
+	if _map_rect.size.x <= 1.0:
+		return 0.2
+	return maxf(size.x / _map_rect.size.x, size.y / _map_rect.size.y)
+
+func _zoom_max() -> float:
+	return 3.2 * maxf(_s, 0.5)
+
+## Vue par défaut : la baie entière, centrée entre la zone de navigation et le planchiste.
+func _reset_view() -> void:
 	_s = UITheme.ui_scale(self)
-	theme = UITheme.make(_s)
-	var vp := size
-	var w := minf(vp.x - 64.0 * _s, 1720.0 * _s)
-	var h := minf(vp.y - 64.0 * _s, 760.0 * _s)
-	_panel_r = Rect2((vp - Vector2(w, h)) * 0.5, Vector2(w, h))
-	var pad := 32.0 * _s
-	var top := 118.0 * _s
-	var map_side := minf(h - top - pad, w * 0.36)
-	_map_r = Rect2(Vector2(_panel_r.end.x - pad - map_side, _panel_r.position.y + top), Vector2(map_side, map_side))
-	var tw := _map_r.position.x - pad - (_panel_r.position.x + pad)
-	_table_r = Rect2(Vector2(_panel_r.position.x + pad, _panel_r.position.y + top), Vector2(tw, 0))
-	_label_w = 150.0 * _s
-	_cell_w = (tw - _label_w) / HOURS.size()
-	_head_h = 40.0 * _s
-	_row_h = 46.0 * _s
-	_table_r.size.y = _head_h + _row_h * ROWS.size()
-	_close_btn.reset_size()
-	var bs := _close_btn.get_combined_minimum_size()
-	_close_btn.position = Vector2(_panel_r.end.x - pad - bs.x, _panel_r.position.y + 30.0 * _s)
-	_close_btn.size = bs
-	queue_redraw()
+	_tz = clampf(size.x / 2700.0, _zoom_min(), _zoom_max())
+	var c := Vector2(0.0, -560.0)
+	var pp := _player_pos()
+	if pp != Vector2.INF:
+		c = c.lerp(pp, 0.5)
+	_tc = _clamp_center(c, _tz)
+	_cam_c = _tc
+	_cam_z = _tz
 
-# --- Carte et flèches --------------------------------------------------------
+func _recenter() -> void:
+	var pp := _player_pos()
+	if pp != Vector2.INF:
+		_tz = clampf(maxf(_tz, size.x / 1100.0), _zoom_min(), _zoom_max())
+		_tc = _clamp_center(pp, _tz)
+	else:
+		_tc = _clamp_center(Vector2(0.0, -560.0), _tz)
+
+func _clamp_center(c: Vector2, z: float) -> Vector2:
+	if _map_rect.size.x <= 1.0:
+		return c
+	var half := size / (2.0 * z)
+	var lo := _map_rect.position + half
+	var hi := _map_rect.end - half
+	return Vector2(clampf(c.x, lo.x, maxf(lo.x, hi.x)), clampf(c.y, lo.y, maxf(lo.y, hi.y)))
+
+func _zoom_at(p: Vector2, factor: float) -> void:
+	var w := (p - size * 0.5) / _tz + _tc
+	_tz = clampf(_tz * factor, _zoom_min(), _zoom_max())
+	_tc = _clamp_center(w - (p - size * 0.5) / _tz, _tz)
+
+## Zoom affiché : léger zoom arrière pendant l'ouverture (la carte « se pose »).
+func _view_z() -> float:
+	return _cam_z * lerpf(1.16, 1.0, _ease(_t))
+
+func _to_px(wp: Vector2) -> Vector2:
+	return (wp - _cam_c) * _view_z() + size * 0.5
+
+func _to_world(p: Vector2) -> Vector2:
+	return (p - size * 0.5) / _view_z() + _cam_c
+
+static func _ease(x: float) -> float:
+	x = clampf(x, 0.0, 1.0)
+	return 1.0 - pow(1.0 - x, 3.0)
+
+# --- Boucle ---------------------------------------------------------------------
 
 func _process(delta: float) -> void:
 	if not visible:
 		return
-	_resample_t += delta
+	var dt := minf(delta, 0.05)
+	_time += dt
+	_s = UITheme.ui_scale(self)
+	# transition
+	if _closing:
+		_t = maxf(0.0, _t - dt / CLOSE_S)
+		if _t <= 0.0:
+			_closing = false
+			visible = false
+			set_process(false)
+			Input.mouse_mode = _prev_mouse
+			closed.emit()
+			return
+	else:
+		_t = minf(1.0, _t + dt / OPEN_S)
+	_pan_inputs(dt)
+	var k := 1.0 - exp(-12.0 * dt)
+	_cam_z = lerpf(_cam_z, _tz, k)
+	if not _dragging:
+		_cam_c = _cam_c.lerp(_tc, k)
+	_cam_c = _clamp_center(_cam_c, _cam_z)
+	_resample_t += dt
 	if _resample_t >= RESAMPLE_S:
 		_resample_t = 0.0
+		_grab_world()
+		if _now_index() != _now_i or (_settings_sig() != _signature and _settings_sig() != _applied_sig):
+			_generate()
 		_resample()
-		queue_redraw()
+	_update_shaders()
+	_redraw()
 
-## Carte restylée une fois : eau lissée (sans les traînées claires des hauts-fonds), terre
-## sobre et unie, trait de côte clair. Sert aussi à savoir où est la terre.
-func _build_style() -> void:
-	_map_img = null
-	_map_style = null
-	if _map_tex == null:
+func _redraw() -> void:
+	for l in [_l_field, _l_land, _l_top, _ui]:
+		if l != null:
+			(l as CanvasItem).queue_redraw()
+
+func _update_shaders() -> void:
+	var e := _ease(_t)
+	var reveal := smoothstep(0.08, 1.0, _t) if not _closing else e
+	_back_mat.set_shader_parameter("amount", smoothstep(0.0, 0.45, _t))
+	_reveal_mat.set_shader_parameter("reveal", reveal)
+	_land_mat.set_shader_parameter("reveal", reveal)
+	if _depth_img != null:
+		_land_mat.set_shader_parameter("texel", Vector2(1.0 / _depth_img.get_width(), 1.0 / _depth_img.get_height()))
+		_land_mat.set_shader_parameter("m_per_texel", _map_rect.size.x / float(_depth_img.get_width()))
+	_land_mat.set_shader_parameter("map_size", _map_rect.size)
+	_land_mat.set_shader_parameter("time", _time)
+	var st := UITheme.settings()
+	if st != null and st.has_method("wind_to_dir"):
+		var wd: Vector2 = st.call("wind_to_dir")
+		var pv := _preview()
+		_land_mat.set_shader_parameter("wind_dir", wd.rotated(pv.x))
+	_fx_mat.set_shader_parameter("amount", smoothstep(0.0, 0.3, _t))
+	_fx_mat.set_shader_parameter("pulse", sin(clampf(_t, 0.0, 1.0) * PI) * 0.45)
+	_fx_mat.set_shader_parameter("chroma", fx_chroma)
+	_fx_mat.set_shader_parameter("blur", fx_blur)
+	_fx_mat.set_shader_parameter("inner", fx_inner)
+	_fx_mat.set_shader_parameter("vignette", fx_vignette)
+	_fx_mat.set_shader_parameter("grain", fx_grain)
+	_fx_mat.set_shader_parameter("aspect", size.x / maxf(size.y, 1.0))
+	_fx_mat.set_shader_parameter("time", _time)
+
+## Déplacement au clavier (flèches, ZQSD/WASD en touches physiques), zoom +/-, manette.
+func _pan_inputs(dt: float) -> void:
+	if _closing:
 		return
-	var img := _map_tex.get_image()
-	if img == null:
+	var v := Vector2.ZERO
+	if Input.is_physical_key_pressed(KEY_LEFT) or Input.is_physical_key_pressed(KEY_A):
+		v.x -= 1.0
+	if Input.is_physical_key_pressed(KEY_RIGHT) or Input.is_physical_key_pressed(KEY_D):
+		v.x += 1.0
+	if Input.is_physical_key_pressed(KEY_UP) or Input.is_physical_key_pressed(KEY_W):
+		v.y -= 1.0
+	if Input.is_physical_key_pressed(KEY_DOWN) or Input.is_physical_key_pressed(KEY_S):
+		v.y += 1.0
+	var zin := 0.0
+	if Input.is_physical_key_pressed(KEY_EQUAL) or Input.is_physical_key_pressed(KEY_KP_ADD):
+		zin += 1.0
+	if Input.is_physical_key_pressed(KEY_MINUS) or Input.is_physical_key_pressed(KEY_KP_SUBTRACT):
+		zin -= 1.0
+	for dev in Input.get_connected_joypads():
+		var st := Vector2(Input.get_joy_axis(dev, JOY_AXIS_LEFT_X), Input.get_joy_axis(dev, JOY_AXIS_LEFT_Y))
+		if st.length() > 0.2:
+			v += st
+		var rs := Vector2(Input.get_joy_axis(dev, JOY_AXIS_RIGHT_X), Input.get_joy_axis(dev, JOY_AXIS_RIGHT_Y))
+		if rs.length() > 0.2:
+			v += rs
+		zin += Input.get_joy_axis(dev, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(dev, JOY_AXIS_TRIGGER_LEFT)
+	if v.length_squared() > 0.0:
+		_tc = _clamp_center(_tc + v.limit_length(1.0) * dt * 900.0 * _s / _tz, _tz)
+	if absf(zin) > 0.15:
+		_zoom_at(size * 0.5, exp(zin * dt * 2.2))
+
+# --- Filets de vent ----------------------------------------------------------------
+
+func _spawn(pt: Dictionary, anywhere: bool) -> void:
+	var lo := _to_world(Vector2.ZERO)
+	var hi := _to_world(size)
+	for _k in 6:
+		var p := Vector2(_rng.randf_range(lo.x, hi.x), _rng.randf_range(lo.y, hi.y))
+		if not _land_at(p):
+			pt.p = p
+			break
+	pt.trail = PackedVector2Array()
+	pt.life = _rng.randf_range(1.6, 3.4)
+	pt.age = _rng.randf_range(0.0, pt.life) if anywhere else 0.0
+
+func _step_particles(dt: float) -> void:
+	if _fv.is_empty():
 		return
-	img = img.duplicate()
-	if img.is_compressed():
-		img.decompress()
-	img.convert(Image.FORMAT_RGB8)
-	_map_img = img
-	var w := img.get_width()
-	var h := img.get_height()
-	var soft: Image = img.duplicate()
-	soft.resize(maxi(4, w / 6), maxi(4, h / 6), Image.INTERPOLATE_BILINEAR)
-	soft.resize(w, h, Image.INTERPOLATE_BILINEAR)
-	var out := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var deep := Color(0.05, 0.13, 0.21)
-	var shallow := Color(0.10, 0.25, 0.33)
-	var land := Color(0.15, 0.17, 0.18)
-	var coast := Color(0.72, 0.78, 0.78)
-	for y in h:
-		for x in w:
-			if _land_px(img, x, y):
-				var edge := false
-				for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-					var xx := x + o.x
-					var yy := y + o.y
-					if xx >= 0 and yy >= 0 and xx < w and yy < h and not _land_px(img, xx, yy):
-						edge = true
-						break
-				out.set_pixel(x, y, coast if edge else land)
-			else:
-				var g := soft.get_pixel(x, y).g
-				out.set_pixel(x, y, deep.lerp(shallow, clampf((g - 0.2) / 0.42, 0.0, 1.0)))
-	_map_style = ImageTexture.create_from_image(out)
+	while _parts.size() < N_PARTICLES:
+		var pt := {"p": Vector2.ZERO, "age": 0.0, "life": 1.0, "trail": PackedVector2Array()}
+		_spawn(pt, true)
+		_parts.append(pt)
+	var z := _view_z()
+	var view := Rect2(_to_world(Vector2.ZERO), size / z).grow(40.0 / z)
+	# vitesse à l'écran proportionnelle au vent, quel que soit le zoom
+	var k := 5.5 * _s / z
+	for pt in _parts:
+		pt.age += dt
+		var p: Vector2 = pt.p
+		if pt.age > pt.life or not view.has_point(p) or _land_at(p):
+			_spawn(pt, false)
+			continue
+		var trail: PackedVector2Array = pt.trail
+		trail.append(p)
+		if trail.size() > TRAIL:
+			trail.remove_at(0)
+		pt.trail = trail
+		pt.p = p + _wind_at(p) / KTS * k * dt
 
-static func _land_px(img: Image, x: int, y: int) -> bool:
-	var c := img.get_pixel(x, y)
-	return c.b <= c.r
+# --- Dessin : carte -------------------------------------------------------------------
 
-func _is_land(wp: Vector2) -> bool:
-	if _map_img == null or _map_rect.size.x <= 1.0:
-		return false
-	var uv := (wp - _map_rect.position) / _map_rect.size
-	if uv.x < 0.0 or uv.y < 0.0 or uv.x >= 1.0 or uv.y >= 1.0:
-		return false
-	return _land_px(_map_img, int(uv.x * _map_img.get_width()), int(uv.y * _map_img.get_height()))
+func _map_px_rect() -> Rect2:
+	var a := _to_px(_map_rect.position)
+	return Rect2(a, _map_rect.size * _view_z())
 
-func _player_pos() -> Vector2:
-	_find_main()
-	if _main != null:
-		var p = _main.get("player")
-		if p is Node3D and (p as Node3D).is_inside_tree():
-			var g: Vector3 = (p as Node3D).global_position
-			return Vector2(g.x, g.z)
-	return Vector2.INF
+func _paint_field(ci: CanvasItem) -> void:
+	# mer profonde hors de la carte ; le rendu naturel est fait par le calque du relief
+	ci.draw_rect(Rect2(Vector2.ZERO, size), Color(0.04, 0.22, 0.38))
 
-## Zone montrée : un carré découpé dans la carte (le cadre est carré), centré sur le
-## planchiste s'il est connu, sinon sur la carte. Plus de bandes vides.
-func _update_view() -> void:
-	var side := minf(_map_rect.size.x, _map_rect.size.y) * 0.6
-	var c := _map_rect.get_center()
-	var pp := _player_pos()
-	if pp != Vector2.INF:
-		c = pp
-	# recentre vers le plan d'eau : la baie remplit le cadre plutôt que la terre
-	var acc := Vector2.ZERO
-	var n := 0
-	for j in 12:
-		for i in 12:
-			var q := c + (Vector2(i, j) / 11.0 - Vector2(0.5, 0.5)) * side
-			if not _is_land(q):
-				acc += q
-				n += 1
-	if n > 0:
-		c = c.lerp(acc / float(n), 0.6)
-	c.x = clampf(c.x, _map_rect.position.x + side * 0.5, _map_rect.end.x - side * 0.5)
-	c.y = clampf(c.y, _map_rect.position.y + side * 0.5, _map_rect.end.y - side * 0.5)
-	_view = Rect2(c - Vector2(side, side) * 0.5, Vector2(side, side))
+func _paint_land(ci: CanvasItem) -> void:
+	if _depth_tex != null:
+		ci.draw_texture_rect(_depth_tex, _map_px_rect(), false)
+	elif _map_tex != null:
+		ci.draw_texture_rect(_map_tex, _map_px_rect(), false, Color(1, 1, 1, 0.5))
 
-func _wind_at(wp: Vector2, uniform: Vector2) -> Vector2:
-	if _sampler.is_valid():
-		var r = _sampler.call(wp.x, wp.y)
-		if r is Vector2:
-			return r
-	return uniform
+func _paint_top(ci: CanvasItem) -> void:
+	_paint_arrows(ci)
+	_paint_marks(ci)
+	_paint_places(ci)
+	_paint_course(ci)
+	_paint_player(ci)
 
-## Champ de vent lissé : chaque case moyenne 4 points, pour que les risées forment des
-## plaques cohérentes qui avancent, au lieu d'un bruit flèche par flèche.
-func _resample() -> void:
-	_arrows.clear()
-	_field.clear()
-	_field_dir.clear()
-	if _map_rect.size.x <= 1.0 or _map_rect.size.y <= 1.0:
+## Indicateurs de vent : flèches blanches sur une grille fixée au monde (elles ne glissent pas
+## quand on déplace la carte), orientées vers où souffle le vent, longueur et opacité selon la force.
+## Une légère vague de luminosité parcourt la grille dans le sens du vent.
+func _paint_arrows(ci: CanvasItem) -> void:
+	if _fv.is_empty():
 		return
-	_update_view()
-	var fr := deg_to_rad(float(UITheme.sget("wind_from_deg", 250.0)) + 180.0)
-	var uniform := Vector2(sin(fr), -cos(fr)) * float(UITheme.sget("wind_kts", 18.0)) * 0.514444
-	var cs := _view.size.x / FIELD_N
-	for j in FIELD_N:
-		for i in FIELD_N:
-			var wc := _view.position + Vector2(i + 0.5, j + 0.5) * cs
-			if _is_land(wc):
-				_field.append(-1.0)
-				_field_dir.append(Vector2.ZERO)
+	var z := _view_z()
+	var step_px := 74.0 * _s
+	var step_w := step_px / z
+	var lo := _to_world(Vector2.ZERO)
+	var hi := _to_world(size)
+	var i0 := floori(lo.x / step_w)
+	var i1 := ceili(hi.x / step_w)
+	var j0 := floori(lo.y / step_w)
+	var j1 := ceili(hi.y / step_w)
+	var lw := maxf(1.2, 1.6 * _s)
+	var shadow := PackedVector2Array()
+	var lines := PackedVector2Array()
+	var cols := PackedColorArray()
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			# quinconce : une ligne sur deux décalée d'une demi-maille
+			var wp := Vector2((float(i) + 0.5 * float(j & 1)) * step_w, float(j) * step_w)
+			if _land_at(wp):
 				continue
-			var acc := Vector2.ZERO
-			for o: Vector2 in [Vector2(-0.25, -0.25), Vector2(0.25, -0.25), Vector2(-0.25, 0.25), Vector2(0.25, 0.25)]:
-				acc += _wind_at(wc + o * cs, uniform)
-			acc /= 4.0
-			_field.append(acc.length())
-			_field_dir.append(acc)
-	# flèches : grille plus lâche, lues dans le champ lissé (moyenne des cases voisines)
-	var step := float(FIELD_N) / GRID_N
-	for j in GRID_N:
-		for i in GRID_N:
-			var fx := (i + 0.5) * step
-			var fy := (j + 0.5) * step
-			var acc := Vector2.ZERO
-			var n := 0
-			for dy in [-1, 0]:
-				for dx in [-1, 0]:
-					var xi := clampi(int(fx) + dx, 0, FIELD_N - 1)
-					var yi := clampi(int(fy) + dy, 0, FIELD_N - 1)
-					var k := yi * FIELD_N + xi
-					if float(_field[k]) >= 0.0:
-						acc += _field_dir[k]
-						n += 1
-			var wp := _view.position + Vector2(fx, fy) * cs
-			if n == 0 or _is_land(wp):
+			var v := _wind_at(wp)
+			var kts := v.length() / KTS
+			if kts < 0.5:
 				continue
-			_arrows.append([wp, acc / float(n)])
-	_field_ratio = -1.0
+			var d := v / v.length()
+			var c := _to_px(wp)
+			var half := (9.0 + clampf(kts, 0.0, 35.0) * 0.55) * _s
+			var tip := c + d * half
+			var tail := c - d * half
+			var head := 6.0 * _s
+			var hl := tip - d * head + d.orthogonal() * head * 0.62
+			var hr := tip - d * head - d.orthogonal() * head * 0.62
+			var wave := 0.5 + 0.5 * sin(_time * 2.2 - (wp.x * d.x + wp.y * d.y) * 0.012)
+			var a := clampf(0.35 + kts / 40.0, 0.35, 0.8) * (0.72 + 0.28 * wave)
+			var col := Color(1, 1, 1, a)
+			for seg in [[tail, tip], [hl, tip], [hr, tip]]:
+				lines.append(seg[0])
+				lines.append(seg[1])
+				cols.append(col)
+				shadow.append(seg[0] + Vector2(0, 1.2) * _s)
+				shadow.append(seg[1] + Vector2(0, 1.2) * _s)
+	if lines.is_empty():
+		return
+	ci.draw_multiline(shadow, Color(0.02, 0.08, 0.14, 0.35), lw, true)
+	ci.draw_multiline_colors(lines, cols, lw, true)
 
-## Texture du champ (couleur Windguru), refaite seulement si l'aperçu d'heure change.
-func _field_texture(ratio: float) -> ImageTexture:
-	if _field.size() != FIELD_N * FIELD_N:
-		return null
-	if _field_tex != null and absf(_field_ratio - ratio) < 0.001:
-		return _field_tex
-	var img := Image.create(FIELD_N, FIELD_N, false, Image.FORMAT_RGBA8)
-	for j in FIELD_N:
-		for i in FIELD_N:
-			var v: float = _field[j * FIELD_N + i]
-			if v < 0.0:
-				img.set_pixel(i, j, Color(0, 0, 0, 0))
-			else:
-				img.set_pixel(i, j, Color(UITheme.wind_color(v * ratio / 0.514444), 0.55))
-	if _field_tex == null:
-		_field_tex = ImageTexture.create_from_image(img)
-	else:
-		_field_tex.update(img)
-	_field_ratio = ratio
-	return _field_tex
+func _caps_text(ci: CanvasItem, p: Vector2, s: String, sz: float, col: Color, align: int = 0) -> void:
+	var f := UITheme.font_caps(UITheme.px(2, _s))
+	var fs := maxi(8, roundi(sz * _s))
+	var tw := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var x := p.x - (tw * 0.5 if align == 0 else (tw if align > 0 else 0.0))
+	ci.draw_string(f, Vector2(x, p.y + 1.5 * _s), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.02, 0.06, 0.1, 0.5 * col.a))
+	ci.draw_string(f, Vector2(x, p.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
-# --- Dessin -----------------------------------------------------------------
+func _paint_places(ci: CanvasItem) -> void:
+	var a := clampf((_view_z() - 0.25) / 0.2, 0.0, 1.0)
+	for pl in PLACES:
+		_caps_text(ci, _to_px(pl[1]), str(pl[0]).to_upper(), 14.0, Color(1, 1, 1, 0.85 * a))
 
-func _draw() -> void:
-	if _panel_r.size.x <= 0.0:
-		_layout()
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.01, 0.025, 0.05, 0.62))
-	draw_style_box(UITheme.panel_box(_s, UITheme.NIGHT_DEEP, UITheme.LINE, 12.0), _panel_r)
-	var x0 := _panel_r.position.x + 32.0 * _s
-	var y0 := _panel_r.position.y
-	UITheme.text(self, UITheme.font_caps(UITheme.px(3, _s)), Vector2(x0, y0 + 32.0 * _s), "PRÉVISIONS · BAIE", _fs(13), UITheme.CORAL)
-	UITheme.text(self, UITheme.font_bold(), Vector2(x0, y0 + 70.0 * _s), "Aujourd'hui", _fs(32), UITheme.TEXT)
-	UITheme.text(self, UITheme.font(), Vector2(x0, y0 + 98.0 * _s), "Cliquez sur une heure pour naviguer dans ces conditions.", _fs(16), UITheme.TEXT_DIM)
-	_draw_table()
-	_draw_legend()
-	_draw_map()
+## Récifs, têtes de roche, balises et phare.
+func _paint_marks(ci: CanvasItem) -> void:
+	var z := _view_z()
+	var rock := Color(0.12, 0.1, 0.1)
+	for rf in UITheme.class_const("Terrain", "REEFS", []):
+		if rf is Vector4:
+			var c := _to_px(Vector2(rf.x, rf.y))
+			ci.draw_circle(c, rf.z * z, Color(1, 1, 1, 0.08), true, -1.0, true)
+			ci.draw_arc(c, rf.z * z, 0.0, TAU, 48, Color(1, 1, 1, 0.45), maxf(1.0, 0.8 * _s), true)
+	for hd in UITheme.class_const("Terrain", "REEF_HEADS", []):
+		if hd is Vector4:
+			ci.draw_circle(_to_px(Vector2(hd.x, hd.y)), maxf(1.5 * _s, hd.z * z * 0.6), Color(rock, 0.35), true, -1.0, true)
+	for b in UITheme.class_const("Terrain", "REEF_BUOYS", []):
+		if b is Vector2:
+			var bp := _to_px(b)
+			var br := 3.6 * _s
+			ci.draw_circle(bp, br + _s, Color(1, 1, 1, 0.85), true, -1.0, true)
+			ci.draw_circle(bp, br, Color(0.05, 0.05, 0.06), true, -1.0, true)
+			ci.draw_line(bp - Vector2(br * 0.9, 0), bp + Vector2(br * 0.9, 0), Color(0.86, 0.12, 0.1), maxf(1.0, br * 0.6), true)
+	var lh = UITheme.class_const("Terrain", "LIGHTHOUSE", null)
+	if lh is Vector2:
+		var lp := _to_px(lh)
+		var pulse := 0.5 + 0.5 * sin(_time * 2.4)
+		ci.draw_circle(lp, (8.0 + 10.0 * pulse) * _s, Color(1.0, 0.92, 0.6, 0.18 * (1.0 - pulse)), true, -1.0, true)
+		ci.draw_circle(lp, 3.2 * _s, Color.WHITE, true, -1.0, true)
+		ci.draw_arc(lp, 7.0 * _s, 0.0, TAU, 32, Color.WHITE, maxf(1.0, 1.3 * _s), true)
+
+## Parcours de régate : trait blanc épais, bouées rouges numérotées, distances le long des bords.
+func _paint_course(ci: CanvasItem) -> void:
+	if _main == null:
+		return
+	var race = _main.get("race")
+	if not (race is Object) or race.get("_placed") != true:
+		return
+	var marks: Array = race.get("gybe_marks")
+	var sc: Vector2 = race.get("start_c")
+	var fc: Vector2 = race.get("finish_c")
+	var active: bool = race.get("active") == true
+	var leg := int(race.get("leg"))
+	var a := 1.0 if active else 0.55
+	var path: Array = [sc]
+	for m in marks:
+		path.append(m)
+	path.append(fc)
+	var lw := maxf(2.0, 3.2 * _s)
+	for i in range(path.size() - 1):
+		var p0 := _to_px(path[i])
+		var p1 := _to_px(path[i + 1])
+		ci.draw_line(p0 + Vector2(0, 1.5) * _s, p1 + Vector2(0, 1.5) * _s, Color(0, 0.02, 0.08, 0.35 * a), lw + 2.0 * _s, true)
+		ci.draw_line(p0, p1, Color(1, 1, 1, 0.92 * a), lw, true)
+		# distance le long du segment
+		var dist := (path[i + 1] as Vector2).distance_to(path[i])
+		var mid := (p0 + p1) * 0.5
+		var ang := (p1 - p0).angle()
+		if ang > PI * 0.5:
+			ang -= PI
+		elif ang < -PI * 0.5:
+			ang += PI
+		if p0.distance_to(p1) > 70.0 * _s:
+			ci.draw_set_transform(mid, ang, Vector2.ONE)
+			_caps_text(ci, Vector2(0, -8.0 * _s), "%d m" % roundi(dist), 14.0, Color(1, 1, 1, 0.9 * a))
+			ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# lignes de départ et d'arrivée
+	var td := Vector2(1, 0)
+	var st := UITheme.settings()
+	if st != null and st.has_method("wind_to_dir"):
+		td = st.call("wind_to_dir")
+	var lat := Vector2(-td.y, td.x) * 45.0
+	for ln in [[sc, "départ"], [fc, "arrivée"]]:
+		var c: Vector2 = ln[0]
+		var q0 := _to_px(c - lat)
+		var q1 := _to_px(c + lat)
+		ci.draw_line(q0, q1, Color(0.95, 0.6, 0.3, a), maxf(1.5, 2.2 * _s), true)
+		ci.draw_circle(q0, 3.0 * _s, Color(0.95, 0.6, 0.3, a), true, -1.0, true)
+		ci.draw_circle(q1, 3.0 * _s, Color(0.95, 0.6, 0.3, a), true, -1.0, true)
+		_caps_text(ci, _to_px(c) + Vector2(0, 22.0 * _s), str(ln[1]).to_upper(), 13.0, Color(1, 1, 1, 0.85 * a))
+	# bouées numérotées
+	var fb := UITheme.font_bold()
+	var fs := maxi(8, roundi(13.0 * _s))
+	for i in marks.size():
+		var mp := _to_px(marks[i])
+		var hot := active and leg == i + 1
+		var rad := 11.0 * _s
+		if hot:
+			var pulse := 0.5 + 0.5 * sin(_time * 5.0)
+			ci.draw_circle(mp, rad + 8.0 * _s * pulse, Color(1, 1, 1, 0.45 * (1.0 - pulse)), false, maxf(1.0, 1.5 * _s), true)
+		ci.draw_circle(mp + Vector2(0, 1.5) * _s, rad + 1.5 * _s, Color(0, 0.02, 0.08, 0.4), true, -1.0, true)
+		ci.draw_circle(mp, rad + 1.5 * _s, Color.WHITE, true, -1.0, true)
+		ci.draw_circle(mp, rad, Color(0.85, 0.33, 0.30) if not hot else Color(0.95, 0.45, 0.35), true, -1.0, true)
+		var lbl := str(i + 1)
+		var tw := fb.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		ci.draw_string(fb, mp + Vector2(-tw * 0.5, fs * 0.36), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+
+func _paint_player(ci: CanvasItem) -> void:
+	var p := _player()
+	if p == null or not p.visible:
+		return
+	var pp := _to_px(Vector2(p.global_position.x, p.global_position.z))
+	var yaw := float(p.get("yaw")) if p.get("yaw") != null else p.rotation.y
+	var fwd := Vector2(-sin(yaw), -cos(yaw))
+	var nrm := Vector2(-fwd.y, fwd.x)
+	var pulse := fmod(_time * 0.8, 1.0)
+	ci.draw_arc(pp, (10.0 + 26.0 * pulse) * _s, 0.0, TAU, 48, Color(UITheme.CORAL, 0.7 * (1.0 - pulse)), maxf(1.0, 2.0 * _s), true)
+	var sz := 13.0 * _s
+	var tri := PackedVector2Array([pp + fwd * sz, pp - fwd * sz * 0.7 + nrm * sz * 0.68, pp - fwd * sz * 0.3, pp - fwd * sz * 0.7 - nrm * sz * 0.68])
+	var sh := PackedVector2Array()
+	for q in tri:
+		sh.append(q + Vector2(1.0, 2.0) * _s)
+	ci.draw_colored_polygon(sh, Color(0, 0.02, 0.08, 0.5))
+	ci.draw_colored_polygon(tri, Color.WHITE)
+	var inner := PackedVector2Array()
+	for q in tri:
+		inner.append(pp + (q - pp) * 0.55)
+	ci.draw_colored_polygon(inner, UITheme.CORAL)
+	_caps_text(ci, pp + Vector2(16.0 * _s, -12.0 * _s), "VOUS", 14.0, Color.WHITE, -1)
+
+# --- Dessin : panneaux ----------------------------------------------------------------
 
 func _fs(v: float) -> int:
 	return maxi(8, roundi(v * _s))
 
+## Avancée d'un élément de l'interface pendant la transition, avec un léger décalage.
+func _slide(delay: float) -> float:
+	return _ease(clampf((_t - delay) / maxf(0.01, 1.0 - delay), 0.0, 1.0))
+
+func _paint_ui(ci: CanvasItem) -> void:
+	_s = UITheme.ui_scale(self)
+	var m := 40.0 * _s
+	_paint_title(ci, Vector2(m, m), _slide(0.25))
+	_paint_legend(ci, _slide(0.35))
+	_paint_prophet(ci, _slide(0.3))
+	_paint_frise(ci, _slide(0.45))
+
+func _paint_title(ci: CanvasItem, p: Vector2, e: float) -> void:
+	var x := p.x - 40.0 * _s * (1.0 - e)
+	var a := e
+	var fb := UITheme.font_num()
+	var y := p.y + 34.0 * _s
+	_wtext(ci, fb, Vector2(x, y), MAP_NAME.to_upper(), _fs(42), a)
+	var x2 := p.x - 24.0 * _s * (1.0 - _slide(0.4))
+	_wtext(ci, UITheme.font(), Vector2(x2, y + 34.0 * _s), _mode_label(), _fs(24), a)
+	var kts := float(UITheme.sget("wind_kts", 18.0))
+	var fr := float(UITheme.sget("wind_from_deg", 250.0))
+	var h := _game_hour()
+	var info := "%d nds du %s · %d h %02d" % [roundi(kts), UITheme.cardinal(fr), int(h), int(fposmod(h, 1.0) * 60.0)]
+	_wtext(ci, UITheme.font(), Vector2(x2, y + 62.0 * _s), info, _fs(18), a, -1, Color(1, 1, 1, 0.8))
+
+## Haut droite : échelle de couleurs, nord et échelle de distance.
+func _paint_legend(ci: CanvasItem, e: float) -> void:
+	var m := 40.0 * _s
+	var w := 300.0 * _s
+	var x := size.x - m - w + 60.0 * _s * (1.0 - e)
+	var y := m + 10.0 * _s
+	var a := e
+	_soft_box(ci, Rect2(Vector2(x - 16.0 * _s, y - 26.0 * _s), Vector2(w + 32.0 * _s, 116.0 * _s)), a)
+	_wtext(ci, UITheme.font(), Vector2(x, y), "Vent (nœuds)", _fs(16), a)
+	var bar := Rect2(Vector2(x, y + 10.0 * _s), Vector2(w, 9.0 * _s))
+	var n := 60
+	for k in n:
+		var kts := 40.0 * k / n
+		var c := _windy(kts)
+		c.a = a
+		ci.draw_rect(Rect2(Vector2(bar.position.x + w * k / n, bar.position.y), Vector2(w / n + 1.0, bar.size.y)), c)
+	for kts in range(0, 41, 10):
+		_wtext(ci, UITheme.font(), Vector2(bar.position.x + w * kts / 40.0, bar.end.y + 19.0 * _s), str(kts), _fs(15), a, 0)
+	# échelle de distance
+	var z := _view_z()
+	var len_m := 100.0
+	for cand in [50.0, 100.0, 200.0, 250.0, 500.0, 1000.0]:
+		if cand * z <= 140.0 * _s:
+			len_m = cand
+	var sy := bar.end.y + 52.0 * _s
+	var sx := bar.end.x - len_m * z
+	var col := Color(1, 1, 1, a)
+	ci.draw_line(Vector2(sx, sy), Vector2(bar.end.x, sy), col, maxf(1.0, 2.0 * _s))
+	ci.draw_line(Vector2(sx, sy - 5.0 * _s), Vector2(sx, sy + 1.0), col, maxf(1.0, 2.0 * _s))
+	ci.draw_line(Vector2(bar.end.x, sy - 5.0 * _s), Vector2(bar.end.x, sy + 1.0), col, maxf(1.0, 2.0 * _s))
+	_wtext(ci, UITheme.font(), Vector2(sx - 8.0 * _s, sy + 5.0 * _s), "%d m" % int(len_m), _fs(15), a, 1)
+	# nord
+	var np := Vector2(bar.position.x + 12.0 * _s, sy - 4.0 * _s)
+	UITheme.arrow(ci, np, Vector2(0, -1), 22.0 * _s, 6.0 * _s, col)
+	_wtext(ci, UITheme.font_bold(), np + Vector2(14.0 * _s, 6.0 * _s), "N", _fs(16), a)
+
+## Bas gauche : prévisions WindProphet.
+func _paint_prophet(ci: CanvasItem, e: float) -> void:
+	if _rows.is_empty():
+		return
+	var m := 40.0 * _s
+	var pad := 18.0 * _s
+	var w := minf(size.x * 0.5, 820.0 * _s)
+	_label_w = 118.0 * _s
+	_head_h = 30.0 * _s
+	_row_h = 36.0 * _s
+	var title_h := 46.0 * _s
+	var foot_h := 26.0 * _s
+	var h := title_h + _head_h + _row_h * ROWS.size() + foot_h + pad
+	_wp_r = Rect2(Vector2(m, size.y - m - h + 80.0 * _s * (1.0 - e)), Vector2(w, h))
+	var a := e
+	_soft_box(ci, _wp_r, a)
+	var x0 := _wp_r.position.x + pad
+	var y0 := _wp_r.position.y
+	# logo texte
+	var ly := y0 + 32.0 * _s
+	var logo := _logo()
+	if logo != null:
+		var lh := 26.0 * _s
+		var lw := lh * float(logo.get_width()) / maxf(1.0, float(logo.get_height()))
+		ci.draw_texture_rect(logo, Rect2(Vector2(x0, ly - 22.0 * _s), Vector2(lw, lh)), false, Color(1, 1, 1, a))
+	else:
+		_wtext(ci, UITheme.font_bold(), Vector2(x0, ly), "WindProphet", _fs(24), a)
+	_wtext(ci, UITheme.font(), Vector2(_wp_r.end.x - pad, ly - 2.0 * _s), "Prévisions du jour", _fs(16), a, 1, Color(1, 1, 1, 0.8))
+	var caps := UITheme.font()
+	_tab_r = Rect2(Vector2(x0, y0 + title_h), Vector2(w - pad * 2.0, _head_h + _row_h * ROWS.size()))
+	_cell_w = (_tab_r.size.x - _label_w) / HOURS.size()
+	var gap := maxf(1.0, 1.5 * _s)
+	var fb := UITheme.font_bold()
+	# colonne de l'heure en cours
+	var nr := _col_rect(_now_i).grow(gap)
+	ci.draw_rect(nr, Color(1, 1, 1, 0.14 * a))
+	for i in _rows.size():
+		var cr := _col_rect(i)
+		var hc := Color(1, 1, 1, 0.75)
+		if i == _now_i or i == _shown():
+			hc = Color.WHITE
+		UITheme.text_mid(ci, fb, Vector2(cr.get_center().x, cr.position.y + _head_h * 0.5), "%dh" % _rows[i].hour, _fs(16), Color(hc, hc.a * a), 0)
+	for r in ROWS.size():
+		var key: String = ROWS[r]
+		var lyr := _tab_r.position.y + _head_h + _row_h * r + _row_h * 0.5
+		var lab: Array = ROW_LABELS[key]
+		var lt := str(lab[0]).capitalize() + ((" (" + str(lab[1]) + ")") if lab[1] != "" else "")
+		UITheme.text_mid(ci, caps, Vector2(_tab_r.position.x, lyr), lt, _fs(15), Color(1, 1, 1, 0.9 * a))
+		for i in _rows.size():
+			_draw_cell(ci, _cell(i, r).grow(-gap * 0.5), key, _rows[i], a)
+	var sh := _shown()
+	if sh >= 0:
+		ci.draw_rect(_col_rect(sh).grow(gap), Color(1, 1, 1, 0.9 * a), false, maxf(1.0, 2.0 * _s))
+	if _selected >= 0 and _selected < _rows.size() and _selected != sh:
+		ci.draw_rect(_col_rect(_selected).grow(gap), Color(1, 1, 1, 0.45 * a), false, maxf(1.0, _s))
+	var foot := "Survol : aperçu sur la carte · Double-clic ou Entrée : appliquer"
+	if sh >= 0:
+		foot = "Aperçu du vent à %d h · Double-clic ou Entrée : appliquer ces conditions" % _rows[sh].hour
+	UITheme.text(ci, UITheme.font(), Vector2(x0, _wp_r.end.y - 14.0 * _s), foot, _fs(15), Color(1, 1, 1, 0.75 * a))
+
 func _col_rect(i: int) -> Rect2:
-	return Rect2(Vector2(_table_r.position.x + _label_w + _cell_w * i, _table_r.position.y), Vector2(_cell_w, _table_r.size.y))
+	return Rect2(Vector2(_tab_r.position.x + _label_w + _cell_w * i, _tab_r.position.y), Vector2(_cell_w, _tab_r.size.y))
 
 func _cell(i: int, row: int) -> Rect2:
 	var c := _col_rect(i)
-	return Rect2(Vector2(c.position.x, _table_r.position.y + _head_h + _row_h * row), Vector2(_cell_w, _row_h))
+	return Rect2(Vector2(c.position.x, _tab_r.position.y + _head_h + _row_h * row), Vector2(_cell_w, _row_h))
 
-func _draw_table() -> void:
-	var caps := UITheme.font_caps(UITheme.px(2, _s))
-	var fb := UITheme.font_bold()
-	var gap := maxf(1.0, 2.0 * _s)
-	# Colonne de l'heure en cours, surlignée en turquoise
-	if _now_i >= 0 and _now_i < _rows.size():
-		var nr := _col_rect(_now_i).grow(gap)
-		draw_style_box(UITheme.panel_box(_s, Color(UITheme.TURQ, 0.10), Color(UITheme.TURQ, 0.8), 6.0), nr)
-	# En-têtes d'heures
-	for i in _rows.size():
-		var cr := _col_rect(i)
-		var hc := UITheme.TEXT_DIM
-		if i == _now_i:
-			hc = UITheme.TURQ
-		if i == _selected:
-			hc = UITheme.CORAL
-		elif i == _hover:
-			hc = UITheme.TEXT
-		UITheme.text_mid(self, fb, Vector2(cr.get_center().x, cr.position.y + _head_h * 0.5), "%d h" % _rows[i].hour, _fs(17), hc, 0)
-	# Lignes
-	for r in ROWS.size():
-		var key: String = ROWS[r]
-		var ly := _table_r.position.y + _head_h + _row_h * r + _row_h * 0.5
-		var lab: Array = ROW_LABELS[key]
-		UITheme.text_mid(self, caps, Vector2(_table_r.position.x, ly - 7.0 * _s), str(lab[0]).to_upper(), _fs(12), UITheme.TEXT_DIM)
-		if lab[1] != "":
-			UITheme.text_mid(self, UITheme.font(), Vector2(_table_r.position.x, ly + 11.0 * _s), str(lab[1]), _fs(12), UITheme.TEXT_FAINT)
-		for i in _rows.size():
-			var cell := _cell(i, r).grow(-gap * 0.5)
-			_draw_cell(cell, key, _rows[i])
-	# Survol et sélection
-	if _hover >= 0:
-		var hr := _col_rect(_hover).grow(gap)
-		draw_style_box(UITheme.panel_box(_s, Color(1, 1, 1, 0.04), UITheme.TEXT_DIM, 6.0), hr)
-	if _selected >= 0:
-		var sr := _col_rect(_selected).grow(gap)
-		draw_style_box(UITheme.panel_box(_s, Color(0, 0, 0, 0), UITheme.CORAL, 6.0), sr)
-		UITheme.text(self, caps, Vector2(sr.get_center().x, sr.end.y + (38.0 if _selected == _now_i else 22.0) * _s), "APPLIQUÉ", _fs(11), UITheme.CORAL, 0)
-	if _now_i >= 0 and _now_i < _rows.size():
-		var nc := _col_rect(_now_i)
-		UITheme.text(self, caps, Vector2(nc.get_center().x, nc.end.y + 22.0 * _s), "MAINTENANT", _fs(11), UITheme.TURQ, 0)
-
-func _draw_cell(r: Rect2, key: String, d: Dictionary) -> void:
+func _draw_cell(ci: CanvasItem, r: Rect2, key: String, d: Dictionary, a: float) -> void:
 	var fb := UITheme.font_bold()
 	var c := r.get_center()
 	match key:
 		"wind", "gust":
 			var v: float = d[key]
-			var bg := UITheme.wind_color(v)
-			draw_rect(r, bg)
-			UITheme.text_mid(self, fb, c, str(roundi(v)), _fs(19), UITheme.ink_on(bg), 0)
+			var bg := _windy(v)
+			ci.draw_rect(r, Color(bg, a))
+			var ink := UITheme.ink_on(bg)
+			UITheme.text_mid(ci, fb, c, str(roundi(v)), _fs(19 if key == "wind" else 16), Color(ink, a), 0)
 		"dir":
-			draw_rect(r, Color(1, 1, 1, 0.03))
 			var b := deg_to_rad(float(d.dir) + 180.0)
-			var dv := Vector2(sin(b), -cos(b))
-			UITheme.arrow(self, c + Vector2(0, -4.0 * _s), dv, 24.0 * _s, 6.0 * _s, UITheme.TEXT)
-			UITheme.text(self, UITheme.font(), Vector2(c.x, r.end.y - 4.0 * _s), UITheme.cardinal(d.dir), _fs(10), UITheme.TEXT_FAINT, 0)
+			UITheme.arrow(ci, c + Vector2(0, -3.0 * _s), Vector2(sin(b), -cos(b)), 20.0 * _s, 5.5 * _s, Color(UITheme.TEXT, a))
+			UITheme.text(ci, UITheme.font(), Vector2(c.x, r.end.y - 1.0 * _s), UITheme.cardinal(d.dir), _fs(11), Color(1, 1, 1, 0.7 * a), 0)
 		"swell":
 			var sw: float = d.swell
-			draw_rect(r, Color(UITheme.TURQ, 0.05 + 0.12 * clampf(sw / 3.0, 0.0, 1.0)))
-			UITheme.text_mid(self, fb, c, UITheme.fr(sw), _fs(17), UITheme.TEXT, 0)
-		"period":
-			draw_rect(r, Color(1, 1, 1, 0.03))
-			UITheme.text_mid(self, fb, c, str(roundi(d.period)), _fs(17), UITheme.TEXT, 0)
+			UITheme.text_mid(ci, fb, c, UITheme.fr(sw), _fs(16), Color(1, 1, 1, a), 0)
 		"temp":
 			var t: float = d.temp
-			var tc := Color(0.35, 0.55, 0.85).lerp(UITheme.CORAL, clampf((t - 10.0) / 14.0, 0.0, 1.0))
-			draw_rect(r, Color(tc, 0.28))
-			UITheme.text_mid(self, fb, c, str(roundi(t)), _fs(17), UITheme.TEXT, 0)
-		"cloud":
-			var cl: float = d.cloud
-			var g := lerpf(0.05, 0.55, cl / 100.0)
-			draw_rect(r, Color(0.85, 0.88, 0.92, g * 0.6))
-			UITheme.text_mid(self, fb, c, str(roundi(cl)), _fs(16), UITheme.TEXT if cl < 60.0 else UITheme.TEXT, 0)
+			UITheme.text_mid(ci, fb, c, str(roundi(t)) + "°", _fs(16), Color(1, 1, 1, a), 0)
 
-func _draw_legend() -> void:
-	var y := _table_r.end.y + 54.0 * _s
-	var x := _table_r.position.x + _label_w
-	var w := _table_r.size.x - _label_w
-	UITheme.text_mid(self, UITheme.font_caps(UITheme.px(2, _s)), Vector2(_table_r.position.x, y + 5.0 * _s), "ÉCHELLE", _fs(11), UITheme.TEXT_FAINT)
-	var n := 40
-	for k in n:
-		var kts := 40.0 * k / n
-		draw_rect(Rect2(Vector2(x + w * k / n, y), Vector2(w / n + 1.0, 10.0 * _s)), UITheme.wind_color(kts))
-	for kts in range(0, 41, 5):
-		var tx := x + w * kts / 40.0
-		UITheme.text(self, UITheme.font(), Vector2(tx, y + 30.0 * _s), str(kts), _fs(12), UITheme.TEXT_DIM, 0)
-	UITheme.text(self, UITheme.font(), Vector2(x + w, y + 48.0 * _s), "nœuds", _fs(12), UITheme.TEXT_FAINT, 1)
+## Bas droite : frise des heures, curseur orange arrondi sur l'heure actuelle.
+func _paint_frise(ci: CanvasItem, e: float) -> void:
+	var m := 40.0 * _s
+	var x0 := _wp_r.end.x + 44.0 * _s
+	var x1 := size.x - m
+	if x1 - x0 < 200.0 * _s:
+		x0 = x1 - 200.0 * _s
+	var y := size.y - m - 26.0 * _s + 60.0 * _s * (1.0 - e)
+	_frise_r = Rect2(Vector2(x0, y - 30.0 * _s), Vector2(x1 - x0, 60.0 * _s))
+	var a := e
+	_soft_box(ci, Rect2(Vector2(x0 - 16.0 * _s, y - 84.0 * _s), Vector2(x1 - x0 + 32.0 * _s, 130.0 * _s)), a)
+	var caps := UITheme.font()
+	# rappel des commandes au-dessus de la frise
+	var hints := ["Glisser : déplacer", "Molette : zoom", "Espace : recentrer", "Pg↑/Pg↓ : heure", UITheme.keys_label(["carte"]) + " : fermer"]
+	var hy := y - 54.0 * _s
+	var hx := x1
+	for i in range(hints.size() - 1, -1, -1):
+		var tw := UITheme.text(ci, caps, Vector2(hx, hy), hints[i], _fs(16), Color(1, 1, 1, 0.85 * a), 1)
+		hx -= tw + 22.0 * _s
+	var h0 := float(HOURS[0])
+	var h1 := float(HOURS[HOURS.size() - 1])
+	var to_x := func(h: float) -> float:
+		return lerpf(x0 + 12.0 * _s, x1 - 12.0 * _s, (h - h0) / (h1 - h0))
+	ci.draw_line(Vector2(x0, y), Vector2(x1, y), Color(1, 1, 1, 0.55 * a), maxf(1.0, 2.0 * _s), true)
+	for i in HOURS.size():
+		var hx2: float = to_x.call(float(HOURS[i]))
+		var hot := i == _shown()
+		ci.draw_line(Vector2(hx2, y - 4.0 * _s), Vector2(hx2, y + 4.0 * _s), Color(1, 1, 1, 0.5 * a), maxf(1.0, 1.5 * _s))
+		if i < _rows.size():
+			# pastille de couleur du vent prévu
+			var wc := _windy(float(_rows[i].wind))
+			ci.draw_rect(Rect2(Vector2(hx2 - 10.0 * _s, y + 8.0 * _s), Vector2(20.0 * _s, 5.0 * _s)), Color(wc, a))
+		UITheme.text(ci, UITheme.font_bold(), Vector2(hx2, y + 32.0 * _s), "%dh" % HOURS[i], _fs(16), Color(1, 1, 1, (1.0 if hot else 0.8) * a), 0)
+		if hot:
+			ci.draw_circle(Vector2(hx2, y), 6.0 * _s, Color(1, 1, 1, a), false, maxf(1.0, 2.0 * _s), true)
+	# curseur de l'heure actuelle
+	var gh := clampf(_game_hour(), h0, h1)
+	var cx: float = to_x.call(gh)
+	var lbl := "%d:%02d" % [int(gh), int(fposmod(gh, 1.0) * 60.0)]
+	var bf := UITheme.font_bold()
+	var bfs := _fs(14)
+	var bw := bf.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x + 18.0 * _s
+	var bh := 22.0 * _s
+	var pill := Rect2(Vector2(cx - bw * 0.5, y - bh * 0.5 - 18.0 * _s), Vector2(bw, bh))
+	var orange := Color(0.97, 0.62, 0.30, a)
+	ci.draw_rect(pill, orange)
+	UITheme.text_mid(ci, bf, pill.get_center(), lbl, bfs, Color(0.08, 0.05, 0.02, a), 0)
+	ci.draw_line(Vector2(cx, pill.end.y), Vector2(cx, y), orange, maxf(1.0, 2.0 * _s))
+	ci.draw_circle(Vector2(cx, y), 4.0 * _s, orange, true, -1.0, true)
 
-func _draw_map() -> void:
-	var r := _map_r
-	draw_rect(r, Color(0.05, 0.13, 0.21))
-	var to_px := func(wp: Vector2) -> Vector2:
-		return r.position + (wp - _view.position) / _view.size * r.size
-	var src := Rect2()
-	if _map_style != null and _view.size.x > 1.0:
-		var ts := _map_style.get_size()
-		src = Rect2((_view.position - _map_rect.position) / _map_rect.size * ts, _view.size / _map_rect.size * ts)
-		draw_texture_rect_region(_map_style, r, src)
-	# Aperçu de l'heure survolée : rotation et force relative.
-	var rot := 0.0
-	var ratio := 1.0
-	var shown := _hover if _hover >= 0 else _selected
-	if shown >= 0 and shown < _rows.size():
-		var cur_dir := float(UITheme.sget("wind_from_deg", 250.0))
-		var cur_kts := maxf(1.0, float(UITheme.sget("wind_kts", 18.0)))
-		rot = deg_to_rad(float(_rows[shown].dir) - cur_dir)
-		ratio = float(_rows[shown].wind) / cur_kts
-	var ft := _field_texture(ratio)
-	if ft != null:
-		draw_texture_rect(ft, r, false)
-	var cell := r.size.x / GRID_N
-	for a in _arrows:
-		var wv: Vector2 = (a[1] as Vector2).rotated(rot) * ratio
-		var p: Vector2 = to_px.call(a[0])
-		var kts := wv.length() / 0.514444
-		var l := cell * clampf(0.4 + kts / 45.0, 0.4, 0.95)
-		UITheme.arrow(self, p + Vector2(1, 1.5) * _s, wv, l, maxf(2.0, 4.0 * _s), Color(0, 0.02, 0.06, 0.45))
-		UITheme.arrow(self, p, wv, l, maxf(2.0, 4.0 * _s), Color(1, 1, 1, 0.92))
-	# planchiste
-	var pp := _player_pos()
-	if pp != Vector2.INF and _view.has_point(pp):
-		var q: Vector2 = to_px.call(pp)
-		var pulse := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) / 1000.0 * 3.0)
-		draw_circle(q, (9.0 + 4.0 * pulse) * _s, Color(UITheme.CORAL, 0.25 * (1.0 - pulse) + 0.1), true, -1.0, true)
-		draw_circle(q, 5.5 * _s, Color.WHITE, true, -1.0, true)
-		draw_circle(q, 4.0 * _s, UITheme.CORAL, true, -1.0, true)
-		UITheme.text(self, UITheme.font_caps(UITheme.px(1, _s)), q + Vector2(10.0 * _s, -8.0 * _s), "VOUS", _fs(10), UITheme.TEXT, -1)
-	draw_style_box(UITheme.panel_box(_s, Color(0, 0, 0, 0), UITheme.LINE_STRONG, 6.0), r)
-	UITheme.text_mid(self, UITheme.font_bold(), Vector2(r.end.x - 16.0 * _s, r.position.y + 18.0 * _s), "N", _fs(14), UITheme.TEXT, 0)
-	var cap := "VENT EN DIRECT"
-	if shown >= 0 and shown < _rows.size():
-		cap = "VENT À %d H" % _rows[shown].hour
-	UITheme.text(self, UITheme.font_caps(UITheme.px(2, _s)), Vector2(r.position.x, r.position.y - 12.0 * _s), cap, _fs(12), UITheme.TEXT_DIM)
-
-# --- Entrées ----------------------------------------------------------------
+# --- Entrées ------------------------------------------------------------------------
 
 func _col_at(p: Vector2) -> int:
-	var head := Rect2(_table_r.position + Vector2(_label_w, 0), Vector2(_table_r.size.x - _label_w, _table_r.size.y))
-	if not head.has_point(p) or _cell_w <= 0.0:
+	var r := Rect2(_tab_r.position + Vector2(_label_w, 0), Vector2(_tab_r.size.x - _label_w, _tab_r.size.y))
+	if _cell_w <= 0.0 or not r.has_point(p):
 		return -1
-	return clampi(int((p.x - head.position.x) / _cell_w), 0, _rows.size() - 1)
+	return clampi(int((p.x - r.position.x) / _cell_w), 0, _rows.size() - 1)
+
+func _frise_at(p: Vector2) -> int:
+	if not _frise_r.has_point(p):
+		return -1
+	var u := (p.x - _frise_r.position.x - 12.0 * _s) / maxf(1.0, _frise_r.size.x - 24.0 * _s)
+	return clampi(roundi(u * (HOURS.size() - 1)), 0, _rows.size() - 1)
+
+func _over_panel(p: Vector2) -> bool:
+	return _wp_r.has_point(p) or _frise_r.has_point(p)
 
 func _gui_input(e: InputEvent) -> void:
+	if _closing or not visible:
+		return
 	if e is InputEventMouseMotion:
-		var h := _col_at(e.position)
+		var mm := e as InputEventMouseMotion
+		if _dragging:
+			_tc = _clamp_center(_tc - mm.relative / _view_z(), _tz)
+			_cam_c = _tc
+		var h := _col_at(mm.position)
+		if h < 0:
+			h = _frise_at(mm.position)
 		if h != _hover:
 			_hover = h
-			queue_redraw()
-	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		var c := _col_at(e.position)
-		if c >= 0:
-			_apply(c)
-			accept_event()
+		accept_event()
+	elif e is InputEventMouseButton:
+		var mb := e as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			_zoom_at(mb.position, 1.18)
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			_zoom_at(mb.position, 1.0 / 1.18)
+		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and _over_panel(mb.position):
+			var c := _col_at(mb.position)
+			var from_frise := c < 0
+			if from_frise:
+				c = _frise_at(mb.position)
+			if c >= 0:
+				var now := Time.get_ticks_msec()
+				if not from_frise and (mb.double_click or (c == _last_click_i and now - _last_click_ms < 400)):
+					_apply(c)
+				else:
+					_pin = -1 if _pin == c else c
+				_last_click_ms = now
+				_last_click_i = c
+		elif (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_MIDDLE or mb.button_index == MOUSE_BUTTON_RIGHT):
+			_dragging = mb.pressed
+			if mb.pressed:
+				_tc = _cam_c
+				_tz = _cam_z
+		accept_event()
 
 func _input(e: InputEvent) -> void:
-	if not visible:
+	if not visible or _closing:
 		return
-	if e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause"):
-		_close()
+	if e.is_action_pressed("ui_cancel") or e.is_action_pressed("pause") or e.is_action_pressed("carte"):
+		close()
 		get_viewport().set_input_as_handled()
-	elif e.is_action_pressed("ui_left") and not _rows.is_empty():
-		_hover = posmod((_hover if _hover >= 0 else maxi(_selected, 0)) - 1, _rows.size())
-		queue_redraw()
-	elif e.is_action_pressed("ui_right") and not _rows.is_empty():
-		_hover = posmod((_hover if _hover >= 0 else maxi(_selected, -1)) + 1, _rows.size())
-		queue_redraw()
-	elif e.is_action_pressed("ui_accept") and _hover >= 0 and not _close_btn.has_focus():
-		_apply(_hover)
+		return
+	var handled := false
+	if e is InputEventKey and e.pressed:
+		var k := (e as InputEventKey).physical_keycode
+		match k:
+			KEY_SPACE, KEY_HOME, KEY_C:
+				_recenter()
+				handled = true
+			KEY_PAGEUP:
+				_step_hour(1)
+				handled = true
+			KEY_PAGEDOWN:
+				_step_hour(-1)
+				handled = true
+			KEY_ENTER, KEY_KP_ENTER:
+				_apply(_shown())
+				handled = true
+			KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_W, KEY_A, KEY_S, KEY_D, KEY_EQUAL, KEY_MINUS, KEY_KP_ADD, KEY_KP_SUBTRACT:
+				handled = true
+	elif e is InputEventJoypadButton and e.pressed:
+		match (e as InputEventJoypadButton).button_index:
+			JOY_BUTTON_Y:
+				_recenter()
+			JOY_BUTTON_RIGHT_SHOULDER:
+				_step_hour(1)
+			JOY_BUTTON_LEFT_SHOULDER:
+				_step_hour(-1)
+			JOY_BUTTON_A:
+				_apply(_shown())
+		handled = true
+	elif e is InputEventJoypadMotion:
+		handled = true
+	if handled:
 		get_viewport().set_input_as_handled()
 
-func _apply(i: int) -> void:
-	var d: Dictionary = _rows[i]
-	_selected = i
-	var w: float = d.wind
-	var gust_pct := clampf((float(d.gust) / maxf(w, 0.1) - 1.0) * 100.0, 0.0, 60.0)
-	var wind := clampf(roundf(w), 6.0, 40.0)
-	var dir := fposmod(roundf(float(d.dir)), 360.0)
-	var sw := clampf(snappedf(float(d.swell), 0.1), 0.0, 3.0)
-	gust_pct = roundf(gust_pct)
-	apply_conditions.emit(wind, dir, gust_pct, sw)
-	# Si main applique ces valeurs dans Settings, on garde le même tableau à la réouverture.
-	_applied_sig = "%.1f|%.0f|%.0f|%.2f" % [wind, dir, gust_pct, sw]
-	queue_redraw()
-
-func _close() -> void:
-	if not visible:
+func _step_hour(d: int) -> void:
+	if _rows.is_empty():
 		return
-	visible = false
-	closed.emit()
+	var cur := _pin if _pin >= 0 else _now_i
+	_pin = clampi(cur + d, 0, _rows.size() - 1)
+	if _pin == _now_i:
+		_pin = -1

@@ -56,6 +56,7 @@ var _hang := 0.0   # rappel sévère à grande vitesse
 var _hooked := false
 var _crouch := 0.0
 var _back := 0.0  # saut : buste penché vers l'arrière de la planche (0..1)
+var _tuck_d := 0.0  # saut : genoux groupés, la planche remonte de cette hauteur sous le bassin
 var _absorb := 0.0  # tangage de la planche (rad) que la jambe arrière amortit
 var _ha := Vector3.ZERO
 var _hb := Vector3.ZERO
@@ -322,6 +323,7 @@ func update_pose(p: Dictionary) -> void:
 	_crouch = clampf(float(p.get("crouch", _crouch)), 0.0, 1.0)
 	_back = clampf(float(p.get("back_lean", 0.0)), 0.0, 1.0)
 	_absorb = clampf(float(p.get("absorb", 0.0)), -0.1, 0.1)
+	_tuck_d = clampf(float(p.get("tuck", 0.0)), 0.0, 0.5)
 	var h: Array = p.get("harness", EMPTY)
 	if h.size() >= 2:
 		_ha = h[0]
@@ -360,7 +362,8 @@ func _solve() -> void:
 	var bh := _bh
 	var flat_f := 1.0
 	var flat_b := 1.0
-	var fdir_f := Vector3(-s * 0.55, 0.0, -0.84).normalized()
+	# pied avant dans l'axe du strap avant (sangle en V, voir Gear._build_hardware)
+	var fdir_f := Vector3(-s * 0.78, 0.0, -0.62).normalized()
 	var fdir_b := Vector3(-s * 0.97, 0.0, -0.25).normalized()
 	var body_xf := Transform3D.IDENTITY
 
@@ -394,27 +397,39 @@ func _solve() -> void:
 		# en l'air, on borde : le buste part en arrière, le bassin recule et descend
 		tup = (tup + Vector3(0.0, 0.0, 0.75 * _back)).normalized()
 		pelvis += Vector3(0.0, -0.08 * _back, 0.14 * _back)
+	if _tuck_d > 0.0:
+		# la planche est remontée sous lui : le bassin descend d'autant dans le repère planche
+		pelvis.y -= _tuck_d
+		tup = (tup + Vector3(0.0, 0.0, 0.25 * _tuck_d)).normalized()
 
 	match kind:
 		"water":
-			var ph := t * TAU
-			var kick := sin(ph * 2.0) * 0.1
-			pelvis = Vector3(s * 0.8, -0.5 + sin(ph) * 0.03, 0.2)
-			tup = Vector3(-s * 0.35, 1.0, 0.05).normalized()
-			ff = pelvis + Vector3(-s * 0.1, -0.86, -0.2 + kick)
-			bf = pelvis + Vector3(s * 0.08, -0.82, 0.22 - kick)
-			fh = Vector3(s * 0.31, 0.1, -0.05)
-			bh = pelvis + Vector3(s * 0.25, 0.48, 0.5)
-			fdir_f = Vector3(-s * 0.2, -0.8, -0.3).normalized()
-			fdir_b = Vector3(-s * 0.2, -0.8, 0.2).normalized()
+			# à la nage, au vent de la planche, sous le wishbone : la tête hors de l'eau, les bras
+			# levés tiennent la voile au-dessus de l'eau, les jambes battent derrière
+			var tm := Time.get_ticks_msec() * 0.001
+			pelvis = _swim_pelvis(fh, bh, s, tm)
+			var sc_t := (fh + bh) * 0.5 + Vector3(0.0, -0.45, 0.25)
+			tup = (sc_t - pelvis).normalized()
+			if tup.y < 0.55:
+				tup = Vector3(tup.x, 0.55, tup.z).normalized()
+			var kick := sin(tm * 5.5) * 0.14
+			ff = pelvis + Vector3(-s * 0.12, -0.55, 0.6 + kick)
+			bf = pelvis + Vector3(s * 0.12, -0.55, 0.6 - kick)
+			fdir_f = Vector3(0.0, -0.5, 0.85).normalized()
+			fdir_b = fdir_f
 			flat_f = 0.0
 			flat_b = 0.0
 		"waterstart":
 			# Dans l'eau au vent, pied arrière sur la planche, voile tenue au-dessus de la tête ;
 			# la voile tire le planchiste qui remonte sur la planche puis pose le pied avant.
 			var k := smoothstep(0.25, 0.95, t)
-			var pw := bf + Vector3(s * 0.55, -0.52 + 0.12 * smoothstep(0.0, 0.3, t), 0.15)
+			var tm := Time.get_ticks_msec() * 0.001
+			var pw := _swim_pelvis(fh, bh, s, tm).lerp(bf + Vector3(s * 0.55, -0.4, 0.15), smoothstep(0.0, 0.35, t))
 			var uw := Vector3(s * 0.45, 0.88, 0.05).normalized()
+			# le pied arrière remonte de l'eau sur la planche au début
+			var bw := pw + Vector3(s * 0.12, -0.55, 0.6)
+			bf = bw.lerp(bf, smoothstep(0.0, 0.3, t))
+			flat_b = smoothstep(0.15, 0.3, t)
 			pelvis = pw.lerp(pelvis, k)
 			tup = uw.lerp(tup, k).normalized()
 			var kf := smoothstep(0.45, 0.85, t)
@@ -538,6 +553,15 @@ func _solve() -> void:
 		var hook := body_xf * (_torso_mi.transform * HOOK_LOCAL)
 		_stretch(_line_a, hook, _ha)
 		_stretch(_line_b, hook, _hb)
+
+
+## Bassin du nageur : sous les mains (qui tiennent le wishbone), un peu derrière, dans l'eau.
+func _swim_pelvis(fh: Vector3, bh: Vector3, s: float, tm: float) -> Vector3:
+	var hm := (fh + bh) * 0.5
+	var x := clampf(hm.x, -1.5, 1.5)
+	if absf(x) < 0.55:
+		x = s * 0.55
+	return Vector3(x + s * 0.1, -0.78 + sin(tm * 1.3) * 0.03, clampf(hm.z, -0.6, 1.2) + 0.35)
 
 
 ## Axe des épaules (vers la main avant), perpendiculaire au torse.

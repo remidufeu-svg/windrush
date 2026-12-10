@@ -30,6 +30,7 @@ const LABELS := {
 	"camera_shake": "Tremblement de caméra",
 	"rider": "Planchiste",
 	"props": "Éléments du décor",
+	"rocks_detail": "Rochers détaillés",
 	"msaa": "Anticrénelage MSAA",
 	"fxaa": "Anticrénelage FXAA",
 	"taa": "Anticrénelage TAA",
@@ -45,7 +46,7 @@ const GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves"]],
 	["Ciel et lumière", ["clouds", "fog", "volumetric_fog", "shadows", "ssao", "glow"]],
 	["Image", ["grading", "vignette", "grain", "chromatic", "msaa", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
-	["Effets et scène", ["speed_lines", "spray", "wake", "camera_shake", "rider", "props", "weather_fx", "sun_rays"]],
+	["Effets et scène", ["speed_lines", "spray", "wake", "camera_shake", "rider", "props", "rocks_detail", "weather_fx", "sun_rays"]],
 ]
 
 var _s := 1.0

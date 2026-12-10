@@ -22,6 +22,8 @@ var _map_rect := Rect2()
 var _s := 1.0
 var _time := 0.0
 var _planing_glow := 0.0
+var _plane_flash := -1.0   # temps depuis le passage au planing (-1 : rien)
+var _was_plane := false
 var _fps_smooth := 0.0
 var _map_white: ImageTexture = null
 var _lighthouse := Vector2.INF
@@ -174,6 +176,16 @@ func _process(delta: float) -> void:
 		_hint_t += delta
 		queue_redraw()
 	_planing_glow = move_toward(_planing_glow, 1.0 if _f("planing") > 0.6 else 0.0, delta * 4.0)
+	var on_plane := _f("planing") > 0.6 and str(_d.get("state", "")) == "sailing"
+	if on_plane and not _was_plane:
+		_plane_flash = 0.0
+	_was_plane = on_plane
+	if _plane_flash >= 0.0:
+		_plane_flash += delta
+		if _plane_flash > 2.0:
+			_plane_flash = -1.0
+	if _plane_flash >= 0.0 or _planing_glow > 0.0:
+		queue_redraw()
 	var i := _notifs.size() - 1
 	while i >= 0:
 		_notifs[i].t += delta
@@ -277,6 +289,7 @@ func _draw() -> void:
 		_draw_mark_pointer()
 		_draw_prompt(vp)
 		_draw_pops(vp)
+		_draw_planing(vp)
 	_draw_notifs(vp)
 
 # --- Bas gauche : vitesse, jauge, pictos, alertes ------------------------------
@@ -450,11 +463,8 @@ func _draw_jibe(pos: Vector2, j: Dictionary) -> float:
 		msg = "voile changée"
 		col = WHITE
 	elif inside:
-		msg = "changez la voile : E"
+		msg = "la voile passe devant"
 		col = WHITE
-	elif phi > wmax:
-		msg = "trop tard"
-		col = WHITE.lerp(UITheme.CORAL, 0.6)
 	_t(Vector2(c.x + rad + _p(12), c.y), msg, 14, col, -1, 1)
 	return c.y - rad
 
@@ -1229,3 +1239,44 @@ func _draw_gust(vp: Vector2) -> void:
 			pts.append(Vector2(ix + drift + u * ln, yy + sin(u * TAU) * _p(1.3)))
 		draw_polyline(pts, Color(SHADE, SHADE.a * a), maxf(1.0, _p(1.5)) + maxf(1.5, _p(2)), true)
 		draw_polyline(pts, col, maxf(1.0, _p(1.5)), true)
+
+
+# --- Planing : bandeau au déjaugeage, puis pastille tant qu'on plane ---------------------
+
+func _draw_planing(vp: Vector2) -> void:
+	var cx := vp.x * 0.5
+	# éclat au passage au planing : le mot arrive en glissant, traits de vitesse de part et d'autre
+	if _plane_flash >= 0.0:
+		var k := _plane_flash
+		var a := clampf(k / 0.12, 0.0, 1.0) * clampf((1.6 - k) / 0.5, 0.0, 1.0)
+		var y := vp.y * 0.3
+		var slide := (1.0 - ease(clampf(k / 0.35, 0.0, 1.0), 0.25)) * _p(90)
+		var col := Color(WHITE.lerp(UITheme.TURQ, 0.25), a)
+		var w := _t(Vector2(cx - slide, y), "PLANING", 46.0, col, 0, 3)
+		for i in 5:
+			var ly := y - _p(30) + _p(9) * i
+			var len := _p(40 + 26 * ((i * 37) % 5))
+			var run := ease(clampf(k / 0.5, 0.0, 1.0), 0.3) * _p(60)
+			var x0 := cx - w * 0.5 - _p(18) - run
+			draw_line(Vector2(x0 - len, ly), Vector2(x0, ly), Color(UITheme.TURQ, 0.55 * a), maxf(1.5, _p(2)), true)
+			var x1 := cx + w * 0.5 + _p(18) + run
+			draw_line(Vector2(x1, ly), Vector2(x1 + len * 0.6, ly), Color(UITheme.TURQ, 0.3 * a), maxf(1.0, _p(1.5)), true)
+	# pastille discrète en bas au centre, chevrons qui défilent
+	if _planing_glow > 0.01:
+		var a2 := _planing_glow
+		var y2 := vp.y - _p(64)
+		var bw := _p(150)
+		var bh := _p(30)
+		var r := Rect2(cx - bw * 0.5, y2 - bh * 0.5, bw, bh)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.02, 0.12, 0.13, 0.55 * a2)
+		sb.border_color = Color(UITheme.TURQ, 0.85 * a2)
+		sb.set_border_width_all(maxi(1, roundi(_p(1.5))))
+		sb.set_corner_radius_all(0)
+		draw_style_box(sb, r)
+		_t(Vector2(cx + _p(8), y2 + _p(6)), "planing", 14.0, Color(WHITE, a2), 0, 2)
+		for i in 3:
+			var ph := fposmod(_time * 2.2 - i * 0.33, 1.0)
+			var x := r.position.x + _p(16) + _p(7) * i
+			var ca := Color(UITheme.TURQ, a2 * (0.3 + 0.7 * ph))
+			draw_polyline(PackedVector2Array([Vector2(x, y2 - _p(5)), Vector2(x + _p(5), y2), Vector2(x, y2 + _p(5))]), ca, maxf(1.5, _p(2)), true)

@@ -41,7 +41,28 @@ func _ready() -> void:
 		["asset_9_carenes", _scene_boards_bottom, Vector3(0.0, 5.6, -0.1), Vector3(0, 0, -0.11), 42.0],
 		["asset_10_bouts_harnais", _scene_full.bind("slalom", "slalom", false, true), Vector3(1.6, 0.55, 1.9), Vector3(0.1, 0.9, 0.5), 40.0],
 		["asset_5_rider_cheveux_straps", _scene_full.bind("race", "rocket"), Vector3(2.3, 1.75, 2.0), Vector3(0.1, 1.05, 0.35), 48.0],
+		["asset_11_pied_de_mat", _scene_full.bind("slalom", "slalom", false), Vector3(0.26, 0.33, -0.36), Vector3(0, 0.18, -0.135), 32.0],
+		["asset_12_tete_wishbone", _scene_full.bind("slalom", "slalom", false), Vector3(0.55, 1.75, -0.55), Vector3(0, 1.44, -0.12), 34.0],
+		["asset_14_meshy_planing_3q", _scene_meshy, Vector3(4.2, 2.2, -3.2), Vector3(0.3, 1.0, 0.2), 50.0],
+		["asset_15_meshy_planing_face", _scene_meshy, Vector3(4.6, 1.3, 0.6), Vector3(0.4, 1.0, 0.1), 45.0],
+		["asset_16_meshy_planing_arriere", _scene_meshy, Vector3(2.4, 1.8, 4.4), Vector3(0.4, 1.0, 0.0), 48.0],
+		["asset_17_meshy_planing_gros_plan", _scene_meshy, Vector3(1.9, 1.5, -0.9), Vector3(0.45, 1.05, 0.25), 42.0],
+		["asset_19_meshy_planing_profil", _scene_meshy, Vector3(0.45, 1.15, 4.8), Vector3(0.45, 1.0, 0.0), 40.0],
+		["asset_20_meshy_main_avant", _scene_meshy, Vector3(1.25, 1.75, -0.35), Vector3(0.36, 1.33, 0.45), 30.0],
+		["asset_21_meshy_pied_avant", _scene_meshy, Vector3(0.75, 0.75, -0.15), Vector3(0.2, 0.2, 0.32), 34.0],
+		["asset_22_meshy_pieds_dessus", _scene_meshy, Vector3(0.15, 1.9, 0.75), Vector3(0.15, 0.15, 0.6), 34.0],
+		["asset_18_meshy_saut_groupe", _scene_meshy.bind(1.0), Vector3(4.6, 2.4, 0.9), Vector3(0.3, 2.2, 0.2), 48.0],
+		["asset_13_bout_wishbone", _scene_full.bind("slalom", "slalom", false, true), Vector3(1.7, 1.55, 1.3), Vector3(0, 1.4, 1.7), 36.0],
 	]
+	var only := OS.get_environment("SHOW_ONLY")
+	if only != "":
+		var keep: Array = []
+		for ent: Array in _sets:
+			for k in only.split(","):
+				if str(ent[0]).contains(k):
+					keep.append(ent)
+					break
+		_sets = keep
 	_next()
 
 func _clear() -> void:
@@ -106,6 +127,29 @@ func _scene_full(sail: String, board_model: String, rider_on := true, show_sail 
 		"front_hand": hull.to_local(hands["front"]), "back_hand": hull.to_local(hands["back"]),
 		"hip_out": 0.9, "hang": 0.9, "hooked": true, "crouch": 0.0, "back_lean": 0.0,
 		"harness": [hull.to_local(hp[0]), hull.to_local(hp[1])]})
+
+func _scene_meshy(tuck := 0.0) -> void:
+	var hull := Node3D.new()
+	_root.add_child(hull)
+	hull.position.y = tuck * 0.32 + tuck * 1.2
+	hull.rotation.x = -0.25 * tuck
+	var b := Gear.build_board(Color(1.0, 0.42, 0.18), 44.0, "rocket")
+	hull.add_child(b)
+	Gear.set_mast_foot(b, 0.5)
+	var mf := Gear.MAST_TRACK_BACK.lerp(Gear.MAST_TRACK_FRONT, 0.5)
+	var r := _rig("slalom", hull, mf, 0.35, 0.5)
+	r.set_hooked(true)
+	r.set_state(1.0, 0.35, 0.6, 0.3, 0.5, 0.0)
+	var rd: Node3D = preload("res://scripts/player/meshy_rider.gd").new()
+	hull.add_child(rd)
+	var hands := r.hand_targets(1.0)
+	var hp := r.harness_points(1.0)
+	rd.update_pose({"side": 1.0, "front_foot": Gear.STRAP_FRONT, "back_foot": Gear.STRAP_BACK,
+		"front_hand": hull.to_local(hands["front"]), "back_hand": hull.to_local(hands["back"]),
+		"hip_out": 0.9, "hang": 0.9, "hooked": tuck == 0.0, "crouch": 0.75 * tuck, "tuck": 0.32 * tuck,
+		"back_lean": 0.4 * tuck,
+		"harness": [hull.to_local(hp[0]), hull.to_local(hp[1])]})
+	print("IK mains ", rd.get("reach_error"), " pieds ", rd.get("foot_error"), " prises ", hull.to_local(hands["front"]), hull.to_local(hands["back"]))
 
 func _scene_sails() -> void:
 	var models := ["slalom", "race", "rafale"]

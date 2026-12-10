@@ -105,6 +105,7 @@ func _build_streaks() -> void:
 	add_child(streaks)
 
 var _surge := 0.0
+var _look_s := Vector3.INF
 
 ## Coup d'accélérateur (déjaugeage, rafale, descente de vague) : le champ s'ouvre d'un coup
 ## puis se referme, la caméra recule un peu, sensation d'être aspiré vers l'avant.
@@ -115,13 +116,13 @@ func surge(a: float) -> void:
 var _slam := 0.0
 var _slam_t := 0.0
 func slam(a: float) -> void:
-	_slam = clampf(maxf(_slam, a), 0.0, 2.5)
+	_slam = clampf(maxf(_slam, a * 0.5), 0.0, 1.2)
 	_slam_t = 0.0
 
 func impulse(a: float) -> void:
 	_impulse = maxf(_impulse, a)
 	# la caméra encaisse : elle plonge puis remonte
-	_dip_v -= a * 2.2
+	_dip_v -= a * 1.1
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion and (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
@@ -217,7 +218,8 @@ func follow(dt: float) -> void:
 	if mode == 3:
 		_pos = desired
 	else:
-		_pos = _pos.lerp(desired, 1.0 - exp(-(6.0 if mode != 1 else 3.0) * dt))
+		# suivi souple : la caméra traîne un peu derrière la planche (inertie)
+		_pos = _pos.lerp(desired, 1.0 - exp(-(3.2 if mode != 1 else 2.2) * dt))
 	var wh := waves.sample(_pos.x, _pos.z, main.time_s).x
 	_pos.y = maxf(_pos.y, wh + 0.7)
 	# --- chute : départ de la vrille ---
@@ -263,7 +265,7 @@ func follow(dt: float) -> void:
 		_shake_t += dt
 		# tremblement léger qui monte avec la vitesse (au-delà de ~20 nds surtout)
 		var hi := smoothstep(0.55, 1.0, s01)
-		var amp := player.planing * (s01 * 0.03 + hi * 0.045) + _impulse * 0.25 + player.chatter * 0.03
+		var amp := player.planing * (s01 * 0.015 + hi * 0.025) + _impulse * 0.12 + player.chatter * 0.015
 		shake = Vector3(shake_noise.get_noise_2d(_shake_t * 40.0, 0.0), shake_noise.get_noise_2d(0.0, _shake_t * 40.0), 0.0) * amp
 	_impulse = maxf(_impulse - dt * 2.5, 0.0)
 	if _slam > 0.01:
@@ -290,6 +292,12 @@ func follow(dt: float) -> void:
 		# vue embarquée : tourne avec la planche ; la souris permet de regarder autour
 		var ly := player.yaw + orbit.x
 		look = player.global_position + Vector3(0, 0.9 + orbit.y * 6.0, 0) + Vector3(-sin(ly), 0.0, -cos(ly)) * 9.0
+	# point visé lissé : plus d'à-coups quand la planche tape le clapot
+	if mode != 3:
+		if _look_s == Vector3.INF or _look_s.distance_to(look) > 30.0:
+			_look_s = look
+		_look_s = _look_s.lerp(look, 1.0 - exp(-4.0 * dt))
+		look = _look_s
 	look_at(look, Vector3.UP)
 	if mode == 3:
 		rotate_object_local(Vector3.FORWARD, _bank)
