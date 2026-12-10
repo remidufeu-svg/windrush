@@ -137,4 +137,3 @@ func _draw_fg() -> void:
 		var lw := lh * float(_logo.get_width()) / float(_logo.get_height())
 		_fg.draw_texture_rect(_logo, Rect2(Vector2(mx - lw, by - bh - 18.0 * s - lh), Vector2(lw, lh)), false, Color(1, 1, 1, enter))
 	# pourcentage discret à gauche de la barre
-	UITheme.text(_fg, UITheme.font_num(), Vector2(x0 - 14.0 * s, by - 1.0 * s), "%d%%" % roundi(_shown * 100.0), int(26 * s), Color(1, 1, 1, 0.8 * enter), 1)

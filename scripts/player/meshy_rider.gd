@@ -252,7 +252,9 @@ func _drive() -> void:
 	var r_chest := _frame(tup, fwd) * base.inverse()
 	var r_head := _frame(hed.basis.y, -hed.basis.z) * base.inverse()
 	var q_c := Quaternion(r_chest.orthonormalized())
-	var q_h := Quaternion(r_hips.orthonormalized()).slerp(q_c, HIPS_TO_CHEST if _fall_kind == "" else 0.3)
+	# dos droit et gainé (pas de cambrure) : le bassin suit le buste, la colonne reste
+	# alignée ; c'est la flexion des hanches et des genoux qui « assoit » le rider
+	var q_h := Quaternion(r_hips.orthonormalized()).slerp(q_c, 0.92 if _fall_kind == "" else 0.3)
 	r_hips = Basis(q_h)
 	var rot := {
 		"Spine02": Basis(q_h.slerp(q_c, 0.4)),

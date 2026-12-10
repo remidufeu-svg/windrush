@@ -191,8 +191,6 @@ func _make_main() -> Control:
 	v.add_child(_label("NAVIGUER", "CapsLabel"))
 	v.add_child(_button("Mode libre", _emit.bind("start_free"), "AccentButton"))
 	v.add_child(_button("Régate", _emit.bind("start_race")))
-	if _main_has("start_nazare"):
-		v.add_child(_button("Nazaré · Giga houle", _start_nazare))
 	v.add_child(_spacer(10))
 	v.add_child(_label("PRÉPARER", "CapsLabel"))
 	v.add_child(_button("Matériel", _emit.bind("open_setup")))

@@ -24,8 +24,9 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 		e[1] += dt
 	while pts.size() > 0 and pts[0][1] > LIFE:
 		pts.pop_front()
-	# point de départ : le tableau arrière, là où l'eau quitte la carène
-	var tail := Vector2(p.x + back.x * 1.0, p.z + back.z * 1.0)
+	# point de départ sous la carène (milieu arrière) : le V sort déjà formé de la poupe,
+	# collé aux rails, au lieu de naître un mètre derrière
+	var tail := Vector2(p.x + back.x * 0.35, p.z + back.z * 0.35)
 	var force := clampf((speed - 0.5) / 6.0, 0.0, 1.0)
 	if active and force > 0.0 and tail.distance_to(_last) > SPACING:
 		_tw += SPACING

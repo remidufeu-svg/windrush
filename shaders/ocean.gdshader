@@ -159,16 +159,19 @@ float rider_shadow(vec2 p) {
 	return max(max(st * 0.85, sb), sc * 0.9) * sh_on;
 }
 
-// Sillage : deux bourrelets qui partent des rails et s'écartent en V derrière la planche,
-// un léger creux entre eux. Renvoie vec2(hauteur, écume).
+// Sillage au planing (d'après photos) : l'eau blanche naît sous les pieds, côté rail sous le
+// vent, et jaillit en gerbe déchiquetée derrière la poupe ; deux traînées étroites,
+// irrégulières et fragmentées, qui s'écartent lentement et se dissipent vite en mousse
+// éparse. Renvoie vec2(hauteur, écume).
 vec2 wake_at(vec2 p) {
 	if (wake_n < 2) return vec2(0.0);
 	if (length(p - wake_pts[0].xy) > 60.0) return vec2(0.0);
-	// rien devant le tableau arrière : demi-plan avant de la tête du sillage
+	// rien devant la tête du sillage (sous les pieds)
 	vec2 hd = wake_pts[0].xy - wake_pts[min(2, wake_n - 1)].xy;
 	if (dot(hd, hd) > 0.01 && dot(p - wake_pts[0].xy, normalize(hd)) > 0.0) return vec2(0.0);
 	float best = 1e9;
-	float bd = 0.0, bage = 100.0, bstr = 0.0;
+	float bage = 100.0, bstr = 0.0, along = 0.0;
+	vec2 bq = vec2(0.0), bdir = vec2(1.0, 0.0);
 	for (int i = 0; i < 23; i++) {
 		if (i + 1 >= wake_n) break;
 		vec4 a = wake_pts[i];
@@ -178,32 +181,46 @@ vec2 wake_at(vec2 p) {
 		float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
 		vec2 q = a.xy + ab * t;
 		float dd = length(p - q);
-		// devant le tableau arrière (avant le 1er point), rien
 		if (i == 0 && dot(p - a.xy, ab) < 0.0) continue;
 		if (dd < best) {
 			best = dd;
-			// vraie distance au segment (pas à la droite prolongée : sinon le V
-			// se prolonge en bande devant la planche)
-			bd = dd;
 			bage = mix(a.z, b.z, t);
 			bstr = mix(a.w, b.w, t);
+			along = (float(i) + t) * 1.8;
+			bq = q;
+			bdir = ab / sqrt(l2);
 		}
 	}
-	if (best > 30.0 || bstr <= 0.0) return vec2(0.0);
-	float ad = abs(bd);
-	// écartement en V (plus ouvert à grande vitesse) ; départ juste au ras des rails
-	float off = 0.3 + bage * (0.35 + 1.1 * bstr);
-	float wdt = 0.22 + bage * 0.22;
+	if (best > 12.0 || bstr <= 0.0) return vec2(0.0);
+	// côté sous le vent (le vent pousse vers wind_dir) : la gerbe y est plus forte
+	vec2 side_v = vec2(-bdir.y, bdir.x);
+	float sd = dot(p - bq, side_v);
+	float lee = dot(side_v, wind_dir) * sign(sd) > 0.0 ? 1.0 : 0.55;
+	// bruits le long de la trace : bords déchiquetés, trous, filets qui partent de travers
+	float n1 = texture(smooth_tex, vec2(along * 0.11, sd * 0.09) + vec2(0.37, time_s * 0.01)).r;
+	float n2 = texture(lace_tex, (p - bq * 0.0) * 0.35 + vec2(along * 0.05, 0.0)).r;
+	float n3 = texture(smooth_tex, vec2(along * 0.035 + 0.6, 0.21)).r;
+	float ad = best;
+	// écartement lent et irrégulier (pas un V tiré à la règle)
+	float off = 0.22 + bage * (0.16 + 0.42 * bstr) + (n3 - 0.5) * 0.5 * min(bage, 1.5);
+	float wdt = 0.34 + bage * 0.12;
 	float x = (ad - off) / wdt;
 	float ridge = exp(-x * x);
-	// apparition douce au tableau, puis la traînée s'affaisse et s'élargit
-	float fade = smoothstep(0.0, 0.12, bage) * exp(-bage / 3.6);
-	float trough = exp(-pow(ad / max(off * 0.75, 0.2), 2.0)) * smoothstep(0.0, 0.1, bage) * exp(-bage / 2.2);
-	float h = bstr * (0.16 * ridge * fade - 0.06 * trough);
-	// écume surtout sur le flanc extérieur du bourrelet, qui se déchire en vieillissant
-	float foam = bstr * fade * exp(-pow((ad - off - wdt * 0.2) / (wdt * 1.1), 2.0)) * 2.2;
-	// eau blanche brassée dans l'axe, juste derrière le tableau
-	foam = max(foam, bstr * trough * 0.75);
+	float hfade = exp(-bage / 2.6);
+	float trough = exp(-pow(ad / max(off * 0.8, 0.2), 2.0)) * exp(-bage / 1.4);
+	float h = bstr * (0.1 * ridge * hfade * lee - 0.05 * trough) * smoothstep(0.0, 0.09, bage);
+	// écume : étroite, cassée par le bruit, dissipée en ~2 s
+	float wf = 0.14 + bage * 0.1 + n1 * 0.12;
+	float band = exp(-pow((ad - off) / wf, 2.0));
+	float broken = smoothstep(0.25 + bage * 0.18, 0.7 + bage * 0.1, n2 * 0.6 + n1 * 0.6);
+	float ffade = exp(-bage / 1.5);
+	float foam = bstr * lee * band * mix(1.0, broken, smoothstep(0.0, 0.5, bage)) * ffade * 2.0;
+	// gerbe à la poupe : eau blanche brassée, large et éclatée, très courte
+	float churn = exp(-pow(ad / (0.35 + bage * 0.6), 2.0)) * exp(-bage / 0.45);
+	foam = max(foam, bstr * churn * (0.55 + 0.6 * n2) * 1.3);
+	// mousse éparse qui reste un peu plus longtemps autour de la trace
+	float resid = smoothstep(0.55, 0.85, n2) * exp(-pow((ad - off) / (wf * 2.5), 2.0)) * exp(-bage / 3.5) * 0.5;
+	foam = max(foam, bstr * resid * lee);
 	return vec2(h, foam);
 }
 

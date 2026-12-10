@@ -15,11 +15,16 @@ func build() -> void:
 	sun.light_color = Color(0.94, 0.95, 0.96)
 	sun.light_energy = 0.8
 	sun.shadow_enabled = true
-	# perf + netteté : 2 cascades sur 90 m suffisent (l'ombre qui compte est celle du planchiste)
+	# 2 cascades : la 1re (12 m autour de la caméra, atlas 4096) donne une ombre nette au
+	# planchiste et à son matériel ; la 2e couvre le décor proche. Le terrain ne projette
+	# plus d'ombre (perf), donc un grand atlas coûte peu.
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 60.0
-	sun.directional_shadow_split_1 = 0.25
-	sun.shadow_blur = 1.2
+	sun.directional_shadow_split_1 = 0.2
+	sun.directional_shadow_blend_splits = true
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.2
+	sun.shadow_blur = 1.0
 	sun.light_angular_distance = 0.6
 	add_child(sun)
 
