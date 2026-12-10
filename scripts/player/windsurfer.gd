@@ -97,6 +97,7 @@ var on_water := true
 
 var pump_cd := 0.0
 var pump_anim := 0.0
+const PUMP_RATE := 3.4       # coup de pompe sec : ~0,3 s (tirage rapide, retour vif)
 var jump_charge := 0.0
 var _jump_dir := 1.0          # la jauge monte puis redescend : il faut lâcher au bon moment
 const JUMP_SWEET := 0.84      # zone parfaite de la jauge : de JUMP_SWEET à 1
@@ -586,7 +587,7 @@ func _step(dt: float) -> void:
 	steer = move_toward(steer, steer_in, dt * (2.8 if absf(steer_in) > absf(steer) else 4.0))
 	var sheet_in := _in_str("border") - _in_str("deborder")
 	pump_cd -= dt
-	pump_anim = maxf(pump_anim - dt * 2.0, 0.0)
+	pump_anim = maxf(pump_anim - dt * PUMP_RATE, 0.0)
 	energy.tick(dt)
 	points_pop = 0
 	if combo_t > 0.0:
@@ -1242,7 +1243,15 @@ static var dbg_autoup := false    # relevé direct après une chute, sans waters
 
 ## Enveloppe douce d'un coup de pompe (0 -> 1 -> 0 sur 0,5 s).
 func _pump_e() -> float:
-	return sin((1.0 - pump_anim) * PI) if pump_anim > 0.0 else 0.0
+	# geste sec et continu : tirage en ~0,08 s (attaque rapide), puis retour vif et
+	# amorti, sans à-coup aux deux bouts
+	if pump_anim <= 0.0:
+		return 0.0
+	var u := 1.0 - pump_anim
+	if u < 0.26:
+		return sin(u / 0.26 * PI * 0.5)
+	var r := (u - 0.26) / 0.74
+	return 1.0 - r * r * (3.0 - 2.0 * r)
 
 
 ## Part directement au planing, pieds dans les straps, crocheté.
@@ -1476,9 +1485,9 @@ func _fall(kind: String, msg: String) -> void:
 	_slap_done = false
 	if kind == "catapult":
 		# le nez pique sous la traction du gréement, puis la planche se recabre
-		pitch_v -= 4.2 * clampf(pre_speed / 10.0, 0.3, 1.3)
-	# la planche part en vrille, d'autant plus qu'on allait vite
-	yaw_rate += (randf_range(0.6, 1.6) * (1.0 if randf() < 0.5 else -1.0)) * clampf(pre_speed / 9.0, 0.2, 1.4)
+		pitch_v -= 2.2 * clampf(pre_speed / 10.0, 0.3, 1.0)
+	# la planche dérive un peu en lacet (léger, lisible)
+	yaw_rate += (randf_range(0.2, 0.45) * (1.0 if randf() < 0.5 else -1.0)) * clampf(pre_speed / 9.0, 0.2, 1.0)
 	if ai == null and main != null and main.get("camera") != null:
 		main.camera.impulse(clampf(pre_speed / 7.0, 0.5, 1.9))
 	combo = 1
@@ -1489,25 +1498,26 @@ func _fall(kind: String, msg: String) -> void:
 		# catapulte : arraché par-dessus le wishbone, projeté loin et haut, en salto avant
 		# violence proportionnelle à la vitesse : lent = il tombe juste devant, sans salto
 		var vk := 1.0 if _crash_air else smoothstep(3.5, 10.0, pre_speed)
-		fly_v = Vector3(-side * 0.3, 0.0, -1.0).normalized() * pre_speed * lerpf(0.3, 1.0, vk) + Vector3(0.0, lerpf(0.9, 3.4 + pre_speed * 0.3, vk), 0.0)
+		# un seul arc propre vers l'avant, dans l'axe de la planche
+		fly_v = Vector3(-side * 0.15, 0.0, -1.0).normalized() * pre_speed * lerpf(0.3, 0.6, vk) + Vector3(0.0, lerpf(0.9, 2.2 + pre_speed * 0.12, vk), 0.0)
 		_fly_landed = false
-		_fly_spin_w = -(2.6 + pre_speed * 0.16) * (1.3 if _crash_air else 1.0) * smoothstep(0.3, 0.8, vk)
-		# saut raté ou très grande vitesse : la planche part seule en loopings et tonneaux
-		if _crash_air or pre_speed > 10.0:
-			var kk := 1.0 if _crash_air else clampf((pre_speed - 10.0) / 6.0, 0.35, 0.8)
+		# rotation calée sur la durée du vol : plongeon tête la première (~85°),
+		# un salto avant complet seulement sur un saut raté
+		var tf := maxf(2.0 * fly_v.y / G, 0.3)
+		var turn := TAU if _crash_air else 1.5 * smoothstep(0.3, 0.9, vk)
+		_fly_spin_w = -turn / tf
+		# saut raté : la planche et le gréement (toujours reliés) font un seul looping lent
+		if _crash_air:
 			_tb_on = true
-			# voile et planche restent reliées par le pied de mât ; elles ne se décrochent
-			# que sur une très grosse chute (saut raté à grande vitesse)
-			_tb_sep = _crash_air and pre_speed > 11.0
+			_tb_sep = false
 			_tb_p = Vector3.ZERO
 			_tb_a = Vector3.ZERO
-			_tb_v = Vector3(side * randf_range(0.8, 2.0), (4.0 + pre_speed * 0.25) * kk, -pre_speed * 0.35 * kk)
-			var sg := 1.0 if randf() < 0.5 else -1.0
-			_tb_w = Vector3(-randf_range(7.0, 11.0), randf_range(-5.0, 5.0), sg * randf_range(4.0, 9.0)) * kk
+			_tb_v = Vector3(0.0, 2.6 + pre_speed * 0.08, -pre_speed * 0.2)
+			_tb_w = Vector3(-randf_range(3.0, 4.0), 0.0, 0.0)
 	elif pre_speed > 3.0:
 		# chute ordinaire : il bascule vers l'avant de la planche
 		fly_off = Vector3.ZERO
-		fly_v = Vector3(-side * 0.2, 0.0, -1.0).normalized() * pre_speed * 0.45 + Vector3(0.0, 1.4 + pre_speed * 0.06, 0.0)
+		fly_v = Vector3(-side * 0.15, 0.0, -1.0).normalized() * pre_speed * 0.35 + Vector3(0.0, 1.1 + pre_speed * 0.04, 0.0)
 		_fly_landed = false
 	notify.emit(msg, "bad")
 	_fall_vib_start(kind, pre_speed)
@@ -1562,8 +1572,8 @@ func _tumble_update(dt: float) -> void:
 				_splash_at(to_global(_tb_p + board.transform.basis.y * 2.0), clampf(0.4 + hit / 7.0, 0.45, 1.0))
 			if hit > 3.0:
 				sound.emit("splash_big")
-			_tb_v = Vector3(_tb_v.x * 0.5, hit * 0.35, _tb_v.z * 0.5)
-			_tb_w *= 0.45
+			_tb_v = Vector3(_tb_v.x * 0.5, hit * 0.2, _tb_v.z * 0.5)
+			_tb_w *= 0.3
 		else:
 			_tb_v = Vector3(_tb_v.x * 0.9, 0.0, _tb_v.z * 0.9)
 	if _tb_p.y <= 0.001 and absf(_tb_v.y) < 0.01:
@@ -1961,7 +1971,7 @@ func _update_visuals(dt: float) -> void:
 		sh_t = maxf(spd01, smoothstep(9.0, 16.0, app_wind.length()) * planing)
 	_speed_hang = lerpf(_speed_hang, sh_t, 1.0 - exp(-2.0 * dt))
 	# pompage : on tire la voile vers soi (bordée un peu plus), puis on la relâche
-	var sa := _sa_vis * (1.0 - 0.3 * _pump_e())
+	var sa := _sa_vis * (1.0 - 0.4 * _pump_e())
 	if flip_anim > 0.0:
 		var k := 1.0 - flip_anim
 		# la voile pivote autour du mât, le wishbone passe par-dessus le nez, devant le rider
@@ -1987,9 +1997,9 @@ func _update_visuals(dt: float) -> void:
 	# vite : voile très bordée, couchée au vent et vers l'arrière
 	# vite : gréement nettement couché au vent et vers l'avant, rider en contrepoids
 	# à haute vitesse le gréement reste vers 27° au vent (plus couché, il paraissait renversé)
-	var tilt_target := 0.12 + 0.38 * lean * (1.0 - 0.35 * spd01) + 0.05 * spd01 + 0.06 * _speed_hang + 0.14 * _pump_e()
+	var tilt_target := 0.12 + 0.38 * lean * (1.0 - 0.35 * spd01) + 0.05 * spd01 + 0.06 * _speed_hang
 	# vite : mât nettement incliné vers la poupe, bordure fermée contre la planche
-	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 + 0.1 * _speed_hang - steer * 0.32 + 0.06 * _pump_e() + (0.32 * air_back if state == S.AIR else 0.0)
+	var rake := 0.12 + 0.05 * planing + 0.2 * spd01 + 0.1 * _speed_hang - steer * 0.32 + 0.09 * _pump_e() + (0.32 * air_back if state == S.AIR else 0.0)
 	if state == S.JIBE and not jibe_flipped:
 		# empannage à plat : voile basse, couchée vers l'avant et l'intérieur du virage
 		var jk := clampf(planing * 1.2, 0.0, 1.0) * clampf(vf / 8.0, 0.0, 1.0)
@@ -2040,8 +2050,9 @@ func _update_visuals(dt: float) -> void:
 		tilt_target += 0.3 * _tuck
 		rake += 0.1 * _tuck
 	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-(3.0 if state != S.FALL else 3.0) * (2.0 if state == S.WATER else 1.0) * dt))
-	# le gréement compense le petit tangage du planing : il reste stable dans l'espace
-	rig.transform = Transform3D(Basis(Vector3.RIGHT, -_shk_p) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * _rig_tilt) * Basis(Vector3.RIGHT, rake), mast_foot_pos() - Vector3(0.0, _shk_y, 0.0))
+	# le gréement compense le petit tangage du planing : il reste stable dans l'espace ;
+	# le coup de pompe s'ajoute après le lissage, pour rester sec
+	rig.transform = Transform3D(Basis(Vector3.RIGHT, -_shk_p) * Basis(Vector3.BACK, -roll * 0.5 * _tt - vis_side * (_rig_tilt + 0.2 * _pump_e())) * Basis(Vector3.RIGHT, rake), mast_foot_pos() - Vector3(0.0, _shk_y, 0.0))
 	if state == S.JIBE:
 		# empannage : la voile frôle ou claque à plat sur l'eau mais ne la traverse jamais.
 		# Si le virage est trop serré et qu'elle plonge franchement, elle accroche : chute.
@@ -2092,7 +2103,7 @@ func _update_visuals(dt: float) -> void:
 		match state:
 			S.FALL:
 				if "flail" in rider:
-					rider.flail = 1.0 if not _fly_landed else clampf(1.0 - fall_t, 0.0, 1.0) * 0.5
+					rider.flail = 0.45 if not _fly_landed else clampf(1.0 - fall_t, 0.0, 1.0) * 0.2
 				rider.set_fall(fall_kind, fall_t)
 			S.WATER:
 				if "flail" in rider:

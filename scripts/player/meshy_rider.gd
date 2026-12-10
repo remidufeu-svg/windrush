@@ -320,10 +320,10 @@ func _drive() -> void:
 		for i in 2:
 			var sgn := 1.0 if i == 0 else -1.0
 			var sh := pelvis + up * 0.45 + lat * sgn * 0.2
-			var ph := _flail_t * (10.5 + 1.7 * float(i)) + float(i) * 2.1
-			var arm_p := sh + lat * sgn * 0.25 + (up * cos(ph) + fw * sin(ph)) * 0.5
+			var ph := _flail_t * (5.5 + 0.9 * float(i)) + float(i) * 2.1
+			var arm_p := sh + lat * sgn * 0.3 + (up * cos(ph) + fw * sin(ph)) * 0.32
 			grip[i] = grip[i].lerp(arm_p, _flail_k)
-			var lp := _flail_t * (7.3 + 1.9 * float(i)) + float(i) * 1.4
+			var lp := _flail_t * (4.2 + 1.0 * float(i)) + float(i) * 1.4
 			var leg_p := pelvis + lat * sgn * (0.16 + 0.12 * sin(lp * 0.7)) - up * (0.62 + 0.12 * cos(lp)) + fw * 0.35 * sin(lp)
 			ank[i] = ank[i].lerp(leg_p, _flail_k * 0.85)
 	else:
@@ -369,9 +369,6 @@ func _drive() -> void:
 		# en l'air (et vite) : bassin reculé vers la poupe, sous la voile bordée en arrière
 		if _back > 0.0:
 			pelvis += Vector3(0.0, -0.05, 0.12) * _back
-		# pompage : le corps descend et recule en tirant, le pied avant pousse
-		if _pump > 0.0:
-			pelvis += Vector3(_side * 0.07, -0.07, 0.05) * _pump
 	# corps gainé : le buste prolonge la jambe avant (suspendu au harnais, pas assis)
 	if _fall_kind == "" and _tuck_d < 0.05:
 		pelvis = _pull(pelvis + lat_h * M_HIP_HALF, ank[0], legs, 1.0) - lat_h * M_HIP_HALF
@@ -463,6 +460,10 @@ func _drive() -> void:
 		_sm_tup = r2[0]
 		_sm_tup_v = r2[1]
 	pelvis = _sm_pel - Vector3(0.0, _shake_y, 0.0)
+	# pompage : ajouté après le ressort pour rester sec ; le corps descend et recule en
+	# tirant, le pied avant pousse
+	if _pump > 0.0 and _fall_kind == "":
+		pelvis += Vector3(_side * 0.09, -0.09, 0.06) * _pump
 	if _sm_tup.length_squared() > 1e-6:
 		tup = _sm_tup.normalized()
 	var front_bone := "Right" if _side > 0.0 else "Left"

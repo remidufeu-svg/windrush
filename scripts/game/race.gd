@@ -42,6 +42,7 @@ const CLASSIC_LEN := 340.0    # ligne de départ -> bouée au vent (m)
 const GATE_UP := 70.0         # porte sous le vent : à 70 m au-dessus de la ligne
 const GATE_HALF := 20.0       # porte de 40 m
 const ROUND_RADIUS := 45.0
+const MIN_BUOY_GAP := 30.0    # écart mini entre deux bouées du parcours (m)
 const FIG8_GAP := 300.0       # distance entre les deux bouées du huit (m)
 const FIG8_LAPS := 2          # tours (un tour = bouée B puis bouée A)
 ## Récifs de secours si main ne les expose pas : [x, z, rayon].
@@ -116,6 +117,7 @@ func start(fmt: String = "") -> void:
 	_have_prev = false
 	_speed = 0.0
 	_reset_gybe()
+	_trk = new_tracker()
 	_warned_line = false
 	_hit.reset()
 	_show_buoys(true)
@@ -248,12 +250,8 @@ func hud_data() -> Dictionary:
 	var gb := Vector2.ZERO
 	if phase == "racing" and leg >= 1 and leg < n_legs:
 		nk = _kind(leg - 1)
-		if nk == "gybe":
-			# empannage : la bouée est à l'intérieur du virage vers le vent arrière ;
-			# rotation positive dans le plan (x, z) = virage à droite
-			var h_in: Vector2 = headings[leg - 1]
-			side = 1 if h_in.x * _t.y - h_in.y * _t.x > 0.0 else -1
-		elif nk == "gate":
+		side = mark_side(leg - 1)
+		if nk == "gate":
 			var gp := Vector2(-_t.y, _t.x) * GATE_HALF
 			ga = gybe_marks[leg - 1] - gp
 			gb = gybe_marks[leg - 1] + gp
@@ -507,8 +505,45 @@ func _course_ok(s: Vector2, hs: Array, offs: Array, reefs: Array) -> bool:
 				return false
 			if not _clear_of_reefs(c, reefs, 40.0):
 				return false
+	# Bouées bien espacées (pas de bouées collées qui se touchent).
+	var bp := _buoy_points(s, hs, offs)
+	for i in bp.size():
+		for j in range(i + 1, bp.size()):
+			if (bp[i] as Vector2).distance_to(bp[j]) < MIN_BUOY_GAP:
+				return false
 	# Mise à l'eau derrière la ligne de départ.
 	return _depth(s - h0 * 60.0) > 2.0
+
+
+static func _near_any(pts: Array, v: Vector2, r: float) -> bool:
+	for q: Vector2 in pts:
+		if q.distance_to(v) < r:
+			return true
+	return false
+
+
+## Positions de toutes les bouées d'un parcours candidat (même logique que _build_buoys).
+func _buoy_points(s: Vector2, hs: Array, offs: Array) -> Array:
+	var out: Array = []
+	for k in range(1, offs.size() - 1):
+		var m: Vector2 = s + offs[k]
+		if format == "classic" and k == 2:
+			var gp := Vector2(-_t.y, _t.x) * GATE_HALF
+			out.append(m - gp)
+			out.append(m + gp)
+		elif not _near_any(out, m, 4.0):
+			out.append(m)   # bouée reprise par un autre bord : une seule bouée
+	var h0: Vector2 = hs[0]
+	var hl: Vector2 = hs[-1]
+	var p0 := Vector2(-h0.y, h0.x) * LINE_HALF
+	var pl := Vector2(-hl.y, hl.x) * LINE_HALF
+	var f: Vector2 = s + offs[-1]
+	out.append(s - p0)
+	out.append(s + p0)
+	for fp: Vector2 in [f - pl, f + pl]:
+		if fp.distance_to(s - p0) > 4.0 and fp.distance_to(s + p0) > 4.0:
+			out.append(fp)
+	return out
 
 
 func _target_point() -> Vector2:
@@ -552,80 +587,100 @@ func _kind(k: int) -> String:
 	return str(mark_kinds[k]) if k >= 0 and k < mark_kinds.size() else "gybe"
 
 
-## Bouée au vent : on en fait le tour (90° au moins, dans un sens ou l'autre) en passant au
-## vent d'elle. Porte : on passe entre les deux bouées en descendant sous le vent.
-var _gate_prev := 0.0
-var _gate_have := false
-func _track_mark(pp: Vector2) -> void:
-	var k := leg - 1
-	match _kind(k):
-		"gybe":
-			_track_gybe(pp)
-		"round":
-			var m: Vector2 = gybe_marks[k]
-			var rel := pp - m
-			if rel.length() > ROUND_RADIUS:
-				if _in_zone:
-					_reset_gybe()
-				return
-			var ang := atan2(rel.y, rel.x)
-			if not _in_zone:
-				_reset_gybe()
-				_in_zone = true
-				_prev_ang = ang
-				_entry_speed = _speed
-				return
-			_sweep += wrapf(ang - _prev_ang, -PI, PI)
-			_prev_ang = ang
-			if rel.dot(_t) < 0.0:
-				_downwind_seen = true   # ici : passé au vent de la bouée
-			if absf(_sweep) >= deg_to_rad(90.0) and _downwind_seen:
-				_mark_done(k)
-		"gate":
-			var g: Vector2 = gybe_marks[k]
-			var sd := (pp - g).dot(_t)
-			var lat := (pp - g).dot(Vector2(-_t.y, _t.x))
-			if _gate_have and _gate_prev < 0.0 and sd >= 0.0 and absf(lat) <= GATE_HALF + 3.0:
-				_gate_have = false
-				_mark_done(k)
-				return
-			_gate_prev = sd
-			_gate_have = true
+## Contournement des bouées, même règle pour le joueur et les IA (voir new_tracker/track_mark).
+## Une bouée (empannage ou bouée au vent) est validée en deux temps, en la gardant toujours du
+## côté indiqué par mark_side(k) :
+##   1) on dépasse la bouée dans le sens du bord d'arrivée (ligne perpendiculaire au cap h_in
+##      passant par la bouée), la bouée du bon côté ;
+##   2) on repart dans le sens du bord suivant (ligne perpendiculaire à h_out), toujours la
+##      bouée du bon côté. Passer tout droit à côté, ou la laisser du mauvais côté, ne compte pas.
+## Porte : on passe entre les deux bouées en descendant sous le vent.
+const ROUND_LAT := 90.0       # écart latéral maxi à la bouée au moment des passages (m)
 
+var _trk := {}
 
-## Empannage autour de la bouée du bord en cours : la planche tourne autour de la bouée
-## dans le sens de l'empannage (par le vent arrière), balayage d'au moins 90°.
-func _track_gybe(pp: Vector2) -> void:
-	var k := leg - 1
+## Côté où laisser la bouée k : 1 = à droite (virage à droite), -1 = à gauche.
+func mark_side(k: int) -> int:
+	if k < 0 or k >= gybe_marks.size():
+		return 0
+	if _kind(k) == "gate":
+		return 0
+	if _kind(k) == "round":
+		return -1   # bouée au vent laissée à gauche (bâbord), comme en régate
+	if format == "fig8":
+		return 1 if k % 2 == 0 else -1
+	var h_in: Vector2 = headings[k]
+	var h_out: Vector2 = headings[k + 1] if k + 1 < headings.size() else h_in
+	var c := h_in.x * h_out.y - h_in.y * h_out.x
+	if absf(c) < 0.05:
+		c = h_in.x * _t.y - h_in.y * _t.x
+	return 1 if c > 0.0 else -1
+
+## État de suivi d'un concurrent (un par IA, un pour le joueur).
+static func new_tracker() -> Dictionary:
+	return {"k": -1, "stage": 0, "pa": 0.0, "pb": 0.0, "have": false, "wrong": false}
+
+## Avance le suivi du concurrent en pp pour la bouée k ; true quand la bouée est validée.
+## Le tracker est remis à zéro tout seul quand k change.
+func track_mark(tr: Dictionary, k: int, pp: Vector2) -> bool:
+	if k < 0 or k >= gybe_marks.size():
+		return false
+	if int(tr.get("k", -1)) != k:
+		tr.merge(new_tracker(), true)
+		tr.k = k
 	var m: Vector2 = gybe_marks[k]
 	var rel := pp - m
-	var dist := rel.length()
-	if dist > GYBE_RADIUS:
-		if _in_zone:
-			_reset_gybe()
-		return
-	var ang := atan2(rel.y, rel.x)
-	if not _in_zone:
-		_reset_gybe()
-		_in_zone = true
-		_prev_ang = ang
-		_entry_speed = _speed
-		return
-	_sweep += wrapf(ang - _prev_ang, -PI, PI)
-	_prev_ang = ang
-	_min_speed = minf(_min_speed, _speed)
-	_min_dist = minf(_min_dist, dist)
-	if rel.dot(_t) > 0.0:
-		_downwind_seen = true
-	# Sens attendu : celui qui fait passer le cap de ce bord au suivant par le vent arrière.
+	if _kind(k) == "gate":
+		var sd := rel.dot(_t)
+		var lat := rel.dot(Vector2(-_t.y, _t.x))
+		var ok: bool = tr.have and float(tr.pa) < 0.0 and sd >= 0.0 and absf(lat) <= GATE_HALF + 3.0
+		tr.pa = sd
+		tr.have = true
+		return ok
+	var s := float(mark_side(k))
 	var h_in: Vector2 = headings[k]
-	var sense := signf(h_in.x * _t.y - h_in.y * _t.x)
-	var sw := _sweep * sense
-	if sw >= deg_to_rad(90.0) and _downwind_seen:
-		_mark_done(k)
-	elif sw <= -deg_to_rad(90.0) and not _wrong_warned:
+	var h_out: Vector2 = headings[k + 1] if k + 1 < headings.size() else -h_in
+	var a := rel.dot(h_in)
+	var b := rel.dot(h_out)
+	# latéral : > 0 quand la bouée est du bon côté du concurrent
+	var lat_in := -rel.dot(Vector2(-h_in.y, h_in.x)) * s
+	var lat_out := -rel.dot(Vector2(-h_out.y, h_out.x)) * s
+	var done := false
+	if tr.have:
+		if int(tr.stage) == 0 and float(tr.pa) < 0.0 and a >= 0.0:
+			if lat_in > 0.0 and lat_in < ROUND_LAT:
+				tr.stage = 1
+			elif lat_in < 0.0 and absf(lat_in) < ROUND_LAT:
+				tr.wrong = true
+		elif int(tr.stage) == 1 and float(tr.pb) < 0.0 and b >= 0.0:
+			if lat_out > 0.0 and lat_out < ROUND_LAT:
+				done = true
+			elif absf(lat_out) < ROUND_LAT:
+				tr.wrong = true
+	tr.pa = a
+	tr.pb = b
+	tr.have = true
+	return done
+
+func _track_mark(pp: Vector2) -> void:
+	var k := leg - 1
+	var stage0 := int(_trk.get("stage", 0)) if int(_trk.get("k", -1)) == k else 0
+	var done := track_mark(_trk, k, pp)
+	# statistiques d'empannage pour le bonus (vitesse gardée, serré à la bouée)
+	var dist := pp.distance_to(gybe_marks[k])
+	if int(_trk.stage) == 1:
+		if stage0 == 0:
+			_entry_speed = _speed
+			_min_speed = _speed
+			_min_dist = dist
+		_min_speed = minf(_min_speed, _speed)
+		_min_dist = minf(_min_dist, dist)
+	if bool(_trk.get("wrong", false)) and not _wrong_warned:
 		_wrong_warned = true
-		message.emit("Mauvais sens : empannez autour de la bouée", "warn")
+		var sd := mark_side(k)
+		message.emit("Mauvais côté : laissez la bouée à %s et faites-en le tour" % ("droite" if sd > 0 else "gauche"), "warn")
+	if done:
+		_mark_done(k)
 
 
 func _mark_done(k: int) -> void:
@@ -657,7 +712,7 @@ func _mark_done(k: int) -> void:
 		message.emit("+%d empannage propre" % bonus, "trick")
 	leg += 1
 	_reset_gybe()
-	_gate_have = false
+	_trk = new_tracker()
 	if leg == headings.size():
 		message.emit("Dernier bord : cap sur l'arrivée", "info")
 	else:
@@ -828,7 +883,13 @@ func _build_buoys() -> void:
 			want.append(["PorteA%d" % (k + 1), true, gybe_marks[k] - gp])
 			want.append(["PorteB%d" % (k + 1), true, gybe_marks[k] + gp])
 		else:
-			want.append(["Empannage%d" % (k + 1), true, gybe_marks[k]])
+			# même bouée reprise par un autre bord (bouée au vent du parcours classique) : une seule
+			var dup := false
+			for w0: Array in want:
+				if (w0[2] as Vector2).distance_to(gybe_marks[k]) < 4.0:
+					dup = true
+			if not dup:
+				want.append(["Empannage%d" % (k + 1), true, gybe_marks[k]])
 	if not headings.is_empty():
 		var h0: Vector2 = headings[0]
 		var hl: Vector2 = headings[-1]

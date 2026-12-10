@@ -643,7 +643,9 @@ func _draw_flag_x(c: Vector2) -> void:
 	draw_rect(Rect2(Vector2(c.x - bw * 0.5, r.position.y + wav * 0.5), Vector2(bw, h)), Color(0.08, 0.2, 0.62, a))
 	draw_rect(Rect2(Vector2(r.position.x, c.y - bw * 0.5 + wav * 0.5), Vector2(w, bw)), Color(0.08, 0.2, 0.62, a))
 	_ln(Vector2(r.position.x - _p(4), r.position.y - _p(6)), Vector2(r.position.x - _p(4), r.end.y + _p(16)), WHITE_DIM, 2.0)
-	_t(Vector2(c.x, r.end.y + _p(34)), "OCS", 30, WHITE.lerp(UITheme.CORAL, 0.6), 0, 3)
+	# départ volé : on doit repasser derrière la ligne avant de pouvoir partir
+	_t(Vector2(c.x, r.end.y + _p(36)), "DÉPART VOLÉ", 30, WHITE, 0, 3)
+	_t(Vector2(c.x, r.end.y + _p(60)), "REPASSEZ DERRIÈRE LA LIGNE, PUIS REPARTEZ", 16, Color(WHITE, 0.6 + 0.4 * absf(sin(_time * 4.0))), 0, 1)
 
 # --- Cercle d'action : ce qu'il faut faire maintenant ---------------------------
 
@@ -915,6 +917,9 @@ func _draw_race(pos: Vector2, race: Dictionary) -> float:
 	match phase:
 		"prep":
 			st = "départ"
+			if float(race.get("line_side", -1.0)) > 0.0:
+				st = "au-delà de la ligne : revenez"
+				scol = Color(WHITE, 0.55 + 0.45 * absf(sin(_time * 6.0)))
 		"ocs":
 			st = "repassez la ligne"
 			scol = Color(WHITE, 0.55 + 0.45 * absf(sin(_time * 6.0)))
@@ -1268,10 +1273,25 @@ func _hud_camera() -> Camera3D:
 ## Course : marqueur de la prochaine marque (chevron + étiquette + côté où la laisser),
 ## flèche au bord de l'écran quand elle est hors champ, grande bannière ARRIVÉE dans le ciel
 ## au dernier bord, écran de fin après la ligne.
+## Texte de la prochaine marque : affiché MARK_TEXT_S secondes à chaque changement de marque,
+## puis seul un petit triangle reste au-dessus de la bouée.
+const MARK_TEXT_S := 4.0
+var _mark_key := ""
+var _mark_t0 := -100.0
+var _tag_a := 1.0
+
 func _draw_mark_pointer() -> void:
 	var race = _d.get("race", {})
 	if not (race is Dictionary) or not race.get("active", false) or not race.has("next_xz"):
 		return
+	var key := "%s|%s|%d" % [str(race.get("phase", "")), str(race.get("next_kind", "")), int(race.get("leg", 0))]
+	if key != _mark_key:
+		_mark_key = key
+		_mark_t0 = _time
+	var age := _time - _mark_t0
+	_tag_a = 1.0 - clampf((age - MARK_TEXT_S) / 0.6, 0.0, 1.0)
+	if str(race.get("phase", "")) == "ocs":
+		_tag_a = 1.0   # départ anticipé : le message reste tant qu'il n'est pas réglé
 	var vp := size
 	if str(race.get("phase", "")) == "finished":
 		_draw_race_end(vp, race)
@@ -1297,7 +1317,8 @@ func _draw_mark_pointer() -> void:
 			var lbl := "BOUÉE %d · À %s · %s" % [int(race.get("leg", 0)), "DROITE" if sd > 0 else "GAUCHE", dtxt]
 			_draw_mark_tag(cam, vp, race.next_xz, lbl, sd, true)
 		"round":
-			_draw_mark_tag(cam, vp, race.next_xz, "BOUÉE AU VENT · CONTOURNEZ · " + dtxt, 0, true)
+			var sr := int(race.get("next_side", 0))
+			_draw_mark_tag(cam, vp, race.next_xz, "BOUÉE AU VENT · À %s · %s" % ["DROITE" if sr > 0 else "GAUCHE", dtxt], sr, true)
 		_:
 			var ph := str(race.get("phase", ""))
 			var l2 := "DÉPART · " + dtxt
@@ -1342,7 +1363,8 @@ func _draw_edge_arrow(cam: Camera3D, vp: Vector2, wp: Vector3, label: String) ->
 		var lw := f.get_string_size(tr(label).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(20)).x
 		var ly := at.y + r + _p(24) if at.y < vp.y * 0.7 else at.y - r - _p(12)
 		var lx := clampf(at.x, _p(MARGIN) + lw * 0.5, vp.x - _p(MARGIN) - lw * 0.5)
-		_t(Vector2(lx, ly), label, 20, WHITE, 0, 0)
+		if _tag_a > 0.01:
+			_t(Vector2(lx, ly), label, 20, Color(WHITE, _tag_a), 0, 0)
 
 ## Chevron au-dessus de la bouée, étiquette, flèche courbe du côté où la laisser.
 func _draw_mark_tag(cam: Camera3D, vp: Vector2, xz: Vector2, label: String, side: int, chevron: bool, buoy := true) -> void:
@@ -1356,24 +1378,30 @@ func _draw_mark_tag(cam: Camera3D, vp: Vector2, xz: Vector2, label: String, side
 	var dist := cam.global_position.distance_to(wp)
 	var s := _p(lerpf(17.0, 10.0, clampf(dist / 350.0, 0.0, 1.0)))
 	p.y -= _p(5) * (0.5 + 0.5 * sin(_time * 3.0))
-	if chevron or buoy:
+	if (chevron or buoy) and _tag_a > 0.01:
 		var pts := PackedVector2Array([p + Vector2(-s, -s * 1.15), p + Vector2(0, -s * 0.55), p + Vector2(s, -s * 1.15), p])
-		draw_colored_polygon(PackedVector2Array([pts[0] + Vector2(-2, -2), pts[1] + Vector2(0, -3), pts[2] + Vector2(2, -2), pts[3] + Vector2(0, 3)]), Color(SHADE, 0.7))
-		draw_colored_polygon(pts, WHITE)
-	if side != 0:
+		draw_colored_polygon(PackedVector2Array([pts[0] + Vector2(-2, -2), pts[1] + Vector2(0, -3), pts[2] + Vector2(2, -2), pts[3] + Vector2(0, 3)]), Color(SHADE, 0.7 * _tag_a))
+		draw_colored_polygon(pts, Color(WHITE, _tag_a))
+	if (chevron or buoy) and _tag_a < 0.99:
+		# après le texte : petit triangle discret pointé vers la bouée
+		var ts := s * 0.55
+		var tri := PackedVector2Array([p + Vector2(-ts, -ts * 1.3), p + Vector2(ts, -ts * 1.3), p])
+		draw_colored_polygon(PackedVector2Array([tri[0] + Vector2(-1.5, -1.5), tri[1] + Vector2(1.5, -1.5), tri[2] + Vector2(0, 2)]), Color(SHADE, 0.5 * (1.0 - _tag_a)))
+		draw_colored_polygon(tri, Color(WHITE, 0.85 * (1.0 - _tag_a)))
+	if side != 0 and _tag_a > 0.01:
 		# flèche courbe : la bouée reste du côté indiqué, on tourne autour d'elle
 		var cc := p + Vector2(0, -s * 0.6)
 		var rr := s * 2.1
 		var a0 := PI * 0.5 + (0.0 if side > 0 else PI)
 		var a1 := a0 + (-PI * 0.95 if side > 0 else PI * 0.95)
-		_arc(cc, rr, minf(a0, a1), maxf(a0, a1), WHITE, 2.4)
+		_arc(cc, rr, minf(a0, a1), maxf(a0, a1), Color(WHITE, _tag_a), 2.4)
 		var ea := a1
 		var e := cc + Vector2(cos(ea), sin(ea)) * rr
 		var tg := Vector2(-sin(ea), cos(ea)) * (1.0 if a1 > a0 else -1.0)
 		var nr := Vector2(-tg.y, tg.x)
-		draw_colored_polygon(PackedVector2Array([e + tg * _p(9), e + nr * _p(6), e - nr * _p(6)]), WHITE)
-	if label != "":
-		_t(p + Vector2(0, -s * 1.6 - _p(22.0 if side != 0 else 6.0)), label, 22, WHITE, 0, 0)
+		draw_colored_polygon(PackedVector2Array([e + tg * _p(9), e + nr * _p(6), e - nr * _p(6)]), Color(WHITE, _tag_a))
+	if label != "" and _tag_a > 0.01:
+		_t(p + Vector2(0, -s * 1.6 - _p(22.0 if side != 0 else 6.0)), label, 22, Color(WHITE, _tag_a), 0, 0)
 
 ## Dernier bord : grande bannière ARRIVÉE dans le ciel au-dessus de la ligne, reliée à l'eau
 ## par un fil pointillé ; à défaut, flèche au bord de l'écran.
