@@ -35,6 +35,50 @@ func _ready() -> void:
 	fov = 68.0
 	shake_noise.frequency = 1.6
 	_build_streaks()
+	_build_underwater()
+
+# --- Sous l'eau : jamais de vide ------------------------------------------------------
+# Un grand fond bleu sous toute la carte (on ne voit plus le vide sous la mer ni sous la map
+# en tournant) et un voile bleu à l'écran si la caméra se retrouvait malgré tout sous la surface.
+var _uw_floor: MeshInstance3D
+var _uw_veil: ColorRect
+const UW_BLUE := Color(0.02, 0.12, 0.16)
+
+func _build_underwater() -> void:
+	_uw_floor = MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(12000.0, 12000.0)
+	_uw_floor.mesh = pm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = UW_BLUE
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.disable_fog = true
+	_uw_floor.material_override = m
+	_uw_floor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_uw_floor.top_level = true
+	add_child(_uw_floor)
+	var cl := CanvasLayer.new()
+	cl.layer = 0
+	add_child(cl)
+	_uw_veil = ColorRect.new()
+	_uw_veil.color = Color(UW_BLUE, 0.0)
+	_uw_veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_uw_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_uw_veil.visible = false
+	cl.add_child(_uw_veil)
+
+func _update_underwater(gp: Vector3) -> void:
+	if _uw_floor == null:
+		return
+	# fond bleu 45 m sous la surface, qui suit la caméra
+	_uw_floor.global_position = Vector3(gp.x, -45.0, gp.z)
+	var below := 0.0
+	if waves != null and main != null:
+		below = waves.sample(gp.x, gp.z, main.time_s).x + 0.05 - gp.y
+	_uw_veil.visible = below > 0.0
+	if below > 0.0:
+		_uw_veil.color = Color(UW_BLUE, clampf(0.75 + below * 0.2, 0.0, 0.92))
 
 ## Traits d'air et d'embrun qui filent vers la caméra quand on va vite (sensation de vitesse).
 func _build_streaks() -> void:
@@ -289,8 +333,8 @@ func follow(dt: float) -> void:
 		_tumble_off = _tumble_off.lerp(Vector3.ZERO, settle * (1.0 - exp(-4.0 * dt)))
 		var p_t := _pos + _tumble_off
 		var wh_t := waves.sample(p_t.x, p_t.z, main.time_s).x
-		# un bref plongeon sous la surface, puis la caméra remonte
-		var floor_y := wh_t - (0.45 if _tumble_t > 0.35 and _tumble_t < 0.95 else -0.4)
+		# la caméra rase l'eau mais ne passe jamais dessous
+		var floor_y := wh_t + 0.4
 		if p_t.y < floor_y:
 			_tumble_off.y += floor_y - p_t.y
 			if _tumble_v.y < -1.0 and main.get("weather") != null:
@@ -324,7 +368,11 @@ func follow(dt: float) -> void:
 	# ressort de la plongée à la réception
 	_dip_v += (-_dip * 90.0 - _dip_v * 11.0) * dt
 	_dip += _dip_v * dt
-	global_position = _pos + shake + Vector3(0, _dip, 0)
+	var gp := _pos + shake + Vector3(0, _dip, 0)
+	# jamais sous l'eau, même avec la plongée de réception et les secousses
+	gp.y = maxf(gp.y, waves.sample(gp.x, gp.z, main.time_s).x + 0.3)
+	global_position = gp
+	_update_underwater(gp)
 	if streaks:
 		var fast := player.planing * smoothstep(0.35, 1.0, s01)
 		streaks.emitting = Settings.get_q("speed_lines") and fast > 0.05 and player.on_water
