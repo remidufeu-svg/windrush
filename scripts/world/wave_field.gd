@@ -103,17 +103,17 @@ func _add(d: Vector2, L: float, A: float, Q: float, ph: float, kind: int) -> voi
 
 ## Atténuation selon la profondeur, identique au shader.
 ## band : présence des vagues de bord (zone le long de la côte, largeur variable).
-func kind_mask(kind: float, depth: float, band: float = 1.0) -> float:
+func kind_mask(kind: float, dep: float, band: float = 1.0) -> float:
 	if kind < 0.5:
 		if giga > 0.0:
 			# houle géante : il faut du fond ; elle s'éteint avant que le creux ne touche le sol
-			return smoothstep(5.0, 27.0, depth) * 0.97 + 0.03
-		return clampf(depth / 10.0, 0.18, 1.0)
+			return smoothstep(5.0, 27.0, dep) * 0.97 + 0.03
+		return clampf(dep / 10.0, 0.18, 1.0)
 	if kind < 1.5:
-		return clampf(depth / 6.0, 0.25, 1.0)
+		return clampf(dep / 6.0, 0.25, 1.0)
 	if not shore_on:
 		return 0.0
-	return smoothstep(0.3, 1.4, depth) * band * (0.6 + 0.4 * (1.0 - smoothstep(3.0, 10.0, depth)))
+	return smoothstep(0.3, 1.4, dep) * band * (0.6 + 0.4 * (1.0 - smoothstep(3.0, 10.0, dep)))
 
 ## Champ de zone, calculé une fois par point (identique au shader) :
 ## x = hauteur locale, y = biais de direction (gauche/droite du vent), z = risée 0..1.
@@ -132,11 +132,11 @@ func grp(p: Vector2, a: Vector4, b: Vector4, t: float, zn: Vector3) -> float:
 	var along := a.x * p.x + a.y * p.y
 	var perp := a.x * p.y - a.y * p.x
 	var cgt := b.w * 0.5 * t
-	var seed := b.y * 7.0
+	var sd := b.y * 7.0
 	if b.z < 0.5:
-		var n := _vn((along - cgt) / (a.z * 7.0) + seed, perp / (a.z * 5.0) + seed * 0.37)
+		var n := _vn((along - cgt) / (a.z * 7.0) + sd, perp / (a.z * 5.0) + sd * 0.37)
 		return 0.35 + 1.25 * smoothstep(0.2, 0.85, n)
-	var n1 := _vn((along - cgt) / (a.z * 5.0) + seed, perp / (a.z * 3.0) + seed * 0.61)
+	var n1 := _vn((along - cgt) / (a.z * 5.0) + sd, perp / (a.z * 3.0) + sd * 0.61)
 	var g := 0.3 + 1.35 * smoothstep(0.15, 0.85, n1)
 	var side := clampf((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0)
 	g *= (0.65 + 0.7 * zn.x) * (1.0 + 0.7 * (zn.y * 2.0 - 1.0) * side)
@@ -166,10 +166,10 @@ func _kdir(a: Vector4, kind: float, co: Vector3) -> Vector2:
 	return Vector2(cos(co.y), sin(co.y)) * a.y + Vector2(a.x, 0.0)
 
 ## Houle longue du large (> 150 m) : s'éteint sur les fonds de moins de ~25 m (identique au shader).
-func _deep_k(a: Vector4, b: Vector4, depth: float) -> float:
+func _deep_k(a: Vector4, b: Vector4, dep: float) -> float:
 	if b.z > 0.5 or giga > 0.0 or a.z < 150.0:
 		return 1.0
-	return smoothstep(8.0, 30.0, depth)
+	return smoothstep(8.0, 30.0, dep)
 
 ## Hachage sans sinus (identique au shader) : 0..1.
 func _h2(i: float, j: float) -> float:
@@ -195,10 +195,10 @@ func _vn(x: float, y: float) -> float:
 ## longueur et s'éteint par endroits (elle a une fin) ; l'avance décale des tronçons entiers
 ## de crête, qui arrivent plus tôt ou plus tard.
 func _shore_env(a: Vector4, b: Vector4, p: Vector2, co: Vector3, t: float) -> Vector2:
-	var seed := b.y * 13.0
+	var sd := b.y * 13.0
 	var travel := a.y * co.x + a.x * p.x - b.w * t
-	var env := smoothstep(0.22, 0.7, _vn(p.x / 75.0 + seed, travel / 70.0)) * 1.35
-	var off := (_vn(p.x / 140.0 + seed, 7.3 + t * 0.015) - 0.5) * 16.0
+	var env := smoothstep(0.22, 0.7, _vn(p.x / 75.0 + sd, travel / 70.0)) * 1.35
+	var off := (_vn(p.x / 140.0 + sd, 7.3 + t * 0.015) - 0.5) * 16.0
 	return Vector2(env, off)
 
 ## Phase spatiale (m) : position le long du sens de propagation.
@@ -208,8 +208,8 @@ func _ph(a: Vector4, kind: float, p: Vector2, co: Vector3) -> float:
 	return a.y * co.x + a.x * p.x
 
 ## Le creux ne descend jamais jusqu'au fond : réduction commune de toutes les vagues (identique au shader).
-func _bottom_k(amp_sum: float, depth: float) -> float:
-	return minf(1.0, maxf(depth - 0.15, 0.0) * 0.85 / maxf(amp_sum, 0.0001))
+func _bottom_k(amp_sum: float, dep: float) -> float:
+	return minf(1.0, maxf(dep - 0.15, 0.0) * 0.85 / maxf(amp_sum, 0.0001))
 
 func _disp(p: Vector2, t: float) -> Vector2:
 	var r := _sum(p, t, true)
@@ -225,25 +225,25 @@ func sample(x: float, z: float, t: float) -> Vector4:
 ## _ph, _kdir et le shader ; les appels de fonction par vague coûtaient plus que les calculs).
 ## disp_only : Vector4(dx, dz, 0, 0) (déplacement horizontal) ; sinon Vector4(h, dh/dx, dh/dz, crête).
 func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
-	var depth := _depth(p.x, p.y)
+	var dep := _depth(p.x, p.y)
 	var co := _coast(p.x, p.y)
 	var zn := zone(p, t)
 	var gust_amt := Settings.gust_pct / 100.0 if Settings else 0.25
 	var gz_zone := 0.65 + 0.7 * zn.x
 	var gz_side := 0.7 * (zn.y * 2.0 - 1.0)
 	var gz_gust := 1.0 + 0.6 * gust_amt * (2.0 * zn.z - 1.0)
-	var km0 := (smoothstep(5.0, 27.0, depth) * 0.97 + 0.03) if giga > 0.0 else clampf(depth / 10.0, 0.18, 1.0)
-	var km1 := clampf(depth / 6.0, 0.25, 1.0)
+	var km0 := (smoothstep(5.0, 27.0, dep) * 0.97 + 0.03) if giga > 0.0 else clampf(dep / 10.0, 0.18, 1.0)
+	var km1 := clampf(dep / 6.0, 0.25, 1.0)
 	var km2 := 0.0
 	if shore_on:
-		km2 = smoothstep(0.3, 1.4, depth) * co.z * (0.6 + 0.4 * (1.0 - smoothstep(3.0, 10.0, depth)))
+		km2 = smoothstep(0.3, 1.4, dep) * co.z * (0.6 + 0.4 * (1.0 - smoothstep(3.0, 10.0, dep)))
 	# Dakala : dans le lagon, ni houle ni vagues de bord, petit clapot (identique au shader)
 	var lg := _lagoon(p.x, p.y)
 	if lg > 0.0:
 		km0 *= 1.0 - lg
 		km1 *= lerpf(1.0, 0.38, lg)
 		km2 *= 1.0 - lg
-	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, depth)
+	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, dep)
 	var shore_dir := Vector2(cos(co.y), sin(co.y))
 	var h := 0.0
 	var gx := 0.0
@@ -274,14 +274,14 @@ func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
 			var along := a.x * p.x + a.y * p.y
 			var perp := a.x * p.y - a.y * p.x
 			var cgt := b.w * 0.5 * t
-			var seed := b.y * 7.0
+			var sd := b.y * 7.0
 			ph = along
 			if b.z < 0.5:
-				A *= km0 * (0.35 + 1.25 * smoothstep(0.2, 0.85, _vn((along - cgt) / (a.z * 7.0) + seed, perp / (a.z * 5.0) + seed * 0.37)))
+				A *= km0 * (0.35 + 1.25 * smoothstep(0.2, 0.85, _vn((along - cgt) / (a.z * 7.0) + sd, perp / (a.z * 5.0) + sd * 0.37)))
 				if a.z >= 150.0:
 					A *= deep
 			else:
-				var g := 0.3 + 1.35 * smoothstep(0.15, 0.85, _vn((along - cgt) / (a.z * 5.0) + seed, perp / (a.z * 3.0) + seed * 0.61))
+				var g := 0.3 + 1.35 * smoothstep(0.15, 0.85, _vn((along - cgt) / (a.z * 5.0) + sd, perp / (a.z * 3.0) + sd * 0.61))
 				var side := clampf((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0)
 				A *= km1 * g * gz_zone * (1.0 + gz_side * side) * gz_gust
 		amp_sum += A
@@ -298,7 +298,7 @@ func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
 			gx += A * k * kdx * c
 			gzz += A * k * kdz * c
 			crest += b.x * A * k * s
-	return Vector4(gx, gzz, 0.0, 0.0) * _bottom_k(amp_sum, depth) if disp_only else Vector4(h, gx, gzz, crest) * _bottom_k(amp_sum, depth)
+	return Vector4(gx, gzz, 0.0, 0.0) * _bottom_k(amp_sum, dep) if disp_only else Vector4(h, gx, gzz, crest) * _bottom_k(amp_sum, dep)
 
 func height(x: float, z: float, t: float) -> float:
 	return sample(x, z, t).x

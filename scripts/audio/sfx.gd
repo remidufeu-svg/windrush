@@ -76,6 +76,7 @@ var gen_ms := 0.0
 
 var main = null
 var _duck := 0.0
+@warning_ignore("unused_private_class_variable")
 var _chop_t := 0.0
 ## Claquements de carène au planing (le « bap-bap-bap » du funboard sur le clapot) :
 ## hull_slap*.ogg = coque creuse qui cogne + claque d'eau courte, sans gouttes. Cadence =
@@ -123,6 +124,7 @@ var _place_t := 0.0
 var _wind_lp: AudioEffectLowPassFilter = null
 var _sheet_prev := -1.0
 var _sheet_acc := 0.0
+@warning_ignore("unused_private_class_variable")
 var _tick_cd := 0.0
 var _load_cd := 0.0
 var _creak_cd := 0.0
@@ -826,6 +828,7 @@ func _build_rock_points(terrain) -> void:
 		_rock_pts.append(Vector2(r.x, r.y))
 	if terrain != null:
 		var cf: PackedVector3Array = terrain.cliff_foot
+		@warning_ignore("integer_division")
 		var step := maxi(1, cf.size() / 150)
 		for i in range(0, cf.size(), step):
 			_cliff_pts.append(Vector2(cf[i].x, cf[i].z))

@@ -41,6 +41,7 @@ var sail_pow := 1.0
 var sail_weight := 1.0      # voile plus lourde (RafaleSail) : waterstart plus long, rotations en l'air plus lentes
 var _board_key := ""
 var k_plane := 2.7
+@warning_ignore("unused_private_class_variable")
 var _fin_built := -1.0
 # --- États secondaires ---
 var power := 0.0
@@ -444,8 +445,8 @@ func _sim_reach(wind_ms: float, twa_deg: float = 100.0, steps: int = 500) -> Vec
 		fmax = maxf(fmax, q * c.length())
 		var cap := _capacity(true, pl, v)
 		# on choque juste assez pour rester dans la capacité du planchiste
-		var scale := minf(1.0, cap * 0.95 / maxf(q * c.length(), 1.0))
-		var drive := q * (c.x * sin(awa_r) - c.y * cos(awa_r)) * scale
+		var scl := minf(1.0, cap * 0.95 / maxf(q * c.length(), 1.0))
+		var drive := q * (c.x * sin(awa_r) - c.y * cos(awa_r)) * scl
 		var kp := lerpf(K_DISP, k_plane, pl)
 		v += (drive - kp * v * v - LIN_DRAG * v) / mass * 0.05
 		v = maxf(v, 0.0)
@@ -983,8 +984,9 @@ func _step(dt: float) -> void:
 		# casse le mouvement (chute) ; si seule une petite part touche, juste de l'écume
 		_sail_splash_cd -= dt
 		# tolérance : seule une voile franchement plongée (35 cm sous la surface) accroche
-		var wet := _sail_wet(t)
-		var wet_deep := _sail_wet(t, 0.35)
+		var wets := _sail_wet2(t, 0.0, 0.35)
+		var wet: Vector3 = wets[0]
+		var wet_deep: Vector3 = wets[1]
 		# jamais au décollage ni en montée (sur la face d'une vague, le bas de voile frôle l'eau)
 		if wet_deep.x > 0.3 and air_time > 0.6 and vy < 0.0:
 			_fall("catapult", "La voile a accroché l'eau")
@@ -1217,16 +1219,16 @@ func _water_update(dt: float) -> void:
 	yaw += steer * side * 0.85 * dt
 	var tw := true_wind.length()
 	ws_pull = 0.5 * RHO * area * SAIL_EFF * tw * tw * 1.25
-	var ready := rig_clear >= 1.0 and absf(err) < deg_to_rad(35.0)
+	var rdy := rig_clear >= 1.0 and absf(err) < deg_to_rad(35.0)
 	if man_t > 0.8 and _hint_cd <= 0.0:
-		if not ready:
+		if not rdy:
 			pass
 		elif ws_pull < 80.0:
 			notify.emit("Pas assez de vent pour sortir de l'eau : attendez une risée", "warn")
 		else:
 			notify.emit("Maintenez D pour repartir", "info")
 		_hint_cd = 3.5
-	if ready and ws_pull >= 80.0 and _in_held("border"):
+	if rdy and ws_pull >= 80.0 and _in_held("border"):
 		state = S.WATERSTART
 		man_t = 0.0
 		ws_bal = 0.0
@@ -1697,24 +1699,65 @@ var _jibe_dip_cd := 0.4       # pas de chute voile plantée juste en entrant dan
 
 ## Part de la voile sous la surface (0..1) et point moyen du contact : Vector3(part, x, z).
 func _sail_wet(t: float, depth := 0.0) -> Vector3:
+	return _sail_wet2(t, depth, depth)[0]
+
+## Même test pour deux profondeurs à la fois (une seule lecture de la mer par point).
+## Perfs : un point de la voile plus haut que la plus haute vague possible (_sea_top) ne peut
+## pas être mouillé, on ne calcule pas la mer dessous (l'empannage testait 28 points jusqu'à
+## 7 fois par pas : ~10 ms par planchiste). Résultat identique.
+## reuse : reprend les hauteurs de mer du dernier appel (même voile, à peine déplacée : boucle
+## qui redresse le gréement pendant l'empannage) au lieu de les recalculer.
+var _wet_h := PackedFloat32Array()
+
+func _sail_wet2(t: float, d0: float, d1: float, reuse := false) -> Array:
 	if rig == null:
-		return Vector3.ZERO
+		return [Vector3.ZERO, Vector3.ZERO]
 	# IA (sauf tout près de la caméra) : moins de points testés, et seulement ceux assez bas
 	var cheap := ai != null and lod > 0
 	var pts := rig.sail_points(3 if cheap else 6)
-	var n := 0
-	var sx := 0.0
-	var sz := 0.0
-	for p in pts:
+	var top := _sea_top() - minf(d0, d1)
+	var n0 := 0
+	var n1 := 0
+	var s0 := Vector2.ZERO
+	var s1 := Vector2.ZERO
+	if not reuse or _wet_h.size() != pts.size():
+		reuse = false
+		_wet_h.resize(pts.size())
+		_wet_h.fill(-1e9)
+	for pi in pts.size():
+		var p: Vector3 = pts[pi]
 		if cheap and p.y > water_h + 2.5:
 			continue
-		if p.y < main.waves.height(p.x, p.z, t) - depth:
-			n += 1
-			sx += p.x
-			sz += p.z
-	if n == 0:
-		return Vector3.ZERO
-	return Vector3(float(n) / pts.size(), sx / n, sz / n)
+		if p.y >= top:
+			continue
+		var h: float = _wet_h[pi]
+		if not reuse or h < -1e8:
+			h = main.waves.height(p.x, p.z, t)
+			_wet_h[pi] = h
+		if p.y < h - d0:
+			n0 += 1
+			s0 += Vector2(p.x, p.z)
+		if p.y < h - d1:
+			n1 += 1
+			s1 += Vector2(p.x, p.z)
+	var r0 := Vector3.ZERO if n0 == 0 else Vector3(float(n0) / pts.size(), s0.x / n0, s0.y / n0)
+	var r1 := Vector3.ZERO if n1 == 0 else Vector3(float(n1) / pts.size(), s1.x / n1, s1.y / n1)
+	return [r0, r1]
+
+## Plus haute surface possible de la mer : borne stricte de WaveField._sum (chaque facteur
+## de groupe, de zone, de rafale et d'enveloppe pris à son maximum).
+func _sea_top() -> float:
+	var wf = main.waves
+	var ga := absf(Settings.gust_pct / 100.0)
+	var chop_k := 1.65 * 1.35 * 1.7 * (1.0 + 0.6 * ga)
+	var s := 0.0
+	for i in wf.a_list.size():
+		var a: Vector4 = wf.a_list[i]
+		if a.w <= 0.0:
+			continue
+		var kz: float = wf.b_list[i].z
+		s += a.w * (1.6 if kz < 0.5 else (1.35 if kz > 1.5 else chop_k))
+	return s + 0.05
 
 func _take_off() -> void:
 	state = S.AIR
@@ -2192,8 +2235,9 @@ func _update_visuals(dt: float) -> void:
 	if state == S.JIBE:
 		# empannage : la voile frôle ou claque à plat sur l'eau mais ne la traverse jamais.
 		# Si le virage est trop serré et qu'elle plonge franchement, elle accroche : chute.
-		var wt := _sail_wet(main.time_s)
-		if _sail_wet(main.time_s, 0.35).x > 0.3 and absf(yaw_rate) > 1.25 and _jibe_dip_cd <= 0.0:
+		var wts := _sail_wet2(main.time_s, 0.0, 0.35)
+		var wt: Vector3 = wts[0]
+		if wts[1].x > 0.3 and absf(yaw_rate) > 1.25 and _jibe_dip_cd <= 0.0:
 			_fall("catapult", "Virage trop serré : la voile a planté dans l'eau")
 		_sail_splash_cd -= dt
 		var it := 0
@@ -2203,7 +2247,7 @@ func _update_visuals(dt: float) -> void:
 			if it == 0 and _sail_splash_cd <= 0.0:
 				_sail_splash_cd = 0.3
 				_splash_at(Vector3(wt.y, 0.0, wt.z), clampf(wt.x * 3.0, 0.2, 0.5))
-			wt = _sail_wet(main.time_s)
+			wt = _sail_wet2(main.time_s, 0.0, 0.0, true)[0]
 			it += 1
 		_jibe_dip_cd = maxf(_jibe_dip_cd - dt, 0.0)
 	else:

@@ -26,7 +26,7 @@ var stage: SetupStage
 var setup_panel: SetupPanel
 var _setup_from := "menu"   # menu ou pause
 var _focus := ""
-var post: ColorRect
+var post: Control
 var post_mat: ShaderMaterial
 var photo: PhotoMode
 var _photo_from_pause := false
@@ -249,7 +249,7 @@ func _build() -> void:
 	var post_layer := CanvasLayer.new()
 	post_layer.layer = 0
 	add_child(post_layer)
-	post = ColorRect.new()
+	post = preload("res://scripts/ui/post_grid.gd").new()   # grille : rayons de soleil calculés aux sommets (perfs)
 	post.set_anchors_preset(Control.PRESET_FULL_RECT)
 	post.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	post_mat = ShaderMaterial.new()
@@ -357,6 +357,7 @@ func free_spawn() -> Dictionary:
 
 ## FREE : balade libre sur la Baie du Phare, météo tirée au hasard (de petit temps à grand frais).
 func start_free(level: int = -1) -> void:
+	_map_wind()
 	disc.stop()
 	_set_storm(false)
 	_set_nazare(false)
@@ -375,6 +376,7 @@ func start_free(level: int = -1) -> void:
 ## TUTORIEL : Brise régulière (pas de dérive de la météo), voile conseillée imposée, pas
 ## d'autres planchistes, départ à l'eau pour commencer par le waterstart.
 func start_tutorial() -> void:
+	_map_wind()
 	disc.stop()
 	crowd.stop()
 	race.stop()
@@ -427,6 +429,7 @@ func _set_nazare(on: bool) -> void:
 		ocean.update_waves()
 
 func start_race() -> void:
+	_map_wind()
 	if menu and "race_format" in menu:
 		race.format = menu.race_format
 	disc.stop()
@@ -443,6 +446,7 @@ func start_race() -> void:
 ## STORM CHALLENGE : coup de vent forcé en tempête, grosses vagues de bord, ciel noir et pluie ;
 ## départ devant la plage et 3 minutes pour marquer un maximum de points en figures.
 func start_storm() -> void:
+	_map_wind()
 	disc.stop()
 	crowd.stop()
 	race.stop()
@@ -468,6 +472,7 @@ func _storm_intro() -> void:
 ## Disciplines de compétition : "speed" (VITESSE), "wave" (VAGUE), "freestyle" (FREESTYLE).
 ## Même map pour l'instant ; la discipline règle vent, mer et voile, et place le planchiste.
 func start_discipline(id: String) -> void:
+	_map_wind()
 	race.stop()
 	crowd.stop()
 	_set_storm(false)
@@ -910,6 +915,19 @@ func _on_forecast_closed() -> void:
 		menu.show_main()
 	elif paused:
 		menu.show_pause()
+
+## Dakala (remi 11 déc.) : le vent vient toujours de la mer, du nord-nord-est (30°, alizé
+## side-onshore), à quelques degrés près d'une session à l'autre. Frénétrat retrouve la
+## direction choisie par le joueur.
+static var _player_wind_deg := -1.0
+func _map_wind() -> void:
+	if Terrain.is_dakala():
+		if _player_wind_deg < 0.0:
+			_player_wind_deg = Settings.wind_from_deg
+		Settings.set_value("wind_from_deg", fposmod(30.0 + randf_range(-10.0, 10.0), 360.0))
+	elif _player_wind_deg >= 0.0:
+		Settings.set_value("wind_from_deg", _player_wind_deg)
+		_player_wind_deg = -1.0
 
 func _on_apply_conditions(kts: float, from_deg: float, gust_pct: float, swell: float) -> void:
 	Settings.set_value("wind_kts", kts)

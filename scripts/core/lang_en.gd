@@ -851,13 +851,13 @@ func _tr(s: String, depth: int) -> String:
 	for sp in SEPS:
 		if s.contains(sp[0]):
 			var parts := s.split(sp[0])
-			var changed := false
+			var chg := false
 			var outp := PackedStringArray()
 			for p in parts:
 				var t3 := _tr(p, depth + 1)
-				changed = changed or t3 != p
+				chg = chg or t3 != p
 				outp.append(t3)
-			if changed or sp[0] != sp[1]:
+			if chg or sp[0] != sp[1]:
 				return sp[1].join(outp)
 			return _decimals(s)
 	return _decimals(s)

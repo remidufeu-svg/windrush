@@ -488,12 +488,12 @@ func _solve() -> void:
 	for _it in 4:
 		pelvis = _pull(pelvis + lat_p * HIP_HALF, af, reach_leg, flat_f) - lat_p * HIP_HALF
 		pelvis = _pull(pelvis - lat_p * HIP_HALF, ab, reach_leg, flat_b) + lat_p * HIP_HALF
-		var sc := pelvis + tup * TORSO
-		var lat_s := _lat(fh, bh, tup)
+		var sc_in := pelvis + tup * TORSO
+		var lat_in := _lat(fh, bh, tup)
 		var corr := Vector3.ZERO
 		var push := Vector3.ZERO
 		for i in 2:
-			var sh := sc + lat_s * (SHOULDER_HALF if i == 0 else -SHOULDER_HALF)
+			var sh := sc_in + lat_in * (SHOULDER_HALF if i == 0 else -SHOULDER_HALF)
 			var target := fh if i == 0 else bh
 			var d := target - sh
 			var dl := d.length()
@@ -507,7 +507,7 @@ func _solve() -> void:
 			corr += d / dl * (err * (0.5 if err > 0.0 else 0.4 * P))
 		if corr.length_squared() < 1e-8 and push == Vector3.ZERO:
 			break
-		tup = (sc + corr + push * 0.6 - pelvis).normalized()
+		tup = (sc_in + corr + push * 0.6 - pelvis).normalized()
 		if tup.y < 0.3:
 			tup.y = 0.3
 			tup = tup.normalized()

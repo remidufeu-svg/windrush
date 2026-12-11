@@ -48,9 +48,9 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 	apply_settings()
 	update_waves()
 
-func _normal_noise(seed: int, freq: float, size: int) -> NoiseTexture2D:
+func _normal_noise(sd: int, freq: float, size: int) -> NoiseTexture2D:
 	var n := FastNoiseLite.new()
-	n.seed = seed
+	n.seed = sd
 	n.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	n.frequency = freq
 	n.fractal_octaves = 4

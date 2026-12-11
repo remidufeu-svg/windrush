@@ -501,7 +501,7 @@ func _rebuild() -> void:
 	var tack := _luff_point(0.0, belly)
 	var clew := _clew_point()
 	var head_l := _luff_point(head_s, belly)
-	var span := _head_y - BOOM_H
+	var _span := _head_y - BOOM_H
 	# Voiles modernes (slalom / course) : têtière large coupée à plat, chute droite et
 	# tendue (à peine un rond), bordure découpée qui plonge vers le pied de mât.
 	# remi (11 déc.) : le haut paraissait coupé à plat -> têtière plus étroite et bombée
@@ -511,8 +511,8 @@ func _rebuild() -> void:
 	var l1 := clew.lerp(head_r, 0.33) + Vector3(0.0, 0.0, 0.045 * _k)
 	var l2 := clew.lerp(head_r, 0.67) + Vector3(0.0, 0.0, 0.045 * _k)
 	# bordure abaissée : elle plonge sous le point d'écoute puis file plus à plat vers le pied de mât
-	var f1 := tack.lerp(clew, 0.33) + Vector3(0.0, -0.17 * _k, 0.0)
-	var f2 := tack.lerp(clew, 0.7) + Vector3(0.0, -0.3 * _k, 0.0)
+	var _f1 := tack.lerp(clew, 0.33) + Vector3(0.0, -0.17 * _k, 0.0)
+	var _f2 := tack.lerp(clew, 0.7) + Vector3(0.0, -0.3 * _k, 0.0)
 
 	# Bordure molle : creux profond et chute qui ferme ; dure : voile plate, chute qui ouvre.
 	# Faseyement : les lattes tiennent le profil (chaque latte reste une courbe rigide qui ne
@@ -656,18 +656,18 @@ func _build_sleeve(belly: float) -> void:
 	var kr := ROWS + 2
 	for r in kr:
 		var y: float
-		var scale := 1.0
+		var scl := 1.0
 		if r == 0:
 			y = TACK_Y - 0.03
-			scale = 0.55
+			scl = 0.55
 		elif r == kr - 1:
 			y = _head_y + 0.03
-			scale = 0.12
+			scl = 0.12
 		else:
 			y = lerpf(TACK_Y, _head_y, float(r - 1) / (ROWS - 1))
 		var s := clampf((y - TACK_Y) / (_head_y - TACK_Y), 0.0, 1.0)
-		var h := _sleeve_half(y, s) * scale
-		var c := _sleeve_chord(s) * scale
+		var h := _sleeve_half(y, s) * scl
+		var c := _sleeve_chord(s) * scl
 		var mz := mast_z(y)
 		var kp := 1.0 + 0.22 * belly * (1.0 - s)
 		var km := 1.0 - 0.22 * belly * (1.0 - s)
@@ -693,19 +693,19 @@ func _build_lines(down: Vector3) -> void:
 		var b := boom_point(HARNESS_S1, sg)
 		var hidden := _hooked and sg == _side
 		# boucle en goutte : attaches proches en haut, s'élargit et s'arrondit largement en bas
-		var tan := (b - a).normalized()
+		var tg := (b - a).normalized()
 		var hw := a.distance_to(b) * 0.5
 		var mid := (a + b) * 0.5
 		var L := 0.34
 		var W := 0.13
-		var side := tan.cross(down).normalized()
+		var side := tg.cross(down).normalized()
 		var pts := PackedVector3Array()
 		for k in LINE_P:
 			var t := TAU * float(k) / (LINE_P - 1)
 			var lat := -W * sin(t) * sin(t * 0.5) - hw * cos(t * 0.5)
 			var dep := L * (1.0 - cos(t)) * 0.5
 			# brins un peu souples : légère courbure hors du plan
-			pts.append(mid + tan * lat + down * dep + side * (0.012 * sin(t * 0.5)))
+			pts.append(mid + tg * lat + down * dep + side * (0.012 * sin(t * 0.5)))
 		var base_i := li * LINE_PER
 		for k in LINE_P:
 			var q := pts[k]
@@ -714,7 +714,7 @@ func _build_lines(down: Vector3) -> void:
 			var tk := (pts[mini(k + 1, LINE_P - 1)] - pts[maxi(k - 1, 0)]).normalized()
 			var n1 := tk.cross(side).normalized()
 			if n1.length_squared() < 0.5:
-				n1 = tan
+				n1 = tg
 			var n2 := tk.cross(n1).normalized()
 			var f := float(k) / (LINE_P - 1)
 			var rr := 0.0 if hidden else (0.0175 if (f < 0.12 or f > 0.88) else 0.0135)
@@ -726,14 +726,14 @@ func _build_lines(down: Vector3) -> void:
 		var cb := base_i + LINE_P * LINE_S
 		for k in CORD_P:
 			var f := float(k) / (CORD_P - 1)
-			var q := c0 + down * (0.2 * f) + tan * (0.02 * f)
+			var q := c0 + down * (0.2 * f) + tg * (0.02 * f)
 			if hidden:
 				q = a
 			var knot := k >= CORD_P - 2
 			var rr := 0.0 if hidden else (0.0075 if knot else 0.003)
 			for j in CORD_S:
 				var ang := TAU * j / float(CORD_S)
-				_lv[cb + k * CORD_S + j] = q + (tan * cos(ang) + side * sin(ang)) * rr
+				_lv[cb + k * CORD_S + j] = q + (tg * cos(ang) + side * sin(ang)) * rr
 	_accum_normals(_lv, _li, _ln)
 
 
@@ -860,12 +860,12 @@ func _build_battens(belly: float) -> void:
 			else:
 				var c3 := r - 1
 				pb = _sv[r0 * COLS + c3].lerp(_sv[(r0 + 1) * COLS + c3], f)
-			var tan := pb - pa
-			if tan.length_squared() < 1e-8:
-				tan = Vector3(0.0, 0.0, 1.0)
-			tan = tan.normalized()
-			var n1 := tan.cross(Vector3.UP).normalized()
-			var n2 := n1.cross(tan)
+			var tg := pb - pa
+			if tg.length_squared() < 1e-8:
+				tg = Vector3(0.0, 0.0, 1.0)
+			tg = tg.normalized()
+			var n1 := tg.cross(Vector3.UP).normalized()
+			var n2 := n1.cross(tg)
 			for j in BATTEN_P:
 				var ang := TAU * j / BATTEN_P + PI * 0.25
 				_bv[base + r * BATTEN_P + j] = p + n1 * (cos(ang) * rad * 0.55) + n2 * (sin(ang) * rad)
@@ -1046,9 +1046,9 @@ func _build_spars() -> ArrayMesh:
 			Vector3.RIGHT, 6, id, func(_i: int, _a: float) -> Color: return Color(0.07, 0.07, 0.08), true)
 	var tp := PackedVector3Array([boom_point(se - 0.03, -1.0), Vector3(-0.02, BOOM_H + 0.035, ze + 0.015),
 			Vector3(0.02, BOOM_H + 0.035, ze + 0.015), boom_point(se - 0.03, 1.0)])
-	var tr := PackedVector2Array([Vector2(0.016, 0.016), Vector2(0.02, 0.02), Vector2(0.02, 0.02),
+	var trk := PackedVector2Array([Vector2(0.016, 0.016), Vector2(0.02, 0.02), Vector2(0.02, 0.02),
 			Vector2(0.016, 0.016)])
-	G.sweep(st, tp, tr, Vector3.UP, 8, id, func(_i: int, _a: float) -> Color: return alu, true)
+	G.sweep(st, tp, trk, Vector3.UP, 8, id, func(_i: int, _a: float) -> Color: return alu, true)
 
 	if _race:
 		# Palan d'étarqueur visible : deux brins entre point d'écoute et poulie arrière,
@@ -1219,7 +1219,7 @@ static func _sail_image(acc: Color) -> Image:
 	var teal := Color(0.03, 0.3, 0.33, 0.92)
 	var teal_dk := Color(0.02, 0.18, 0.21, 0.94)
 	var white := Color(0.95, 0.97, 0.98, 0.28)
-	var clear := Color(0.92, 0.95, 0.97, 0.06)
+	var _clear := Color(0.92, 0.95, 0.97, 0.06)
 	var trim := Color(0.06, 0.08, 0.09, 0.96)
 	var bat := Color(acc.r, acc.g, acc.b, 0.97)
 	for y in h:

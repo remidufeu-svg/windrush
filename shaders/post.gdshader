@@ -74,6 +74,47 @@ vec3 sliding_drops(vec2 uv, float t, float amount) {
 	return vec3(dp * mm * 0.5, mm);
 }
 
+// perfs : les rayons de soleil (28 lectures floues) et le test d'occultation du soleil (5 lectures
+// au même endroit pour tous les pixels) sont calculés aux sommets de la grille du post
+// (scripts/ui/post_grid.gd, un sommet tous les 8 px) puis interpolés : effet très doux, image identique,
+// ~120 fois moins de lectures.
+varying vec3 v_rays;
+varying float v_occ;
+
+void vertex() {
+	v_rays = vec3(0.0);
+	v_occ = 0.0;
+	if (sun_vis > 0.01) {
+		vec2 uv = UV;
+		if (rays_on > 0.5) {
+			float near_sun = 1.0 - smoothstep(0.0, 1.1, length((uv - sun_uv) * vec2(aspect, 1.0)));
+			if (near_sun > 0.0) {
+				vec2 dv = (sun_uv - uv) / 28.0;
+				vec2 su = uv;
+				float acc = 0.0;
+				float decay = 1.0;
+				for (int i = 0; i < 28; i++) {
+					su += dv;
+					vec3 s = textureLod(screen, clamp(su, vec2(0.0), vec2(1.0)), 2.0).rgb;
+					acc += max(dot(s, vec3(0.2126, 0.7152, 0.0722)) - 0.88, 0.0) * decay;
+					decay *= 0.95;
+				}
+				v_rays = vec3(1.0, 0.9, 0.75) * acc * 0.09 * sun_vis * near_sun;
+			}
+		}
+		if (glare > 0.5) {
+			vec2 sc0 = clamp(sun_uv, vec2(0.0), vec2(1.0));
+			vec2 so = vec2(0.006 / aspect, 0.006);
+			float occ_l = dot(textureLod(screen, sc0, 1.0).rgb, vec3(0.333));
+			occ_l = min(occ_l, dot(textureLod(screen, sc0 + vec2(so.x, 0.0), 1.0).rgb, vec3(0.333)));
+			occ_l = min(occ_l, dot(textureLod(screen, sc0 - vec2(so.x, 0.0), 1.0).rgb, vec3(0.333)));
+			occ_l = min(occ_l, dot(textureLod(screen, sc0 + vec2(0.0, so.y), 1.0).rgb, vec3(0.333)));
+			occ_l = min(occ_l, dot(textureLod(screen, sc0 - vec2(0.0, so.y), 1.0).rgb, vec3(0.333)));
+			v_occ = smoothstep(0.9, 0.985, occ_l);
+		}
+	}
+}
+
 void fragment() {
 	vec2 uv = SCREEN_UV;
 	// eau sur l'objectif : les gouttes réfractent l'image (vue inversée, légèrement floue)
@@ -130,20 +171,8 @@ void fragment() {
 	}
 	// rayons de soleil : on remonte vers le soleil en accumulant ce qui est très lumineux
 	// perfs : seulement les pixels assez près du soleil (ailleurs near_sun = 0, rien n'est ajouté)
-	float near_sun0 = 1.0 - smoothstep(0.0, 1.1, length((uv - sun_uv) * vec2(aspect, 1.0)));
-	if (rays_on > 0.5 && sun_vis > 0.01 && near_sun0 > 0.0) {
-		vec2 dv = (sun_uv - uv) / 28.0;
-		vec2 su = uv;
-		float acc = 0.0;
-		float decay = 1.0;
-		for (int i = 0; i < 28; i++) {
-			su += dv;
-			vec3 s = textureLod(screen, clamp(su, vec2(0.0), vec2(1.0)), 2.0).rgb;
-			acc += max(dot(s, vec3(0.2126, 0.7152, 0.0722)) - 0.88, 0.0) * decay;
-			decay *= 0.95;
-		}
-		float near_sun = 1.0 - smoothstep(0.0, 1.1, length((uv - sun_uv) * vec2(aspect, 1.0)));
-		col += vec3(1.0, 0.9, 0.75) * acc * 0.09 * sun_vis * near_sun;
+	if (rays_on > 0.5 && sun_vis > 0.01) {
+		col += v_rays;
 	}
 	// éblouissement : regarder le soleil voile l'image, halo large, traînée horizontale et
 	// reflets d'objectif sur la ligne soleil-centre (seulement si le soleil n'est pas caché)
@@ -151,14 +180,7 @@ void fragment() {
 		// soleil caché ? on teste 5 points fins autour du disque : il faut que tous soient
 		// quasi blancs (une voile en contre-jour, claire mais pas saturée, coupe le halo ;
 		// avant, une lecture floue unique laissait le halo se coller sur la toile)
-		vec2 sc0 = clamp(sun_uv, vec2(0.0), vec2(1.0));
-		vec2 so = vec2(0.006 / aspect, 0.006);
-		float occ_l = dot(textureLod(screen, sc0, 1.0).rgb, vec3(0.333));
-		occ_l = min(occ_l, dot(textureLod(screen, sc0 + vec2(so.x, 0.0), 1.0).rgb, vec3(0.333)));
-		occ_l = min(occ_l, dot(textureLod(screen, sc0 - vec2(so.x, 0.0), 1.0).rgb, vec3(0.333)));
-		occ_l = min(occ_l, dot(textureLod(screen, sc0 + vec2(0.0, so.y), 1.0).rgb, vec3(0.333)));
-		occ_l = min(occ_l, dot(textureLod(screen, sc0 - vec2(0.0, so.y), 1.0).rgb, vec3(0.333)));
-		float occ = smoothstep(0.9, 0.985, occ_l);
+		float occ = v_occ;
 		vec2 dvs = (uv - sun_uv) * vec2(aspect, 1.0);
 		float ds = length(dvs);
 		float onscreen = smoothstep(-0.15, 0.05, min(min(sun_uv.x, sun_uv.y), min(1.0 - sun_uv.x, 1.0 - sun_uv.y)));

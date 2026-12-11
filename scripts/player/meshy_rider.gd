@@ -623,11 +623,11 @@ func _drive() -> void:
 		_sk.set_bone_pose_rotation(i, Quaternion(loc.basis.orthonormalized()))
 	_sk.set_bone_pose_scale(_idx["Head"], Vector3.ONE * (0.001 if hide_head else 1.0))
 	# bout de harnais accroché : V du crochet aux deux attaches du wishbone
-	var show := _hooked and _fall_kind == "" and _flail_k < 0.05 and _ha != _hb
+	var vis := _hooked and _fall_kind == "" and _flail_k < 0.05 and _ha != _hb
 	var hook := _g[_idx["Hips"]] * (_rest[_idx["Hips"]].affine_inverse() * _hook_rest)
 	for k in 2:
-		_mlines[k].visible = show
-		if show:
+		_mlines[k].visible = vis
+		if vis:
 			var b: Vector3 = _ha if k == 0 else _hb
 			var d := b - hook
 			if d.length_squared() < 1e-6:

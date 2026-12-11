@@ -673,7 +673,7 @@ func take_photo() -> void:
 		_toast_msg("Impossible d'enregistrer la photo")
 
 func _save(img: Image) -> String:
-	var name := "windrush_%s.png" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
+	var nm := "windrush_%s.png" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
 	var dirs: Array = []
 	var pics := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
 	if pics != "":
@@ -682,7 +682,7 @@ func _save(img: Image) -> String:
 	for dir in dirs:
 		if DirAccess.make_dir_recursive_absolute(dir) != OK and not DirAccess.dir_exists_absolute(dir):
 			continue
-		var p: String = dir.path_join(name)
+		var p: String = dir.path_join(nm)
 		if img.save_png(p) == OK:
 			return p
 	return ""
@@ -700,6 +700,7 @@ func _value_text(id: String) -> String:
 		"time":
 			var h: float = _v["time"]
 			var mn := roundi(h * 60.0)
+			@warning_ignore("integer_division")
 			return "%02d:%02d   %s" % [mn / 60, mn % 60, tr(_time_label(h))]
 		"af":
 			return tr(AF_MODES[int(_v["af"])])

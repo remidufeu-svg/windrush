@@ -55,7 +55,15 @@ static func reef_buoys() -> Array:
 ## Balises (x, z, type IALA) : Dakala = dangers isolés sur les bancs, cardinales de part et d'autre de la passe.
 static func beacons() -> Array:
 	if _dk:
-		return [Vector3(-470.0, -560.0, 0.0), Vector3(300.0, -620.0, 0.0), Vector3(335.0, -790.0, 2.0), Vector3(525.0, -790.0, 4.0)]
+		# dangers isolés sur les hauts-fonds du lagon
+		var out: Array = [Vector3(-470.0, -560.0, 0.0), Vector3(300.0, -620.0, 0.0), Vector3(120.0, -120.0, 0.0), Vector3(-180.0, -650.0, 0.0)]
+		# chenal de la passe (IALA A, en entrant du large vers le lagon, cap au sud) :
+		# rouge à bâbord = côté est, vert à tribord = côté ouest
+		for zc: float in [-1010.0, -930.0, -850.0, -770.0]:
+			var c: Vector2 = DK.pass_axis(zc)
+			out.append(Vector3(c.x + c.y - 14.0, zc, 5.0))
+			out.append(Vector3(c.x - c.y + 14.0, zc, 6.0))
+		return out
 	return BEACONS
 static func lighthouse() -> Vector2:
 	return Vector2.INF if _dk else LIGHTHOUSE
@@ -66,7 +74,7 @@ static func places() -> Array:
 		return [["lagon", Vector2(-60.0, -380.0)], ["dune blanche", Vector2(-40.0, -830.0)],
 			["la passe", Vector2(520.0, -820.0)], ["estran", Vector2(480.0, -90.0)],
 			["îlot", Vector2(-300.0, -300.0)], ["pleine mer", Vector2(0.0, -1300.0)],
-			["mesas", Vector2(-700.0, 430.0)]]
+			["mesas", Vector2(-750.0, 420.0)]]
 	return [["plage", Vector2(0.0, 40.0)], ["phare", Vector2(432.0, -790.0)],
 		["falaises", Vector2(880.0, -250.0)], ["pointe ouest", Vector2(-720.0, -200.0)],
 		["récif", Vector2(-330.0, -330.0)], ["récif", Vector2(190.0, -400.0)],
@@ -84,12 +92,12 @@ static func storm_spawn(fallback: Vector3) -> Vector3:
 ## Zone de navigation des IA du mode libre : Rect2 (x, z).
 static func ai_box() -> Rect2:
 	if _dk:
-		return Rect2(-600.0, -700.0, 1200.0, 620.0)
+		return Rect2(-950.0, -660.0, 1850.0, 600.0)
 	return Rect2(-900.0, -1200.0, 1800.0, 1080.0)
 
 static func race_area(prefer: Vector2, bay_min: Vector2, bay_max: Vector2) -> Array:
 	if _dk:
-		return [Vector2(0.0, -400.0), Vector2(-620.0, -740.0), Vector2(620.0, -60.0)]
+		return [Vector2(-60.0, -380.0), Vector2(-1000.0, -720.0), Vector2(950.0, -40.0)]
 	return [prefer, bay_min, bay_max]
 
 const X0 := -1700.0
@@ -569,7 +577,9 @@ func _build_cliffs() -> void:
 	norms.resize(verts.size())
 	var per_side := cols * rows
 	for v in verts.size():
+		@warning_ignore("integer_division")
 		var s0 := (v / per_side) * per_side
+		@warning_ignore("integer_division")
 		var ci := (v - s0) / rows
 		var j := (v - s0) % rows
 		var il := s0 + maxi(ci - 1, 0) * rows + j
@@ -703,6 +713,8 @@ func _map_col_dk(i: int, j: int, h: float) -> Color:
 	return c2.lerp(Color(0.45, 0.5, 0.33), DK.green(x, z) * 0.6)
 
 ## Axe du maillage de Dakala : pas fin au centre (lagon, dune, mesas proches), large au loin.
+const DK_STEP := 6.0
+
 static func _axis_dk(a0: float, a1: float, c0: float, c1: float, step_in: float, step_out: float) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	var v := a0
@@ -717,10 +729,11 @@ static func _axis_dk(a0: float, a1: float, c0: float, c1: float, step_in: float,
 	return out
 
 func _build_mesh_dk() -> void:
-	var xs := _axis_dk(-3400.0, 3400.0, -1050.0, 1050.0, 8.5, 90.0)
+	var t0 := Time.get_ticks_msec()
+	var xs := _axis_dk(-3400.0, 3400.0, -1500.0, 1500.0, DK_STEP, 90.0)
 	var zs := PackedFloat32Array()
 	# au nord, fond marin vu à travers l'eau : pas plus lâche
-	for z in _axis_dk(-1700.0, 3300.0, -1080.0, 780.0, 8.5, 90.0):
+	for z in _axis_dk(-1700.0, 3300.0, -1080.0, 900.0, DK_STEP, 90.0):
 		if z < -1080.0 and zs.size() > 0 and z - zs[zs.size() - 1] < 30.0:
 			continue
 		zs.append(z)
@@ -751,7 +764,9 @@ func _build_mesh_dk() -> void:
 			var dz := (hs[ju * nx + i] - hs[jd * nx + i]) / maxf(zs[ju] - zs[jd], 0.01)
 			norms[k] = Vector3(-dx, 1.0, -dz).normalized()
 			# r = mesa (roche en strates), g = bruit, b = vert (algues, végétation), a = dune blanche
-			cols[k] = Color(DK.mesa_k(x, z), noise2.get_noise_2d(x * 3.0, z * 3.0) * 0.5 + 0.5, DK.green(x, z), DK.dune_k(x, z))
+			# roche seulement au-dessus du sable (évite le calcul sur le lagon et la mer)
+			var mk := DK.mesa_k(x, z) if hs[k] > 1.5 else 0.0
+			cols[k] = Color(mk, noise2.get_noise_2d(x * 3.0, z * 3.0) * 0.5 + 0.5, DK.green(x, z), DK.dune_k(x, z))
 	var idx := PackedInt32Array()
 	for j in nz - 1:
 		for i in nx - 1:
@@ -759,13 +774,20 @@ func _build_mesh_dk() -> void:
 			var b := a + 1
 			var c := a + nx
 			var d := c + 1
-			idx.append_array([a, b, c, b, d, c])
+			# diagonale qui suit la pente (la plus petite différence de hauteur) : les parois
+			# et les arêtes ne sont plus découpées en dents de scie par la grille
+			if absf(hs[a] - hs[d]) < absf(hs[b] - hs[c]):
+				idx.append_array([a, b, d, a, d, c])
+			else:
+				idx.append_array([a, b, c, b, d, c])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
 	arr[Mesh.ARRAY_NORMAL] = norms
 	arr[Mesh.ARRAY_COLOR] = cols
 	arr[Mesh.ARRAY_INDEX] = idx
+	@warning_ignore("integer_division")
+	print("dakala mesh ", nx, "x", nz, " = ", idx.size() / 3, " tris, ", Time.get_ticks_msec() - t0, " ms")
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	material = ShaderMaterial.new()

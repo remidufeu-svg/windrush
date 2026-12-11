@@ -132,6 +132,7 @@ static func progress_text(c: Dictionary) -> String:
 			return "%s / %d km" % [_fr(p, 1), int(g)]
 		"plane":
 			var sec := int(p * 60.0)
+			@warning_ignore("integer_division")
 			return "%d:%02d / %d:00" % [sec / 60, sec % 60, int(g)]
 		"speed", "speedrun":
 			return "%s / %d nds" % [_fr(p, 1), int(g)]
@@ -182,6 +183,7 @@ var _sess_m := 0.0
 var _save_t := 0.0
 var _race_phase := ""
 var _race_counted := false
+@warning_ignore("unused_private_class_variable")
 var _sr_phase := ""
 var _sr_runs := 0
 var _storm_done := false

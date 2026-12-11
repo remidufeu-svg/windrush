@@ -295,12 +295,12 @@ func _tp(where: String) -> void:
 	if m.get("camera") != null:
 		m.camera.reset()
 
-func _add_group(list: VBoxContainer, name: String) -> void:
+func _add_group(list: VBoxContainer, nm: String) -> void:
 	if list.get_child_count() > 0:
 		var sp := Control.new()
 		sp.custom_minimum_size = Vector2(0, _p(8))
 		list.add_child(sp)
-	var l := _label(name.to_upper(), "AccentLabel")
+	var l := _label(nm.to_upper(), "AccentLabel")
 	l.add_theme_font_size_override("font_size", UITheme.px(12, _s))
 	list.add_child(l)
 
@@ -365,7 +365,11 @@ func _add_row(list: VBoxContainer, key: String, value: Variant) -> void:
 		sp.min_value = -1000.0
 		sp.max_value = 1000.0
 		sp.value = float(value)
-		sp.value_changed.connect(func(x: float) -> void: UITheme.sset(key, int(x) if value is int else x))
+		sp.value_changed.connect(func(x: float) -> void:
+			if value is int:
+				UITheme.sset(key, int(x))
+			else:
+				UITheme.sset(key, x))
 		h3.add_child(sp)
 		list.add_child(h3)
 		_controls[key] = sp

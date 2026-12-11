@@ -111,26 +111,26 @@ func _target() -> Dictionary:
 	var g := maxf(grain_k, storm)
 	var cover: float = lerpf(L.cover, 1.0, g)
 	var dark: float = lerpf(L.dark, maxf(L.dark, 0.72) + 0.12, g)
-	var rain: float = maxf(L.rain, 0.85 * smoothstep(0.35, 0.8, g))
+	var rn: float = maxf(L.rain, 0.85 * smoothstep(0.35, 0.8, g))
 	# ciel choisi dans les réglages : il remplace celui du niveau de vent (les grains restent)
 	var ciel := int(Settings.get("ciel")) if Settings.get("ciel") != null else 0
 	if ciel > 0 and storm <= 0.0:
 		var sk: Array = [[0.0, 0.0, 0.0], [0.28, 0.0, 0.0], [0.66, 0.22, 0.0], [0.95, 0.6, 0.35]][ciel]
 		cover = lerpf(sk[0], 1.0, grain_k * 0.6)
 		dark = lerpf(sk[1], maxf(sk[1], 0.6), grain_k * 0.6)
-		rain = maxf(sk[2], 0.6 * smoothstep(0.35, 0.8, grain_k)) if ciel > 1 else 0.0
+		rn = maxf(sk[2], 0.6 * smoothstep(0.35, 0.8, grain_k)) if ciel > 1 else 0.0
 	elif ciel == 0 and storm <= 0.0 and Terrain.is_dakala():
 		# Dakala : alizé du désert, grand soleil même à 30 nds ; ciel voilé seulement sous un grain
 		cover = lerpf(0.2, 0.75, grain_k)
 		dark = lerpf(0.0, 0.35, grain_k)
-		rain = 0.0
+		rn = 0.0
 	return {
 		"kts": base_kts * (1.0 + 0.35 * g),
 		"gust": minf(base_gust + 15.0 * g, 35.0),
 		"swell": base_swell,
 		"cover": cover,
 		"dark": dark,
-		"rain": rain,
+		"rain": rn,
 	}
 
 ## Gerbe dans la figure : l'objectif se couvre d'eau.

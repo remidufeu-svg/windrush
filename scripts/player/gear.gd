@@ -57,6 +57,7 @@ const ROCKET_HALF_W := 0.39
 const ROCKET_TAIL_HALF_W := 0.145
 
 static var _carbon_tex: ImageTexture
+@warning_ignore("unused_private_class_variable")
 static var _pad_tex: ImageTexture
 
 ## Forme active (fixée par build_board ; deck_y & co. suivent la dernière planche construite).
@@ -314,7 +315,7 @@ static func _build_hull(st_deck: SurfaceTool, st_bot: SurfaceTool) -> void:
 		var t1 := ts[i + 1]
 		var w0 := half_width_t(t0)
 		var w1 := half_width_t(t1)
-		var step := absf(w1 - w0) > 0.01
+		var _step := absf(w1 - w0) > 0.01
 		var ra := rings[i]
 		var rb := rings[i + 1]
 		for k in np - 1:
@@ -410,7 +411,7 @@ static func _build_pad(st: SurfaceTool, t0: float, t1: float, u0: float, u1: flo
 ## suivre le bombé du pont : dessus en losanges (bump = relief en plus : bourrelets, kick),
 ## chanfrein de 9 mm sur tout le tour et chant vertical, sur la surface st_edge (EVA brut).
 static func _build_pad_poly(st: SurfaceTool, poly: PackedVector2Array, st_edge: SurfaceTool = null,
-		col: Color = Color.WHITE, bump: Callable = Callable()) -> void:
+		_col: Color = Color.WHITE, bump: Callable = Callable()) -> void:
 	var m := poly.size()
 	var area := 0.0
 	for i in m:
@@ -696,8 +697,8 @@ static func metal_material() -> StandardMaterial3D:
 
 
 static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
-	var black := Color(0.035, 0.035, 0.04)
-	var grey := Color(0.5, 0.52, 0.55)
+	var _black := Color(0.035, 0.035, 0.04)
+	var _grey := Color(0.5, 0.52, 0.55)
 	# Rail de pied de mât (encastré).
 	st.set_smooth_group(-1)
 	st.set_color(Color(0.03, 0.03, 0.035))
@@ -949,7 +950,9 @@ static func carbon_texture() -> ImageTexture:
 	var tow := 8
 	for y in s:
 		for x in s:
+			@warning_ignore("integer_division")
 			var cx := x / tow
+			@warning_ignore("integer_division")
 			var cy := y / tow
 			var horiz := posmod(cx - cy, 4) < 2
 			var f := float(y % tow) + 0.5 if horiz else float(x % tow) + 0.5
@@ -1240,6 +1243,7 @@ static func block_text(text: String, a: float, b: float) -> bool:
 	if a < 0.0 or a >= 1.0 or b < 0.0 or b >= 1.0:
 		return false
 	var cx := int(a * cols)
+	@warning_ignore("integer_division")
 	var gi := cx / 6
 	var gx := cx % 6
 	if gx == 5:
@@ -1264,7 +1268,7 @@ static func _hex_fill(p: Vector2, c: Vector2, r: float) -> bool:
 ## Décos communes au pont : motif d'hexagones au nez, lettrage le long du rail tribord,
 ## marquages techniques, filet le long du rail. sx = -1..1 (largeur), t = 0 nez .. 1 poupe.
 static func _deck_decals(c: Color, sx: float, t: float, name: String, ink: Color, hexa: Color, hexb: Color, spec: String) -> Color:
-	var hw := ROCKET_HALF_W if _rocket else HALF_W
+	var _hw := ROCKET_HALF_W if _rocket else HALF_W
 	var L := ROCKET_LENGTH if _rocket else LENGTH
 	var p := Vector2(sx * half_width_t(t), t * L)
 	# motif du nez : trois hexagones (un plein, deux en contour), côté bâbord
@@ -1323,10 +1327,12 @@ static func micro_height(kind: String) -> Image:
 				"weave":
 					var wx := absf(sin(PI * x / 4.0))
 					var wy := absf(sin(PI * y / 4.0))
+					@warning_ignore("integer_division")
 					var chk := 1.0 if (int(x / 4) + int(y / 4)) % 2 == 0 else -1.0
 					h = 0.5 + 0.22 * (wx - wy) * chk + 0.12 * nz
 				"carbon":
 					var tw := fposmod(float(x + y) / 8.0, 1.0)
+					@warning_ignore("integer_division")
 					var dir := (int(x / 8) + int(y / 8)) % 2
 					h = 0.5 + 0.3 * (sin(TAU * tw) if dir == 0 else cos(TAU * tw)) + 0.08 * nz
 				_:

@@ -422,20 +422,20 @@ func _trail_drop(i: int) -> void:
 	if w.state == Windsurfer.S.AIR or w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER:
 		_trail_gap[i] = true
 		return
-	var tr: PackedVector4Array = _trails[i]
+	var trk: PackedVector4Array = _trails[i]
 	var p := _trail_tail(w)
-	var dl := INF if tr.is_empty() else Vector2(tr[tr.size() - 1].x, tr[tr.size() - 1].y).distance_to(p)
+	var dl := INF if trk.is_empty() else Vector2(trk[trk.size() - 1].x, trk[trk.size() - 1].y).distance_to(p)
 	if dl >= TRAIL_STEP:
 		# même intensité que le sillage du joueur (wake.gd), avec la même respiration le long de la trace
 		var f := _trail_force(w) * (0.75 + 0.25 * sin(p.x * 0.37 + p.y * 0.11))
 		# force négative = pas de trace entre ce point et le précédent (saut, chute, téléport)
-		if not tr.is_empty() and (_trail_gap[i] or dl > TRAIL_STEP * 3.0):
+		if not trk.is_empty() and (_trail_gap[i] or dl > TRAIL_STEP * 3.0):
 			f = -maxf(f, 0.01)
 		_trail_gap[i] = false
-		tr.append(Vector4(p.x, p.y, main.time_s, f))
-		if tr.size() > TRAIL_N:
-			tr.remove_at(0)
-		_trails[i] = tr
+		trk.append(Vector4(p.x, p.y, main.time_s, f))
+		if trk.size() > TRAIL_N:
+			trk.remove_at(0)
+		_trails[i] = trk
 
 ## Poupe de la planche (comme wake.gd : le V sort de l'arrière, collé aux rails).
 func _trail_tail(w: Windsurfer) -> Vector2:
@@ -463,9 +463,9 @@ func _trail_build(cp: Vector3) -> void:
 	box.resize(5)
 	var now: float = main.time_s
 	for i in mini(_active, 5):
-		var tr: PackedVector4Array = _trails[i]
+		var trk: PackedVector4Array = _trails[i]
 		var w: Windsurfer = riders[i]
-		if tr.size() < 1 or cp.distance_to(w.pos) > TRAIL_RANGE + 60.0:
+		if trk.size() < 1 or cp.distance_to(w.pos) > TRAIL_RANGE + 60.0:
 			continue
 		# le plus récent en premier, comme wake_pts : tête (poupe, âge 0) puis les points posés
 		var c := Vector2.ZERO
@@ -476,8 +476,8 @@ func _trail_build(cp: Vector3) -> void:
 			pts[i * 10] = Vector4(hp.x, hp.y, 0.0, _trail_force(w))
 			c += hp
 			n = 1
-		for k in range(tr.size() - 1, -1, -1):
-			var q: Vector4 = tr[k]
+		for k in range(trk.size() - 1, -1, -1):
+			var q: Vector4 = trk[k]
 			if now - q.z > 9.0:
 				break  # même durée de vie que le sillage du joueur (Wake.LIFE)
 			pts[i * 10 + n] = Vector4(q.x, q.y, now - q.z, q.w)
@@ -600,7 +600,7 @@ func tick(dt: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	var cam: Camera3D = main.camera
 	var cp := cam.global_position
-	var cf := -cam.global_transform.basis.z
+	var _cf := -cam.global_transform.basis.z
 	_note_cd -= dt
 	if mode == "free":
 		_update_buoys(dt, false)
@@ -680,10 +680,10 @@ func tick(dt: float) -> void:
 			# déplacement seul ; rien n'est dessiné hors écran
 			_kin_step(i, dt)
 			var t2 := Time.get_ticks_usec()
-			var show := on_screen and d < GEAR_RANGE
-			if w.visible != show:
-				w.visible = show
-			if show:
+			var vis := on_screen and d < GEAR_RANGE
+			if w.visible != vis:
+				w.visible = vis
+			if vis:
 				if _tier[i] != 2:
 					_set_tier(i, 2)
 				# posée sur l'eau : hauteur de la vague sous la planche (1 image sur 3, sinon elle flotte)
@@ -910,11 +910,11 @@ func _random_water(c: Vector2, rmin: float, rmax: float) -> Vector2:
 			return q
 	return mark_b
 
-func _clip_water(c: Vector2, u: Vector2, len: float) -> Vector2:
+func _clip_water(c: Vector2, u: Vector2, ln: float) -> Vector2:
 	var t = main.terrain
 	var last := c
 	for k in range(1, 27):
-		var q := c + u * len * k / 26.0
+		var q := c + u * ln * k / 26.0
 		if t.depth_at(q.x, q.y) < 6.0 or not Terrain.ai_box().grow(200.0).has_point(q):
 			break
 		last = q
@@ -952,7 +952,7 @@ func _race_target(i: int) -> Vector2:
 		return race.finish_c
 	return race.gybe_marks[leg - 1]
 
-func _race_task(i: int, dt: float) -> void:
+func _race_task(i: int, _dt: float) -> void:
 	var race: Race = main.race
 	var m: Dictionary = mem[i]
 	var p: AiPilot = pilots[i]

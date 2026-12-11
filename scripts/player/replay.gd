@@ -69,6 +69,7 @@ var _toast_t := 0.0
 var _c_pos := Vector3.ZERO
 var _c_look := Vector3.ZERO
 var _c_ang := 0.0
+@warning_ignore("unused_private_class_variable")
 var _c_fov := 55.0
 var _c_zoom := 1.0
 var _c_snap := true            # la poursuite se place d'un coup (sans traverser la voile)
@@ -479,7 +480,7 @@ func _step_frame(d: int) -> void:
 
 # --- Caméras -----------------------------------------------------------------------
 
-func _subject(t: float) -> Vector3:
+func _subject(_t: float) -> Vector3:
 	var p: Node3D = main.get("player")
 	var rider = p.get("rider") if p else null
 	if rider and rider.has_method("head_global"):

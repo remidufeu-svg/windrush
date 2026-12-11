@@ -192,25 +192,25 @@ func _close_turn(slope_now: float) -> void:
 		return
 	var vk := clampf(_turn_vmax / 9.0, 0.5, 1.4)
 	var ak := clampf(ang / 120.0, 0.4, 1.5)
-	var name := "CARVE"
+	var nm := "CARVE"
 	var pts := 0.6 * ak * vk
 	if slope_now > 0.02 or (_turn_slope0 < -0.02 and slope_now >= -0.01):
 		# on finit le virage en remontant la face : bottom turn
-		name = "BOTTOM TURN"
+		nm = "BOTTOM TURN"
 		pts = 1.4 * ak * vk
 	elif slope_now < -0.02 and _turn_slope0 >= -0.01:
 		# on repart vers le bas depuis le haut de la vague : cutback / top turn
-		name = "CUTBACK" if ang > 120.0 else "TOP TURN"
+		nm = "CUTBACK" if ang > 120.0 else "TOP TURN"
 		pts = (1.9 if ang > 120.0 else 1.5) * ak * vk
-	_add_move(name, pts)
+	_add_move(nm, pts)
 
-func _add_move(name: String, pts: float) -> void:
+func _add_move(nm: String, pts: float) -> void:
 	# la même manœuvre répétée sur une vague vaut de moins en moins
-	var n := ride_moves.count(name)
+	var n := ride_moves.count(nm)
 	pts *= [1.0, 0.7, 0.45, 0.3][mini(n, 3)]
-	ride_moves.append(name)
+	ride_moves.append(nm)
 	ride_pts += pts
-	message.emit("%s  +%.1f" % [name, pts], "trick")
+	message.emit("%s  +%.1f" % [nm, pts], "trick")
 
 func ride_score() -> float:
 	return clampf(ride_pts + minf(ride_t, 12.0) * 0.12, 0.0, 10.0)
@@ -298,9 +298,9 @@ func hud_data() -> Dictionary:
 	d["big"] = ("%.2f / 40" % last) if done else Disciplines.fmt_time(left)
 	d["warn"] = not done and left < 10.0
 	var lines: Array = []
-	var tr := _top(rides, 2)
+	var trk := _top(rides, 2)
 	var tj := _top(jumps, 1)
-	var rs := "vagues  " + ("  ·  ".join(tr.map(func(v): return "%.1f" % v)) if not tr.is_empty() else "-")
+	var rs := "vagues  " + ("  ·  ".join(trk.map(func(v): return "%.1f" % v)) if not trk.is_empty() else "-")
 	var js := "saut  " + ("%.1f" % tj[0] if not tj.is_empty() else "-")
 	var fs := "figure  " + ("%.1f" % float(figures.max()) if not figures.is_empty() else "-")
 	lines.append(rs + "     " + js + "     " + fs + "     total %.2f" % total())

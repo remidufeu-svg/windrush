@@ -17,8 +17,8 @@ var _ghost_btn: Button
 func _p(v: float) -> float:
 	return v * s
 
-func build(scale: float) -> void:
-	s = scale
+func build(scl: float) -> void:
+	s = scl
 	for c in get_children():
 		c.queue_free()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -108,9 +108,9 @@ static func _fins_total() -> int:
 	return Wallet.total
 
 ## Liste des défis du jour (page Défis et records, et pause en version compacte).
-static func make_daily(scale: float, compact: bool) -> VBoxContainer:
+static func make_daily(scl: float, compact: bool) -> VBoxContainer:
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", roundi((6.0 if compact else 10.0) * scale))
+	v.add_theme_constant_override("separation", roundi((6.0 if compact else 10.0) * scl))
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var h := Label.new()
 	h.text = "DÉFIS DU JOUR"
@@ -119,7 +119,7 @@ static func make_daily(scale: float, compact: bool) -> VBoxContainer:
 	v.add_child(h)
 	for c in Progress.daily():
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", roundi(12.0 * scale))
+		row.add_theme_constant_override("separation", roundi(12.0 * scl))
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var done := bool(c.done)
 		var tl := Label.new()
@@ -128,14 +128,14 @@ static func make_daily(scale: float, compact: bool) -> VBoxContainer:
 		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		tl.modulate = Color(1, 1, 1, 0.5 if done else 1.0)
 		if compact:
-			tl.add_theme_font_size_override("font_size", roundi(17.0 * scale))
+			tl.add_theme_font_size_override("font_size", roundi(17.0 * scl))
 		row.add_child(tl)
 		var pl := Label.new()
 		pl.text = Progress.progress_text(c)
 		pl.theme_type_variation = "ValueLabel" if not compact else ""
 		pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		if compact:
-			pl.add_theme_font_size_override("font_size", roundi(17.0 * scale))
+			pl.add_theme_font_size_override("font_size", roundi(17.0 * scl))
 		row.add_child(pl)
 		v.add_child(row)
 		if not compact:
@@ -145,7 +145,7 @@ static func make_daily(scale: float, compact: bool) -> VBoxContainer:
 			v.add_child(fl)
 	if not compact:
 		var sp := Control.new()
-		sp.custom_minimum_size = Vector2(0, 8.0 * scale)
+		sp.custom_minimum_size = Vector2(0, 8.0 * scl)
 		v.add_child(sp)
 		var b := Label.new()
 		b.text = "Bonus des trois défis : réussi" if Progress.daily_bonus_done() else "Bonus des trois défis : +%d FINS" % Progress.BONUS_ALL
@@ -153,10 +153,11 @@ static func make_daily(scale: float, compact: bool) -> VBoxContainer:
 		v.add_child(b)
 	var left := Progress.seconds_to_reset()
 	var nl := Label.new()
+	@warning_ignore("integer_division")
 	nl.text = "Nouveaux défis dans %d h %02d" % [left / 3600, (left % 3600) / 60]
 	nl.theme_type_variation = "DimLabel"
 	if compact:
-		nl.add_theme_font_size_override("font_size", roundi(14.0 * scale))
+		nl.add_theme_font_size_override("font_size", roundi(14.0 * scl))
 	v.add_child(nl)
 	return v
 
@@ -171,10 +172,10 @@ func _column(title: String, w: float) -> VBoxContainer:
 	v.add_child(h)
 	return v
 
-func _row(v: VBoxContainer, name: String, value: String) -> void:
+func _row(v: VBoxContainer, nm: String, value: String) -> void:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var a := _label(name, "DimLabel")
+	var a := _label(nm, "DimLabel")
 	a.add_theme_font_size_override("font_size", roundi(_p(19)))
 	a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(a)
@@ -228,6 +229,7 @@ static func _hm(sec: float) -> String:
 	var m := int(sec / 60.0)
 	if m < 60:
 		return "%d min" % m
+	@warning_ignore("integer_division")
 	return "%d h %02d" % [m / 60, m % 60]
 
 static func _thousands(n: int) -> String:

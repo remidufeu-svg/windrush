@@ -14,7 +14,7 @@ var _hq := false
 ## Bruit 3D périodique pour les nuages (forme ou érosion). Généré une fois au chargement.
 static func _noise3d(size: int, kind: int, seed_: int, freq: float, octaves: int) -> NoiseTexture3D:
 	var n := FastNoiseLite.new()
-	n.noise_type = kind
+	n.noise_type = kind as FastNoiseLite.NoiseType
 	n.seed = seed_
 	n.frequency = freq
 	n.fractal_octaves = octaves

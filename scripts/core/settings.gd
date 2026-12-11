@@ -281,12 +281,12 @@ func _logical(action: String, keys: Array) -> void:
 func _joy_axis(action: String, axis: int, dir: float) -> void:
 	_ensure(action)
 	var e := InputEventJoypadMotion.new()
-	e.axis = axis
+	e.axis = axis as JoyAxis
 	e.axis_value = dir
 	InputMap.action_add_event(action, e)
 
 func _joy_btn(action: String, btn: int) -> void:
 	_ensure(action)
 	var e := InputEventJoypadButton.new()
-	e.button_index = btn
+	e.button_index = btn as JoyButton
 	InputMap.action_add_event(action, e)

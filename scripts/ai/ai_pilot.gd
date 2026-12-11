@@ -91,6 +91,7 @@ var _jump_t := 0.0
 var _trick := ""
 var _trick_done := false
 var _spin_dir := 1.0
+@warning_ignore("unused_private_class_variable")
 var _t_need := 0.0
 var _air_prev := false
 var _greed_t := 0.0          # sur-bordé par gourmandise (débutants : catapultes)
@@ -364,7 +365,7 @@ func _pump() -> void:
 
 # --- Empannage -----------------------------------------------------------------------
 
-func _jibe(dt: float) -> void:
+func _jibe(_dt: float) -> void:
 	# appui dans le virage (cf. Windsurfer : cin = steer * side * jibe_side)
 	var carve := lerpf(0.65, 1.0, skill)
 	_set_steer(carve * w.side * w.jibe_side)
@@ -396,7 +397,7 @@ func _water(dt: float) -> void:
 	else:
 		_ws_delay = rng.randf_range(0.2, lerpf(2.5, 0.5, skill))
 
-func _waterstart(dt: float) -> void:
+func _waterstart(_dt: float) -> void:
 	_press("border")
 	_set_steer(w.side * clampf(w.ws_bal * lerpf(0.8, 1.6, skill), -1.0, 1.0))
 	if w._ws_push >= 0.0 and w._ws_push < 1.0 - lerpf(0.6, 0.15, skill) * rng.randf():
@@ -469,7 +470,7 @@ func _pick_trick(t_fly: float) -> String:
 			return o[0]
 	return opts[-1][0]
 
-func _air(dt: float) -> void:
+func _air(_dt: float) -> void:
 	_jump_hold = false
 	var tl := _t_land()
 	if not _air_prev:

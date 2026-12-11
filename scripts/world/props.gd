@@ -169,6 +169,7 @@ func _ponton() -> void:
 	pm.mesh = cm
 	var np := int(length / 4.0) * 2
 	pm.instance_count = np
+	@warning_ignore("integer_division")
 	for i in np / 2:
 		var z := PONTON_Z0 - i * 4.0
 		var gy := terrain.height(PONTON_X, z)
@@ -314,7 +315,9 @@ func _show_rocks() -> void:
 ## Version légère : une « patate » low poly à facettes (80 triangles) par gros bloc,
 ## pierrailles et galets omis. Deux formes, donc deux MultiMesh pour tout le décor.
 func _build_rock_cubes(list: Array) -> void:
-	var lows := [_lowpoly_rock(5), _lowpoly_rock(17)]
+	# deux niveaux : 180 facettes de près (x2,25, remi 11 déc.), 80 au-delà de LOWPOLY_NEAR
+	var lows := [_lowpoly_rock(5, 2), _lowpoly_rock(17, 2)]
+	var his := [_lowpoly_rock(5, 3), _lowpoly_rock(17, 3)]
 	var groups := [[], []]
 	for e in list:
 		var kind: int = e[1]
@@ -326,6 +329,14 @@ func _build_rock_cubes(list: Array) -> void:
 		groups[g].append(Transform3D(t.basis * Basis.from_scale(sq), t.origin))
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/rock_lowpoly.gdshader")
+	# matière PBR de près (fondue vers la teinte à facettes au loin, dans le shader)
+	var pb := Terrain.load_pbr("boulder")
+	if pb.has("albedo") and pb.has("normal"):
+		mat.set_shader_parameter("tex_albedo", pb["albedo"])
+		mat.set_shader_parameter("tex_normal", pb["normal"])
+		if pb.has("rough"):
+			mat.set_shader_parameter("tex_rough", pb["rough"])
+		mat.set_shader_parameter("use_tex", true)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 404
 	for g in 2:
@@ -344,11 +355,29 @@ func _build_rock_cubes(list: Array) -> void:
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
 		mmi.material_override = mat
+		mmi.visibility_range_begin = LOWPOLY_NEAR
 		_rock_root.add_child(mmi)
+		# même jeu d'instances avec le maillage fin, seulement de près
+		var mm2 := MultiMesh.new()
+		mm2.transform_format = MultiMesh.TRANSFORM_3D
+		mm2.use_custom_data = true
+		mm2.mesh = his[g]
+		mm2.instance_count = ts.size()
+		for i in ts.size():
+			mm2.set_instance_transform(i, ts[i])
+			mm2.set_instance_custom_data(i, mm.get_instance_custom_data(i))
+		var mmi2 := MultiMeshInstance3D.new()
+		mmi2.multimesh = mm2
+		mmi2.material_override = mat
+		mmi2.visibility_range_end = LOWPOLY_NEAR
+		_rock_root.add_child(mmi2)
 
-## Icosaèdre subdivisé une fois (80 faces), bosselé, faces plates de teintes de granit
-## légèrement différentes : le style low poly se lit même de loin.
-func _lowpoly_rock(rock_seed: int) -> ArrayMesh:
+const LOWPOLY_NEAR := 200.0
+
+## Icosaèdre subdivisé (freq 2 = 80 faces, freq 3 = 180 faces), bosselé, faces plates de
+## teintes légèrement différentes : le style low poly se lit même de loin. Le relief dépend de
+## la position sur la sphère (bruit + hachage) : les deux niveaux ont la même silhouette.
+func _lowpoly_rock(rock_seed: int, freq: int = 2) -> ArrayMesh:
 	var t := (1.0 + sqrt(5.0)) * 0.5
 	var v := [Vector3(-1, t, 0), Vector3(1, t, 0), Vector3(-1, -t, 0), Vector3(1, -t, 0),
 		Vector3(0, -1, t), Vector3(0, 1, t), Vector3(0, -1, -t), Vector3(0, 1, -t),
@@ -358,23 +387,29 @@ func _lowpoly_rock(rock_seed: int) -> ArrayMesh:
 		[4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
 	for i in v.size():
 		v[i] = (v[i] as Vector3).normalized()
-	# une subdivision : milieux d'arêtes partagés
-	var mids := {}
+	# subdivision de fréquence freq : grille barycentrique par face, sommets partagés
+	var base: Array = v.duplicate()
+	v = []
+	var ids := {}
 	var f2 := []
 	for tri in f:
-		var m := []
-		for k in 3:
-			var a: int = tri[k]
-			var b: int = tri[(k + 1) % 3]
-			var key := Vector2i(mini(a, b), maxi(a, b))
-			if not mids.has(key):
-				v.append(((v[a] as Vector3) + (v[b] as Vector3)).normalized())
-				mids[key] = v.size() - 1
-			m.append(mids[key])
-		f2.append([tri[0], m[0], m[2]])
-		f2.append([tri[1], m[1], m[0]])
-		f2.append([tri[2], m[2], m[1]])
-		f2.append([m[0], m[1], m[2]])
+		var A: Vector3 = base[tri[0]]
+		var B: Vector3 = base[tri[1]]
+		var C: Vector3 = base[tri[2]]
+		var grid := {}
+		for i in freq + 1:
+			for j in freq + 1 - i:
+				var pp := ((A * float(freq - i - j) + B * float(i) + C * float(j)) / float(freq)).normalized()
+				var key := Vector3i(roundi(pp.x * 10000.0), roundi(pp.y * 10000.0), roundi(pp.z * 10000.0))
+				if not ids.has(key):
+					v.append(pp)
+					ids[key] = v.size() - 1
+				grid[Vector2i(i, j)] = ids[key]
+		for i in freq:
+			for j in freq - i:
+				f2.append([grid[Vector2i(i, j)], grid[Vector2i(i + 1, j)], grid[Vector2i(i, j + 1)]])
+				if i + j < freq - 1:
+					f2.append([grid[Vector2i(i + 1, j)], grid[Vector2i(i + 1, j + 1)], grid[Vector2i(i, j + 1)]])
 	var n := FastNoiseLite.new()
 	n.seed = rock_seed
 	n.frequency = 0.8
@@ -382,7 +417,8 @@ func _lowpoly_rock(rock_seed: int) -> ArrayMesh:
 	rng.seed = rock_seed
 	for i in v.size():
 		var p: Vector3 = v[i]
-		var r := 1.0 + n.get_noise_3dv(p * 1.5) * 0.35 + rng.randf_range(-0.06, 0.06)
+		var hj := fposmod(sin(p.dot(Vector3(12.9898, 78.233, 37.719)) + float(rock_seed)) * 43758.5453, 1.0)
+		var r := 1.0 + n.get_noise_3dv(p * 1.5) * 0.35 + (hj - 0.5) * 0.12
 		# dessous aplati, comme un bloc posé
 		if p.y < -0.4:
 			p.y = lerpf(p.y, -0.4, 0.5)
@@ -675,6 +711,7 @@ func _danger_buoys() -> void:
 	rng.seed = 91
 	var i := 0
 	var yellow := _paint(Color(0.98, 0.78, 0.04), 0.45, 0.9, 5.0)
+	var green := _paint(Color(0.03, 0.42, 0.16), 0.5, 1.0, 6.0)
 	for bc: Vector3 in Terrain.beacons():
 		var p := Vector2(bc.x, bc.y)
 		var kind := int(bc.z)
@@ -685,9 +722,11 @@ func _danger_buoys() -> void:
 			2: cols = [black, black, yellow, black]       # est : noir / jaune / noir
 			3: cols = [black, black, black, yellow]       # sud : jaune dessus, noir dessous
 			4: cols = [yellow, yellow, black, yellow]     # ouest : jaune / noir / jaune
+			5: cols = [red, red, red, red]                # latérale bâbord (IALA A) : rouge
+			6: cols = [green, green, green, green]        # latérale tribord (IALA A) : verte
 			_: cols = [black, black, red, black]          # danger isolé : noir à bande rouge
 		var root := Node3D.new()
-		root.name = "DangerBuoy" if kind == 0 else "CardinalBuoy"
+		root.name = "DangerBuoy" if kind == 0 else ("LateralBuoy" if kind >= 5 else "CardinalBuoy")
 		add_child(root)
 		# Bouée charpente (IALA danger isolé) : flotteur large avec défense caoutchouc, tour
 		# conique noire à large bande rouge, réflecteur radar, plateforme à garde-corps,
@@ -746,7 +785,13 @@ func _danger_buoys() -> void:
 		_part(root, CylinderMesh, Vector3(0.0, 5.2, 0.0), 0.05, 0.06, 2.4, black)
 		# voyant : deux sphères (danger isolé) ou deux cônes noirs orientés selon la cardinale
 		# (nord : pointes en haut ; sud : en bas ; est : base contre base ; ouest : pointe contre pointe)
-		if kind == 0:
+		if kind == 5:
+			# bâbord : voyant cylindrique rouge
+			_part(root, CylinderMesh, Vector3(0.0, 5.75, 0.0), 0.38, 0.38, 0.8, red)
+		elif kind == 6:
+			# tribord : voyant conique vert, pointe en haut
+			_part(root, CylinderMesh, Vector3(0.0, 5.8, 0.0), 0.0, 0.45, 0.85, green)
+		elif kind == 0:
 			_part(root, SphereMesh, Vector3(0.0, 5.55, 0.0), 0.36, 0.36, 0.72, black)
 			_part(root, SphereMesh, Vector3(0.0, 6.35, 0.0), 0.36, 0.36, 0.72, black)
 		else:
@@ -758,7 +803,12 @@ func _danger_buoys() -> void:
 		var lamp := StandardMaterial3D.new()
 		lamp.albedo_color = Color(0.85, 0.85, 0.8)
 		lamp.emission_enabled = true
-		lamp.emission = Color(1.0, 0.98, 0.9)
+		var tint := Color(1.0, 0.98, 0.9)
+		if kind == 5:
+			tint = Color(1.0, 0.12, 0.08)
+		elif kind == 6:
+			tint = Color(0.15, 1.0, 0.3)
+		lamp.emission = tint
 		lamp.emission_energy_multiplier = 0.0
 		_part(root, CylinderMesh, Vector3(0.0, 7.06, 0.0), 0.11, 0.11, 0.26, lamp)
 		_part(root, CylinderMesh, Vector3(0.0, 7.24, 0.0), 0.02, 0.13, 0.1, glass)
@@ -781,12 +831,12 @@ func _danger_buoys() -> void:
 		root.add_child(halo)
 		root.position = Vector3(p.x, 0.0, p.y)
 		_danger.append({"node": root, "pos": p, "up": Vector3.UP, "spin": rng.randf() * TAU,
-			"lamp": lamp, "halo": halo_mat, "halo_node": halo, "phase": float(i) * 1.7, "kind": kind})
+			"lamp": lamp, "halo": halo_mat, "halo_node": halo, "phase": float(i) * 1.7, "kind": kind, "tint": tint})
 		i += 1
 
 ## Peinture de bouée usée (shaders/buoy_paint.gdshader).
 static var _paint_shader: Shader = null
-static func _paint(c: Color, rough: float, wear: float, seed: float, waterline := 0.0) -> ShaderMaterial:
+static func _paint(c: Color, rough: float, wear: float, sd: float, waterline := 0.0) -> ShaderMaterial:
 	if _paint_shader == null:
 		_paint_shader = load("res://shaders/buoy_paint.gdshader")
 	var m := ShaderMaterial.new()
@@ -794,7 +844,7 @@ static func _paint(c: Color, rough: float, wear: float, seed: float, waterline :
 	m.set_shader_parameter("base", c)
 	m.set_shader_parameter("rough", rough)
 	m.set_shader_parameter("wear", wear)
-	m.set_shader_parameter("seed", seed)
+	m.set_shader_parameter("seed", sd)
 	m.set_shader_parameter("waterline", waterline)
 	return m
 
@@ -946,13 +996,14 @@ func _process(delta: float) -> void:
 	_clock += delta
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	for b in _danger:
-		var lv := flash_level(_clock + float(b.phase)) if int(b.get("kind", 0)) == 0 else cardinal_flash(_clock + float(b.phase), int(b.kind))
+		var bk := int(b.get("kind", 0))
+		var lv := flash_level(_clock + float(b.phase)) if (bk == 0 or bk >= 5) else cardinal_flash(_clock + float(b.phase), bk)
 		# le halo garde une taille apparente minimale au loin (feu lisible à 500 m)
 		if cam != null:
 			var dist := cam.global_position.distance_to((b.halo_node as Node3D).global_position)
 			(b.halo_node as Node3D).scale = Vector3.ONE * clampf(dist / 120.0, 1.0, 6.0)
 		(b.lamp as StandardMaterial3D).emission_energy_multiplier = lv * 9.0
-		(b.halo as StandardMaterial3D).albedo_color = Color(1, 1, 1, lv * 0.9)
+		(b.halo as StandardMaterial3D).albedo_color = Color(b.get("tint", Color.WHITE), lv * 0.9)
 	var main := get_parent()
 	var waves = main.get("waves") if main != null else null
 	var t = main.get("time_s") if main != null else null

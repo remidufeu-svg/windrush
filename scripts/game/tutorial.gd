@@ -240,13 +240,13 @@ func _p(v: float) -> float:
 func _fs(v: float) -> int:
 	return maxi(9, roundi(v * _s * 1.2))
 
-func _text(pos: Vector2, s: String, size: float, col: Color, caps: bool = false, width: float = -1.0) -> float:
+func _text(pos: Vector2, s: String, sz: float, col: Color, caps: bool = false, width: float = -1.0) -> float:
 	var f: Font = UITheme.font_hud()
 	s = tr(s)
 	if caps:
 		s = s.to_upper()
-	var fs := _fs(size)
-	var o := maxi(2, roundi(_p(5.0 if size >= 20.0 else (4.0 if size >= 15.0 else 2.5))))
+	var fs := _fs(sz)
+	var o := maxi(2, roundi(_p(5.0 if sz >= 20.0 else (4.0 if sz >= 15.0 else 2.5))))
 	if width > 0.0:
 		draw_multiline_string_outline(f, pos, s, HORIZONTAL_ALIGNMENT_LEFT, width, fs, -1, o, Color(SHADE, SHADE.a * col.a))
 		draw_multiline_string(f, pos, s, HORIZONTAL_ALIGNMENT_LEFT, width, fs, -1, col)
@@ -295,9 +295,9 @@ func _key(x: float, y: float, action: String, a: float) -> float:
 		var fs := _fs(15)
 		var tw := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		draw_string(f, Vector2(c.x - tw * 0.5, y + _p(6)), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(WHITE, 0.95 * a))
-	var name := str(KEY_NAMES.get(action, ""))
-	if name != "":
-		_text(Vector2(x - sk, y + hh + _p(18)), name, 12, Color(WHITE, 0.85 * a), true)
+	var nm := str(KEY_NAMES.get(action, ""))
+	if nm != "":
+		_text(Vector2(x - sk, y + hh + _p(18)), nm, 12, Color(WHITE, 0.85 * a), true)
 	return w + _p(14)
 
 func _draw() -> void:

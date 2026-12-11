@@ -97,10 +97,10 @@ const BOARD_ROWS := 6
 const SHADE := Color(0.0, 0.03, 0.08, 0.62)
 const MARGIN := 24.0
 
-func _txt(pos: Vector2, text: String, size: float, col: Color, align: int, spacing := 0) -> float:
+func _txt(pos: Vector2, text: String, sz: float, col: Color, align: int, spacing := 0) -> float:
 	var f: Font = UITheme.font_hud(UITheme.px(spacing, _s) if spacing > 0 else 0)
 	text = tr(text).to_upper()
-	var fs := int(round(_p(size) * 1.12))
+	var fs := int(round(_p(sz) * 1.12))
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var x := pos.x - (w if align > 0 else (w * 0.5 if align == 0 else 0.0))
 	draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(2, roundi(_p(3))), Color(SHADE, SHADE.a * col.a))

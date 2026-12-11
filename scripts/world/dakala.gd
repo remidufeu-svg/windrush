@@ -17,8 +17,10 @@ const LAG_DEPTH := 7.5           # fond du lagon (assez pour les IA et la régat
 const LAG_SHELF := 140.0         # largeur du talus entre la plage et le fond
 ## Anses : (x, z, rayon, fond max) : sud-ouest (anse sableuse), sud-est (estran d'algues).
 const BAYS := [
-	Vector4(-520.0, -130.0, 175.0, 3.2),
-	Vector4(470.0, -105.0, 215.0, 0.15),
+	Vector4(-560.0, -40.0, 190.0, 3.2),
+	Vector4(540.0, -40.0, 240.0, 0.15),
+	Vector4(-1080.0, -60.0, 150.0, 2.2),
+	Vector4(900.0, -430.0, 130.0, 2.6),
 ]
 ## Passe : axe x = PASS_X + ondulation, de la mer (PASS_Z0) au lagon (PASS_Z1).
 const PASS_X := 430.0
@@ -41,30 +43,40 @@ const BANKS := [
 	Vector4(120.0, -120.0, 70.0, 0.8),
 	Vector4(-180.0, -650.0, 60.0, 1.1),
 ]
-## Mesas : [x, z, demi-axe x, demi-axe z, hauteur, angle (rad), largeur des pentes, gradins].
+## Lobes du lagon (x, z, demi-axe x, demi-axe z) : unis en douceur, rivage tordu par le bruit.
+const LOBES := [
+	Vector4(-640.0, -330.0, 380.0, 250.0),
+	Vector4(-160.0, -410.0, 470.0, 255.0),
+	Vector4(400.0, -360.0, 420.0, 280.0),
+	Vector4(830.0, -250.0, 250.0, 190.0),
+	Vector4(-1000.0, -230.0, 190.0, 150.0),
+	Vector4(120.0, -150.0, 330.0, 170.0),
+]
+## Massif autour du lagon : centre, distance au rivage où les falaises commencent, hauteurs.
+const MASSIF_C := Vector2(0.0, -330.0)
+const MASSIF_D0 := 250.0          # distance moyenne entre le rivage du lagon et le pied des falaises
+const MASSIF_H0 := 92.0           # hauteur des plateaux (m)
+const MASSIF_H1 := 40.0           # + variation (plateaux de 90 à 150 m, plus hauts au loin)
+## Mesas isolées : [x, z, demi-axe x, demi-axe z, hauteur, angle (rad), largeur des pentes, gradins].
 const MESAS := [
-	# caps qui ferment la baie : falaises qui tombent dans la mer (sable au pied)
-	[-1150.0, -1010.0, 330.0, 430.0, 42.0, 0.15, 60.0, 3.0],
-	[1160.0, -980.0, 300.0, 420.0, 34.0, -0.2, 55.0, 2.0],
-	# bords est et ouest du lagon
-	[-1120.0, -260.0, 210.0, 300.0, 36.0, 0.3, 50.0, 3.0],
-	[1130.0, -280.0, 230.0, 260.0, 30.0, -0.4, 45.0, 2.0],
-	# sud : tables et buttes derrière la plage du lagon
-	[-700.0, 430.0, 270.0, 170.0, 55.0, 0.2, 60.0, 3.0],
-	[160.0, 660.0, 390.0, 200.0, 70.0, -0.05, 70.0, 4.0],
-	[860.0, 390.0, 230.0, 250.0, 48.0, 0.5, 55.0, 3.0],
-	[-250.0, 330.0, 95.0, 80.0, 34.0, 0.0, 35.0, 2.0],
-	[575.0, 215.0, 60.0, 52.0, 22.0, 0.7, 26.0, 2.0],
+	# caps qui ferment la baie : falaises qui tombent dans la mer
+	[-1250.0, -1030.0, 330.0, 450.0, 82.0, 0.15, 60.0, 4.0],
+	[1260.0, -1000.0, 300.0, 440.0, 72.0, -0.2, 55.0, 3.0],
+	# buttes dans la plaine de sable entre le lagon et le massif
+	[-430.0, 230.0, 75.0, 55.0, 48.0, 0.3, 30.0, 3.0],
+	[420.0, 260.0, 55.0, 42.0, 36.0, 0.8, 24.0, 2.0],
+	[1080.0, 160.0, 80.0, 62.0, 58.0, -0.4, 30.0, 3.0],
+	[-1200.0, 120.0, 60.0, 80.0, 52.0, 0.1, 28.0, 3.0],
 	# horizon : grandes tables lointaines
-	[-2250.0, 500.0, 700.0, 520.0, 90.0, 0.1, 120.0, 4.0],
-	[2250.0, 420.0, 620.0, 640.0, 82.0, -0.2, 110.0, 3.0],
-	[0.0, 2050.0, 1400.0, 420.0, 105.0, 0.0, 140.0, 4.0],
-	[-1500.0, 1600.0, 520.0, 380.0, 75.0, 0.4, 100.0, 3.0],
-	[1550.0, 1550.0, 560.0, 360.0, 80.0, -0.3, 100.0, 3.0],
-	[-2400.0, -900.0, 520.0, 600.0, 60.0, 0.0, 90.0, 3.0],
-	[2400.0, -1000.0, 520.0, 620.0, 58.0, 0.0, 90.0, 3.0],
+	[-2500.0, 600.0, 700.0, 520.0, 140.0, 0.1, 110.0, 5.0],
+	[2500.0, 500.0, 620.0, 640.0, 130.0, -0.2, 100.0, 4.0],
+	[0.0, 2300.0, 1400.0, 420.0, 150.0, 0.0, 120.0, 5.0],
+	[-2600.0, -1000.0, 520.0, 600.0, 130.0, 0.0, 110.0, 4.0],
+	[2600.0, -1100.0, 520.0, 620.0, 120.0, 0.0, 110.0, 4.0],
 ]
 
+static var _n4: FastNoiseLite
+static var _n5: FastNoiseLite
 static var _n1: FastNoiseLite
 static var _n2: FastNoiseLite
 static var _n3: FastNoiseLite
@@ -84,6 +96,15 @@ static func _noise() -> void:
 	_n3.seed = 303
 	_n3.frequency = 0.012
 	_n3.fractal_octaves = 2
+	# massif : recoins du pied des falaises (basse fréquence) et couloirs (bruit le long du pourtour)
+	_n4 = FastNoiseLite.new()
+	_n4.seed = 404
+	_n4.frequency = 0.0035
+	_n4.fractal_octaves = 3
+	_n5 = FastNoiseLite.new()
+	_n5.seed = 505
+	_n5.frequency = 0.006
+	_n5.fractal_octaves = 2
 
 ## Plage nord de la flèche (côté mer) : z du trait de côte. Les caps la ramènent vers le nord.
 static func ocean_z(x: float) -> float:
@@ -108,14 +129,24 @@ static func ocean_z_smooth(x: float) -> float:
 ## Distance signée au bord du lagon (< 0 dedans), en mètres (approchée).
 static func lagoon_sdf(x: float, z: float) -> float:
 	_noise()
-	var q := Vector2((x - LAG_C.x) / LAG_R.x, (z - LAG_C.y) / LAG_R.y)
-	var d := (q.length() - 1.0) * minf(LAG_R.x, LAG_R.y)
-	# rivage découpé : grandes anses et petites pointes de sable
-	d += _n1.get_noise_2d(x * 0.8, z * 0.8) * 38.0 + _n2.get_noise_2d(x * 0.2, z * 0.2) * 9.0
+	# lagon : union douce de lobes, évalués sur des coordonnées tordues (pas d'ellipse régulière)
+	var wx := x + _n1.get_noise_2d(x * 0.5 + 300.0, z * 0.5) * 110.0
+	var wz := z + _n1.get_noise_2d(x * 0.5, z * 0.5 - 300.0) * 80.0
+	var d := 1e9
+	for lb: Vector4 in LOBES:
+		var q := Vector2((wx - lb.x) / lb.z, (wz - lb.y) / lb.w)
+		d = _smin(d, (q.length() - 1.0) * minf(lb.z, lb.w), 90.0)
+	# rivage découpé : anses, petites pointes de sable
+	d += _n1.get_noise_2d(x * 1.1, z * 1.1) * 34.0 + _n2.get_noise_2d(x * 0.2, z * 0.2) * 9.0
 	for b: Vector4 in BAYS:
 		var db := Vector2(x - b.x, z - b.y).length() - b.z + _n1.get_noise_2d(x * 1.3 + 70.0, z * 1.3) * 30.0
 		d = _smin(d, db, 60.0)
 	return d
+
+## Axe de la passe à la cote z : (x du milieu, demi-largeur).
+static func pass_axis(z: float) -> Vector2:
+	var t := clampf((z - PASS_Z0) / (PASS_Z1 - PASS_Z0), 0.0, 1.0)
+	return Vector2(PASS_X + sin(t * 2.6) * 45.0, PASS_HALF * (1.0 + 0.35 * t))
 
 ## Passe : distance signée aux bords du chenal (< 0 dedans).
 static func pass_sdf(x: float, z: float) -> float:
@@ -138,6 +169,36 @@ static func _smax(a: float, b: float, k: float) -> float:
 	return -_smin(-a, -b, k)
 
 ## Mesa en gradins : 0 hors de l'emprise, hauteur du relief sinon.
+## Profil en gradins (0..1) : replat, talus d'éboulis concave, paroi quasi verticale à arêtes
+## vives, petite corniche en haut de chaque paroi. Hauteurs de gradins irrégulières (seed).
+static func _terrace(q: float, nt: float, sd: float, wall: float = 0.12) -> float:
+	q = clampf(q, 0.0, nt)
+	var fl := floorf(q)
+	var t := q - fl
+	# poids de chaque gradin (épaisseurs de bancs inégales)
+	var tot := 0.0
+	var below := 0.0
+	var cur := 0.0
+	for i in int(nt):
+		var w := 0.55 + 0.9 * fposmod(sin((float(i) + sd * 1.37) * 12.9898) * 43758.5453, 1.0)
+		if i < int(fl):
+			below += w
+		elif i == int(fl):
+			cur = w
+		tot += w
+	if fl >= nt:
+		return 1.0
+	# paroi linéaire (pas d'arrondi) sur la fin du gradin
+	var wx := clampf((t - (1.0 - wall)) / wall, 0.0, 1.0)
+	# talus d'éboulis au pied de la paroi : concave, monte à 22 % de la marche
+	var sx := clampf((t - (1.0 - wall - 0.26)) / 0.26, 0.0, 1.0)
+	var scree := sx * sx * 0.22
+	var prof := scree + (1.0 - scree) * wx
+	# corniche : léger rebord au sommet de la paroi précédente
+	if fl >= 1.0:
+		prof += (1.0 - smoothstep(0.0, 0.05, t)) * 0.035 * cur / maxf(cur, 0.01)
+	return (below + cur * prof) / tot
+
 static func _mesa(m: Array, x: float, z: float) -> float:
 	var rx: float = m[2]
 	var rz: float = m[3]
@@ -163,8 +224,7 @@ static func _mesa(m: Array, x: float, z: float) -> float:
 	# gradins : replat puis paroi raide, N fois
 	var nt: float = m[7]
 	var q := sc * nt
-	var tier := floorf(q) + smoothstep(0.5, 0.92, q - floorf(q))
-	var f := minf(tier / nt, 1.0)
+	var f := _terrace(q, nt, float(m[0]) * 0.01 + float(m[1]) * 0.003, 0.14)
 	var H: float = m[4]
 	# éboulis au pied, en pente douce
 	var apron := smoothstep(-1.4, 0.15, s_raw)
@@ -180,6 +240,11 @@ static func mesa_k(x: float, z: float) -> float:
 		var h := _mesa(m, x, z)
 		if h > 0.5:
 			k = maxf(k, clampf(h / 6.0, 0.0, 1.0))
+	var sl := lagoon_sdf(x, z)
+	if sl > 120.0:
+		var mm := massif(x, z, sl)
+		if mm > 4.0:
+			k = maxf(k, clampf((mm - 4.0) / 8.0, 0.0, 1.0) * (1.0 - _last_gul * 0.85))
 	return k
 
 ## Grande dune : cône à arête courbe, versant doux côté mer, face d'avalanche côté lagon.
@@ -278,6 +343,10 @@ static func height(x: float, z: float) -> float:
 		var mh := _mesa(m, x, z)
 		if mh > -50.0:
 			h = _smax(h, mh, 4.0)
+	if sl > 120.0:
+		var mm := massif(x, z, sl)
+		if mm > -50.0:
+			h = _smax(h, mm, 3.0)
 	return h
 
 ## Zones vertes (algues sur l'estran et les bords du lagon, végétation rase à terre) : 0..1.
@@ -309,15 +378,73 @@ static func lagoon_mask(x: float, z: float) -> Vector2:
 	var oz := ocean_z_smooth(x)
 	var k := smoothstep(oz + 15.0, oz + 175.0, z)
 	# à l'est et à l'ouest des caps, c'est de la mer (au nord des falaises)
-	k *= 1.0 - smoothstep(850.0, 1000.0, absf(x))
+	k *= 1.0 - smoothstep(1250.0, 1400.0, absf(x))
 	var clear := maxf(k, 0.55)
 	return Vector2(k, clear)
 
 ## Plage du lagon (sud) : z du rivage à l'abscisse x (repère des bouées des IA, de la mise à l'eau).
+## Table calculée une fois (le rivage est tordu par le bruit), puis interpolée.
+static var _shore_tab := PackedFloat32Array()
+static var _last_gul := 0.0
+const SHORE_X0 := -1100.0
+const SHORE_DX := 20.0
 static func shore_z(x: float) -> float:
-	var xx := clampf(x, -560.0, 560.0)
-	var z := LAG_C.y + LAG_R.y * sqrt(maxf(0.0, 1.0 - pow(xx / LAG_R.x, 2.0)))
-	return z
+	if _shore_tab.is_empty():
+		for i in 111:
+			var xx := SHORE_X0 + i * SHORE_DX
+			var z := -380.0
+			if lagoon_sdf(xx, z) > 0.0:
+				_shore_tab.append(_shore_tab[i - 1] if i > 0 else -100.0)
+				continue
+			while z < 400.0 and lagoon_sdf(xx, z) < 0.0:
+				z += 4.0
+			_shore_tab.append(z)
+	var u := clampf((x - SHORE_X0) / SHORE_DX, 0.0, 109.999)
+	var i := int(u)
+	return lerpf(_shore_tab[i], _shore_tab[i + 1], u - i)
+
+## Massif de falaises autour du lagon (ouest, sud, est) : plateaux en gradins de 105 à 175 m,
+## pied tordu (renfoncements, cirques), couloirs qui descendent vers le lagon avec un cône de
+## sable à leur débouché. -100 hors du massif.
+static func massif(x: float, z: float, sl: float) -> float:
+	# pas de massif au nord du lagon (flèche de sable, dune, mer) sauf aux deux bouts
+	var ax := absf(x)
+	var fn := maxf(smoothstep(-760.0, -520.0, z), smoothstep(1000.0, 1250.0, ax))
+	if fn <= 0.0:
+		return -100.0
+	var rel := Vector2(x - MASSIF_C.x, z - MASSIF_C.y)
+	var ang := atan2(rel.x, rel.y)
+	# pied des falaises : avance et recule le long du pourtour (renfoncements, éperons)
+	var d0 := MASSIF_D0 + _n4.get_noise_1d(ang * 260.0) * 170.0 + _n5.get_noise_2d(x * 0.6, z * 0.6) * 40.0
+	var s := (sl - d0) / 50.0          # 0 au pied, 1 en haut de la première paroi
+	if s < -2.5:
+		return -100.0
+	# couloirs : lignes où le bruit (le long du pourtour) passe par zéro, qui serpentent vers l'extérieur
+	var cn := _n5.get_noise_2d(ang * 520.0, sl * 0.35)
+	var cw := lerpf(0.11, 0.05, smoothstep(0.0, 6.0, s))      # plus larges au débouché
+	var gul := 1.0 - smoothstep(cw * 0.5, cw, absf(cn))
+	_last_gul = gul
+	var n2 := _n2.get_noise_2d(x, z)
+	# plateau : plus haut en s'éloignant du lagon, ondulé
+	var top := MASSIF_H0 + MASSIF_H1 * (0.5 + 0.5 * _n4.get_noise_2d(x * 0.8 + 900.0, z * 0.8)) + smoothstep(400.0, 1400.0, sl) * 20.0
+	# gradins : parois quasi verticales, talus d'éboulis, corniches ; les bancs varient le long
+	# du pourtour (un gradin s'efface ou s'élargit) mais restent horizontaux
+	var nt := 4.0
+	var q := clampf(s, 0.0, 6.0) / 6.0 * nt + _n4.get_noise_2d(x * 1.3 + 300.0, z * 1.3) * 0.35
+	var f := _terrace(q, nt, 3.0, 0.1)
+	# éboulis au pied
+	var apron := smoothstep(-2.5, 0.2, s)
+	var h := top * (0.88 * f + 0.12 * apron * apron)
+	# couloir : creusé jusqu'au sable, fond qui remonte doucement vers l'intérieur
+	h = lerpf(h, 3.0 + maxf(0.0, s) * 4.0, gul * 0.92)
+	# dessus bosselé, parois nettes (le bruit ne déforme que les replats)
+	h += (n2 * 1.6 + _n3.get_noise_2d(x * 2.0, z * 2.0) * 1.2) * f
+	return h * fn + (fn - 1.0) * 10.0
+
+## Massif : part de roche (0 sable, 1 paroi) pour la couleur.
+static func massif_k(x: float, z: float) -> float:
+	var h := massif(x, z, lagoon_sdf(x, z))
+	return clampf((h - 4.0) / 8.0, 0.0, 1.0)
 
 ## Largeur de la zone de vagues de bord sur la plage nord (m).
 static func surf_width(x: float, z: float) -> float:

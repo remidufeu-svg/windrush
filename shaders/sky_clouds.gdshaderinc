@@ -24,8 +24,8 @@ uniform sampler2D cloud_noise : filter_linear_mipmap, repeat_enable;   // carte 
 uniform sampler3D cloud_shape : filter_linear, repeat_enable;          // forme 3D (bourgeons)
 uniform sampler3D cloud_detail : filter_linear, repeat_enable;         // érosion des bords
 
-const float C_BASE = 1.15;
-const float C_TOP = 3.4;
+const float C_BASE = 0.55;   // remi : nuages bas, proches et imposants
+const float C_TOP = 2.3;
 const float SIGMA = 16.0;      // extinction par km à densité 1
 const float MAX_DIST = 26.0;   // au-delà, les nuages se fondent dans la brume d'horizon
 

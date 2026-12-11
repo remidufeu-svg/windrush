@@ -187,4 +187,5 @@ func _hold_env() -> void:
 		w._custom = {"kts": float(e.kts), "gust": float(e.gust), "swell": float(e.swell)}
 
 static func fmt_time(t: float) -> String:
+	@warning_ignore("integer_division")
 	return "%d:%02d" % [int(t) / 60, int(t) % 60]

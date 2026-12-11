@@ -200,8 +200,8 @@ func _find_lighthouse() -> Vector2:
 	return Vector2.INF
 
 ## Tableau constant de la classe Terrain, lu sans dépendance dure (vide s'il n'existe pas).
-func _const_array(name: String) -> Array:
-	var v = UITheme.class_const("Terrain", name, [])
+func _const_array(nm: String) -> Array:
+	var v = UITheme.class_const("Terrain", nm, [])
 	return v if v is Array else []
 
 func _input(e: InputEvent) -> void:
@@ -299,18 +299,18 @@ func _fs(v: float) -> int:
 	return maxi(9, roundi(v * _s * 1.2))
 
 ## Texte blanc avec contour sombre léger. align -1 gauche, 0 centre, 1 droite. Renvoie la largeur.
-func _t(pos: Vector2, text: String, size: float, color: Color = WHITE, align: int = -1, kind: int = 0) -> float:
+func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int = -1, kind: int = 0) -> float:
 	# tout le HUD dans la police du titre : Barlow Condensed gras italique, en capitales
 	var f: Font = UITheme.font_hud(UITheme.px(2, _s) if kind == 2 else 0)
 	text = tr(text).to_upper()
-	var fs := _fs(size)
+	var fs := _fs(sz)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var x := pos.x
 	if align == 0:
 		x -= w * 0.5
 	elif align > 0:
 		x -= w
-	var outline := maxi(2, roundi(_p(4) if size >= 30.0 else _p(3)))
+	var outline := maxi(2, roundi(_p(4) if sz >= 30.0 else _p(3)))
 	draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, outline, Color(SHADE, SHADE.a * color.a))
 	draw_string(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
 	return w
@@ -363,9 +363,9 @@ func _draw_bottom_left(vp: Vector2) -> void:
 	var m := _p(MARGIN)
 	var spd := maxf(0.0, _f("speed_kts"))
 	var vmax := _f("max_speed_kts")
-	var planing := clampf(_f("planing"), 0.0, 1.0)
+	var _planing := clampf(_f("planing"), 0.0, 1.0)
 	var st := str(_d.get("state", "sailing"))
-	var on_board := st in ["sailing", "tack", "jibe", "air"]
+	var _on_board := st in ["sailing", "tack", "jibe", "air"]
 
 	# Compteur : arc de 270° ouvert en bas, graduations tous les 5 nds, seuil de planing.
 	var R := _p(96)
@@ -403,9 +403,9 @@ func _draw_bottom_left(vp: Vector2) -> void:
 	# chiffre au centre
 	_t(c + Vector2(0, _p(18)), str(roundi(spd)), 64, WHITE, 0, 3)
 	_t(c + Vector2(0, _p(40)), "nds", 13, WHITE_DIM, 0, 2)
-	var plc := WHITE_FAINT
+	var _plc := WHITE_FAINT
 	if _planing_glow > 0.01:
-		plc = Color(UITheme.TURQ, 0.4 + 0.6 * _planing_glow)
+		_plc = Color(UITheme.TURQ, 0.4 + 0.6 * _planing_glow)
 
 	# Au-dessus des pictos : infos courtes (les risques passent par le cercle d'action)
 	var y := c.y - R - _p(30)
@@ -502,8 +502,8 @@ func _energy_process(delta: float) -> void:
 			_en_still += delta
 		_en_prev = v
 		# toujours affichée quand elle est active ; plus discrète quand elle ne bouge pas
-		var show := _en_still < 2.2 or v < 0.3 or bool(e.get("out", false))
-		_en_a = move_toward(_en_a, 1.0 if show else 0.6, delta * (5.0 if show else 1.5))
+		var vis := _en_still < 2.2 or v < 0.3 or bool(e.get("out", false))
+		_en_a = move_toward(_en_a, 1.0 if vis else 0.6, delta * (5.0 if vis else 1.5))
 	_en_flash = maxf(_en_flash - delta * 2.5, 0.0)
 	var pt := float(e.get("pump_t", 9.0)) if e is Dictionary else 9.0
 	if _en_a > 0.0 or pt < 1.2:
@@ -629,12 +629,12 @@ func _draw_wind(vp: Vector2) -> void:
 	# Polaire : vitesse possible selon l'angle au vent, pour les réglages actuels
 	var polar = _d.get("polar", PackedFloat32Array())
 	var pmax := 0.0
-	var best_a := 0
+	var _best_a := 0
 	if polar is PackedFloat32Array and polar.size() == 19:
 		for i in 19:
 			if polar[i] > pmax:
 				pmax = polar[i]
-				best_a = i * 10
+				_best_a = i * 10
 	var scale_kts := maxf(ceilf(maxf(pmax, spd) / 5.0) * 5.0, 10.0)
 	var rk := func(kts: float) -> float: return R * 0.86 * clampf(kts / scale_kts, 0.0, 1.05)
 	if pmax > 0.5:
@@ -789,7 +789,7 @@ func _draw_prompt(vp: Vector2) -> void:
 	if cur.is_empty() or a <= 0.01:
 		return
 	queue_redraw()
-	var urgent := bool(cur.get("urgent", false))
+	var _urgent := bool(cur.get("urgent", false))
 	var fill := clampf(float(cur.get("fill", 0.0)), 0.0, 1.0)
 	var c := Vector2(vp.x * 0.5, vp.y - _p(MARGIN) - _p(150))
 	# entrée avec rebond, sortie en grossissant légèrement
@@ -798,7 +798,7 @@ func _draw_prompt(vp: Vector2) -> void:
 	# pulse à chaque coup de pompe quand l'aide montre la touche de pompage
 	var pulse := exp(-pump_t * 7.0) if str(cur.get("action", "")) == "pomper" and pump_t < 1.0 else 0.0
 	sc *= 1.0 + 0.22 * pulse
-	var R := _p(24) * sc
+	var _R := _p(24) * sc
 	# parallélogramme penché, comme le reste de l'interface ; le maintien le remplit de gauche à droite
 	var hw := _p(34) * sc
 	var hh := _p(21) * sc
@@ -926,6 +926,7 @@ func _draw_storm(pos: Vector2, st: Dictionary) -> float:
 	var col := WHITE
 	if not done and left < 10.0:
 		col = WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * absf(sin(_time * 6.0)))
+	@warning_ignore("integer_division")
 	var txt := "%d:%02d" % [int(left) / 60, int(left) % 60]
 	if done:
 		txt = _thousands(int(st.get("last", 0))) + " pts"
@@ -1061,7 +1062,7 @@ func _draw_minimap(vp: Vector2) -> void:
 	_mm.queue_redraw()
 
 func _paint_minimap(ci: CanvasItem) -> void:
-	var side: float = (ci as Control).size.x
+	var _side: float = (ci as Control).size.x
 	var r := Rect2(Vector2.ZERO, (ci as Control).size)
 	var pos3 = _d.get("pos", Vector3.ZERO)
 	var pos := Vector2(pos3.x, pos3.z) if pos3 is Vector3 else Vector2.ZERO
@@ -1090,8 +1091,8 @@ func _paint_minimap(ci: CanvasItem) -> void:
 			var c: Vector2 = to_screen.call(Vector2(rf.x, rf.y))
 			var rr: float = maxf(_p(8), rf.z * m2px)
 			for k in 4:
-				var f := 1.0 - float(k) * 0.22
-				ci.draw_circle(c, rr * f, Color(REEF_ROCK, 0.10 + 0.06 * float(k)), true, -1.0, true)
+				var fk := 1.0 - float(k) * 0.22
+				ci.draw_circle(c, rr * fk, Color(REEF_ROCK, 0.10 + 0.06 * float(k)), true, -1.0, true)
 			ci.draw_circle(c, rr, Color(REEF_ROCK, 0.35), false, maxf(1.0, _p(0.8)), true)
 	for hd in _reef_heads:
 		if hd is Vector4 and grown.has_point(Vector2(hd.x, hd.y)):
@@ -1357,7 +1358,7 @@ func _draw_notifs(vp: Vector2) -> void:
 		var a := appear * fade
 		var dy := _p(8) * (1.0 - appear)
 		var col := Color(WHITE, a)
-		var size := 15.0
+		var sz := 15.0
 		var style := 1
 		match kind:
 			"good":
@@ -1365,10 +1366,10 @@ func _draw_notifs(vp: Vector2) -> void:
 			"warn", "bad":
 				col = Color(WHITE.lerp(UITheme.CORAL, 0.45), a)
 			"trick":
-				size = 18.0
+				sz = 18.0
 				style = 2
-		_t(Vector2(vp.x * 0.5, y - dy), str(n.text), size, col, 0, style)
-		y += _p(size + 8.0)
+		_t(Vector2(vp.x * 0.5, y - dy), str(n.text), sz, col, 0, style)
+		y += _p(sz + 8.0)
 
 ## Parcours de slalom sur la mini-carte : bouées d'empannage 1..N-1, puis ligne de départ
 ## (2 cônes) et ligne d'arrivée (2 cônes). La cible du moment est mise en avant.
@@ -1705,9 +1706,9 @@ func _draw_pops(vp: Vector2) -> void:
 		var pos := base + Vector2(0, _p(55) + drop + stack)
 		var col := UITheme.CORAL if pop.kind == "boost" else WHITE.lerp(UITheme.CORAL, 0.55)
 		col.a = a
-		var size := 27.0 if pop.kind == "boost" else 21.0
+		var sz := 27.0 if pop.kind == "boost" else 21.0
 		draw_set_transform(pos, 0.0, Vector2(sc, sc))
-		_t(Vector2.ZERO, str(pop.text), size, col, 0, 1)
+		_t(Vector2.ZERO, str(pop.text), sz, col, 0, 1)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 # --- Risée annoncée : gros texte gras italique, côté d'où vient le vent -------------------
@@ -1782,9 +1783,9 @@ func _draw_planing(vp: Vector2) -> void:
 		var w := _t(Vector2(cx - slide, y), "PLANING", 28.0, col, 0, 3)
 		for i in 5:
 			var ly := y - _p(18) + _p(5.5) * i
-			var len := _p(24 + 16 * ((i * 37) % 5))
+			var ln := _p(24 + 16 * ((i * 37) % 5))
 			var run := ease(clampf(k / 0.5, 0.0, 1.0), 0.3) * _p(36)
 			var x0 := cx - w * 0.5 - _p(11) - run
-			draw_line(Vector2(x0 - len, ly), Vector2(x0, ly), Color(WHITE, 0.45 * a), maxf(1.5, _p(2)), true)
+			draw_line(Vector2(x0 - ln, ly), Vector2(x0, ly), Color(WHITE, 0.45 * a), maxf(1.5, _p(2)), true)
 			var x1 := cx + w * 0.5 + _p(11) + run
-			draw_line(Vector2(x1, ly), Vector2(x1 + len * 0.6, ly), Color(WHITE, 0.25 * a), maxf(1.0, _p(1.5)), true)
+			draw_line(Vector2(x1, ly), Vector2(x1 + ln * 0.6, ly), Color(WHITE, 0.25 * a), maxf(1.0, _p(1.5)), true)

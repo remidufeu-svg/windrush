@@ -85,6 +85,7 @@ var _warned_line := false
 # Suivi d'empannage.
 var _in_zone := false
 var _sweep := 0.0
+@warning_ignore("unused_private_class_variable")
 var _prev_ang := 0.0
 var _downwind_seen := false
 var _wrong_warned := false
@@ -636,20 +637,20 @@ static func new_tracker() -> Dictionary:
 
 ## Avance le suivi du concurrent en pp pour la bouée k ; true quand la bouée est validée.
 ## Le tracker est remis à zéro tout seul quand k change.
-func track_mark(tr: Dictionary, k: int, pp: Vector2) -> bool:
+func track_mark(trk: Dictionary, k: int, pp: Vector2) -> bool:
 	if k < 0 or k >= gybe_marks.size():
 		return false
-	if int(tr.get("k", -1)) != k:
-		tr.merge(new_tracker(), true)
-		tr.k = k
+	if int(trk.get("k", -1)) != k:
+		trk.merge(new_tracker(), true)
+		trk.k = k
 	var m: Vector2 = gybe_marks[k]
 	var rel := pp - m
 	if _kind(k) == "gate":
 		var sd := rel.dot(_t)
 		var lat := rel.dot(Vector2(-_t.y, _t.x))
-		var ok: bool = tr.have and float(tr.pa) < 0.0 and sd >= 0.0 and absf(lat) <= GATE_HALF + 3.0
-		tr.pa = sd
-		tr.have = true
+		var ok: bool = trk.have and float(trk.pa) < 0.0 and sd >= 0.0 and absf(lat) <= GATE_HALF + 3.0
+		trk.pa = sd
+		trk.have = true
 		return ok
 	var s := float(mark_side(k))
 	var h_in: Vector2 = headings[k]
@@ -660,21 +661,21 @@ func track_mark(tr: Dictionary, k: int, pp: Vector2) -> bool:
 	var lat_in := -rel.dot(Vector2(-h_in.y, h_in.x)) * s
 	var lat_out := -rel.dot(Vector2(-h_out.y, h_out.x)) * s
 	var done := false
-	if tr.have:
-		if int(tr.stage) == 0 and float(tr.pa) < 0.0 and a >= 0.0:
+	if trk.have:
+		if int(trk.stage) == 0 and float(trk.pa) < 0.0 and a >= 0.0:
 			if lat_in > 0.0 and lat_in < ROUND_LAT:
-				tr.stage = 1
-				tr.wrong = false
+				trk.stage = 1
+				trk.wrong = false
 			elif lat_in < 0.0 and absf(lat_in) < ROUND_LAT:
-				tr.wrong = true
-		elif int(tr.stage) == 1 and float(tr.pb) < 0.0 and b >= 0.0:
+				trk.wrong = true
+		elif int(trk.stage) == 1 and float(trk.pb) < 0.0 and b >= 0.0:
 			if lat_out > 0.0 and lat_out < ROUND_LAT:
 				done = true
 			elif absf(lat_out) < ROUND_LAT:
-				tr.wrong = true
-	tr.pa = a
-	tr.pb = b
-	tr.have = true
+				trk.wrong = true
+	trk.pa = a
+	trk.pb = b
+	trk.have = true
 	return done
 
 func _track_mark(pp: Vector2) -> void:
@@ -1009,6 +1010,7 @@ func _update_buoys(dt: float, snap: bool) -> void:
 var _hit := BuoyHit.new()
 var hits: int:
 	get: return _hit.hits
+@warning_ignore("unused_private_class_variable")
 var _hit_cd: float:
 	set(v): pass                # compatibilité des outils de test
 

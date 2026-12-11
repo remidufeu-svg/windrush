@@ -11,6 +11,7 @@ var main: Node
 var hull: Node3D
 var board: Node3D
 var rig: SailRig
+@warning_ignore("unused_private_class_variable")
 var _fin_built := -1.0
 var _t := 0.0
 var _flap := 0.0

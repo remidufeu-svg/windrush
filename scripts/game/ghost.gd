@@ -330,6 +330,7 @@ func _pt(i: int, k: int) -> Vector3:
 	return Vector3(_g[b], _g[b + 1], _g[b + 2])
 
 func _frame_at(t: float) -> Array:
+	@warning_ignore("integer_division")
 	var n := _g.size() / STRIDE
 	if n < 2:
 		return []
@@ -349,6 +350,7 @@ func _frame_at(t: float) -> Array:
 
 ## Temps du fantôme à une distance donnée le long du couloir (écart en vitesse).
 func _ghost_time_at_u(u: float) -> float:
+	@warning_ignore("integer_division")
 	var n := _g.size() / STRIDE
 	for i in range(1, n):
 		var u1 := _g[i * STRIDE + 1]

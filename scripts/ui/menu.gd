@@ -2,14 +2,23 @@ class_name GameMenu
 extends Control
 ## Écran titre, menu pause et réglages. Les réglages passent par Settings.set_value.
 
+@warning_ignore("unused_signal")
 signal start_free
+@warning_ignore("unused_signal")
 signal start_race
+@warning_ignore("unused_signal")
 signal start_storm
+@warning_ignore("unused_signal")
 signal open_forecast
+@warning_ignore("unused_signal")
 signal resume
+@warning_ignore("unused_signal")
 signal restart
+@warning_ignore("unused_signal")
 signal quit_to_menu
+@warning_ignore("unused_signal")
 signal open_setup
+@warning_ignore("unused_signal")
 signal open_photo
 
 ## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
@@ -836,10 +845,10 @@ class _KeyHints extends Control:
 	func _fs(v: float) -> int:
 		return maxi(9, roundi(v * s * 1.2))
 
-	func _txt(pos: Vector2, text: String, size: float, col: Color, align: int) -> void:
+	func _txt(pos: Vector2, text: String, sz: float, col: Color, align: int) -> void:
 		var f: Font = UITheme.font_hud()
 		text = tr(text).to_upper()
-		var fs := _fs(size)
+		var fs := _fs(sz)
 		var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var x := pos.x - (w * 0.5 if align == 0 else (w if align > 0 else 0.0))
 		draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(2, roundi(_p(3))), Color(SHADE, SHADE.a * col.a))

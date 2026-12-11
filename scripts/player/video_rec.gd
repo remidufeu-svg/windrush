@@ -198,7 +198,7 @@ func _encode(item: Array) -> void:
 # --- Fichier AVI (MJPEG) ---------------------------------------------------------------
 
 func _open_file() -> String:
-	var name := "windrush_%s.avi" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
+	var nm := "windrush_%s.avi" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
 	var dirs: Array = []
 	var mov := OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
 	if mov != "":
@@ -207,7 +207,7 @@ func _open_file() -> String:
 	for d in dirs:
 		if DirAccess.make_dir_recursive_absolute(d) != OK and not DirAccess.dir_exists_absolute(d):
 			continue
-		var p: String = d.path_join(name)
+		var p: String = d.path_join(nm)
 		_file = FileAccess.open(p, FileAccess.WRITE)
 		if _file != null:
 			return p
@@ -222,6 +222,7 @@ func _write_header() -> void:
 	_tag("RIFF"); f.store_32(0); _tag("AVI ")
 	_tag("LIST"); f.store_32(4 + 8 + 56 + 8 + 4 + 8 + 56 + 8 + 40); _tag("hdrl")
 	_tag("avih"); f.store_32(56)
+	@warning_ignore("integer_division")
 	f.store_32(1000000 / FPS)   # µs par image
 	f.store_32(0)               # débit maxi
 	f.store_32(0)
@@ -304,6 +305,7 @@ func _draw() -> void:
 	var vs := get_viewport_rect().size
 	if recording:
 		# petit carré rouge discret en haut à droite (il apparaît dans la vidéo)
+		@warning_ignore("integer_division")
 		var a := 0.55 + 0.45 * float(int(Time.get_ticks_msec() / 500) % 2)
 		var r := Rect2(vs.x - 22.0 * s, 14.0 * s, 8.0 * s, 8.0 * s)
 		draw_rect(r, Color(UITheme.CORAL, a))

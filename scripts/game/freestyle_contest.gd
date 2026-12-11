@@ -232,7 +232,7 @@ func _land(p: Windsurfer, m: Dictionary) -> void:
 
 ## Après la physique du planchiste : pose visuelle propre à chaque figure (voir _pose).
 ## La trajectoire reste celle de la planche ; tout revient à zéro en fin de figure.
-func after_player(dt: float, p: Windsurfer) -> void:
+func after_player(_dt: float, p: Windsurfer) -> void:
 	if move == "":
 		return
 	var k := clampf(mt, 0.0, 1.0)

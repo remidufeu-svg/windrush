@@ -74,8 +74,8 @@ func _gpu_ms() -> float:
 	var vp := get_viewport().get_viewport_rid()
 	return RenderingServer.viewport_get_measured_render_time_gpu(vp)
 
-func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F9 and _bench == -2:
+func _unhandled_input(ev: InputEvent) -> void:
+	if ev is InputEventKey and ev.pressed and not ev.echo and ev.physical_keycode == KEY_F9 and _bench == -2:
 		_bench = -1
 		_bt = 0.0
 		_bacc = 0.0
@@ -97,7 +97,7 @@ func _process(delta: float) -> void:
 	var vp := get_viewport()
 	var parts := PackedStringArray()
 	var ks: Array = sect.keys()
-	ks.sort_custom(func(a, b): return sect[a] > sect[b])
+	ks.sort_custom(func(a, x2): return sect[a] > sect[x2])
 	for k in ks:
 		parts.append("%s %.1f" % [k, sect[k] / 1000.0 / _n])
 	sect.clear()
@@ -171,7 +171,10 @@ func _bench_tick(delta: float, g: float) -> void:
 		return
 	var key: String = BENCH_KEYS[_bench]
 	_saved = Settings.q.get(key, true)
-	Settings.q[key] = 0 if _saved is int else false
+	if _saved is int:
+		Settings.q[key] = 0
+	else:
+		Settings.q[key] = false
 	Settings.changed.emit(key)
 	_bt = 0.0
 	_bacc = 0.0
