@@ -1080,7 +1080,7 @@ func _maneuver_pressed() -> void:
 			tack_d = new_twa - twa
 			flip_from_side = side
 			hooked = false
-			notify.emit("Virement : le tour du mât en 3 pas", "info")
+			pass
 		else:
 			state = S.JIBE
 			man_t = 0.0
@@ -1124,12 +1124,8 @@ func _jibe_flip() -> void:
 	jibe_flipped = true
 	flip_from_side = side
 	side = -jibe_side
-	# remi : pas d'animation, le rider et la voile passent d'un coup de l'autre côté
-	flip_anim = 0.0
-	_v_side = 0.0
-	_rig_snap = true
-	if rider.has_method("snap_pose"):
-		rider.snap_pose()
+	# remi : seule manœuvre animée, la voile passe devant le rider en tournant autour du mât
+	flip_anim = 1.0
 	var mid := (win_min + win_max) * 0.5
 	var quality := 1.0 - clampf(absf(jibe_phi - mid) / maxf(win_max - mid, 0.01), 0.0, 1.0)
 	_jibe_armed = false
@@ -1367,6 +1363,21 @@ func _ws_fail(msg: String) -> void:
 	notify.emit(msg, "warn")
 
 func _tack_update(dt: float) -> void:
+	# remi : virement net, sans animation : la planche est d'un coup sur l'autre bord
+	yaw = tack_from + tack_d
+	side = -flip_from_side
+	vf *= 0.6
+	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+	state = S.SAILING
+	sheet = 0.45
+	score += 50
+	notify.emit("Virement réussi", "good")
+	_v_side = 0.0
+	_rig_snap = true
+	if rider.has_method("snap_pose"):
+		rider.snap_pose()
+	return
+	@warning_ignore("unreachable_code")
 	man_t += dt
 	var dur := 2.6
 	var k := smoothstep(0.0, 1.0, man_t / dur)
@@ -2433,7 +2444,8 @@ func _pose_rider(vis_side: float) -> void:
 	var seat_t := 0.0
 	if state == S.SAILING:
 		# contrepoids seulement si la voile tire vraiment : voile choquée = rider plus droit
-		seat_t = smoothstep(0.2, 0.7, planing) * (0.85 if hooked else 0.5) * smoothstep(0.12, 0.55, force_ratio)
+		# remi : au planing on est toujours bas et assis au harnais, même petite voile / peu de traction
+		seat_t = smoothstep(0.2, 0.7, planing) * (0.95 if hooked else 0.7) * lerpf(0.75, 1.0, smoothstep(0.1, 0.5, force_ratio))
 	_seat += (seat_t - _seat) * clampf(get_physics_process_delta_time() * (1.5 if seat_t > _seat else 5.0), 0.0, 1.0)
 	rider.update_pose({
 		"side": s,
@@ -2442,7 +2454,7 @@ func _pose_rider(vis_side: float) -> void:
 		"front_hand": _vfh,
 		"back_hand": _vbh,
 		# remi : à l'arrêt debout bien droit ; au près buste plus droit, bassin moins bas
-		"hip_out": clampf(maxf(lean, _seat), 0.0, 1.0) * smoothstep(3.0, 6.5, vh.length()) * lerpf(0.6, 1.0, smoothstep(deg_to_rad(55.0), deg_to_rad(85.0), absf(twa))),
+		"hip_out": clampf(maxf(lean, _seat), 0.0, 1.0) * smoothstep(3.0, 6.5, vh.length()) * smoothstep(0.15, 0.6, planing) * lerpf(0.8, 1.0, smoothstep(deg_to_rad(55.0), deg_to_rad(85.0), absf(twa))),
 		"hang": _speed_hang,
 		"pump": maxf(-_pump_door(), 0.0),
 		"hooked": hooked,

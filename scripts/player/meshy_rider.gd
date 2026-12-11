@@ -22,15 +22,15 @@ const WRIST_BACK := 0.08                               # poignet en retrait du t
 const WRIST_UP := 0.04                                 # poignet au-dessus de l'axe du tube (paume sur le tube)
 const ARM_EXT := 0.93                                  # bras quasi tendus au planing
 const FRONT_LEG := 0.92                                # extension de la jambe avant au planing
-const HIP_SIT := 0.70                                  # hauteur du bassin au planing (part de la jambe)
+const HIP_SIT := 0.60                                  # hauteur du bassin au planing (part de la jambe)
 const TORSO_MAX := 1.0                                 # inclinaison maxi du buste au harnais (rad)
-const HIP_OUT := 0.62                                  # bassin au vent des pieds au planing (m)
+const HIP_OUT := 0.70                                  # bassin au vent des pieds au planing (m)
 const HIP_OUT_HANG := 0.14                             # recul supplémentaire au vent avec la vitesse
 const SOLE_GAP := 0.004                                # semelle posée sur le pad (m)
 const SOLE_SNAP := 0.05                                # écart pied/pad rattrapé (au-delà : pied levé)
 const SLOW_HIP_UP := 0.07                             # basse vitesse : bassin remonté, jambes tendues
 const SLOW_OUT := 0.14                                 # basse vitesse : bassin au vent des pieds (m)
-const LINE_LEN := 0.6                                  # crochet -> point d'attache des bouts (tendus)
+const LINE_LEN := 0.7                                  # crochet -> point d'attache des bouts (tendus)
 const HIPS_TO_CHEST := 0.7                             # bassin aligné sur le buste (dos moins creusé)
 
 var _sk: Skeleton3D
@@ -140,6 +140,7 @@ var _shake_y := 0.0      # secousse verticale de la planche, absorbée par les j
 var hide_head := false
 var flail := 0.0          # chute en vol (0..1) : bras en moulinets, jambes qui battent
 var _flail_k := 0.0
+var _ep_s: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # pôles des coudes lissés
 var _flail_t := 0.0   # vue POV : tête masquée (échelle quasi nulle)
 var _sm_us := 0
 var _sm_dt := 0.0
@@ -300,11 +301,17 @@ func _drive() -> void:
 		var hy := hx.basis.y.normalized()
 		var gp := hx.origin + hy * HAND
 		grip.append(gp)
-		var ua := _rx(_uarm[i])
-		# coudes plus bas et relâchés : le pli du bras part vers le bas
-		var ep := _pole_of(ua.origin, ua.origin + ua.basis.y * UPPER_ARM, hx.origin)
-		ep = ep.normalized() if ep.length_squared() > 1e-8 else Vector3.DOWN
-		epole.append((ep + Vector3.DOWN * 1.3).normalized())
+		# coudes stables (remi : les bras partaient dans tous les sens) : pli toujours vers le
+		# bas et vers l'extérieur du corps, sans dépendre du coude procédural qui pouvait
+		# basculer ; lissé dans le temps pour qu'il ne saute jamais d'une image à l'autre
+		var ls := _rx(_uarm[i]).origin - _rx(_uarm[1 - i]).origin
+		ls = ls.normalized() if ls.length_squared() > 1e-8 else Vector3.ZERO
+		var ep_t := (Vector3.DOWN + ls * 0.55).normalized()
+		if _ep_s[i] == Vector3.ZERO or _sm_dt <= 0.0:
+			_ep_s[i] = ep_t
+		else:
+			_ep_s[i] = _ep_s[i].slerp(ep_t, 1.0 - exp(-8.0 * _sm_dt)).normalized()
+		epole.append(_ep_s[i])
 	# à l'eau et au waterstart : jamais les bras croisés (chaque main prend le côté du wishbone
 	# qui est de son côté du corps)
 	if _fall_kind == "water" or _fall_kind == "waterstart":
@@ -387,6 +394,16 @@ func _drive() -> void:
 			# jambes presque tendues : la hauteur suit l'écart au vent (corps gainé, pas assis)
 			var reach := legs * lerpf(0.97, HIP_SIT + 0.1, f)
 			pt.y = midf.y + sqrt(maxf(reach * reach - out * out, (legs * 0.5) * (legs * 0.5))) - 0.03 * _hang
+			# remi : au harnais on place d'abord le corps par le bout tendu. Le crochet est à
+			# LINE_LEN des attaches du wishbone, dans la direction du contrepoids ; le bassin
+			# s'en déduit, les jambes et les bras suivent ensuite.
+			if _hooked and _ha != _hb:
+				var lm := (_ha + _hb) * 0.5
+				var pfh := Vector3(pf.x, 0.0, pf.z)
+				pfh = pfh.normalized() if pfh.length_squared() > 1e-6 else Vector3(-_side, 0.0, 0.0)
+				var dv := pt + pfh * 0.22 - lm
+				if dv.length_squared() > 1e-6:
+					pt = pt.lerp(lm + dv.normalized() * LINE_LEN - pfh * 0.22, 0.85)
 			pelvis = pelvis.lerp(pt, k_pl)
 		# en l'air (et vite) : bassin reculé vers la poupe, sous la voile bordée en arrière
 		if _back > 0.0:
@@ -403,6 +420,20 @@ func _drive() -> void:
 		if lax.length_squared() > 1e-6:
 			line = line.rotated(lax.normalized(), 0.24 * smoothstep(0.1, 0.45, _hip_out) - 0.1 * k_sl)
 		tup = tup.slerp(line, maxf(0.9 * smoothstep(0.02, 0.4, _hip_out), 0.75 * k_sl)).normalized()
+		# au harnais : le buste s'incline juste assez pour que les épaules soient à bras presque
+		# tendus des mains (cherché entre la ligne des jambes et la direction des mains)
+		if _hooked and _ha != _hb and k_leg > 0.5:
+			var hm := (wt[0] + wt[1]) * 0.5
+			var toh := (hm - pelvis).normalized()
+			var best := tup
+			var be := 1e9
+			for j in 13:
+				var cand := tup.slerp(toh, float(j) / 12.0 * 0.8).normalized()
+				var e := absf((pelvis + cand * _m_torso).distance_to(hm) - arm * 0.97)
+				if e < be:
+					be = e
+					best = cand
+			tup = tup.slerp(best, k_leg).normalized()
 	var straight := _fall_kind == "" and _tuck_d < 0.05 and _crouch < 0.3
 	var hang_lines := straight and _hooked and _ha != _hb and k_leg > 0.5
 	var body_lock := hang_lines or (straight and k_sl > 0.5)
@@ -624,6 +655,7 @@ func _palm(sd: String) -> Vector3:
 
 ## Recalage instantané (téléport après une chute) : ressorts remis à zéro au prochain calcul.
 func snap_pose() -> void:
+	_ep_s = [Vector3.ZERO, Vector3.ZERO]
 	_sm_init = false
 	_sm.clear()
 	_sm_us = 0
