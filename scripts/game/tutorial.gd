@@ -240,8 +240,8 @@ func _p(v: float) -> float:
 func _fs(v: float) -> int:
 	return maxi(9, roundi(v * _s * 1.2))
 
-func _text(pos: Vector2, s: String, sz: float, col: Color, caps: bool = false, width: float = -1.0) -> float:
-	var f: Font = UITheme.font_hud()
+func _text(pos: Vector2, s: String, sz: float, col: Color, caps: bool = false, width: float = -1.0, ttl: bool = false) -> float:
+	var f: Font = UITheme.font_title() if ttl else UITheme.font_hud()
 	s = tr(s)
 	if caps:
 		s = s.to_upper()
@@ -352,7 +352,7 @@ func _draw() -> void:
 		if k + 1 == _i:
 			draw_rect(Rect2(sx, sy, seg_w * clampf(_k, 0.0, 1.0), maxf(4.0, _p(6))), Color(BLUE, a))
 	# titre et consigne
-	_text(Vector2(x, ty), str(step.title), 34, Color(WHITE, a), true)
+	_text(Vector2(x, ty), str(step.title), 34, Color(WHITE, a), true, -1.0, true)
 	_text(Vector2(x, by), str(step.text), 17, Color(WHITE, a), false, w)
 	if not keys.is_empty():
 		var kx := x + _p(6)

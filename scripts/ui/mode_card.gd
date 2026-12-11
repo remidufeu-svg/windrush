@@ -128,10 +128,10 @@ func _draw() -> void:
 	elif title != "":
 		# taille réduite si le titre est plus large que la vignette
 		var fs := int(72 * s)
-		var tw := UITheme.font_num().get_string_size(tr(title), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var tw := UITheme.font_title().get_string_size(tr(title), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		if tw > dw:
 			fs = int(float(fs) * dw / tw)
-		UITheme.text(self, UITheme.font_num(), Vector2(x, y), title, fs, Color.WHITE)
+		UITheme.text(self, UITheme.font_title(), Vector2(x, y), title, fs, Color.WHITE)
 	# cran blanc sous la vignette au survol / focus
 	if _hot > 0.0:
 		var bh := 6.0 * s

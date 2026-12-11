@@ -299,9 +299,10 @@ func _fs(v: float) -> int:
 	return maxi(9, roundi(v * _s * 1.2))
 
 ## Texte blanc avec contour sombre léger. align -1 gauche, 0 centre, 1 droite. Renvoie la largeur.
-func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int = -1, kind: int = 0) -> float:
-	# tout le HUD dans la police du titre : Barlow Condensed gras italique, en capitales
-	var f: Font = UITheme.font_hud(UITheme.px(2, _s) if kind == 2 else 0)
+func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int = -1, kind: int = 0, ttl: bool = false) -> float:
+	# tout le HUD en Barlow Condensed gras italique, en capitales ; titres (ttl) en ExtraBold Italic
+	var sp := UITheme.px(2, _s) if kind == 2 else 0
+	var f: Font = UITheme.font_title(sp) if ttl else UITheme.font_hud(sp)
 	text = tr(text).to_upper()
 	var fs := _fs(sz)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -711,7 +712,7 @@ func _draw_flag_x(c: Vector2) -> void:
 	draw_rect(Rect2(Vector2(r.position.x, c.y - bw * 0.5 + wav * 0.5), Vector2(w, bw)), Color(0.08, 0.2, 0.62, a))
 	_ln(Vector2(r.position.x - _p(4), r.position.y - _p(6)), Vector2(r.position.x - _p(4), r.end.y + _p(16)), WHITE_DIM, 2.0)
 	# départ volé : on doit repasser derrière la ligne avant de pouvoir partir
-	_t(Vector2(c.x, r.end.y + _p(36)), "DÉPART VOLÉ", 30, WHITE, 0, 3)
+	_t(Vector2(c.x, r.end.y + _p(36)), "DÉPART VOLÉ", 30, WHITE, 0, 3, true)
 	_t(Vector2(c.x, r.end.y + _p(60)), "REPASSEZ DERRIÈRE LA LIGNE, PUIS REPARTEZ", 16, Color(WHITE, 0.6 + 0.4 * absf(sin(_time * 4.0))), 0, 1)
 
 # --- Cercle d'action : ce qu'il faut faire maintenant ---------------------------
@@ -1342,7 +1343,7 @@ func _draw_fall_msg(vp: Vector2) -> void:
 	var sc := 1.0 + 0.25 * (1.0 - appear)
 	var c := Vector2(vp.x * 0.5, vp.y * 0.36)
 	draw_set_transform(c, 0.0, Vector2(sc, sc))
-	_t(Vector2.ZERO, str(_fall_msg.head), 52, Color(WHITE, a), 0, 2)
+	_t(Vector2.ZERO, str(_fall_msg.head), 52, Color(WHITE, a), 0, 2, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var sub := str(_fall_msg.sub)
 	if sub != "":
@@ -1654,7 +1655,7 @@ func _draw_finish_banner(cam: Camera3D, vp: Vector2, xz: Vector2, dtxt: String) 
 				var o := tl + Vector2(_p(10) * k - sk * (float(j) + 0.5) / 4.0 + float(i) * cs, float(j) * cs)
 				draw_colored_polygon(PackedVector2Array([o, o + Vector2(cs, 0), o + Vector2(cs - sk / 4.0, cs), o + Vector2(-sk / 4.0, cs)]), WHITE)
 	draw_set_transform(p + Vector2(_p(22) * k, bh * 0.22), 0.0, Vector2(k, k))
-	_t(Vector2.ZERO, "ARRIVÉE", 34, WHITE, 0, 0)
+	_t(Vector2.ZERO, "ARRIVÉE", 34, WHITE, 0, 0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	_t(p + Vector2(0, bh * 0.5 + _p(22)), dtxt, 18, WHITE_DIM, 0, 0)
 
@@ -1674,7 +1675,7 @@ func _draw_race_end(vp: Vector2, race: Dictionary) -> void:
 	var col := Color(WHITE, a)
 	var sc := 1.0 + 0.15 * clampf(1.0 - t / 0.35, 0.0, 1.0)
 	draw_set_transform(Vector2(vp.x * 0.5, cy - _p(28)), 0.0, Vector2(sc, sc))
-	_t(Vector2.ZERO, "ARRIVÉE", 72, col, 0, 0)
+	_t(Vector2.ZERO, "ARRIVÉE", 72, col, 0, 0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var el := float(race.get("elapsed_s", 0.0))
 	var m := int(el / 60.0)
@@ -1708,7 +1709,7 @@ func _draw_pops(vp: Vector2) -> void:
 		col.a = a
 		var sz := 27.0 if pop.kind == "boost" else 21.0
 		draw_set_transform(pos, 0.0, Vector2(sc, sc))
-		_t(Vector2.ZERO, str(pop.text), sz, col, 0, 1)
+		_t(Vector2.ZERO, str(pop.text), sz, col, 0, 1, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 # --- Risée annoncée : gros texte gras italique, côté d'où vient le vent -------------------
@@ -1756,7 +1757,7 @@ func _draw_gust(vp: Vector2) -> void:
 		sc = 1.0 + 0.18 * clampf(1.0 - (t - eta) / 0.3, 0.0, 1.0)
 	var col := Color(WHITE, a)
 	draw_set_transform(at, 0.0, Vector2(sc, sc))
-	_t(Vector2.ZERO, txt, 26, col, 0, 0)
+	_t(Vector2.ZERO, txt, 26, col, 0, 0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# flèche du vent sous le texte : elle part du côté d'où vient le vent
 	var u := -d
@@ -1780,7 +1781,7 @@ func _draw_planing(vp: Vector2) -> void:
 		var y := vp.y * 0.16
 		var slide := (1.0 - ease(clampf(k / 0.35, 0.0, 1.0), 0.25)) * _p(55)
 		var col := Color(WHITE, a)
-		var w := _t(Vector2(cx - slide, y), "PLANING", 28.0, col, 0, 3)
+		var w := _t(Vector2(cx - slide, y), "PLANING", 28.0, col, 0, 3, true)
 		for i in 5:
 			var ly := y - _p(18) + _p(5.5) * i
 			var ln := _p(24 + 16 * ((i * 37) % 5))

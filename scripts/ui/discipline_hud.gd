@@ -51,7 +51,7 @@ func _draw_gauge(vp: Vector2, g: Dictionary) -> void:
 	var h := _p(12)
 	var x := (vp.x - w) * 0.5
 	var y := vp.y * 0.68
-	UITheme.text(self, UITheme.font_num(), Vector2(vp.x * 0.5, y - _p(16)), str(g.name), int(_p(34)), Color.WHITE, 0)
+	UITheme.text(self, UITheme.font_title(), Vector2(vp.x * 0.5, y - _p(16)), str(g.name), int(_p(34)), Color.WHITE, 0)
 	_skew_rect(x, y, w, h, Color(1, 1, 1, 0.16))
 	var lo := float(g.lo)
 	var hi := float(g.hi)

@@ -25,6 +25,8 @@ const BASE_H := 1080.0
 static var _font: Font = null
 static var _bold: Font = null
 static var _num: Font = null
+static var _title: Font = null
+static var _titles: Dictionary = {}
 const FONT_DIR := "res://assets/fonts/"
 static var _caps: Dictionary = {}
 static var _hud_fonts: Dictionary = {}
@@ -70,6 +72,21 @@ static func font_num() -> Font:
 	if _num == null:
 		_num = _sport("BarlowCondensed-BoldItalic.ttf", ["Bahnschrift SemiBold", "Segoe UI Semibold", "Arial"], 700)
 	return _num
+
+## Titres en jeu (HUD, menus, Matériel, carte, records, tutoriel) : Barlow Condensed
+## ExtraBold Italic. spacing en pixels.
+static func font_title(spacing: int = 0) -> Font:
+	if _title == null:
+		_title = _sport("BarlowCondensed-ExtraBoldItalic.ttf", ["Bahnschrift Bold", "Segoe UI Black", "Arial Black"], 800)
+	spacing = maxi(spacing, 0)
+	if spacing == 0:
+		return _title
+	if not _titles.has(spacing):
+		var v := FontVariation.new()
+		v.base_font = _title
+		v.spacing_glyph = spacing
+		_titles[spacing] = v
+	return _titles[spacing]
 
 ## Police du HUD : celle du titre (Barlow Condensed gras italique), espacement en pixels.
 static func font_hud(spacing: int = 0) -> Font:
@@ -294,12 +311,12 @@ static func make(s: float = 1.0) -> Theme:
 	t.set_color("font_shadow_color", "Label", Color(0, 0, 0, 0))
 
 	_variation(t, "TitleLabel", "Label")
-	t.set_font("font", "TitleLabel", font_caps(px(6, s)))
+	t.set_font("font", "TitleLabel", font_title(px(2, s)))
 	t.set_font_size("font_size", "TitleLabel", px(72, s))
 	t.set_color("font_color", "TitleLabel", TEXT)
 
 	_variation(t, "HeaderLabel", "Label")
-	t.set_font("font", "HeaderLabel", font_caps(px(3, s)))
+	t.set_font("font", "HeaderLabel", font_title(px(1, s)))
 	t.set_font_size("font_size", "HeaderLabel", px(26, s))
 
 	_variation(t, "CapsLabel", "Label")

@@ -817,7 +817,7 @@ func _draw_panel(vs: Vector2, s: float) -> void:
 	draw_rect(Rect2(x, y, w, h), UITheme.NIGHT)
 	var fb := UITheme.font_bold()
 	var f := UITheme.font()
-	draw_string(fb, Vector2(x + pad, y + pad + 26.0 * s), tr("MODE PHOTO"), HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(30 * s), UITheme.TEXT)
+	draw_string(UITheme.font_title(), Vector2(x + pad, y + pad + 26.0 * s), tr("MODE PHOTO"), HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(30 * s), UITheme.TEXT)
 	var ry := y + pad + 44.0 * s
 	for i in _rows.size():
 		var id: String = _rows[i]

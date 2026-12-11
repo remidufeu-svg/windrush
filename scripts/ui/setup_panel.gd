@@ -293,7 +293,7 @@ func _build() -> void:
 ## (Barlow Condensed gras italique) pour les titres et les boutons. Angles vifs, penchés.
 static func _whiten(t: Theme, s: float) -> void:
 	var title := UITheme.font_num()
-	t.set_font("font", "HeaderLabel", title)
+	t.set_font("font", "HeaderLabel", UITheme.font_title())
 	t.set_font_size("font_size", "HeaderLabel", UITheme.px(48, s))
 	t.set_color("font_color", "HeaderLabel", Color.WHITE)
 	t.set_color("font_color", "AccentLabel", Color.WHITE)
@@ -303,7 +303,7 @@ static func _whiten(t: Theme, s: float) -> void:
 	t.set_color("font_color", "Label", Color.WHITE)
 	# titres de colonne (CHOIX, ESTIMATION) : police du titre, blanc
 	t.set_type_variation("SubHeader", "Label")
-	t.set_font("font", "SubHeader", title)
+	t.set_font("font", "SubHeader", UITheme.font_title())
 	t.set_font_size("font_size", "SubHeader", UITheme.px(28, s))
 	t.set_color("font_color", "SubHeader", Color.WHITE)
 	style_buttons(t, s, ["Button", "BigButton", "AccentButton"])

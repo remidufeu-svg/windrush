@@ -950,7 +950,7 @@ func _paint_top_shade(ci: CanvasItem, e: float) -> void:
 func _paint_title(ci: CanvasItem, p: Vector2, e: float) -> void:
 	var x := p.x - 40.0 * _s * (1.0 - e)
 	var a := e
-	var fb := UITheme.font_num()
+	var fb := UITheme.font_title()
 	var y := p.y + 34.0 * _s
 	_wtext(ci, fb, Vector2(x, y), Terrain.map_name().to_upper(), _fs(42), a)
 	var x2 := p.x - 24.0 * _s * (1.0 - _slide(0.4))
@@ -1022,7 +1022,7 @@ func _paint_prophet(ci: CanvasItem, e: float) -> void:
 		var lw := lh * float(logo.get_width()) / maxf(1.0, float(logo.get_height()))
 		ci.draw_texture_rect(logo, Rect2(Vector2(x0, ly - 22.0 * _s), Vector2(lw, lh)), false, Color(1, 1, 1, a))
 	else:
-		_wtext(ci, UITheme.font_bold(), Vector2(x0, ly), "WindProphet", _fs(24), a)
+		_wtext(ci, UITheme.font_title(), Vector2(x0, ly), "WindProphet", _fs(24), a)
 	_wtext(ci, UITheme.font(), Vector2(_wp_r.end.x - pad, ly - 2.0 * _s), "Prévisions du jour", _fs(16), a, 1, Color(1, 1, 1, 0.8))
 	var caps := UITheme.font()
 	_tab_r = Rect2(Vector2(x0, y0 + title_h), Vector2(w - pad * 2.0, _head_h + _row_h * ROWS.size()))
