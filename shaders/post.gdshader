@@ -139,7 +139,7 @@ void fragment() {
 		for (int i = 0; i < 28; i++) {
 			su += dv;
 			vec3 s = textureLod(screen, clamp(su, vec2(0.0), vec2(1.0)), 2.0).rgb;
-			acc += max(dot(s, vec3(0.2126, 0.7152, 0.0722)) - 0.82, 0.0) * decay;
+			acc += max(dot(s, vec3(0.2126, 0.7152, 0.0722)) - 0.88, 0.0) * decay;
 			decay *= 0.95;
 		}
 		float near_sun = 1.0 - smoothstep(0.0, 1.1, length((uv - sun_uv) * vec2(aspect, 1.0)));
@@ -148,27 +148,70 @@ void fragment() {
 	// éblouissement : regarder le soleil voile l'image, halo large, traînée horizontale et
 	// reflets d'objectif sur la ligne soleil-centre (seulement si le soleil n'est pas caché)
 	if (glare > 0.5 && sun_vis > 0.01) {
-		float occ = smoothstep(0.75, 0.98, dot(textureLod(screen, clamp(sun_uv, vec2(0.0), vec2(1.0)), 3.0).rgb, vec3(0.333)));
+		// soleil caché ? on teste 5 points fins autour du disque : il faut que tous soient
+		// quasi blancs (une voile en contre-jour, claire mais pas saturée, coupe le halo ;
+		// avant, une lecture floue unique laissait le halo se coller sur la toile)
+		vec2 sc0 = clamp(sun_uv, vec2(0.0), vec2(1.0));
+		vec2 so = vec2(0.006 / aspect, 0.006);
+		float occ_l = dot(textureLod(screen, sc0, 1.0).rgb, vec3(0.333));
+		occ_l = min(occ_l, dot(textureLod(screen, sc0 + vec2(so.x, 0.0), 1.0).rgb, vec3(0.333)));
+		occ_l = min(occ_l, dot(textureLod(screen, sc0 - vec2(so.x, 0.0), 1.0).rgb, vec3(0.333)));
+		occ_l = min(occ_l, dot(textureLod(screen, sc0 + vec2(0.0, so.y), 1.0).rgb, vec3(0.333)));
+		occ_l = min(occ_l, dot(textureLod(screen, sc0 - vec2(0.0, so.y), 1.0).rgb, vec3(0.333)));
+		float occ = smoothstep(0.9, 0.985, occ_l);
 		vec2 dvs = (uv - sun_uv) * vec2(aspect, 1.0);
 		float ds = length(dvs);
 		float onscreen = smoothstep(-0.15, 0.05, min(min(sun_uv.x, sun_uv.y), min(1.0 - sun_uv.x, 1.0 - sun_uv.y)));
 		float k = sun_vis * occ * onscreen;
-		vec3 sc = vec3(1.0, 0.93, 0.8);
-		col += sc * (exp(-ds * 9.0) * 0.55 + exp(-ds * 2.4) * 0.22) * k;
-		col += sc * exp(-abs(dvs.y) * 90.0) * exp(-abs(dvs.x) * 2.6) * 0.18 * k;
-		// voile d'éblouissement : contraste écrasé quand le soleil est près du centre
-		float center = 1.0 - smoothstep(0.0, 0.7, length((sun_uv - 0.5) * vec2(aspect, 1.0)));
-		col = mix(col, col * 0.8 + sc * 0.22, center * k * 0.6);
-		// reflets d'objectif
+		vec3 sc = vec3(1.0, 0.94, 0.84);
+		// coeur : halo serré + halo large (la lumière bave autour du disque)
+		col += sc * (exp(-ds * 8.0) * 0.24 + exp(-ds * 2.6) * 0.1) * k;
+		// éblouissement : plus le soleil est près du centre, plus l'image se voile
+		// (noirs relevés, contraste écrasé), comme une caméra pointée vers lui
+		float center = 1.0 - smoothstep(0.0, 0.8, length((sun_uv - 0.5) * vec2(aspect, 1.0)));
+		col = mix(col, col * 0.84 + sc * 0.2, center * center * k * 0.5);
+		// étoile du diaphragme : 6 branches fines qui tournent doucement avec le cadrage
+		float ang = atan(dvs.y, dvs.x) + sun_uv.x * 0.6;
+		float star = pow(abs(cos(ang * 3.0)), 90.0) + 0.6 * pow(abs(cos(ang * 3.0 + 1.5708)), 160.0);
+		col += sc * star * exp(-ds * 5.5) * 0.16 * k;
+		// traînée horizontale (reflet interne de l'objectif)
+		col += vec3(0.85, 0.92, 1.0) * exp(-abs(dvs.y) * 110.0) * exp(-abs(dvs.x) * 3.0) * 0.08 * k;
+		// anneau chromatique autour du soleil (arc-en-ciel discret)
+		vec3 ring;
+		ring.r = exp(-pow((ds - 0.330) / 0.018, 2.0));
+		ring.g = exp(-pow((ds - 0.318) / 0.018, 2.0));
+		ring.b = exp(-pow((ds - 0.306) / 0.018, 2.0));
+		col += ring * 0.035 * k;
+		// reflets d'objectif (« bulles ») sur la droite soleil -> centre et au-delà :
+		// disques et hexagones aux bords irisés, teintes froides et chaudes alternées
 		vec2 axis = 0.5 - sun_uv;
-		for (int g2 = 0; g2 < 4; g2++) {
-			float tt = 0.6 + float(g2) * 0.45;
+		for (int g2 = 0; g2 < 7; g2++) {
+			float fg = float(g2);
+			float tt = 0.32 + fg * 0.36 + (g2 == 3 ? 0.12 : 0.0);
 			vec2 gp = sun_uv + axis * tt * 2.0;
-			float gr = 0.025 + 0.02 * float(g2);
-			float gd = length((uv - gp) * vec2(aspect, 1.0));
-			vec3 gcol = g2 % 2 == 0 ? vec3(0.4, 0.8, 1.0) : vec3(1.0, 0.7, 0.4);
-			col += gcol * smoothstep(gr, gr * 0.6, gd) * 0.06 * k;
+			vec2 gv = (uv - gp) * vec2(aspect, 1.0);
+			float gr = 0.018 + 0.05 * fract(fg * 0.618 + 0.21);
+			float gd = length(gv);
+			if (g2 == 1 || g2 == 4) {
+				// hexagone (lamelles du diaphragme)
+				vec2 av = abs(gv);
+				gd = max(av.x * 0.866 + av.y * 0.5, av.y);
+			}
+			if (gd > gr * 1.2) continue;
+			vec3 gc = vec3(
+				smoothstep(gr * 1.04, gr * 0.8, gd),
+				smoothstep(gr, gr * 0.77, gd),
+				smoothstep(gr * 0.96, gr * 0.74, gd));
+			// bord un peu plus lumineux que le centre
+			gc *= 0.65 + 0.35 * smoothstep(gr * 0.4, gr * 0.95, gd);
+			vec3 tint = (g2 % 3 == 0) ? vec3(0.45, 0.85, 1.0) : ((g2 % 3 == 1) ? vec3(1.0, 0.72, 0.38) : vec3(0.75, 1.0, 0.6));
+			float gi = 0.045 + 0.03 * fract(fg * 0.37);
+			col += gc * tint * gi * k * (0.6 + 0.4 * center);
 		}
+		// une grande bulle pâle de l'autre côté du centre
+		vec2 bp = sun_uv + axis * 2.0 * 1.25;
+		float bd = length((uv - bp) * vec2(aspect, 1.0));
+		col += vec3(0.6, 0.75, 1.0) * smoothstep(0.17, 0.11, bd) * smoothstep(0.02, 0.12, bd) * 0.02 * k;
 	}
 	if (sp > 0.02) {
 		// flou radial sur les bords
@@ -198,7 +241,7 @@ void fragment() {
 	if (grading_on > 0.5) {
 		// halo doux (bloom pellicule) : les hautes lumières bavent un peu, une seule lecture floue
 		vec3 hb = textureLod(screen, uv, 4.0).rgb;
-		col += max(hb - vec3(0.7), vec3(0.0)) * vec3(1.0, 0.96, 0.9) * 0.35;
+		col += max(hb - vec3(0.78), vec3(0.0)) * vec3(1.0, 0.96, 0.9) * 0.28;
 		float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
 		col *= mix(shadow_tint, high_tint, smoothstep(0.05, 0.75, l));
 		col = (col - 0.42) * contrast + 0.42;

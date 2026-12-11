@@ -7,6 +7,31 @@ var world_env: WorldEnvironment
 var sun: DirectionalLight3D
 var sky_mat: ShaderMaterial
 
+const SH_SKY := preload("res://shaders/sky.gdshader")
+const SH_SKY_HQ := preload("res://shaders/sky_hq.gdshader")
+var _hq := false
+
+## Bruit 3D périodique pour les nuages (forme ou érosion). Généré une fois au chargement.
+static func _noise3d(size: int, kind: int, seed_: int, freq: float, octaves: int) -> NoiseTexture3D:
+	var n := FastNoiseLite.new()
+	n.noise_type = kind
+	n.seed = seed_
+	n.frequency = freq
+	n.fractal_octaves = octaves
+	if kind == FastNoiseLite.TYPE_CELLULAR:
+		n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+		n.fractal_type = FastNoiseLite.FRACTAL_FBM
+	var t := NoiseTexture3D.new()
+	t.width = size
+	t.height = size
+	t.depth = size
+	t.seamless = true
+	t.normalize = true
+	if kind == FastNoiseLite.TYPE_CELLULAR:
+		t.invert = true   # boules (1 au centre des cellules) plutôt que creux
+	t.noise = n
+	return t
+
 func build() -> void:
 	sun = DirectionalLight3D.new()
 	# soleil au sud-ouest, 36° au-dessus de l'horizon : contre-jour quand on regarde la plage
@@ -29,7 +54,10 @@ func build() -> void:
 	add_child(sun)
 
 	sky_mat = ShaderMaterial.new()
-	sky_mat.shader = load("res://shaders/sky.gdshader")
+	sky_mat.shader = SH_SKY
+	_hq = false
+	sky_mat.set_shader_parameter("cloud_shape", _noise3d(64, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 7, 1.0 / 18.0, 4))
+	sky_mat.set_shader_parameter("cloud_detail", _noise3d(32, FastNoiseLite.TYPE_CELLULAR, 11, 1.0 / 7.0, 2))
 	var n := FastNoiseLite.new()
 	n.seed = 3
 	n.frequency = 0.008
@@ -60,9 +88,17 @@ func build() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.0
-	env.glow_intensity = 0.45
-	env.glow_bloom = 0.04
-	env.glow_hdr_threshold = 1.1
+	# halo doux : seulement les niveaux larges (pas de petit halo dur autour des hautes
+	# lumières), seuil haut et montée progressive -> la lumière bave, elle ne « crame » pas
+	env.glow_intensity = 0.35
+	env.glow_strength = 0.9
+	env.glow_bloom = 0.02
+	env.glow_hdr_threshold = 1.35
+	env.glow_hdr_scale = 1.4
+	env.glow_hdr_luminance_cap = 4.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	for i in 7:
+		env.set_glow_level(i, [0.0, 0.0, 0.5, 0.8, 1.0, 0.7, 0.0][i])
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.6, 0.65, 0.68)
 	env.fog_light_energy = 1.0
@@ -116,7 +152,7 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	env.fog_depth_end = lerpf(lerpf(lerpf(3200.0, 1500.0, d), 420.0, rain), 230.0, mist)
 	env.fog_depth_curve = lerpf(1.6, 0.9, mist)
 	env.fog_sun_scatter = lerpf(0.0, 0.25, clear)
-	env.glow_intensity = lerpf(0.3, 0.55, clear)
+	env.glow_intensity = lerpf(0.25, 0.38, clear)
 
 var _clear := 1.0
 var _light_t := 0.0
@@ -156,5 +192,16 @@ func apply_settings() -> void:
 	env.ssao_enabled = Settings.get_q("ssao")
 	env.glow_enabled = Settings.get_q("glow")
 	sky_mat.set_shader_parameter("clouds_on", 1.0 if Settings.get_q("clouds") else 0.0)
+	# nuages haute qualité : passe à mi-résolution et plus de pas (sinon quart de résolution)
+	var hq: bool = Settings.q.get("clouds_hq", false)
+	if hq != _hq:
+		_hq = hq
+		var keep := {}
+		for u in sky_mat.shader.get_shader_uniform_list():
+			keep[u.name] = sky_mat.get_shader_parameter(u.name)
+		sky_mat.shader = SH_SKY_HQ if hq else SH_SKY
+		for k in keep:
+			sky_mat.set_shader_parameter(k, keep[k])
+	sky_mat.set_shader_parameter("cloud_steps", 28 if hq else 18)
 	sky_mat.set_shader_parameter("wind_dir", Settings.wind_to_dir())
 	sky_mat.set_shader_parameter("cloud_speed", 0.0004 * Settings.wind_ms())

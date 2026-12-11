@@ -7,7 +7,7 @@ uniform sampler2D tex_albedo : source_color, filter_linear_mipmap_anisotropic, r
 uniform sampler2D tex_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D tex_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool use_tex = false;
-uniform vec3 tint : source_color = vec3(1.0, 0.9, 0.86);
+uniform vec3 tint : source_color = vec3(0.92, 0.96, 0.92);
 uniform float uv_scale = 0.4;
 uniform float sea_level = 0.0;
 
@@ -60,9 +60,9 @@ void fragment() {
 		vec3 nz = vec3(tz.x + wn.x, tz.y + wn.y, abs(tz.z) * wn.z);
 		nw = normalize(mix(wn, normalize(nx * bw.x + ny * bw.y + nz * bw.z), 0.9));
 	}
-	col *= tint;
+	col = mix(col, vec3(dot(col, vec3(0.3, 0.55, 0.15))), 0.65) * tint;
 	// granit gris rosé ou gris froid selon le bloc, plus ou moins clair
-	col *= mix(vec3(1.04, 0.97, 0.93), vec3(0.9, 0.93, 0.97), seed) * (0.82 + 0.3 * fract(seed * 7.13));
+	col *= mix(vec3(0.98, 1.0, 0.95), vec3(0.92, 0.95, 0.94), seed) * (0.82 + 0.3 * fract(seed * 7.13));
 
 	float n1 = vnoise(wp * 0.9);
 	float n2 = vnoise(wp * 3.1 + 17.0);
@@ -75,7 +75,7 @@ void fragment() {
 	weed *= smoothstep(0.35, 0.6, n1 + 0.25 * n2);
 	float barn = (1.0 - smoothstep(-0.1, 0.5, h)) * smoothstep(0.55, 0.75, n2);
 	col = mix(col, col * vec3(0.55, 0.56, 0.58), wet * 0.85);
-	col = mix(col, vec3(0.14, 0.12, 0.05), weed * 0.85);
+	col = mix(col, vec3(0.11, 0.14, 0.08), weed * 0.85);
 	col = mix(col, vec3(0.62, 0.6, 0.55), barn * 0.6 * (1.0 - weed));
 	// sous l'eau : se fond vers le bleu-vert
 	col = mix(col, vec3(0.08, 0.16, 0.15), smoothstep(-0.3, -2.5, h) * 0.75);
@@ -86,8 +86,8 @@ void fragment() {
 	float dry = smoothstep(1.2, 2.8, h);
 	float lich = smoothstep(0.62, 0.72, vnoise(wp * 1.7 + 41.0) + 0.15 * n2) * smoothstep(0.35, 0.8, up) * dry;
 	float lich2 = smoothstep(0.66, 0.74, vnoise(wp * 2.3 + 7.0)) * smoothstep(0.1, 0.6, up) * dry;
-	col = mix(col, vec3(0.62, 0.52, 0.2), lich * 0.5);
-	col = mix(col, vec3(0.78, 0.78, 0.72), lich2 * 0.55 * (1.0 - lich));
+	col = mix(col, vec3(0.5, 0.52, 0.4), lich * 0.4);
+	col = mix(col, vec3(0.7, 0.73, 0.68), lich2 * 0.55 * (1.0 - lich));
 	// fientes et sel sur les sommets
 	col = mix(col, vec3(0.86, 0.85, 0.8), smoothstep(0.8, 0.95, up) * smoothstep(0.7, 0.8, n2) * dry * 0.5);
 	// creux plus sombres (occlusion à bon marché)

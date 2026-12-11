@@ -65,7 +65,8 @@ var _spars: MeshInstance3D
 var _turn: Node3D
 var _sail_mi: MeshInstance3D
 var _mesh: ArrayMesh
-var _mat_sail: StandardMaterial3D
+var _mat_sail: ShaderMaterial
+const SH_SAIL := preload("res://shaders/sail.gdshader")
 var _mat_sleeve: StandardMaterial3D
 var _mat_line: StandardMaterial3D
 
@@ -206,16 +207,16 @@ static func sail_specs(sail_model: String) -> Dictionary:
 func set_accent(c: Color) -> void:
 	accent = c
 	if _rafale:
-		_mat_sail.albedo_texture = _cached_tex("rafale", accent)
+		_mat_sail.set_shader_parameter("albedo_tex", _cached_tex("rafale", accent))
 		_mat_sleeve.albedo_color = Color(RAFALE_ORANGE.r * 0.75, RAFALE_ORANGE.g * 0.7, RAFALE_ORANGE.b, 0.93)
 	elif _race:
-		_mat_sail.albedo_texture = _cached_tex("race", accent)
+		_mat_sail.set_shader_parameter("albedo_tex", _cached_tex("race", accent))
 		_mat_sleeve.albedo_color = Color(0.06, 0.08, 0.32, 0.96)
 	else:
-		_mat_sail.albedo_texture = _slalom_tex_cached(accent)
+		_mat_sail.set_shader_parameter("albedo_tex", _slalom_tex_cached(accent))
 		_mat_sleeve.albedo_color = Color(accent.r, accent.g, accent.b, 0.96)
 	if _sticker != null:
-		_mat_sail.albedo_texture = _with_sticker(_mat_sail.albedo_texture, _sticker)
+		_mat_sail.set_shader_parameter("albedo_tex", _with_sticker(_mat_sail.get_shader_parameter("albedo_tex"), _sticker))
 	_color_battens()
 
 
@@ -503,7 +504,8 @@ func _rebuild() -> void:
 	var span := _head_y - BOOM_H
 	# Voiles modernes (slalom / course) : têtière large coupée à plat, chute droite et
 	# tendue (à peine un rond), bordure découpée qui plonge vers le pied de mât.
-	var head_w := 0.58 if not _race else (0.68 if not _rafale else 0.8)
+	# remi (11 déc.) : le haut paraissait coupé à plat -> têtière plus étroite et bombée
+	var head_w := 0.4 if not _race else (0.48 if not _rafale else 0.58)
 	# chute presque verticale : la têtière revient au-dessus du point d'écoute (voile large en haut)
 	var head_r := Vector3(0.0, _head_y - 0.14 * _k, maxf(mast_z(_head_y) + head_w * _k, clew.z - 0.48 * _k))
 	var l1 := clew.lerp(head_r, 0.33) + Vector3(0.0, 0.0, 0.045 * _k)
@@ -546,7 +548,7 @@ func _rebuild() -> void:
 	for c in COLS:
 		var u: float = COL_U[c]
 		_c_fu[c] = _foot(u, tack, clew)
-		_c_tu[c] = head_l.lerp(head_r, u)
+		_c_tu[c] = head_l.lerp(head_r, u) + Vector3(0.0, sin(u * PI) * 0.07 * _k, 0.0)
 		_c_prof[c] = pow(u, 0.5) * (1.0 - u) / 0.385 if _rafale else pow(u, 0.75) * (1.0 - u) / 0.3027
 		_c_hf[c] = smoothstep(0.62, 0.96, u)
 		_c_lk[c] = clampf((u - 0.8) / 0.2, 0.0, 1.0)
@@ -774,6 +776,11 @@ func _upload(belly: float) -> void:
 ## Points de la voile en coordonnées globales : grille régulière du triangle
 ## amure / tête / point d'écoute (sert à savoir quelle part de la voile touche l'eau).
 ## Triangle de la voile en global : point d'amure, tête, point d'écoute.
+## Texture de la toile en cours (reflet dans la mer).
+func sail_texture() -> Texture2D:
+	return _mat_sail.get_shader_parameter("albedo_tex") if _mat_sail else null
+
+
 func sail_tri() -> PackedVector3Array:
 	return PackedVector3Array([_to_global_turn(Vector3(0.0, TACK_Y, mast_z(TACK_Y))),
 		_to_global_turn(Vector3(0.0, _head_y, mast_z(_head_y))), _to_global_turn(_clew_point())])
@@ -1075,21 +1082,14 @@ func _build_spars() -> ArrayMesh:
 
 
 func _make_materials() -> void:
-	_mat_sail = StandardMaterial3D.new()
-	_mat_sail.albedo_texture = _slalom_tex_cached(accent)
-	_mat_sail.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_mat_sail.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_mat_sail.backlight_enabled = true
-	_mat_sail.backlight = Color(0.75, 0.73, 0.68)
-	_mat_sail.roughness = 0.32
-	_mat_sail.metallic_specular = 0.65
-	_mat_sail.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	# réfraction : ce qu'on voit à travers la toile (fenêtre, monofilm) est flou et
-	# légèrement déformé par la trame ; une seule copie d'écran, coût faible
-	_mat_sail.refraction_enabled = true
-	_mat_sail.refraction_scale = 0.008
+	# toile : shader dédié (shaders/sail.gdshader) pour le contre-jour : soleil diffusé à
+	# travers le monofilm (plus de disque cramé), translucidité douce du tissu, même
+	# réfraction légère qu'avant (une seule copie d'écran, coût faible)
+	_mat_sail = ShaderMaterial.new()
+	_mat_sail.shader = SH_SAIL
+	_mat_sail.set_shader_parameter("albedo_tex", _slalom_tex_cached(accent))
 	# trame fine du monofilm / dacron (UV2 en ~20 cm)
-	G.add_micro_uv2(_mat_sail, "weave", 1.2)
+	_mat_sail.set_shader_parameter("weave_n", G.micro_normal("weave", 1.2))
 
 	_mat_sleeve = StandardMaterial3D.new()
 	_mat_sleeve.albedo_color = Color(accent.r * 0.55, accent.g * 0.55, accent.b * 0.55, 0.92)

@@ -256,8 +256,8 @@ func _build_rain() -> void:
 ## Embruns arrachés aux crêtes : traînées blanches au ras de l'eau, qui filent avec le vent.
 func _build_spume() -> void:
 	spume = GPUParticles3D.new()
-	spume.amount = 500
-	spume.lifetime = 1.6
+	spume.amount = 700
+	spume.lifetime = 1.3
 	spume.local_coords = false
 	spume.draw_pass_1 = _cross_ribbon(0.012, 0.45, Color(0.9, 0.93, 0.95, 0.3))
 	spume.visibility_aabb = AABB(Vector3(-60, -10, -60), Vector3(120, 20, 120))
@@ -290,8 +290,9 @@ func _follow(cam: Camera3D) -> void:
 		rain.global_position = cam.global_position + fwd * 9.0 + Vector3(-w.x, 11.0, -w.y) * 0.9 + Vector3(0, 0, 0)
 		var rpm := rain.process_material as ParticleProcessMaterial
 		rpm.direction = Vector3(w.x * 0.08, -1.0, w.y * 0.08).normalized()
-	# embruns : à partir d'environ 16 nœuds, beaucoup dans la tempête
-	var k := smoothstep(16.0, 45.0, cur.kts)
+	# embruns : quelques-uns dès 12 nœuds, beaucoup dans la tempête ; ils filent à la
+	# vitesse du vent (avant : à peine la moitié, ils paraissaient lents)
+	var k := smoothstep(12.0, 40.0, cur.kts)
 	var s_on: bool = fx and k > 0.02
 	spume.emitting = s_on
 	if s_on:
@@ -301,5 +302,5 @@ func _follow(cam: Camera3D) -> void:
 		var spm := spume.process_material as ParticleProcessMaterial
 		var wn := Vector3(w.x, 0.0, w.y).normalized()
 		spm.direction = (wn + Vector3(0, 0.12, 0)).normalized()
-		spm.initial_velocity_min = Settings.wind_ms() * 0.55
-		spm.initial_velocity_max = Settings.wind_ms() * 0.85
+		spm.initial_velocity_min = Settings.wind_ms() * 0.95
+		spm.initial_velocity_max = Settings.wind_ms() * 1.35

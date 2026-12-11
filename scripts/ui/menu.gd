@@ -242,13 +242,12 @@ func _make_main() -> Control:
 
 ## Les modes, sur la même map pour l'instant : [action, titre, logo, description, aperçu].
 ## action = signal du menu, page ("races", "free") ou "disc:<id>" pour une discipline.
-## remi 22h05 : quatre modes seulement, sur une rangée (vitesse rangée dans RACE, vague et
-## freestyle réunis).
+## remi 11 déc. 9h18 : trois modes seulement, FREE, RACE et STORM (vitesse rangée dans RACE ;
+## la manche vague et freestyle reste dans le code mais n'est plus proposée).
 const MODE_ROWS := [
 	["", [
-		["free", "LIBRE", "", "Balade libre, sans chrono ni bouées. Choisissez la météo ou laissez le hasard.", "res://assets/ui/preview_free.jpg"],
+		["free", "FREE", "", "Balade libre, sans chrono ni bouées. Choisissez la météo ou laissez le hasard.", "res://assets/ui/preview_free.jpg"],
 		["races", "RACE", "", "Régate classique, Downwind Slalom, Figure 8 Slalom ou vitesse en ligne droite, contre les autres planchistes.", "res://assets/ui/preview_race.jpg"],
-		["disc:wave", "VAGUE ET FREESTYLE", "", "Manche notée dans les vagues : bottom turns, cutbacks, aerials, sauts et figures freestyle enchaînées.", "res://assets/ui/preview_wave.jpg"],
 		["start_storm", "STORM CHALLENGE", "res://assets/ui/storm_challenge_logo.png", "Énorme tempête au ras des côtes : 3 minutes pour marquer un max de points en figures dans les vagues.", "res://assets/ui/preview_storm.jpg"],
 	]],
 ]
@@ -345,7 +344,7 @@ func _make_free() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(10)))
 	root.add_child(v)
-	var tag := _label("LIBRE  ·  " + MAP_NAME.to_upper(), "AccentLabel")
+	var tag := _label("FREE  ·  " + MAP_NAME.to_upper(), "AccentLabel")
 	tag.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	v.add_child(tag)
 	v.add_child(_label("CHOISIR LA MÉTÉO", "HeaderLabel"))
@@ -410,7 +409,7 @@ func _make_modes() -> Control:
 	v.add_child(_spacer(8))
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(520), vp.y * 0.5)
-	var cw := minf(ch * 0.82, (vp.x - _p(220) - _p(54)) / 4.0)
+	var cw := minf(ch * 0.82, (vp.x - _p(220) - _p(36)) / 3.0)
 	_cards.clear()
 	for r in MODE_ROWS:
 		if str(r[0]) != "":

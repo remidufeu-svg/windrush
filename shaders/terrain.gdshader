@@ -5,18 +5,24 @@ render_mode diffuse_burley, specular_schlick_ggx;
 // feuilletées, roche à varech, lande (terre caillouteuse, herbe rase, bruyère, ajoncs).
 // Les textures PBR (assets/textures/<emplacement>) sont légèrement ramenées vers la palette.
 
-uniform vec3 sand_col : source_color = vec3(0.80, 0.74, 0.60);
-uniform vec3 wet_col : source_color = vec3(0.46, 0.42, 0.34);
-uniform vec3 rock_col : source_color = vec3(0.45, 0.41, 0.39);
-uniform vec3 rock_col2 : source_color = vec3(0.56, 0.47, 0.43);
-uniform vec3 lichen_col : source_color = vec3(0.72, 0.5, 0.2);
-uniform vec3 weed_col : source_color = vec3(0.13, 0.12, 0.07);
-uniform vec3 grass_col : source_color = vec3(0.31, 0.37, 0.24);   // herbe rase délavée, gris-olive
-uniform vec3 heath_col : source_color = vec3(0.35, 0.31, 0.31);
-uniform vec3 gorse_col : source_color = vec3(0.5, 0.47, 0.27);
-uniform vec3 bracken_col : source_color = vec3(0.42, 0.34, 0.23);   // fougère sèche
-uniform float veg_grey = 0.28;   // 0 = couleurs franches, 1 = gris
-uniform float grade = 0.45;   // 0 = couleurs des photos, 1 = palette pure
+// Palette « côte d'Albâtre » (remi, 11 déc.) : craie blanc cassé tirant sur le vert-gris,
+// herbe rase olive terne, éboulis et pied de falaise sombres couverts d'algues, galets gris.
+uniform vec3 sand_col : source_color = vec3(0.66, 0.64, 0.58);
+uniform vec3 wet_col : source_color = vec3(0.38, 0.39, 0.36);
+uniform vec3 rock_col : source_color = vec3(0.42, 0.44, 0.41);
+uniform vec3 rock_col2 : source_color = vec3(0.52, 0.54, 0.5);
+uniform vec3 lichen_col : source_color = vec3(0.55, 0.54, 0.4);
+uniform vec3 weed_col : source_color = vec3(0.1, 0.12, 0.08);
+uniform vec3 grass_col : source_color = vec3(0.33, 0.4, 0.24);   // herbe rase olive terne
+uniform vec3 heath_col : source_color = vec3(0.36, 0.36, 0.32);
+uniform vec3 gorse_col : source_color = vec3(0.42, 0.43, 0.32);
+uniform vec3 bracken_col : source_color = vec3(0.42, 0.41, 0.3);   // herbe sèche, kaki
+uniform vec3 chalk_col : source_color = vec3(0.8, 0.82, 0.8);    // craie, blanc cassé froid
+uniform vec3 chalk_dark : source_color = vec3(0.56, 0.59, 0.57);    // craie grise, ombrée
+uniform vec3 moss_col : source_color = vec3(0.3, 0.35, 0.26);     // coulures vertes sur la paroi
+uniform vec3 talus_col : source_color = vec3(0.2, 0.22, 0.18);    // éboulis et pied de falaise
+uniform float veg_grey = 0.22;   // 0 = couleurs franches, 1 = gris
+uniform float grade = 0.6;   // 0 = couleurs des photos, 1 = palette pure
 
 uniform bool use_sand = false;
 uniform bool use_wet = false;
@@ -156,14 +162,14 @@ void fragment() {
 	// lande : terre caillouteuse sous l'herbe rase, bruyère, ajoncs
 	vec3 veg = mix(grass_col, heath_col, smoothstep(0.52, 0.68, n));
 	// plaques gris-vert (herbe battue par les embruns) et fougère brune
-	veg = mix(veg, vec3(0.36, 0.4, 0.33), smoothstep(0.45, 0.7, fbm(wp.xz * 0.018 + 41.0)) * 0.5);
+	veg = mix(veg, vec3(0.4, 0.43, 0.38), smoothstep(0.45, 0.7, fbm(wp.xz * 0.018 + 41.0)) * 0.5);
 	veg = mix(veg, bracken_col, smoothstep(0.66, 0.76, fbm(wp.xz * 0.03 + 29.0)) * 0.55);
 	veg = mix(veg, gorse_col, smoothstep(0.68, 0.8, fbm(wp.xz * 0.04 + 7.0)) * 0.6);
 	veg *= 0.84 + 0.28 * n2;
 	// grandes plaques claires/sombres et herbe sèche ocre : la lande n'est plus un aplat
 	float pat = fbm(wp.xz * 0.007 + 55.0);
 	veg *= 0.72 + 0.6 * smoothstep(0.25, 0.75, pat);
-	veg = mix(veg, vec3(0.5, 0.44, 0.28), smoothstep(0.58, 0.72, fbm(wp.xz * 0.011 + 91.0)) * 0.45);
+	veg = mix(veg, vec3(0.46, 0.45, 0.36), smoothstep(0.58, 0.72, fbm(wp.xz * 0.011 + 91.0)) * 0.4);
 	veg *= 0.86 + 0.28 * fbm(wp.xz * 0.12 + 61.0);
 	// creux et pentes des collines plus sombres (occlusion à bon marché)
 	veg *= 1.0 - 0.3 * smoothstep(0.08, 0.35, slope);
@@ -177,7 +183,7 @@ void fragment() {
 	}
 	// lande plus contrastée
 	float vl = dot(veg, vec3(0.3, 0.55, 0.15));
-	veg = max(vec3(0.0), vl + (veg - vl) * 1.15) * pow(max(vl, 0.001) / 0.3, 0.35);
+	veg = max(vec3(0.0), vl + (veg - vl) * 1.0) * pow(max(vl, 0.001) / 0.3, 0.35);
 	vec3 ground = mix(veg, sand, sand_zone);
 
 	// Granit et schiste en triplanaire. Coordonnées « de paroi » (le long de la côte, hauteur)
@@ -196,18 +202,18 @@ void fragment() {
 		nd += nrm2(nrm_rock, wp.xz * 0.12, mixn) * rock * (1.0 - cliff) * 0.8;
 	}
 	// parois : schiste (Rock022) et granit (Rock030) mêlés par un bruit macro, deux échelles
-	vec3 schist = vec3(0.3, 0.3, 0.31);
-	vec3 granite = vec3(0.6, 0.5, 0.45);
-	vec3 face_tint = mix(schist, granite, smoothstep(0.32, 0.68, macro));
-	face_tint *= 0.78 + 0.4 * m3;
-	face_tint = mix(face_tint, face_tint * vec3(1.08, 0.95, 0.82), smoothstep(0.55, 0.75, fbm(pw * 0.012 + 3.0)) * 0.6); // oxydes
+	// craie : plages claires et grises mêlées, voile vert-gris (mousses, embruns) par endroits
+	vec3 face_tint = mix(chalk_dark, chalk_col, smoothstep(0.28, 0.62, macro));
+	face_tint *= 0.84 + 0.3 * m3;
+	face_tint = mix(face_tint, face_tint * vec3(0.9, 0.96, 0.9), smoothstep(0.5, 0.75, fbm(pw * 0.012 + 3.0)) * 0.6);
 	vec3 face = face_tint;
 	if (use_cliff) {
 		vec3 tc = tri_tex(tex_cliff, wp, bw, 0.09, mixw);
 		vec3 tg = use_rock ? tri_tex(tex_rock, wp * 0.8 + 3.0, bw, 0.09, 1.0 - mixw) : tc;
 		vec3 t = mix(tc, tg, smoothstep(0.4, 0.6, macro));
-		face = grade_to(t, face_tint);
-		face = mix(face, face_tint * clamp(dot(t, vec3(0.299, 0.587, 0.114)) / 0.42, 0.4, 1.6), 0.35);
+		// la photo (roche brune) ne garde que son relief lumineux : teinte entièrement donnée par la craie
+		float tl = dot(t, vec3(0.299, 0.587, 0.114));
+		face = face_tint * clamp(mix(1.0, tl / 0.42, 0.7), 0.45, 1.45);
 		nd += (nrm_tri(nrm_cliff, wp, bw, 0.09) * 0.9) * cliff;
 	}
 	// strates et fissures procédurales : lisibles de loin, sans géométrie en plus
@@ -220,6 +226,12 @@ void fragment() {
 	// couches à peine suggérées : nuance douce qui ondule, sans arête
 	float sy = wp.y * mix(0.12, 0.3, fbm(vec2(pw.x * 0.004, 0.0) + 47.0)) + fbm(pw * vec2(0.01, 0.03) + 19.0) * 3.0;
 	face *= mix(1.0, 0.94 + 0.12 * vnoise(vec2(pw.x * 0.01, sy)), strata_k);
+	// lits de silex : fines lignes sombres irrégulières et interrompues (craie normande),
+	// effacées quand elles deviennent plus fines qu'un pixel (pas de scintillement)
+	float fy = wp.y * 0.85 + fbm(vec2(pw.x * 0.02, wp.y * 0.05) + 61.0) * 1.6;
+	float fyw = fwidth(fy);
+	float flint = (1.0 - smoothstep(0.03, 0.07 + fyw, 0.5 - abs(fract(fy) - 0.5))) * smoothstep(0.42, 0.62, vnoise(vec2(pw.x * 0.07, floor(fy) * 3.1)));
+	face *= 1.0 - 0.22 * flint * strata_k * (1.0 - smoothstep(0.15, 0.5, fyw));
 	float fx = pw.x * 0.05 + fbm(vec2(pw.x * 0.03, wp.y * 0.06) + 8.0) * 2.4;
 	float cf = abs(fract(fx) - 0.5);
 	float cfw = clamp(fwidth(fx) * 1.5, 0.002, 0.25);
@@ -228,14 +240,16 @@ void fragment() {
 	face *= mix(1.0, ao, strata_k);
 	// pied de paroi plus sombre (humidité, embruns), fond le raccord avec le sable
 	face *= mix(0.62, 1.0, smoothstep(0.5, 5.0, h + (m3 - 0.5) * 2.0));
+	// pied de falaise : éboulis sombres et vert-gris jusqu'à ~6 m
+	face = mix(face, talus_col * (0.8 + 0.5 * m4), (1.0 - smoothstep(2.5, 7.0, h + (m3 - 0.5) * 4.0)) * 0.75);
 	// relief pour la lumière : ravines et fissures
 	float bump_h = (erode * 1.2 - crack * 0.8) * strata_k * cliff;
 	// traînées d'eau sombres le long des parois
 	float streak = smoothstep(0.55, 0.8, fbm(vec2(pw.x * 0.5, pw.y * 0.03) + 4.0)) * smoothstep(0.4, 0.7, 1.0 - wn.y);
-	face *= 1.0 - 0.4 * streak;
+	face = mix(face, face * moss_col / 0.55, streak * 0.75);   // coulures vert-gris sombres
 	// plus de contraste sur les parois (les photos ramenées vers la palette étaient trop plates)
 	float fl = dot(face, vec3(0.299, 0.587, 0.114));
-	face = max(vec3(0.0), fl + (face - fl) * 1.1) * pow(max(fl, 0.001) / 0.28, 0.45);
+	face = max(vec3(0.0), fl + (face - fl) * 1.0) * pow(max(fl, 0.001) / 0.4, 0.3);
 	rk = mix(rk, face, cliff);
 	// lichens : taches jaune-orangé et gris-vert, rares, sur la roche hors d'eau
 	float lich_m = smoothstep(0.7, 0.76, fbm(pw * 0.45 + wp.z * 0.3 + 3.0)) * smoothstep(0.58, 0.68, fbm(pw * 0.06 + 31.0));
@@ -246,13 +260,13 @@ void fragment() {
 	float black_band = smoothstep(2.2, 3.2, hb) * (1.0 - smoothstep(4.5, 6.5, hb + (m4 - 0.5) * 1.5));
 	rk = mix(rk, rk * vec3(0.3, 0.3, 0.28), black_band * 0.9 * rock);
 	float wetr = 1.0 - smoothstep(1.0, 3.2, hb);
-	rk = mix(rk, rk * vec3(0.4, 0.39, 0.35), wetr);
+	rk = mix(rk, rk * vec3(0.4, 0.42, 0.38), wetr);
 	// varech et algues brunes en bas, balanes claires piquetées entre les deux
 	float weed = (1.0 - smoothstep(-0.6, 1.3, h + (n2 - 0.5) + (m4 - 0.5) * 0.6)) * 0.92;
 	vec3 wd = weed_col;
 	if (use_weed) wd = grade_to(tex2(tex_weed, uv * 0.2, mixn), weed_col) * 0.8;
 	float barn = smoothstep(0.62, 0.7, vnoise(pw * 6.0)) * smoothstep(0.3, 0.9, hb) * (1.0 - smoothstep(1.2, 1.8, hb));
-	rk = mix(rk, vec3(0.55, 0.53, 0.49), barn * 0.12 * rock * smoothstep(0.3, 0.7, slope) * (1.0 - strata_k) * near);
+	rk = mix(rk, vec3(0.55, 0.55, 0.51), barn * 0.12 * rock * smoothstep(0.3, 0.7, slope) * (1.0 - strata_k) * near);
 	rk = mix(rk, wd, weed);
 	// chapeau d'herbe et de bruyère qui déborde de l'arête (COLOR.b, paroi 3D)
 	float cap = clamp(COLOR.b * (0.7 + 0.6 * fbm(pw * 0.3 + 17.0)), 0.0, 1.0);

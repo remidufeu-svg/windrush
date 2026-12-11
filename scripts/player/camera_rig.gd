@@ -389,8 +389,13 @@ func follow(dt: float) -> void:
 	_update_underwater(gp)
 	if streaks:
 		var fast := player.planing * smoothstep(0.35, 1.0, s01)
-		streaks.emitting = Settings.get_q("speed_lines") and fast > 0.05 and player.on_water
-		streaks.amount_ratio = clampf(fast, 0.05, 1.0)
+		# traits de vent : plus nombreux et plus rapides quand le vent forcit (même à
+		# l'arrêt on sent le vent fort), et encore plus avec la vitesse de la planche
+		var wk := smoothstep(4.0, 18.0, Settings.wind_ms())
+		var amt := maxf(fast, wk * 0.55)
+		streaks.emitting = Settings.get_q("speed_lines") and amt > 0.05 and player.on_water
+		streaks.amount_ratio = clampf(amt, 0.05, 1.0)
+		streaks.speed_scale = 1.35 + 1.0 * wk + 0.5 * fast
 	# près de l'eau, regard porté loin devant (vers l'horizon)
 	var look_yaw := player.yaw + rear_a
 	var look := target + Vector3(-sin(look_yaw), 0, -cos(look_yaw)) * (9.0 + s01 * 6.0) + Vector3(0, -0.5, 0)

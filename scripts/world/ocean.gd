@@ -204,3 +204,34 @@ func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 	mat.set_shader_parameter("cam_center", cam_pos)
 	mat.set_shader_parameter("gust_offset", wind.offset())
 	mat.set_shader_parameter("sun_dir", sun_dir)
+
+## Reflet de la voile et du rider du joueur (rayon réfléchi analytique dans ocean.gdshader)
+## et force du soleil pour les pointes des vaguelettes. Appelé chaque image par main.
+func update_rig_reflect(pl: Node3D, sky: SkyEnv) -> void:
+	if sky != null and sky.sun != null:
+		var e := clampf((sky.sun.light_energy - 0.95) / 0.6, 0.0, 1.0)
+		var sk := clampf(1.0 - sky.dark * 1.3, 0.0, 1.0) * (0.35 + 0.65 * e)
+		if not sky.sun.visible:
+			sk = 0.0
+		mat.set_shader_parameter("sun_k", sk)
+	var rig = pl.get("rig") if pl != null else null
+	var on: bool = pl != null and pl.is_visible_in_tree() and rig != null and rig.is_visible_in_tree() \
+		and Settings.q.get("rig_reflect", true) and Settings.get_q("ocean_refraction")
+	mat.set_shader_parameter("rf_on", 1.0 if on else 0.0)
+	if not on:
+		return
+	mat.set_shader_parameter("rf_tri", rig.sail_tri())
+	mat.set_shader_parameter("rf_tex", rig.sail_texture())
+	var rd = pl.get("rider")
+	var feet := pl.global_position + Vector3(0, 0.15, 0)
+	if rd != null and rd.is_visible_in_tree() and rd.has_method("head_global"):
+		mat.set_shader_parameter("rf_feet", feet)
+		mat.set_shader_parameter("rf_head", rd.head_global())
+	else:
+		# pas de corps : capsule envoyée loin sous l'eau
+		mat.set_shader_parameter("rf_feet", feet - Vector3(0, 100, 0))
+		mat.set_shader_parameter("rf_head", feet - Vector3(0, 99, 0))
+	if sky != null and sky.sun != null and sky.env != null:
+		var amb := Color(0.5, 0.55, 0.6) * sky.env.ambient_light_energy
+		var sun_c := sky.sun.light_color * (sky.sun.light_energy * 0.35 if sky.sun.visible else 0.0)
+		mat.set_shader_parameter("rf_lit", Color(amb.r + sun_c.r, amb.g + sun_c.g, amb.b + sun_c.b))

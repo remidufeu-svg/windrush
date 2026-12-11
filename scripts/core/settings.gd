@@ -67,6 +67,8 @@ var q := {
 	"ocean_ssr": false,         # reflets nets dans l'eau (coûteux)
 	"breakers_3d": true,        # déferlantes 3D (lèvre qui surplombe) sur les vagues de bord
 	"clouds": true,
+	"clouds_hq": false,         # nuages calculés à mi-résolution (sinon quart de résolution)
+	"rig_reflect": true,        # reflet de la voile et du rider dans l'eau
 	"fog": true,
 	"volumetric_fog": false,
 	"shadows": true,

@@ -63,6 +63,16 @@ uniform vec4 rl_geo = vec4(0.0);    // centre x, z ; direction de la ligne x, z
 uniform vec4 rl_par = vec4(0.0);    // demi-longueur, opacité (0 = rien), zone interdite 0..1, 0
 uniform vec3 rl_col : source_color = vec3(0.95, 0.1, 0.08);
 // planche : centre x, z et axe avant x, z ; vitesse en m/s (micro-mousse et petits remous autour)
+// Reflet du gréement du joueur : triangle de la voile (amure, tête, écoute), corps (pieds,
+// tête), texture de la voile, éclairage moyen ; calculé par rayon réfléchi analytique
+uniform vec3 rf_tri[3];
+uniform vec3 rf_feet = vec3(0.0);
+uniform vec3 rf_head = vec3(0.0);
+uniform sampler2D rf_tex : source_color, filter_linear_mipmap, repeat_disable;
+uniform vec3 rf_lit : source_color = vec3(0.8);
+uniform vec3 rf_body_col : source_color = vec3(0.04, 0.05, 0.07);
+uniform float rf_on = 0.0;
+uniform float sun_k = 1.0;   // soleil franc (1) ou caché (0) : pointes des vaguelettes
 uniform vec4 board_fx = vec4(0.0, 0.0, 0.0, -1.0);
 uniform float board_spd = 0.0;
 
@@ -836,6 +846,81 @@ void fragment() {
 	float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(-normalize(VERTEX), NORMAL), 0.0, 1.0), 5.0);
 	ssr_hit *= mix(0.35, 1.0, calm) * (1.0 - foam);
 	emit += ssr_col * fres * ssr_hit * 0.9;
+
+	// Reflet de la voile et du rider : le rayon réfléchi par la surface touche-t-il le
+	// triangle de la voile ou le corps (capsule) ? Géométrie analytique, aucune lecture
+	// d'écran : la voile (transparente, dessinée après la mer) se reflète quand même. Les
+	// rides inclinent le rayon -> traînée colorée étirée et ondulée sous la voile.
+	float rig_hit = 0.0;
+	if (rf_on > 0.5 && v_dist < 80.0 && length(p - rf_tri[0].xz) < 55.0) {
+		vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		vec3 nr = normalize(mix(n_waves, n, 0.6));
+		vec3 rd = reflect(-view_w, nr);
+		if (rd.y > 0.0) {
+			vec3 rig_col = vec3(0.0);
+			float best_t = 1e9;
+			vec3 e1 = rf_tri[2] - rf_tri[0];
+			vec3 e2 = rf_tri[1] - rf_tri[0];
+			vec3 pn = cross(e1, e2);
+			float den = dot(rd, pn);
+			if (abs(den) > 1e-5) {
+				float t = dot(rf_tri[0] - wp, pn) / den;
+				if (t > 0.0 && t < 90.0) {
+					vec3 d = wp + rd * t - rf_tri[0];
+					float d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2);
+					float b1 = dot(d, e1), b2 = dot(d, e2);
+					float det = max(d11 * d22 - d12 * d12, 1e-5);
+					float u = (d22 * b1 - d12 * b2) / det;
+					float v = (d11 * b2 - d12 * b1) / det;
+					// triangle + rondeur de chute (roach) ; bords fondus
+					float inside = smoothstep(-0.03, 0.01, u) * smoothstep(-0.01, 0.02, v) * (1.0 - smoothstep(1.02, 1.1, u + v));
+					if (inside > 0.0) {
+						float tu = clamp(u / max(1.0 - v, 0.06), 0.0, 1.0);
+						vec4 tc = textureLod(rf_tex, vec2(tu, 1.0 - clamp(v, 0.0, 1.0)), 1.5);
+						// fenêtres de monofilm : on y voit le ciel derrière
+						rig_col = mix(rf_lit * 0.55 + vec3(0.05, 0.07, 0.09), tc.rgb * rf_lit, tc.a);
+						rig_hit = inside;
+						best_t = t;
+					}
+				}
+			}
+			// corps : capsule pieds -> tête (combinaison sombre)
+			vec3 ba = rf_head - rf_feet;
+			vec3 oa = wp - rf_feet;
+			float bb = dot(ba, ba), bd = dot(ba, rd), bo = dot(ba, oa);
+			float dd = bb - bd * bd;
+			if (dd > 1e-5) {
+				float tc2 = (bb * dot(rd, oa) - bd * bo) / dd;   // paramètre sur le rayon
+				float sc = clamp((bo + tc2 * bd) / bb, 0.0, 1.0);
+				vec3 cp = rf_feet + ba * sc;
+				float tr = max(dot(cp - wp, rd), 0.0);
+				float dist = length(wp + rd * tr - cp);
+				float body = 1.0 - smoothstep(0.17, 0.26, dist);
+				if (body > 0.0 && tr < best_t) {
+					rig_col = mix(rig_col, rf_body_col * rf_lit, body);
+					rig_hit = max(rig_hit, body);
+				}
+			}
+			// pas de reflet net dans l'écume ; s'efface au loin
+			rig_hit *= (1.0 - foam) * (1.0 - smoothstep(45.0, 80.0, v_dist));
+			// l'eau réfléchit peu à la verticale, beaucoup en rasant : on garde un minimum
+			// pour que la traînée reste lisible quand la caméra est un peu haute
+			emit += rig_col * max(fres, 0.12) * rig_hit;
+		}
+	}
+
+	// Pointes des vaguelettes : les facettes inclinées vers le soleil accrochent une lumière
+	// chaude (traînée du soleil morcelée), plus large et plus douce que le reflet spéculaire
+	// très net (qui scintillait au pixel près au premier plan).
+	if (sun_k > 0.01) {
+		vec3 sdn = normalize(sun_dir);
+		vec3 rr = reflect(-view_w, n);
+		float sa = max(dot(rr, sdn), 0.0);
+		float tip = smoothstep(0.03, 0.22, 1.0 - n.y);
+		float lobe = pow(sa, 40.0) * 0.5 + pow(sa, 300.0) * 1.6;
+		float far_k = smoothstep(3.0, 14.0, v_dist) * (1.0 - smoothstep(300.0, 1200.0, v_dist));
+		emit += sun_col * lobe * mix(0.25, 1.0, tip) * far_k * sun_k * (1.0 - foam) * 0.22;
+	}
 	// écume mince : on voit l'eau turquoise à travers ; épaisse : blanc mat
 	vec3 fcol = foam_col * mix(1.0, 0.72, rain);
 	vec3 thin = mix(water * 1.8 + sss_col * 0.6, fcol, 0.55);
@@ -875,10 +960,11 @@ void fragment() {
 	// passe transparente : le fond et la profondeur lus plus haut ne contiennent pas l'eau elle-même
 	ALPHA = 1.0;
 	EMISSION = emit * (1.0 - foam * 0.85);
-	float base_r = mix(0.04, 0.11, gust * gust_on) + clamp(v_dist / 4000.0, 0.0, 0.08) + 0.09 * smoothstep(8.0, 18.0, wind_ms) + 0.1 * rain;
+	// premier plan : un peu plus rugueux, sinon le soleil scintille pixel par pixel
+	float base_r = (1.0 - smoothstep(3.0, 25.0, v_dist)) * 0.05 + mix(0.04, 0.11, gust * gust_on) + clamp(v_dist / 4000.0, 0.0, 0.08) + 0.09 * smoothstep(8.0, 18.0, wind_ms) + 0.1 * rain;
 	base_r = max(base_r - 0.035 * slick, 0.02);
 	ROUGHNESS = mix(base_r, 0.8, foam);
 	// là où un objet se reflète, il masque le ciel
-	SPECULAR = mix(0.5, 0.25, foam) * (1.0 - 0.8 * ssr_hit) * (1.0 - 0.5 * rshad);
+	SPECULAR = mix(0.5, 0.25, foam) * (1.0 - 0.8 * ssr_hit) * (1.0 - 0.5 * rshad) * (1.0 - 0.85 * rig_hit);
 	METALLIC = 0.0;
 }

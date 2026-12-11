@@ -1219,6 +1219,7 @@ func _process(delta: float) -> void:
 	var sun := sky.sun_dir()
 	PerfLog.b()
 	ocean.tick(camera.global_position, time_s, -sun)
+	ocean.update_rig_reflect(player, sky)
 	PerfLog.e("ocean")
 	terrain.material.set_shader_parameter("time_s", time_s)
 	terrain.material.set_shader_parameter("sun_dir", -sun)

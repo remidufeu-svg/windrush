@@ -17,6 +17,8 @@ const LABELS := {
 	"ocean_ssr": "Reflets nets dans l'eau",
 	"breakers_3d": "Déferlantes 3D",
 	"clouds": "Nuages",
+	"clouds_hq": "Nuages haute qualité",
+	"rig_reflect": "Reflet de la voile",
 	"fog": "Brume",
 	"volumetric_fog": "Brouillard volumétrique",
 	"shadows": "Ombres",
@@ -56,8 +58,8 @@ const LABELS := {
 }
 
 const GROUPS := [
-	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves", "breakers_3d", "ocean_ssr"]],
-	["Ciel et lumière", ["clouds", "fog", "volumetric_fog", "shadows", "ssao", "glow"]],
+	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves", "breakers_3d", "ocean_ssr", "rig_reflect"]],
+	["Ciel et lumière", ["clouds", "clouds_hq", "fog", "volumetric_fog", "shadows", "ssao", "glow"]],
 	["Image", ["grading", "vignette", "grain", "chromatic", "msaa", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
 	["Effets et scène", ["speed_lines", "spray", "wake", "droplets", "camera_shake", "rider", "props", "rocks_detail", "weather_fx", "sun_rays"]],
 	["Blocs entiers (debug)", ["dbg_ocean", "dbg_terrain", "dbg_cliffs", "dbg_sky", "dbg_sun", "dbg_post", "dbg_hud", "dbg_audio", "dbg_sail", "dbg_board"]],
