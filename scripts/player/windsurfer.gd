@@ -60,6 +60,14 @@ var board: Node3D
 var rig: SailRig
 var rider: Rider
 var spray: GPUParticles3D
+## Gerbe de poupe au planing (joueur seulement) : rideau d'embruns blancs qui part de l'arrière
+## de la planche et reste en l'air derrière elle.
+var tail_spray: GPUParticles3D
+## Aileron masqué tant qu'il est sous l'eau (la mer transparente le montrait comme un trait).
+var _fin_mi: MeshInstance3D = null
+var _fin_idx := -1
+var _fin_hidden := false
+static var _fin_hide_mat: StandardMaterial3D
 var splash_fx: SplashFx
 var wake: Wake
 
@@ -530,6 +538,9 @@ func _build_particles() -> void:
 	spray.position = Vector3(0, 0.05, -0.1)
 	hull.add_child(spray)
 
+	if ai == null:
+		_build_tail_spray(tex)
+
 	splash_fx = SplashFx.new()
 	add_child(splash_fx)
 
@@ -580,9 +591,13 @@ func respawn(spawn: Dictionary) -> void:
 func tick(dt: float) -> void:
 	var n := 1 if dt <= 1.0 / 55.0 else 2
 	for i in n:
+		PerfLog.b()
 		_step(dt / n)
+		PerfLog.e("j_physique")
 	_fall_vib_tick(dt)
+	PerfLog.b()
 	_update_visuals(dt)
+	PerfLog.e("j_visuel")
 
 func _step(dt: float) -> void:
 	var t: float = main.time_s
@@ -2215,7 +2230,9 @@ func _update_visuals(dt: float) -> void:
 			sf = sf2
 		sa = sa + wrapf(sf - sa, -PI, PI) * _flat_k
 	if vis_full:
+		PerfLog.b()
 		rig.set_state(vis_side, sa, camber, tw, flutter * 0.3, 0.0 if _rig_snap else _vis_acc)
+		PerfLog.e("v_voile")
 		_rig_snap = false
 
 	rider.visible = Settings.get_q("rider")
@@ -2231,14 +2248,20 @@ func _update_visuals(dt: float) -> void:
 				if "flail" in rider:
 					rider.flail = 0.0
 				rider.set_fall("", 0.0)
+				PerfLog.b()
 				_pose_rider(vis_side)
+				PerfLog.e("v_rider")
 			S.WATERSTART:
 				# corps en retard sur la voile : il ne sort de l'eau qu'une fois la voile levée
 				rider.set_fall("", 0.0)
+				PerfLog.b()
 				_pose_rider(vis_side)
+				PerfLog.e("v_rider")
 			_:
 				rider.set_fall("", 0.0)
+				PerfLog.b()
 				_pose_rider(vis_side)
+				PerfLog.e("v_rider")
 
 	# gerbes et sillage
 	var speed := vh.length()
@@ -2272,10 +2295,100 @@ func _update_visuals(dt: float) -> void:
 			if lod > 0:
 				d_on = false
 			drops.set_rail(d_on, Vector3(-vis_side * 0.3, 0.05, -0.1), Vector3(-vis_side, 0.85, 0.55), d_amt, 3.0 + 4.0 * puff + 2.0 * chatter)
+	if tail_spray:
+		# gerbe de poupe : naît vers 12 nœuds, pleine vers 30, par bouffées sur le clapot
+		var tk := smoothstep(6.0, 15.0, speed) * smoothstep(0.4, 0.9, planing)
+		var t_on: bool = Settings.get_q("spray") and on_water and tk > 0.03 and (state == S.SAILING or state == S.JIBE)
+		tail_spray.emitting = t_on
+		if t_on:
+			var tp := clampf(0.55 + 0.45 * sin(main.time_s * 2.3) * sin(main.time_s * 1.3 + 0.8) + 0.5 * chatter, 0.3, 1.0)
+			tail_spray.amount_ratio = clampf(tk * tp, 0.05, 1.0)
+			var tpm := tail_spray.process_material as ParticleProcessMaterial
+			tpm.initial_velocity_max = 2.5 + 4.0 * tk
+			# un peu plus du côté sous le vent
+			tpm.direction = Vector3(-vis_side * 0.25, 0.75, 1.0)
+	_update_fin()
+	PerfLog.b()
 	_cast_shadow()
+	PerfLog.e("v_ombre")
 	if wake:
 		wake.visible = Settings.get_q("wake")
 		wake.track(pos, Vector3(sin(yaw), 0, cos(yaw)), speed, on_water and state != S.WATER and state != S.AIR, dt)
+
+func _build_tail_spray(tex: Texture2D) -> void:
+	# embruns éclairés par la scène (pas de blanc qui brille), bords doux contre l'eau
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.albedo_texture = tex
+	m.albedo_color = Color(0.93, 0.96, 0.98, 0.5)
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 1.0
+	m.disable_receive_shadows = true
+	m.proximity_fade_enabled = true
+	m.proximity_fade_distance = 0.25
+	var q := QuadMesh.new()
+	q.size = Vector2(0.22, 0.22)
+	q.material = m
+	tail_spray = GPUParticles3D.new()
+	tail_spray.amount = 150
+	tail_spray.lifetime = 0.95
+	tail_spray.local_coords = false
+	tail_spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tail_spray.draw_pass_1 = q
+	tail_spray.visibility_aabb = AABB(Vector3(-10, -2, -10), Vector3(20, 8, 20))
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(0.2, 0.02, 0.06)
+	pm.direction = Vector3(0, 0.75, 1)
+	pm.spread = 20.0
+	pm.initial_velocity_min = 1.5
+	pm.initial_velocity_max = 4.5
+	pm.gravity = Vector3(0, -6.5, 0)
+	pm.damping_min = 0.8
+	pm.damping_max = 2.0
+	pm.scale_min = 0.4
+	pm.scale_max = 1.6
+	var sc := Curve.new()
+	sc.add_point(Vector2(0, 0.35))
+	sc.add_point(Vector2(0.35, 1.0))
+	sc.add_point(Vector2(1, 1.4))
+	var sct := CurveTexture.new()
+	sct.curve = sc
+	pm.scale_curve = sct
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0.0))
+	g.add_point(0.1, Color(1, 1, 1, 0.9))
+	g.add_point(0.55, Color(1, 1, 1, 0.45))
+	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	tail_spray.process_material = pm
+	tail_spray.position = Vector3(0, 0.03, 1.18)
+	tail_spray.emitting = false
+	hull.add_child(tail_spray)
+
+## Aileron : invisible sous l'eau, visible dès qu'il sort (saut, planche retournée).
+func _update_fin() -> void:
+	var mi: MeshInstance3D = board.get_node_or_null("Hull") as MeshInstance3D if board != null else null
+	if mi != _fin_mi:
+		_fin_mi = mi
+		_fin_idx = mi.mesh.surface_find_by_name("fin") if mi != null and mi.mesh is ArrayMesh else -1
+		_fin_hidden = false
+	if _fin_mi == null or _fin_idx < 0:
+		return
+	var upright := hull.global_transform.basis.y.y > 0.3
+	var fin_hide := upright and pos.y - water_h < 0.35
+	if fin_hide == _fin_hidden:
+		return
+	_fin_hidden = fin_hide
+	if _fin_hide_mat == null:
+		_fin_hide_mat = StandardMaterial3D.new()
+		_fin_hide_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_fin_hide_mat.albedo_color = Color(0, 0, 0, 0)
+		_fin_hide_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fin_mi.set_surface_override_material(_fin_idx, _fin_hide_mat if fin_hide else null)
 
 ## Ombre portée sur l'eau (shader de la mer) : voile, planche et corps projetés le long du soleil.
 func _cast_shadow() -> void:

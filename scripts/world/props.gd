@@ -70,13 +70,18 @@ func _cyl(top: float, bottom: float, h: float, pos: Vector3, mat: Material, segs
 
 func build(p_terrain: Terrain) -> void:
 	terrain = p_terrain
+	if Terrain.is_dakala():
+		# Dakala : pas de phare ni de granit ; balises sur les bancs et à la passe, bouées dans le lagon
+		_danger_buoys()
+		_swim_buoys()
+		return
 	_lighthouse()
 	_slipway()
 	_boulders()
 	# mât de pavillon du club retiré avec le club (update_flag ignore un drapeau absent)
 	_danger_buoys()
 	_swim_buoys()
-	_barges()
+	# barges flottantes retirées (remi, 11 déc.) : _barges() n'est plus appelé
 
 func _lighthouse() -> void:
 	var p := Terrain.LIGHTHOUSE
@@ -670,7 +675,7 @@ func _danger_buoys() -> void:
 	rng.seed = 91
 	var i := 0
 	var yellow := _paint(Color(0.98, 0.78, 0.04), 0.45, 0.9, 5.0)
-	for bc: Vector3 in Terrain.BEACONS:
+	for bc: Vector3 in Terrain.beacons():
 		var p := Vector2(bc.x, bc.y)
 		var kind := int(bc.z)
 		# couleurs : [flotteur, bas de tour, bande du milieu, haut de tour]
@@ -833,6 +838,10 @@ static func _pear_mesh() -> ArrayMesh:
 	st.generate_normals()
 	return st.commit()
 
+## Rivage des bouées de baignade : plage de la baie (Frénétrat) ou rive sud du lagon (Dakala).
+func _swim_shore(x: float) -> float:
+	return terrain.shore_z(x) if Terrain.is_dakala() else terrain.shore_smooth_z(x)
+
 func _swim_buoys() -> void:
 	var yellow := _paint(Color(1.0, 0.76, 0.02), 0.42, 0.7, 3.0)
 	var ring := _paint(Color(0.95, 0.72, 0.03), 0.5, 0.5, 4.0)
@@ -844,10 +853,10 @@ func _swim_buoys() -> void:
 	var n := 9
 	for k in n:
 		var x := lerpf(x0, x1, float(k) / (n - 1))
-		pts.append(Vector2(x, terrain.shore_smooth_z(x) - off))
+		pts.append(Vector2(x, _swim_shore(x) - off))
 	for x: float in [x0, x1]:
 		for d: float in [30.0, 55.0, 80.0]:
-			pts.append(Vector2(x, terrain.shore_smooth_z(x) - d))
+			pts.append(Vector2(x, _swim_shore(x) - d))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	for p: Vector2 in pts:

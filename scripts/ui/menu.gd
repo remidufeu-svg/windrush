@@ -11,12 +11,14 @@ signal restart
 signal quit_to_menu
 signal open_setup
 signal open_photo
-signal open_replay
 
 ## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+## Défis du jour, records et statistiques (fil défis, 11 déc.) : preload, pas de class_name
+const RecordsPage := preload("res://scripts/ui/records_page.gd")
 
-enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES, RACES, FREE }
+enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES, RACES, FREE, RECORDS, TUTO, MAPS }
+const TutorialScript := preload("res://scripts/game/tutorial.gd")
 
 ## Liste des commandes affichée à droite, selon le schéma choisi et la disposition du clavier.
 func _controls_list() -> Array:
@@ -40,7 +42,7 @@ func _controls_list() -> Array:
 	out.append([k.call("harnais", "F"), "Harnais"])
 	out.append([k.call("figure", "G"), "Figure freestyle"])
 	out.append([k.call("vue", "C"), "Vue"])
-	out.append([k.call("replay", "B"), "Replay (20 dernières secondes)"])
+	out.append([k.call("filmer", "B"), "Filmer (B lance, B arrête)"])
 	out.append([k.call("derriere", "V"), "Regarder derrière"])
 	out.append([k.call("carte", "M"), "Carte"])
 	out.append([k.call("recommencer", "R"), "Recommencer"])
@@ -72,8 +74,13 @@ var _pause_box: Control
 var _settings_box: Control
 var _controls_box: Control
 var _modes_box: Control
+var _maps_box: Control
+var _map_cards: Array = []
 var _races_box: Control
 var _free_box: Control
+var _tuto_box: Control
+var _records_box: Control      # page DÉFIS ET RECORDS (records_page.gd)
+var _pause_daily: Control      # défis du jour en haut à droite de la pause
 var race_format := "classic"
 var _cards: Array = []
 var _sliders: Dictionary = {}       # clé -> HSlider
@@ -106,6 +113,7 @@ func show_pause() -> void:
 	UI_SFX.play("open")
 	if _pause_tag != null:
 		_pause_tag.text = _session_name()
+	_refresh_pause_daily()
 	_show(Page.PAUSE)
 
 var _pause_tag: Label
@@ -114,9 +122,12 @@ var _pause_tag: Label
 func _session_name() -> String:
 	var m := _main()
 	if m == null:
-		return MAP_NAME.to_upper()
+		return Terrain.map_name().to_upper()
 	if m.get("storm"):
 		return "STORM CHALLENGE"
+	var tu: Object = m.get("tuto")
+	if tu != null and tu.get("active"):
+		return "TUTORIEL"
 	var d: Object = m.get("disc")
 	if d != null and d.has_method("is_active") and d.call("is_active"):
 		return str(Disciplines.TITLES.get(str(d.get("id")), "")).to_upper()
@@ -125,7 +136,7 @@ func _session_name() -> String:
 			if r[0] == race_format:
 				return "RACE  ·  " + str(r[1])
 		return "RACE"
-	return "FREE  ·  " + MAP_NAME.to_upper()
+	return "FREE  ·  " + Terrain.map_name().to_upper()
 
 func hide_all() -> void:
 	_page = Page.NONE
@@ -160,9 +171,15 @@ func _build() -> void:
 	_modes_box = _make_modes()
 	_races_box = _make_races()
 	_free_box = _make_free()
-	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box, _races_box, _free_box]:
+	_maps_box = _make_maps()
+	_tuto_box = _make_tuto()
+	_records_box = RecordsPage.new()
+	_records_box.back.connect(func() -> void: _show(Page.MAIN))
+	_pause_daily = _make_pause_daily()
+	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box, _races_box, _free_box, _records_box, _pause_daily, _tuto_box, _maps_box]:
 		add_child(b)
 		b.visible = false
+	_records_box.build(_s)
 	# tous les boutons en MAJUSCULES, gras
 	SetupPanel.upper_buttons(self)
 	queue_redraw()
@@ -234,7 +251,7 @@ func _make_main() -> Control:
 	v.add_child(_spacer(26))
 	# boutons de la largeur du logo : rien ne dépasse à droite
 	var bw := logo.custom_minimum_size.x
-	for b in [_button("Jouer", _open_modes, "AccentButton"), _spacer(10), _button("Réglages", _open_settings), _button("Quitter", _quit)]:
+	for b in [_button("Jouer", _open_maps, "AccentButton"), _spacer(10), _button("Tutoriel", _start_tuto), _button("Défis et records", func() -> void: _show(Page.RECORDS)), _button("Réglages", _open_settings), _button("Quitter", _quit)]:
 		if b is Button:
 			(b as Button).custom_minimum_size.x = minf(bw, _p(340))
 		v.add_child(b)
@@ -272,7 +289,7 @@ func _make_races() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(10)))
 	root.add_child(v)
-	var rtag := _label("RACE  ·  " + MAP_NAME.to_upper(), "AccentLabel")
+	var rtag := _label("RACE  ·  " + Terrain.map_name().to_upper(), "AccentLabel")
 	rtag.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	v.add_child(rtag)
 	v.add_child(_label("CHOISIR UN FORMAT", "HeaderLabel"))
@@ -344,7 +361,7 @@ func _make_free() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(10)))
 	root.add_child(v)
-	var tag := _label("FREE  ·  " + MAP_NAME.to_upper(), "AccentLabel")
+	var tag := _label("FREE  ·  " + Terrain.map_name().to_upper(), "AccentLabel")
 	tag.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	v.add_child(tag)
 	v.add_child(_label("CHOISIR LA MÉTÉO", "HeaderLabel"))
@@ -405,7 +422,10 @@ func _make_modes() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	root.add_child(v)
-	v.add_child(_label("CHOISIR UNE MAP", "HeaderLabel"))
+	var mtag := _label(Terrain.map_name().to_upper(), "AccentLabel")
+	mtag.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
+	v.add_child(mtag)
+	v.add_child(_label("CHOISIR UN MODE", "HeaderLabel"))
 	v.add_child(_spacer(8))
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(520), vp.y * 0.5)
@@ -422,7 +442,7 @@ func _make_modes() -> Control:
 		for m in r[1]:
 			var c := ModeCard.new()
 			c.title = m[1]
-			c.subtitle = MAP_NAME
+			c.subtitle = Terrain.map_name()
 			c.detail = m[3]
 			if str(m[2]) != "" and ResourceLoader.exists(m[2]):
 				c.logo = load(m[2])
@@ -439,11 +459,93 @@ func _make_modes() -> Control:
 			_cards.append(c)
 		v.add_child(_spacer(10))
 	v.add_child(_spacer(8))
-	v.add_child(_button("Retour", func() -> void: _show(Page.MAIN)))
+	v.add_child(_button("Retour", func() -> void: _show(Page.MAPS)))
 	return root
 
 func _open_modes() -> void:
+	# premier lancement : on propose d'abord le tutoriel (une seule fois)
+	if not TutorialScript.seen():
+		_show(Page.TUTO)
+		return
 	_show(Page.MODES)
+
+## Les maps : [id, titre, description, aperçu].
+const MAPS := [
+	["frenetrat", "FRÉNÉTRAT", "Côte normande : falaises de craie, récifs, phare et houle du large qui déferle au bord.", "res://assets/ui/preview_free.jpg"],
+	["dakala", "DAKALA", "Désert et lagon turquoise : eau plate à clapot court dans la baie, mer formée au large, dune et mesas.", "res://assets/ui/preview_dakala.jpg"],
+]
+
+func _open_maps() -> void:
+	_show(Page.MAPS)
+
+## Choix de la map : deux grandes vignettes. Changer de map recharge la scène (relief, mer, carte).
+func _make_maps() -> Control:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.offset_left = _p(110)
+	v.offset_right = -_p(110)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", roundi(_p(8)))
+	root.add_child(v)
+	v.add_child(_label("CHOISIR UNE MAP", "HeaderLabel"))
+	v.add_child(_spacer(8))
+	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
+	var ch := minf(_p(520), vp.y * 0.5)
+	var cw := minf(ch * 1.15, (vp.x - _p(220) - _p(18)) / 2.0)
+	_map_cards.clear()
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", roundi(_p(18)))
+	v.add_child(row)
+	for m in MAPS:
+		var c := ModeCard.new()
+		c.title = m[1]
+		c.subtitle = "MAP ACTUELLE" if str(m[0]) == Terrain.map_id else ""
+		c.detail = m[2]
+		if ResourceLoader.exists(m[3]):
+			c.preview = load(m[3])
+		c.custom_minimum_size = Vector2(cw, ch)
+		c.chosen.connect(_pick_map.bind(str(m[0])))
+		row.add_child(c)
+		_map_cards.append(c)
+	v.add_child(_spacer(18))
+	v.add_child(_button("Retour", func() -> void: _show(Page.MAIN)))
+	return root
+
+func _pick_map(id: String) -> void:
+	var m := _main()
+	if id == Terrain.map_id or m == null or not m.has_method("switch_map"):
+		_open_modes()
+		return
+	m.call("switch_map", id)
+
+## Proposition du tutoriel au premier « Jouer » : même colonne sobre que l'accueil.
+func _make_tuto() -> Control:
+	var v := _left_column(_p(620))
+	v.add_child(_label("PREMIÈRE SORTIE ?", "HeaderLabel"))
+	v.add_child(_spacer(6))
+	var l := _label("Un tutoriel de quelques minutes pour apprendre les bases : waterstart, planing, harnais, jibe, virement et saut. Vous pourrez le relancer depuis l'accueil.")
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(_p(560), 0)
+	l.modulate = Color(1, 1, 1, 0.85)
+	v.add_child(l)
+	v.add_child(_spacer(18))
+	v.add_child(_button("Lancer le tutoriel", _start_tuto, "AccentButton"))
+	v.add_child(_button("Plus tard", func() -> void:
+		TutorialScript.mark("declined")
+		_show(Page.MODES)))
+	return v
+
+func _start_tuto() -> void:
+	var m := _main()
+	if m == null or not m.has_method("start_tutorial"):
+		return
+	ScreenTransition.run(func() -> void:
+		hide_all()
+		m.call("start_tutorial"))
+
 
 func _make_pause() -> Control:
 	var v := _left_column(_p(520))
@@ -454,12 +556,31 @@ func _make_pause() -> Control:
 	v.add_child(_spacer(18))
 	v.add_child(_button("Reprendre", _emit.bind("resume"), "AccentButton"))
 	v.add_child(_button("Recommencer", _restart))
-	v.add_child(_button("Replay", _emit.bind("open_replay")))
 	v.add_child(_button("Mode photo", _emit.bind("open_photo")))
 	v.add_child(_button("Matériel", _emit.bind("open_setup")))
 	v.add_child(_button("Réglages", _open_settings))
 	v.add_child(_button("Menu principal", _emit.bind("quit_to_menu")))
 	return v
+
+## Défis du jour en haut à droite de la pause (progression de la journée).
+func _make_pause_daily() -> Control:
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return root
+
+func _refresh_pause_daily() -> void:
+	if _pause_daily == null:
+		return
+	for c in _pause_daily.get_children():
+		c.queue_free()
+	var d := RecordsPage.make_daily(_s, true)
+	d.anchor_left = 1.0
+	d.anchor_right = 1.0
+	d.offset_left = -_p(110) - _p(420)
+	d.offset_right = -_p(110)
+	d.offset_top = _p(90)
+	_pause_daily.add_child(d)
 
 func _make_settings() -> Control:
 	# Même langage que l'écran Matériel : pas de panneau ni de contour, dégradé léger (dans _draw),
@@ -665,6 +786,17 @@ func _make_weather(v: VBoxContainer) -> void:
 	ciel_ob.item_selected.connect(func(i: int) -> void: UITheme.sset("ciel", i))
 	v.add_child(ciel_ob)
 	v.add_child(_spacer(4))
+	# moment de la journée (lever, coucher...) : soleil, couleurs du ciel et des nuages
+	v.add_child(_label("MOMENT DE LA JOURNÉE", "CapsLabel"))
+	var mom_ob := OptionButton.new()
+	var moms := ["Après-midi", "Lever du soleil", "Matin", "Midi", "Coucher du soleil", "Heure bleue"]
+	for i in moms.size():
+		mom_ob.add_item(moms[i], i)
+	mom_ob.custom_minimum_size = Vector2(0, _p(40))
+	mom_ob.select(clampi(int(UITheme.sget("moment", 0)), 0, moms.size() - 1))
+	mom_ob.item_selected.connect(func(i: int) -> void: UITheme.sset("moment", i))
+	v.add_child(mom_ob)
+	v.add_child(_spacer(4))
 	v.add_child(_label("MÉTÉO", "CapsLabel"))
 	_meteo_ob = OptionButton.new()
 	for i in levels.size():
@@ -758,7 +890,9 @@ func _show_now(p: int) -> void:
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_apply_page()
-	var box: Control = {Page.MAIN: _main_box, Page.PAUSE: _pause_box, Page.SETTINGS: _settings_box, Page.MODES: _modes_box}.get(p, null)
+	if p == Page.RECORDS:
+		_records_box.refresh()
+	var box: Control = {Page.MAIN: _main_box, Page.PAUSE: _pause_box, Page.SETTINGS: _settings_box, Page.MODES: _modes_box, Page.TUTO: _tuto_box, Page.MAPS: _maps_box}.get(p, null)
 	if box != null:
 		ScreenTransition.stagger(box.get_children())
 
@@ -771,17 +905,25 @@ func _apply_page() -> void:
 	_modes_box.visible = _page == Page.MODES
 	_races_box.visible = _page == Page.RACES
 	_free_box.visible = _page == Page.FREE
+	_maps_box.visible = _page == Page.MAPS
+	_tuto_box.visible = _page == Page.TUTO
 	_controls_box.visible = _page == Page.PAUSE
+	_records_box.visible = _page == Page.RECORDS
+	_pause_daily.visible = _page == Page.PAUSE
 	queue_redraw()
 	var first: Control = null
 	match _page:
 		Page.MAIN:
 			first = _first_button(_main_box)
+		Page.TUTO:
+			first = _first_button(_tuto_box)
 		Page.PAUSE:
 			first = _first_button(_pause_box)
 		Page.FREE:
 			pass
-		Page.MODES, Page.RACES:
+		Page.RECORDS:
+			first = _records_box.first_button()
+		Page.MODES, Page.RACES, Page.MAPS:
 			# aucune vignette sélectionnée par défaut : le focus part seulement au clavier
 			var fo := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 			if fo != null:
@@ -882,10 +1024,10 @@ func _input(e: InputEvent) -> void:
 	if not visible:
 		return
 	# pages de vignettes sans sélection par défaut : la première flèche sélectionne la première
-	if (_page == Page.MODES or _page == Page.RACES) and get_viewport().gui_get_focus_owner() == null:
+	if (_page == Page.MODES or _page == Page.RACES or _page == Page.MAPS) and get_viewport().gui_get_focus_owner() == null:
 		for a in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept"]:
 			if e.is_action_pressed(a):
-				var list: Array = _cards if _page == Page.MODES else _race_cards
+				var list: Array = _cards if _page == Page.MODES else (_map_cards if _page == Page.MAPS else _race_cards)
 				if not list.is_empty():
 					(list[0] as Control).grab_focus()
 					get_viewport().set_input_as_handled()
@@ -893,13 +1035,16 @@ func _input(e: InputEvent) -> void:
 	var esc := e.is_action_pressed("ui_cancel") or (InputMap.has_action("pause") and e.is_action_pressed("pause"))
 	if not esc or e.is_echo():
 		return
-	if _page in [Page.SETTINGS, Page.MODES, Page.RACES, Page.FREE]:
+	if _page in [Page.SETTINGS, Page.MODES, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS]:
 		UI_SFX.play("back")
 	if _page == Page.SETTINGS:
 		_close_settings()
 		get_viewport().set_input_as_handled()
-	elif _page == Page.MODES:
+	elif _page == Page.MAPS or _page == Page.RECORDS or _page == Page.TUTO:
 		_show(Page.MAIN)
+		get_viewport().set_input_as_handled()
+	elif _page == Page.MODES:
+		_show(Page.MAPS)
 		get_viewport().set_input_as_handled()
 	elif _page == Page.RACES or _page == Page.FREE:
 		_show(Page.MODES)

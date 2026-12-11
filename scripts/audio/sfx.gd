@@ -31,21 +31,23 @@ const LOOPS := ["wind_loop", "wind_strong_loop", "water_slow_loop", "planing_loo
 	"leech_loop"]
 const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gulls", "horn",
 	"beep", "land", "catapult", "flip", "planing_on", "takeoff", "waterstart", "pump",
-	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short", "success"]
+	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short", "success",
+	"hull_slap"]
 ## Sons sans générateur : seulement si le fichier existe.
 const FILE_ONLY := ["sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "sea_mid_loop",
 	"surf_zone_loop", "sea_wind_strong_loop", "storm_loop", "shore_near_loop", "coast_wind_loop",
-	"reef_loop", "sail_flap_burst", "breath", "breath_short", "success", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop"]
+	"reef_loop", "sail_flap_burst", "breath", "breath_short", "success", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop",
+	"hull_slap"]
 ## Sons joués en 3D au niveau de la planche (les autres : 2D, interface et corne).
 const WORLD := ["sail_flap", "splash_small", "splash_big", "land", "catapult", "flip",
-	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst"]
+	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst", "hull_slap"]
 const MAX_VARIANTS := 12
 ## Correction de niveau par son (dB), ajoutée au volume demandé (prises très fortes).
 const GAIN := {"horn": -6.0, "horn_long": -6.0, "beep": -4.0, "catapult": -1.0,
 	"sail_flap_burst": -2.0, "wave_break": -6.0}
 const POOL_SIZE := 4
-const POOL3D_SIZE := 8
+const POOL3D_SIZE := 12
 const SHORE_SPREAD := [-110.0, 0.0, 110.0]
 const SHORE_DB := -9.0     # ressac (sources 3D le long de la côte)
 const ROCK_DB := -7.0      # récifs et falaises
@@ -75,6 +77,15 @@ var gen_ms := 0.0
 var main = null
 var _duck := 0.0
 var _chop_t := 0.0
+## Claquements de carène au planing (le « bap-bap-bap » du funboard sur le clapot) :
+## hull_slap*.ogg = coque creuse qui cogne + claque d'eau courte, sans gouttes. Cadence =
+## vagues de clapot rencontrées (2 -> 7,5 par seconde selon la vitesse), quelques sauts au-dessus
+## d'une vague, accent d'une frappe sur trois ou quatre, plus les vrais impacts de la physique.
+const SLAP_DB := -11.0
+var _slap_t := 0.0
+var _slap_n := 0
+var _slap_ch := 0.0
+var _slap_cd := 0.0
 var _gust_prev := 1.0
 var _gust_push := 0.0
 var streams := {}
@@ -127,7 +138,7 @@ var _success_cd := 0.0
 var variants := {}
 const VARIANTS := {"splash_big": 3, "catapult": 3, "rig_creak": 5, "sail_load": 3}
 const PITCH_VAR := {"splash_big": 0.08, "catapult": 0.08, "wave_break": 0.1, "sail_flap": 0.1,
-	"pump": 0.08, "ratchet": 0.0, "sail_load": 0.08, "rig_creak": 0.12, "horn": 0.0, "horn_long": 0.0, "beep": 0.0}
+	"pump": 0.08, "hull_slap": 0.07, "ratchet": 0.0, "sail_load": 0.08, "rig_creak": 0.12, "horn": 0.0, "horn_long": 0.0, "beep": 0.0}
 
 
 # --- API --------------------------------------------------------------------
@@ -245,15 +256,29 @@ func update(d: Dictionary) -> void:
 	_amb_set("sail_flutter_loop", pow(flutter, 0.8) * clampf(app / 8.0, 0.25, 1.3) if active else 0.0,
 		clampf(0.9 + app * 0.012, 0.9, 1.2), dt, 4.0, 5.0)
 
-	# Clapot qui tape sous la carène au planing : cadence et force suivent la vitesse.
-	_chop_t -= dt
-	if wet and active and not swimming and planing > 0.4 and speed > 5.0 and _chop_t <= 0.0:
-		var ck := smoothstep(5.0, 16.0, speed) * planing
-		_chop_t = randf_range(0.18, 0.75) / (0.6 + ck)
-		if randf() < 0.15 + 0.3 * ck:
-			play_at("splash_small" if randf() < 0.7 else "takeoff",
-				ppos + Vector3(randf_range(-0.6, 0.6), 0.1, randf_range(-1.2, 0.6)),
-				-25.0 + 7.0 * ck + randf_range(-3.0, 1.5))
+	# Carène qui claque sur le clapot au planing : cadence et force suivent la vitesse
+	# (remplace les petites éclaboussures, jugées comme des « gouttes » en fond).
+	_slap_t -= dt
+	_slap_cd -= dt
+	var ch: float = float(pl.chatter) if pl != null else 0.0
+	var sk := smoothstep(4.5, 15.0, speed) * smoothstep(0.35, 0.85, planing)
+	if wet and active and not swimming and sk > 0.02 and pl != null:
+		var chop_k := 1.0
+		if wv != null and wv.get("chop") != null:
+			chop_k = clampf(float(wv.chop), 0.3, 1.6)
+		# le nez percute vraiment une vague (détecté par la physique) : frappe franche
+		if ch - _slap_ch > 0.03 and _slap_cd <= 0.0:
+			_hull_slap(clampf(0.75 + (ch - _slap_ch) * 5.0, 0.75, 1.3) * maxf(sk, 0.5), ppos)
+			_slap_t = maxf(_slap_t, 0.08)
+		elif _slap_t <= 0.0:
+			var rate := lerpf(2.2, 7.5, sk) * (0.75 + 0.3 * chop_k)
+			_slap_t = randf_range(0.7, 1.35) / rate
+			_slap_n += 1
+			# de temps en temps la planche survole une vague : un trou dans le rythme
+			if randf() < 0.88:
+				var acc := 1.25 if _slap_n % randi_range(3, 4) == 0 else 1.0
+				_hull_slap(sk * randf_range(0.55, 0.95) * acc * (0.8 + 0.25 * chop_k), ppos)
+	_slap_ch = ch
 
 	# Claquement franc quand la voile se met brusquement à faseyer.
 	_flap_cd -= dt
@@ -284,6 +309,29 @@ func update(d: Dictionary) -> void:
 				gp.pitch_scale = randf_range(0.85, 1.2)
 				gp.volume_db = randf_range(-6.0, 0.0)
 				gp.play()
+
+
+## Un claquement de carène (k 0..1,3) : son 3D sous la planche, plus aigu et sec en vitesse,
+## et la caméra encaisse le même choc.
+func _hull_slap(k: float, ppos: Vector3) -> void:
+	_slap_cd = 0.07
+	var pl = main.get("player") if main != null else null
+	var at := ppos + Vector3(randf_range(-0.3, 0.3), 0.05, randf_range(-0.6, 0.3))
+	if pl != null:
+		var spd: float = (pl.vh as Vector3).length()
+		var st := _pick("hull_slap")
+		if st == null or _pool3d.is_empty() or not is_inside_tree():
+			return
+		var p := _free_player(_pool3d, _pool3d_i) as AudioStreamPlayer3D
+		_pool3d_i = (_pool3d_i + 1) % _pool3d.size()
+		p.stream = st
+		p.position = at
+		p.volume_db = SLAP_DB + linear_to_db(clampf(k, 0.05, 1.3))
+		p.pitch_scale = randf_range(0.93, 1.07) * clampf(0.92 + spd * 0.01, 0.92, 1.12)
+		p.play()
+	var cam = main.get("camera") if main != null else null
+	if cam != null and cam.has_method("hull_slap"):
+		cam.hull_slap(k)
 
 
 ## Joue un son. Les sons « du monde » (éclaboussures, voile) partent en 3D de la planche,
@@ -772,9 +820,9 @@ func _nearest(pts: PackedVector2Array, p2: Vector2) -> Vector2:
 
 
 func _build_rock_points(terrain) -> void:
-	for r in Terrain.ROCKS:
+	for r in Terrain.rocks():
 		_rock_pts.append(Vector2(r.x, r.y))
-	for r in Terrain.REEF_HEADS:
+	for r in Terrain.reef_heads():
 		_rock_pts.append(Vector2(r.x, r.y))
 	if terrain != null:
 		var cf: PackedVector3Array = terrain.cliff_foot

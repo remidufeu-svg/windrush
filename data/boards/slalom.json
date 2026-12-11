@@ -1,0 +1,92 @@
+{
+	"_note": "stats : notes de 0 à 10 affichées dans l'écran Matériel. physics : multiplicateurs autour de 1 pour windsurfer.gd (1 = comportement actuel de BABOU SLALOM). tiers : niveaux achetables en FINS, leurs multiplicateurs s'ajoutent (multiplication) à ceux de physics. Rien n'est encore branché.",
+	"id": "slalom",
+	"family": "Slalom / Vitesse",
+	"name": "BABOU STARSHIPS",
+	"tagline": "La plus rapide en ligne droite. Nerveuse, plane tard, demande de la poigne.",
+	"shape": {
+		"volume_l": 100,
+		"length_cm": 234,
+		"width_cm": 78,
+		"weight_kg": 6.6,
+		"nose": "arrondi, très plat",
+		"tail": "arrière carré à pans coupés, large",
+		"fin": {
+			"type": "aileron",
+			"box": "Deep Tuttle",
+			"length_cm": 44,
+			"kind": "slalom carbone"
+		},
+		"straps": "arrière tout à l'extérieur des rails"
+	},
+	"sail_match": "SHOTSAIL RACE CAM / SLALOM CAM (7 lattes, 2 à 3 cams)",
+	"stats": {
+		"vitesse_max": 10,
+		"depart_planing": 5,
+		"maniabilite": 3,
+		"saut": 4,
+		"figures": 1,
+		"stabilite": 4
+	},
+	"wind_kts": [
+		16,
+		35
+	],
+	"sail_m2": [
+		5.0,
+		8.4
+	],
+	"physics": {
+		"plane_on_mult": 1.08,
+		"speed_mult": 1.1,
+		"drag_mult": 0.9,
+		"turn_mult": 0.8,
+		"jibe_turn_mult": 0.85,
+		"jump_mult": 0.85,
+		"air_lift_mult": 0.9,
+		"control_mult": 0.85,
+		"chop_mult": 1.3,
+		"displacement_mult": 1.0,
+		"default_fin_cm": 44
+	},
+	"legacy_ids": {
+		"club": "slalom",
+		"pro": "rocket"
+	},
+	"_note_legacy": "Les modèles actuels du jeu : 'slalom' (BABOU SLALOM) = niveau club, 'rocket' (BABOU STARSHIPS) = niveau pro.",
+	"tiers": {
+		"club": {
+			"label": "Club",
+			"price_fins": 1500,
+			"construction": "polyester / bois",
+			"weight_kg_delta": 1.2,
+			"speed_mult": 0.97,
+			"drag_mult": 1.04,
+			"plane_on_mult": 1.04,
+			"turn_mult": 0.95,
+			"jump_mult": 0.94
+		},
+		"serie": {
+			"label": "Série",
+			"price_fins": 6000,
+			"construction": "carbone / PVC",
+			"weight_kg_delta": 0.0,
+			"speed_mult": 1.0,
+			"drag_mult": 1.0,
+			"plane_on_mult": 1.0,
+			"turn_mult": 1.0,
+			"jump_mult": 1.0
+		},
+		"pro": {
+			"label": "Pro",
+			"price_fins": 20000,
+			"construction": "carbone full / sandwich",
+			"weight_kg_delta": -0.9,
+			"speed_mult": 1.04,
+			"drag_mult": 0.94,
+			"plane_on_mult": 0.95,
+			"turn_mult": 1.05,
+			"jump_mult": 1.06
+		}
+	}
+}

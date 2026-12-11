@@ -146,6 +146,14 @@ func grp(p: Vector2, a: Vector4, b: Vector4, t: float, zn: Vector3) -> float:
 func _depth(x: float, z: float) -> float:
 	return terrain.depth_at(x, z) if terrain else 30.0
 
+## Part de lagon (map Dakala) : 0 au large et sur Frénétrat.
+func _lagoon(x: float, z: float) -> float:
+	return terrain.lagoon_at(x, z) if terrain else 0.0
+
+## Part d'une famille gardée dans le lagon (identique au shader).
+static func _lag_k(kind: float, lg: float) -> float:
+	return lerpf(1.0, 0.38, lg) if (kind > 0.5 and kind < 1.5) else 1.0 - lg
+
 ## Vector3(distance à la côte, cap de la normale vers la terre, présence) ; cf. Terrain.coast_at.
 func _coast(x: float, z: float) -> Vector3:
 	return terrain.coast_at(x, z) if terrain else Vector3(-1000.0, PI * 0.5, 0.0)
@@ -229,6 +237,12 @@ func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
 	var km2 := 0.0
 	if shore_on:
 		km2 = smoothstep(0.3, 1.4, depth) * co.z * (0.6 + 0.4 * (1.0 - smoothstep(3.0, 10.0, depth)))
+	# Dakala : dans le lagon, ni houle ni vagues de bord, petit clapot (identique au shader)
+	var lg := _lagoon(p.x, p.y)
+	if lg > 0.0:
+		km0 *= 1.0 - lg
+		km1 *= lerpf(1.0, 0.38, lg)
+		km2 *= 1.0 - lg
 	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, depth)
 	var shore_dir := Vector2(cos(co.y), sin(co.y))
 	var h := 0.0
@@ -310,7 +324,7 @@ func phase_of(kind: int, x: float, z: float, t: float) -> Vector4:
 	var th := k * (_ph(a, b2.z, p, co) + se.y) - b2.w * k * t + b2.y
 	var g := grp(p, a, b2, t, zone(p, t)) * se.x
 	var dp := _depth(x, z)
-	return Vector4(sin(th), cos(th), a.w * kind_mask(b2.z, dp, co.z) * g * _deep_k(a, b2, dp), g)
+	return Vector4(sin(th), cos(th), a.w * kind_mask(b2.z, dp, co.z) * _lag_k(b2.z, _lagoon(x, z)) * g * _deep_k(a, b2, dp), g)
 
 ## Sens de déplacement de la plus grande vague d'une famille. Pour les vagues de bord,
 ## donner le point (x, z) : elles arrivent face à la côte, leur sens dépend de l'endroit.

@@ -112,7 +112,7 @@ func _process(delta: float) -> void:
 	var t: float = main.time_s
 	var fired := 0
 	# récifs : le tombant de chaque récif proche
-	for rf: Vector4 in Terrain.REEFS:
+	for rf: Vector4 in Terrain.reefs():
 		if Vector2(rf.x - c3.x, rf.y - c3.z).length() > 520.0:
 			continue
 		for k in 3:

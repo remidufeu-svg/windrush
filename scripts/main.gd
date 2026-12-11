@@ -15,7 +15,7 @@ var player: Windsurfer
 var race: Race
 var sfx: Sfx
 var props: Props
-var reefs: Array = Terrain.REEFS   # Vector4(x, z, rayon, profondeur du plateau)
+var reefs: Array = Terrain.reefs()   # Vector4(x, z, rayon, profondeur du plateau) ; vide sur Dakala
 var ocean: Ocean
 var sky: SkyEnv
 var hud: Hud
@@ -30,9 +30,11 @@ var post: ColorRect
 var post_mat: ShaderMaterial
 var photo: PhotoMode
 var _photo_from_pause := false
-const ReplayScript := preload("res://scripts/player/replay.gd")
-var replay: Control   # Replay (preload : ne dépend pas du cache des classes de l'éditeur)
-var _replay_from_pause := false
+const VideoRecScript := preload("res://scripts/player/video_rec.gd")
+var rec: Control   # enregistrement vidéo (touche B), scripts/player/video_rec.gd
+const TutorialScript := preload("res://scripts/game/tutorial.gd")
+var tuto: Control     # tutoriel guidé (scripts/game/tutorial.gd), carte dessinée dans le HUD
+const TUTO_LEVEL := 4  # Brise, 18 nds : assez pour planer, pas trop pour débuter
 
 var mode := "menu"       # menu, free, race, setup
 var nazare := false      # mode libre avec houle géante (Nazaré)
@@ -40,6 +42,7 @@ var storm := false       # STORM CHALLENGE : tempête au bord de la côte, figur
 var challenge: StormChallenge
 var disc: Disciplines     # VITESSE, VAGUE, FREESTYLE (scripts/game/disciplines.gd)
 var crowd: AiCrowd        # planchistes IA (mode libre et courses), scripts/ai/ai_crowd.gd
+var progress: Node        # défis du jour, records, statistiques, fantôme (scripts/game/progress.gd)
 const STORM_SAIL_M2 := 5.0
 var hour := 14.0         # horloge de la journée de navigation (9 h → 19 h, 1 h de jeu = 6 min réelles)
 var paused := false
@@ -156,7 +159,8 @@ func _build() -> void:
 	add_child(sky)
 	sky.build()
 
-	await _step(0.15, "Relief de la côte, falaises et rochers")
+	Terrain.load_choice()
+	await _step(0.15, "Dunes, mesas et lagon" if Terrain.is_dakala() else "Relief de la côte, falaises et rochers")
 	terrain = Terrain.new()
 	add_child(terrain)
 	terrain.build()
@@ -177,7 +181,7 @@ func _build() -> void:
 	add_child(ocean)
 	ocean.setup(waves, terrain, wind)
 
-	await _step(0.68, "Phare et blocs de granit")
+	await _step(0.68, "Balises et bouées" if Terrain.is_dakala() else "Phare et blocs de granit")
 	props = Props.new()
 	add_child(props)
 	props.build(terrain)
@@ -263,6 +267,9 @@ func _build() -> void:
 	hud_layer.add_child(hud)
 	hud.set_map(map_texture, map_rect)
 	hud.visible = false
+	tuto = TutorialScript.new()
+	tuto.main = self
+	hud.add_child(tuto)
 
 	var ui_layer := CanvasLayer.new()
 	_ui_layer = ui_layer
@@ -311,21 +318,20 @@ func _build() -> void:
 	photo.camera = camera
 	photo_layer.add_child(photo)
 	photo.closed.connect(_on_photo_closed)
-	# replay : enregistre en continu les dernières secondes (scripts/player/replay.gd)
-	ReplayScript.ensure_action()
-	var replay_layer := CanvasLayer.new()
-	replay_layer.layer = 3
-	add_child(replay_layer)
-	replay = ReplayScript.new()
-	replay.main = self
-	replay.camera = camera
-	replay_layer.add_child(replay)
-	replay.closed.connect(_on_replay_closed)
-	replay.photo_requested.connect(_open_photo_from_replay)
-	if menu.has_signal("open_replay"):
-		menu.open_replay.connect(_open_replay.bind(true))
+	# enregistrement vidéo : calque au-dessus de tout, inactif il ne tourne pas
+	VideoRecScript.ensure_action()
+	var rec_layer := CanvasLayer.new()
+	rec_layer.layer = 4
+	add_child(rec_layer)
+	rec = VideoRecScript.new()
+	rec.main = self
+	rec_layer.add_child(rec)
 
 	add_child(preload("res://scripts/core/perf_log.gd").new())
+	# défis du jour, records, statistiques et fantôme (RACE, VITESSE) : observe le joueur
+	progress = preload("res://scripts/game/progress.gd").new()
+	add_child(progress)
+	progress.setup(self)
 	Settings.changed.connect(_on_setting_changed)
 	_apply_quality()
 	player.respawn(free_spawn())
@@ -339,11 +345,11 @@ func free_spawn() -> Dictionary:
 	var p := p1 if p1.y < 0.0 else -p1
 	# un peu abattu pour partir au planing
 	p = (p + d * 0.35).normalized()
-	var spawn := Vector3(-96.0, 0.0, -95.0)
+	var spawn: Vector3 = Terrain.free_spawn_pos()
 	if disc != null and disc.is_active():
 		return disc.spawn()
 	if storm:
-		spawn = StormChallenge.SPAWN
+		spawn = Terrain.storm_spawn(StormChallenge.SPAWN)
 	elif nazare:
 		# au large, par 30 m de fond : la houle géante creuse sans découvrir le sol
 		spawn = Vector3(-80.0, 0.0, -1080.0)
@@ -365,6 +371,35 @@ func start_free(level: int = -1) -> void:
 	crowd.start_free()
 	camera.reset()
 	hud.notify("Balade libre  ·  météo : " + weather.label(), "info")
+
+## TUTORIEL : Brise régulière (pas de dérive de la météo), voile conseillée imposée, pas
+## d'autres planchistes, départ à l'eau pour commencer par le waterstart.
+func start_tutorial() -> void:
+	disc.stop()
+	crowd.stop()
+	race.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	mode = "free"
+	_enter_game(false)
+	weather.set_level(TUTO_LEVEL)
+	weather.min_level = TUTO_LEVEL
+	weather._next_drift = 1e9
+	var kts := float(Weather.LEVELS[TUTO_LEVEL].kts)
+	var want := AiGear.ideal_m2(70.0, kts)
+	var sail: float = AiGear.SIZES[0]
+	for sz in AiGear.SIZES:
+		if absf(float(sz) - want) < absf(sail - want):
+			sail = float(sz)
+	player.area = sail
+	player.rig.configure(sail, Settings.outhaul, Settings.sail_model)
+	player.respawn(free_spawn())
+	player._safe_hist.clear()
+	# à l'eau, voile à plat de son côté : comme après une chute
+	player.state = Windsurfer.S.FALL
+	player._fall_reset()
+	camera.reset()
+	tuto.start()
 
 ## Mode Nazaré : mode libre sur une houle géante qui arrive en séries.
 func start_nazare() -> void:
@@ -479,6 +514,7 @@ func _set_storm(on: bool) -> void:
 			player.apply_gear()
 
 func _enter_game(intro: bool = true) -> void:
+	_tuto_stop()
 	# la mer plate de l'accueil est rendue avant que le mode règle la sienne
 	_menu_demo_stop()
 	paused = false
@@ -491,15 +527,37 @@ func _enter_game(intro: bool = true) -> void:
 	if not _shot_mode and intro:
 		camera.play_intro(hud)
 
+## Fin du tutoriel : on rend au joueur son matériel et la dérive normale de la météo.
+func _tuto_stop() -> void:
+	if tuto == null or not tuto.active:
+		return
+	tuto.stop()
+	weather._next_drift = 240.0
+	player.apply_gear()
+
 func to_menu() -> void:
 	ScreenTransition.run(_to_menu_now)
 
 func _loading_done() -> void:
 	if is_instance_valid(_loading):
 		_loading.queue_free()
+	# retour d'un changement de map : on rouvre directement le choix du mode
+	if Terrain.pending_page == "modes":
+		Terrain.pending_page = ""
+		menu._show_now(GameMenu.Page.MODES)
+		return
 	menu.show_main()
 
+## Change de map : la scène est rechargée (relief, mer, carte, IA), puis le menu des modes revient.
+func switch_map(id: String) -> void:
+	if id == Terrain.map_id:
+		return
+	Terrain.set_map(id)
+	Terrain.pending_page = "modes"
+	ScreenTransition.run(func() -> void: get_tree().call_deferred("reload_current_scene"))
+
 func _to_menu_now() -> void:
+	_tuto_stop()
 	race.stop()
 	crowd.stop()
 	disc.stop()
@@ -537,6 +595,7 @@ var _launch_sail := 0.0      # voile imposée par le mode (Storm, Vague), 0 = ma
 ## Appelé par le menu quand on choisit une map : on règle déjà la météo du mode (pour que
 ## les prévisions et les estimations soient justes), puis on ouvre Matériel.
 func open_launch(sig: String) -> void:
+	_tuto_stop()
 	_launch = sig
 	_launch_sail = 0.0
 	menu.hide_all()
@@ -578,7 +637,7 @@ func open_launch(sig: String) -> void:
 	_setup_from = "launch"
 	stage.sail_lock = _launch_sail
 	stage.rebuild()
-	setup_panel.set_context(title + "  ·  " + GameMenu.MAP_NAME.to_upper(), _launch_sail)
+	setup_panel.set_context(title + "  ·  " + Terrain.map_name().to_upper(), _launch_sail)
 
 func _run_launch() -> void:
 	var sig := _launch
@@ -799,7 +858,9 @@ func _restart() -> void:
 func _restart_now() -> void:
 	paused = false
 	menu.hide_all()
-	if mode == "race":
+	if tuto.active:
+		start_tutorial()
+	elif mode == "race":
 		start_race()
 	elif disc.is_active():
 		start_discipline(disc.id)
@@ -827,49 +888,10 @@ func _on_photo_closed() -> void:
 	ScreenTransition.run(_on_photo_closed_now, {"light": true})
 
 func _on_photo_closed_now() -> void:
-	if replay != null and replay.active:
-		replay.photo_closed()
-		return
 	if _photo_from_pause:
 		menu.show_pause()
 	else:
 		paused = false
-
-# --- Replay -------------------------------------------------------------------------
-
-func _open_replay(from_pause: bool) -> void:
-	if replay.active or photo.active or _respawn_t >= 0.0 or not (mode == "free" or mode == "race"):
-		return
-	if not replay.has_data():
-		_on_notify("Rien à revoir pour l'instant", "warn")
-		return
-	_replay_from_pause = from_pause
-	paused = true
-	ScreenTransition.run(_open_replay_now)
-
-func _open_replay_now() -> void:
-	menu.hide_all()
-	# les particules du décor (pluie, embruns, traits de vent) continuent pendant le replay
-	_freeze_particles(self, false)
-	hud.visible = false
-	if not replay.open():
-		_on_replay_closed_now()
-
-func _on_replay_closed() -> void:
-	ScreenTransition.run(_on_replay_closed_now, {"light": true})
-
-func _on_replay_closed_now() -> void:
-	if _sim_frozen:
-		_freeze_particles(self, true)
-	if _replay_from_pause:
-		post_mat.set_shader_parameter("freeze", 1.0)
-		menu.show_pause()
-	else:
-		paused = false
-
-## Mode photo sur l'image du replay : même caméra libre et mêmes réglages qu'en jeu.
-func _open_photo_from_replay() -> void:
-	photo.open()
 
 func _open_forecast() -> void:
 	_map_from_game = false
@@ -968,6 +990,9 @@ func _on_setting_changed(key: String) -> void:
 		return
 	if key == "ciel":
 		hud.notify("Ciel : " + ["selon le vent", "beau temps", "temps moyen", "mauvais temps"][clampi(Settings.ciel, 0, 3)], "info")
+	if key == "moment":
+		sky.set_moment(int(Settings.moment))
+		hud.notify("Moment : " + str(SkyEnv.MOMENTS[clampi(int(Settings.moment), 0, SkyEnv.MOMENTS.size() - 1)].name).to_lower(), "info")
 	if key == "meteo":
 		weather.set_level(int(Settings.meteo))
 		hud.notify("Météo : " + weather.label(), "info")
@@ -1000,7 +1025,6 @@ var _sim_frozen := false
 func _sync_pause() -> void:
 	# image figée : seulement pour le menu pause (le mode photo et la carte ont besoin de la 3D)
 	var img_want: bool = paused and mode != "menu" and mode != "setup" and not (photo != null and photo.active) \
-			and not (replay != null and replay.active) \
 			and not (forecast != null and forecast.visible) and not ScreenTransition.busy()
 	if img_want != _img_frozen:
 		_img_frozen = img_want
@@ -1121,9 +1145,12 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and (e.physical_keycode == KEY_F11 or (e.physical_keycode == KEY_ENTER and e.alt_pressed)):
 		Settings.set_value("fullscreen", not Settings.get_q("fullscreen"))
 		return
-	if photo and photo.active:
+	# B : filmer / arrêter, en jeu comme en pause
+	if e.is_action_pressed("filmer") and mode != "menu" and mode != "setup" and rec != null:
+		rec.toggle()
+		get_viewport().set_input_as_handled()
 		return
-	if replay and replay.active:
+	if photo and photo.active:
 		return
 	if mode == "setup":
 		if e.is_action_pressed("pause"):
@@ -1150,8 +1177,6 @@ func _unhandled_input(e: InputEvent) -> void:
 			camera.cycle()
 		elif e.is_action_pressed("photo"):
 			_open_photo(false)
-		elif e.is_action_pressed("replay"):
-			_open_replay(false)
 
 func _process(delta: float) -> void:
 	if not built:
@@ -1194,7 +1219,9 @@ func _process(delta: float) -> void:
 			elif disc.is_active():
 				disc.update(dt)
 				disc.after_player(dt)
-		if not photo.active and not replay.active:
+			if tuto.active:
+				tuto.update(dt)
+		if not photo.active:
 			PerfLog.b()
 			camera.follow(dt)
 			PerfLog.e("camera")
@@ -1281,7 +1308,7 @@ func _process(delta: float) -> void:
 ## Recommencer : il faut maintenir R, la bulle de maintien du HUD se remplit.
 func _tick_restart_hold(delta: float) -> void:
 	var held := Input.is_action_pressed("recommencer")
-	var can: bool = mode != "menu" and mode != "setup" and not paused and not photo.active and not replay.active and _respawn_t < 0.0
+	var can: bool = mode != "menu" and mode != "setup" and not paused and not photo.active and _respawn_t < 0.0
 	if not held:
 		_r_lock = false
 	if held and can and not _r_lock:

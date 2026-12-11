@@ -12,9 +12,9 @@ const HALF_W := 32.0        # demi-largeur du couloir : en sortir annule le run
 const TWA_DEG := 125.0      # angle au vent réel du couloir (largue)
 const RUN_IN := 160.0       # élan avant la porte de départ
 const MIN_DEPTH := 3.0
-const BAY_MIN := Vector2(-430.0, -1150.0)
-const BAY_MAX := Vector2(430.0, -140.0)
-const PREFER := Vector2(-60.0, -520.0)
+var BAY_MIN := Vector2(-430.0, -1150.0)
+var BAY_MAX := Vector2(430.0, -140.0)
+var PREFER := Vector2(-60.0, -520.0)
 const ORANGE := Color(1.0, 0.36, 0.04)
 const MS_TO_KTS := 1.0 / 0.514444
 
@@ -31,6 +31,8 @@ var best_avg := 0.0
 var best_peak := 0.0
 var runs := 0
 var _prev_u := -1e9
+var _tp_t := -1.0            # après l'arrivée : retour au début du couloir (s restantes)
+var _tp_busy := false
 var _buoys: Array = []
 var _mat: Material
 var _mesh_gate: Mesh
@@ -44,6 +46,10 @@ func setup(m: Node, s: Disciplines) -> void:
 	visible = false
 
 func start() -> void:
+	var ra := Terrain.race_area(Vector2(-60.0, -520.0), Vector2(-430.0, -1150.0), Vector2(430.0, -140.0))
+	PREFER = ra[0]
+	BAY_MIN = ra[1]
+	BAY_MAX = ra[2]
 	_place()
 	_build_buoys()
 	visible = true
@@ -63,8 +69,32 @@ func spawn() -> Dictionary:
 func restart() -> void:
 	phase = "approach"
 	_prev_u = -1e9
+	_tp_t = -1.0
 	main.player.respawn(spawn())
 	main.camera.reset()
+
+## Après l'arrivée (remi) : on est replacé en haut de la zone d'élan, lancé, cap sur la porte.
+## Fondu au noir court comme après une chute ; le résultat du run reste affiché.
+func _teleport_start() -> void:
+	if _tp_busy:
+		return
+	_tp_busy = true
+	var change := func():
+		_tp_busy = false
+		var pl: Windsurfer = main.player
+		var v := pl.vh.length()
+		pl.respawn(spawn())
+		pl.dbg_plane()
+		pl.vf = maxf(v * 0.85, pl.plane_on + 1.5)
+		pl.vh = Vector3(-sin(pl.yaw), 0.0, -cos(pl.yaw)) * pl.vf
+		phase = "approach"
+		_prev_u = -1e9
+		_tp_t = -1.0
+	if main.has_method("fall_fade"):
+		main.fall_fade(change)
+	else:
+		change.call()
+		main.camera.reset()
 
 ## Position dans le repère du couloir : x = distance depuis la porte de départ, y = écart latéral.
 func local(p: Vector3) -> Vector2:
@@ -112,7 +142,14 @@ func update(dt: float, player: Windsurfer) -> void:
 				_finish(maxf(t_run - over, 0.1))
 			elif u < -5.0:
 				_abort("Demi-tour : run annulé")
-		"done", "out":
+		"done":
+			# arrivée : retour automatique au début du couloir
+			_tp_t -= dt
+			if _tp_t <= 0.0 and player.state != Windsurfer.S.AIR:
+				_teleport_start()
+			elif u < -40.0:
+				phase = "approach"
+		"out":
 			# on remonte au-dessus de la porte : nouveau run possible
 			if u < -40.0:
 				phase = "approach"
@@ -125,6 +162,7 @@ func _abort(msg: String) -> void:
 
 func _finish(t: float) -> void:
 	phase = "done"
+	_tp_t = 2.5
 	runs += 1
 	t_run = t
 	last_avg = LENGTH / t * MS_TO_KTS
@@ -154,6 +192,8 @@ func hud_data() -> Dictionary:
 		"approach":
 			d["big"] = "%d m" % maxi(0, int(-l.x)) if l.x < 0.0 else "porte"
 			lines.append("jusqu'à la porte de départ")
+			if runs > 0:
+				lines.append("moyenne sur 500 m  ·  %.2f s  ·  pointe %.1f nds" % [t_run, last_peak])
 		"run":
 			d["big"] = "%.1f s" % t_run
 			lines.append("%d / 500 m  ·  pointe %.1f nds" % [clampi(int(l.x), 0, 500), peak * MS_TO_KTS])
@@ -161,7 +201,6 @@ func hud_data() -> Dictionary:
 		"done":
 			d["big"] = "%.2f nds" % last_avg
 			lines.append("moyenne sur 500 m  ·  %.2f s  ·  pointe %.1f nds" % [t_run, last_peak])
-			lines.append("remontez au-dessus de la porte ou R")
 		"out":
 			d["big"] = "annulé"
 			lines.append("remontez au-dessus de la porte ou R")

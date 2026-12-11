@@ -20,9 +20,10 @@ const LINE_HALF := 45.0           # lignes de départ et d'arrivée de 90 m
 const GYBE_RADIUS := 50.0         # zone d'empannage autour d'une bouée
 const MIN_DEPTH := 4.0
 const REEF_CLEAR := 80.0          # distance mini bouée / récif
-const PREFER := Vector2(0.0, -560.0)   # centre souhaité du parcours
-const BAY_MIN := Vector2(-430.0, -1150.0)
-const BAY_MAX := Vector2(430.0, -140.0)
+## Zone du parcours (Frénétrat : la baie ; Dakala : le lagon, via Terrain.race_area).
+var PREFER := Vector2(0.0, -560.0)   # centre souhaité du parcours
+var BAY_MIN := Vector2(-430.0, -1150.0)
+var BAY_MAX := Vector2(430.0, -140.0)
 const RECORDS := "user://records.cfg"
 const BEEPS := [10.0, 5.0, 4.0, 3.0, 2.0, 1.0]
 const ORANGE := Color(1.0, 0.4, 0.04)
@@ -324,10 +325,14 @@ func _place_course() -> void:
 	var st = _settings()
 	if st != null:
 		_t = st.wind_to_dir().normalized()
+	var ra := Terrain.race_area(Vector2(0.0, -560.0), Vector2(-430.0, -1150.0), Vector2(430.0, -140.0))
+	PREFER = ra[0]
+	BAY_MIN = ra[1]
+	BAY_MAX = ra[2]
 	var reefs := _reefs()
 	var cands: Array = []
-	for ix in range(-400, 401, 40):
-		for iz in range(-1100, -199, 40):
+	for ix in range(int(BAY_MIN.x) + 30, int(BAY_MAX.x) - 29, 40):
+		for iz in range(int(BAY_MIN.y) + 50, int(BAY_MAX.y) - 58, 40):
 			cands.append(Vector2(ix, iz))
 	var found := false
 	for sc in SCALES:

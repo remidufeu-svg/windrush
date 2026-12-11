@@ -1,0 +1,87 @@
+{
+	"_note": "stats : notes de 0 à 10 affichées dans l'écran Matériel. physics : multiplicateurs autour de 1 pour windsurfer.gd (1 = comportement actuel de BABOU SLALOM). tiers : niveaux achetables en FINS, leurs multiplicateurs s'ajoutent (multiplication) à ceux de physics. Rien n'est encore branché.",
+	"id": "wave",
+	"family": "Vague",
+	"name": "BABOU REEF",
+	"tagline": "Courte et vive : tourne serré dans la vague, encaisse les sauts.",
+	"shape": {
+		"volume_l": 84,
+		"length_cm": 226,
+		"width_cm": 58,
+		"weight_kg": 6.2,
+		"nose": "fin et relevé (scoop marqué)",
+		"tail": "arrière fin en squash, rails pincés",
+		"fin": {
+			"type": "aileron",
+			"box": "US Box (x3)",
+			"length_cm": 19,
+			"kind": "thruster 3 ailerons"
+		},
+		"straps": "centrés, un seul rang"
+	},
+	"sail_match": "SHOTSAIL WAVE (4 lattes, neutre, renforcée)",
+	"stats": {
+		"vitesse_max": 5,
+		"depart_planing": 4,
+		"maniabilite": 10,
+		"saut": 9,
+		"figures": 6,
+		"stabilite": 5
+	},
+	"wind_kts": [
+		18,
+		40
+	],
+	"sail_m2": [
+		3.3,
+		5.3
+	],
+	"physics": {
+		"plane_on_mult": 1.12,
+		"speed_mult": 0.88,
+		"drag_mult": 1.08,
+		"turn_mult": 1.45,
+		"jibe_turn_mult": 1.4,
+		"jump_mult": 1.2,
+		"air_lift_mult": 1.1,
+		"control_mult": 1.1,
+		"chop_mult": 0.9,
+		"displacement_mult": 1.25,
+		"default_fin_cm": 19
+	},
+	"tiers": {
+		"club": {
+			"label": "Club",
+			"price_fins": 1500,
+			"construction": "polyester / bois",
+			"weight_kg_delta": 1.2,
+			"speed_mult": 0.97,
+			"drag_mult": 1.04,
+			"plane_on_mult": 1.04,
+			"turn_mult": 0.95,
+			"jump_mult": 0.94
+		},
+		"serie": {
+			"label": "Série",
+			"price_fins": 6000,
+			"construction": "carbone / PVC",
+			"weight_kg_delta": 0.0,
+			"speed_mult": 1.0,
+			"drag_mult": 1.0,
+			"plane_on_mult": 1.0,
+			"turn_mult": 1.0,
+			"jump_mult": 1.0
+		},
+		"pro": {
+			"label": "Pro",
+			"price_fins": 20000,
+			"construction": "carbone full / sandwich",
+			"weight_kg_delta": -0.9,
+			"speed_mult": 1.04,
+			"drag_mult": 0.94,
+			"plane_on_mult": 0.95,
+			"turn_mult": 1.05,
+			"jump_mult": 1.06
+		}
+	}
+}

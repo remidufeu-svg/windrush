@@ -116,8 +116,7 @@ func build(n: int) -> void:
 		_rb.append(0.0)
 		_trails.append(PackedVector4Array())
 		_trail_gap.append(false)
-		if w.rig._mat_sail:
-			w.rig._mat_sail.refraction_enabled = false
+		_sail_material(w, Color.WHITE)
 		_built += 1
 
 func _collect(n: Node, out: Array) -> void:
@@ -261,9 +260,7 @@ func _equip(i: int, g: Dictionary) -> void:
 	w.apply_gear()
 	pilots[i].over = float(g.get("over", 0.0))
 	# couleurs : teinte multipliée sur la voile et le pont (pas de texture repeinte)
-	if w.rig._mat_sail:
-		w.rig._mat_sail.albedo_color = g.get("sail_tint", Color.WHITE)
-		w.rig._mat_sail.refraction_enabled = false
+	_sail_material(w, g.get("sail_tint", Color.WHITE))
 	var hull_mi := w.board.get_node_or_null("Hull") as MeshInstance3D if w.board else null
 	if hull_mi and hull_mi.mesh and hull_mi.mesh.get_surface_count() > 0:
 		var m0 := hull_mi.mesh.surface_get_material(0)
@@ -272,6 +269,29 @@ func _equip(i: int, g: Dictionary) -> void:
 			dm.albedo_color = g.get("deck_tint", Color.WHITE)
 			hull_mi.set_surface_override_material(0, dm)
 	_tier[i] = -1
+
+const SH_SAIL_AI := preload("res://shaders/sail_ai.gdshader")
+
+## Voile d'IA : teinte propre et matériau léger. Avec la voile du joueur en ShaderMaterial
+## (shaders/sail.gdshader, copie d'écran), on remplace par shaders/sail_ai.gdshader, qui garde
+## l'uniforme albedo_tex (SailRig.set_accent continue de poser la texture). Ancien matériau
+## standard : teinte et réfraction coupée comme avant.
+func _sail_material(w: Windsurfer, tint: Color) -> void:
+	var rig = w.rig
+	if rig == null or rig._mat_sail == null:
+		return
+	var m: Material = rig._mat_sail
+	if m is BaseMaterial3D:
+		(m as BaseMaterial3D).albedo_color = tint
+		(m as BaseMaterial3D).refraction_enabled = false
+		return
+	if m is ShaderMaterial:
+		var sm := m as ShaderMaterial
+		if sm.shader != SH_SAIL_AI:
+			var tex = sm.get_shader_parameter("albedo_tex")
+			sm.shader = SH_SAIL_AI
+			sm.set_shader_parameter("albedo_tex", tex)
+		sm.set_shader_parameter("tint", tint)
 
 func _spawn(i: int, p: Vector2, dir: Vector2) -> void:
 	var w: Windsurfer = riders[i]
@@ -511,7 +531,7 @@ func _place_free_marks() -> void:
 		var ok := true
 		for s in range(1, 9):
 			var q := mark_a + u * CIRCUIT_LEN * s / 8.0
-			if t.depth_at(q.x, q.y) < 5.0 or absf(q.x) > 1100.0 or q.y < -1300.0:
+			if t.depth_at(q.x, q.y) < 5.0 or not Terrain.ai_box().grow(200.0).has_point(q):
 				ok = false
 				break
 		if not ok:
@@ -644,12 +664,16 @@ func tick(dt: float) -> void:
 			p.update(dt)
 			var ns := 2 if (tier == 0 and dt > 1.0 / 55.0) else 1
 			for k in ns:
+				PerfLog.b()
 				w._step(dt / ns)
+				PerfLog.e("ia_physique")
 			if _rb[i] != 0.0 and w.state == Windsurfer.S.SAILING and w.vf > 2.0:
 				w.vf *= 1.0 + float(_rb[i]) * dt * 1.6
 				w.vh = Vector3(-sin(w.yaw), 0.0, -cos(w.yaw)) * w.vf + Vector3(0.0, w.vh.y, 0.0)
 			var t2 := Time.get_ticks_usec()
+			PerfLog.b()
 			w._update_visuals(dt)
+			PerfLog.e("ia_visuel")
 			us_step += t2 - t1
 			us_vis += Time.get_ticks_usec() - t2
 		else:
@@ -879,8 +903,9 @@ func _random_water(c: Vector2, rmin: float, rmax: float) -> Vector2:
 	for k in 30:
 		var a := _rng.randf() * TAU
 		var q := c + Vector2(cos(a), sin(a)) * _rng.randf_range(rmin, rmax)
-		q.x = clampf(q.x, -900.0, 900.0)
-		q.y = clampf(q.y, -1200.0, -120.0)
+		var bx := Terrain.ai_box()
+		q.x = clampf(q.x, bx.position.x, bx.end.x)
+		q.y = clampf(q.y, bx.position.y, bx.end.y)
 		if t.depth_at(q.x, q.y) > 6.0:
 			return q
 	return mark_b
@@ -890,7 +915,7 @@ func _clip_water(c: Vector2, u: Vector2, len: float) -> Vector2:
 	var last := c
 	for k in range(1, 27):
 		var q := c + u * len * k / 26.0
-		if t.depth_at(q.x, q.y) < 6.0 or absf(q.x) > 1100.0 or q.y < -1300.0:
+		if t.depth_at(q.x, q.y) < 6.0 or not Terrain.ai_box().grow(200.0).has_point(q):
 			break
 		last = q
 	return last if last.distance_to(c) > 120.0 else mark_b
@@ -1186,9 +1211,10 @@ func _speed_task(i: int, dt: float) -> void:
 					m.runs = int(m.runs) + 1
 					m.timing = false
 					_speed_note(i, float(m.last))
-			if u > SpeedRun.LENGTH + 70.0:
-				m.phase = "out"
+			if u > SpeedRun.LENGTH + 40.0:
+				# arrivée : comme le joueur, retour direct en haut de la zone d'élan, lancé
 				m.timing = false
+				_speed_tp(i)
 		"out":
 			# on sort du couloir de son côté avant de remonter (pas à contre-sens dans le couloir)
 			var g := sr.a + sr.dir * (SpeedRun.LENGTH + 60.0) + nrm * rs * (SpeedRun.HALF_W + 22.0)
@@ -1211,6 +1237,33 @@ func _speed_task(i: int, dt: float) -> void:
 			elif u > -20.0:
 				m.phase = "run"
 	m.prev_u = u
+
+## Replace l'IA en haut de la zone d'élan, dans son couloir, lancée : jamais sur le joueur
+## ni sur une autre IA (on recule tant que la place est prise).
+func _speed_tp(i: int) -> void:
+	var sr: SpeedRun = main.disc.speed
+	var m: Dictionary = mem[i]
+	var w: Windsurfer = riders[i]
+	var nrm := Vector2(-sr.dir.y, sr.dir.x)
+	var v := w.vh.length()
+	var back := SpeedRun.RUN_IN + _rng.randf_range(10.0, 50.0)
+	var pl := Vector2(main.player.pos.x, main.player.pos.z)
+	var sp := sr.a - sr.dir * back + nrm * float(m.lane)
+	for k in 8:
+		var free := sp.distance_to(pl) > 25.0
+		for j in _active:
+			if j != i and sp.distance_to(Vector2(riders[j].pos.x, riders[j].pos.z)) < 15.0:
+				free = false
+		if free:
+			break
+		sp -= sr.dir * 25.0
+	_spawn(i, _wet_point(sp), sr.dir)
+	w.dbg_plane()
+	w.vf = maxf(v * 0.85, w.plane_on + 1.5)
+	w.vh = Vector3(-sin(w.yaw), 0, -cos(w.yaw)) * w.vf
+	m.phase = "run"
+	m.prev_u = -1e9
+	pilots[i].set_goal(sr.a + sr.dir * (SpeedRun.LENGTH + 90.0) + nrm * float(m.lane))
 
 ## Annonce le run d'une IA proche (une ligne, pas plus d'une toutes les 6 s).
 func _speed_note(i: int, kts: float) -> void:

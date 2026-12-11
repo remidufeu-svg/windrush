@@ -537,7 +537,7 @@ func _rebuild() -> void:
 	var tt := _clock * TAU
 	var a_block := 0.025 * fl * _k     # déplacement d'ensemble d'une latte
 	var a_panel := 0.035 * fl          # frémissement entre lattes
-	var a_leech := 0.07 * fl * _k      # claquement de chute et de bordure
+	var a_leech := 0.045 * fl * _k     # claquement de chute et de bordure (petit et rapide)
 
 	if _c_fu.size() != COLS:
 		_c_fu.resize(COLS)
@@ -615,7 +615,8 @@ func _rebuild() -> void:
 				var free := maxf(lk * lk, w_foot * w_foot * sin(PI * u))
 				if _rafale:
 					free = fm * 1.6
-				var slap := sin(tt * 9.0 + v * 17.0 + u * 4.0) + 0.4 * sin(tt * 13.5 + v * 29.0)
+				# vibration du monofilm : ondes courtes et rapides qui courent vers la chute
+				var slap := sin(tt * 12.0 + v * 23.0 - u * 9.0) + 0.45 * sin(tt * 18.0 + v * 37.0 - u * 14.0)
 				x += a_leech * free * slap
 				zf = -0.15 * a_leech * lk * absf(slap)
 			# haut de chute au-dessus de la dernière latte : jamais tenu, il faseye toujours un
@@ -623,9 +624,10 @@ func _rebuild() -> void:
 			# chute haute qui faseye : dès le tiers haut, surtout sur le bord de fuite
 			var hf := hv * _c_hf[c]
 			if hf > 0.0:
-				var ah := (0.012 + 0.03 * head_flick) * _k * (1.0 - smoothstep(0.95, 1.0, v))
-				x += ah * hf * (sin(tt * 8.5 + u * 7.0 + v * 21.0) + 0.5 * sin(tt * 14.0 + u * 13.0))
-				zf -= 0.25 * ah * hf * absf(sin(tt * 8.5 + u * 5.0))
+				# remi : faseyement petit et rapide (vibration de monofilm, pas une toile qui ondule)
+				var ah := (0.005 + 0.011 * head_flick) * _k * (1.0 - smoothstep(0.95, 1.0, v))
+				x += ah * hf * (sin(tt * 14.0 - u * 15.0 + v * 27.0) + 0.5 * sin(tt * 19.0 - u * 22.0 + v * 9.0))
+				zf -= 0.2 * ah * hf * absf(sin(tt * 14.0 - u * 11.0))
 			_sv[r * COLS + c] = Vector3(x, p.y, lp.z + dz * cb + zf)
 	_accum_normals(_sv, _si, _sn)
 

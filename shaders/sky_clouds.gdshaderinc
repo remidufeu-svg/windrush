@@ -18,6 +18,7 @@ uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float cloud_speed = 0.004;
 uniform float sun_vis = 1.0;
 uniform float rain = 0.0;
+uniform vec3 sun_glow : source_color = vec3(0.0);   // lueur de l'horizon côté soleil (lever, coucher)
 uniform int cloud_steps = 20;
 uniform sampler2D cloud_noise : filter_linear_mipmap, repeat_enable;   // carte météo 2D (amas)
 uniform sampler3D cloud_shape : filter_linear, repeat_enable;          // forme 3D (bourgeons)
@@ -120,6 +121,13 @@ vec3 sky_base(vec3 d, vec3 ld, vec3 lcol, bool cubemap) {
 	vec3 col = mix(horizon, zenith, pow(clamp(y, 0.0, 1.0), 0.5));
 	col = mix(col, below, smoothstep(0.0, -0.25, y));
 	float sd = max(dot(d, ld), 0.0);
+	// soleil bas : bande chaude le long de l'horizon, plus intense vers le soleil,
+	// qui remonte un peu dans le ciel (dégradé orangé -> bleu)
+	vec2 dh = normalize(d.xz + vec2(1e-5));
+	vec2 lh = normalize(ld.xz + vec2(1e-5));
+	float az = dot(dh, lh) * 0.5 + 0.5;
+	float band = exp(-max(y, 0.0) * 9.5);
+	col += sun_glow * band * (0.25 + 0.75 * pow(az, 3.0)) * step(-0.02, y);
 	col += lcol * (pow(sd, 4.0) * 0.12 + pow(sd, 48.0) * 0.4 + pow(sd, 600.0) * 1.2) * sun_vis;
 	if (!cubemap) {
 		col += lcol * smoothstep(0.99965, 0.99985, sd) * 24.0 * sun_vis;

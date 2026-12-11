@@ -119,10 +119,86 @@ func build() -> void:
 	world_env.environment = env
 	add_child(world_env)
 	apply_settings()
+	set_moment(int(Settings.get("moment")) if Settings.get("moment") != null else 0)
 
 ## Lumière et ciel selon la météo : cover 0..1 (nuages), dark 0..1 (ciel bas et sombre), rain 0..1.
 ## Beau temps : soleil franc et chaud, ombres nettes, ciel bleu pâle et cumulus blancs.
 ## Gros temps : soleil caché, lumière plate et froide, ciel ardoise, horizon bouché par la pluie.
+## Moments de la journée (Settings.moment), indépendants de la map : position du soleil,
+## couleur de la lumière, teintes du ciel et des nuages. 0 = après-midi (réglage historique).
+## el/az : hauteur et azimut du soleil (degrés) ; sun : couleur ; e : énergie relative ;
+## zen/hor : zénith et horizon par beau temps ; glow : lueur de l'horizon côté soleil ;
+## cl/cs : nuages éclairés / ombre ; amb : lumière d'ambiance ; exp : exposition.
+const MOMENTS := [
+	{"name": "Après-midi", "el": 27.0, "az": 215.0, "sun": Color(1.0, 0.92, 0.8), "e": 1.0,
+		"zen": Color(0.3, 0.47, 0.68), "hor": Color(0.72, 0.78, 0.82), "glow": Color(0, 0, 0),
+		"cl": Color(1.0, 0.98, 0.95), "cs": Color(0.52, 0.57, 0.65), "amb": 1.0, "exp": 1.0},
+	{"name": "Lever du soleil", "el": 4.0, "az": 100.0, "sun": Color(1.0, 0.6, 0.36), "e": 0.95,
+		"zen": Color(0.24, 0.33, 0.52), "hor": Color(0.92, 0.7, 0.6), "glow": Color(0.9, 0.42, 0.22),
+		"cl": Color(1.0, 0.72, 0.6), "cs": Color(0.36, 0.35, 0.46), "amb": 0.62, "exp": 1.12},
+	{"name": "Matin", "el": 20.0, "az": 125.0, "sun": Color(1.0, 0.88, 0.74), "e": 0.95,
+		"zen": Color(0.3, 0.46, 0.7), "hor": Color(0.76, 0.8, 0.84), "glow": Color(0.25, 0.14, 0.06),
+		"cl": Color(1.0, 0.95, 0.9), "cs": Color(0.5, 0.54, 0.64), "amb": 0.9, "exp": 1.02},
+	{"name": "Midi", "el": 58.0, "az": 185.0, "sun": Color(1.0, 0.97, 0.93), "e": 1.08,
+		"zen": Color(0.24, 0.44, 0.72), "hor": Color(0.7, 0.78, 0.84), "glow": Color(0, 0, 0),
+		"cl": Color(1.0, 1.0, 0.98), "cs": Color(0.55, 0.6, 0.68), "amb": 1.05, "exp": 0.96},
+	{"name": "Coucher du soleil", "el": 4.5, "az": 250.0, "sun": Color(1.0, 0.52, 0.26), "e": 1.05,
+		"zen": Color(0.2, 0.3, 0.52), "hor": Color(0.95, 0.66, 0.48), "glow": Color(1.0, 0.42, 0.16),
+		"cl": Color(1.0, 0.7, 0.55), "cs": Color(0.42, 0.32, 0.4), "amb": 0.6, "exp": 1.12},
+	{"name": "Heure bleue", "el": -3.0, "az": 262.0, "sun": Color(0.95, 0.45, 0.4), "e": 0.18,
+		"zen": Color(0.09, 0.14, 0.3), "hor": Color(0.48, 0.44, 0.56), "glow": Color(0.55, 0.24, 0.16),
+		"cl": Color(0.95, 0.55, 0.55), "cs": Color(0.2, 0.2, 0.3), "amb": 0.5, "exp": 1.45},
+]
+var mo: Dictionary = MOMENTS[0]
+
+## Heure de chaque moment de MOMENTS (pour l'heure continue du mode photo).
+const MOMENT_H := [16.0, 6.5, 9.0, 13.0, 20.0, 21.5]
+## Courbe de la journée : heure -> indice dans MOMENTS (5,5 h = heure bleue du matin).
+const DAY := [[5.5, 5], [6.5, 1], [9.0, 2], [13.0, 3], [16.0, 0], [20.0, 4], [21.5, 5]]
+var _tod := 16.0
+
+## Change le moment de la journée (indice dans MOMENTS) : soleil, ciel, nuages, lumière.
+func set_moment(i: int) -> void:
+	i = clampi(i, 0, MOMENTS.size() - 1)
+	_tod = MOMENT_H[i]
+	_apply_mo(MOMENTS[i])
+
+## Heure continue (5,5 à 21,5 h), appliquée d'un coup sans transition : soleil, couleur,
+## ciel, nuages, brume, lumière (et la mer à l'image suivante, via Ocean.update_rig_reflect).
+## Avant 6,5 h, heure bleue du matin (soleil à l'est sous l'horizon).
+func set_time_of_day(h: float) -> void:
+	h = clampf(h, 5.5, 21.5)
+	_tod = h
+	var k := 0
+	while k < DAY.size() - 2 and h > float(DAY[k + 1][0]):
+		k += 1
+	var h0: float = DAY[k][0]
+	var h1: float = DAY[k + 1][0]
+	var a: Dictionary = MOMENTS[DAY[k][1]].duplicate()
+	var b: Dictionary = MOMENTS[DAY[k + 1][1]]
+	if k == 0:
+		a["az"] = 85.0   # heure bleue du matin : soleil à l'est
+	var t := clampf((h - h0) / maxf(h1 - h0, 0.01), 0.0, 1.0)
+	t = t * t * (3.0 - 2.0 * t)
+	var m := {}
+	for key in a:
+		if key == "name":
+			m[key] = a[key] if t < 0.5 else b[key]
+		elif a[key] is Color:
+			m[key] = (a[key] as Color).lerp(b[key], t)
+		else:
+			m[key] = lerpf(float(a[key]), float(b[key]), t)
+	_apply_mo(m)
+
+func get_time_of_day() -> float:
+	return _tod
+
+func _apply_mo(m: Dictionary) -> void:
+	mo = m
+	if sun != null:
+		sun.rotation_degrees = Vector3(-float(mo.el), float(mo.az), 0.0)
+	apply_weather(_last_w.x, _last_w.y, _last_w.z)
+
 var dark := 0.3
 var mist := 0.0   # brume en plus (STORM CHALLENGE) : 0..1, rapproche fortement le brouillard
 var _last_w := Vector3(0.5, 0.3, 0.0)
@@ -136,12 +212,20 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	# même par tempête le ciel reste lisible : on n'assombrit qu'aux trois quarts
 	var d := p_dark * 0.72
 	sky_mat.set_shader_parameter("cover", cover)
-	sky_mat.set_shader_parameter("zenith", Color(0.3, 0.47, 0.68).lerp(Color(0.19, 0.21, 0.24), d))
-	var hz := Color(0.72, 0.78, 0.82).lerp(Color(0.36, 0.38, 0.4), d)
+	# gros temps : mêmes gris qu'avant, assombris aux heures basses
+	var lowk := clampf(float(mo.amb), 0.4, 1.0)
+	var zen: Color = mo.zen
+	sky_mat.set_shader_parameter("zenith", zen.lerp(Color(0.19, 0.21, 0.24) * lowk, d))
+	var hor: Color = mo.hor
+	var hz := hor.lerp(Color(0.36, 0.38, 0.4) * lowk, d)
 	sky_mat.set_shader_parameter("horizon", hz)
-	sky_mat.set_shader_parameter("below", Color(0.34, 0.42, 0.47).lerp(Color(0.18, 0.2, 0.22), d))
-	sky_mat.set_shader_parameter("cloud_lit", Color(1.0, 0.98, 0.95).lerp(Color(0.4, 0.42, 0.45), d))
-	sky_mat.set_shader_parameter("cloud_shade", Color(0.52, 0.57, 0.65).lerp(Color(0.15, 0.16, 0.18), d))
+	sky_mat.set_shader_parameter("below", (hor * Color(0.47, 0.54, 0.57)).lerp(Color(0.18, 0.2, 0.22) * lowk, d))
+	var cl: Color = mo.cl
+	var cs: Color = mo.cs
+	sky_mat.set_shader_parameter("cloud_lit", cl.lerp(Color(0.4, 0.42, 0.45) * lowk, d))
+	sky_mat.set_shader_parameter("cloud_shade", cs.lerp(Color(0.15, 0.16, 0.18) * lowk, d))
+	var gl: Color = mo.glow
+	sky_mat.set_shader_parameter("sun_glow", gl * clampf(1.0 - d * 1.1, 0.0, 1.0))
 	sky_mat.set_shader_parameter("sun_vis", clampf(1.0 - d * 1.25, 0.0, 1.0))
 	sky_mat.set_shader_parameter("rain", rain)
 	var clear := clampf(1.0 - d * 1.25, 0.0, 1.0)
@@ -172,12 +256,15 @@ func _apply_light() -> void:
 	# reflets sur l'eau, ombres) ; jamais une lumière totalement plate
 	var brk := smoothstep(0.35, 0.85, 0.5 + 0.5 * sin(tt * 0.045) * sin(tt * 0.029 + 1.3)) * (1.0 - clear)
 	var lit := clampf(clear + brk * 0.55, 0.0, 1.0)
-	sun.light_energy = lerpf(0.95, 1.55, pow(lit, 0.8))
-	sun.light_color = Color(0.82, 0.86, 0.92).lerp(Color(1.0, 0.92, 0.8), lit)
+	sun.light_energy = lerpf(0.95, 1.55, pow(lit, 0.8)) * float(mo.e)
+	var sc: Color = mo.sun
+	sun.light_color = (Color(0.82, 0.86, 0.92) * sc.lerp(Color(1, 1, 1), 0.5)).lerp(sc, lit)
 	sun.shadow_opacity = lerpf(0.65, 1.0, lit)
+	# soleil sous l'horizon (heure bleue) : pas d'ombres portées
+	sun.shadow_enabled = Settings.get_q("shadows") and float(mo.el) > 0.5
 	# moins de lumière d'ambiance : c'est le contraste soleil / ombre qui donne du relief
-	env.ambient_light_energy = lerpf(0.72, 0.92, lit)
-	env.tonemap_exposure = lerpf(1.22, 1.0, lit)
+	env.ambient_light_energy = lerpf(0.72, 0.92, lit) * float(mo.amb)
+	env.tonemap_exposure = lerpf(1.22, 1.0, lit) * float(mo.exp)
 	env.adjustment_enabled = true
 	env.adjustment_contrast = lerpf(1.14, 1.06, clear)
 	env.adjustment_saturation = lerpf(1.08, 1.02, clear)
@@ -186,7 +273,7 @@ func sun_dir() -> Vector3:
 	return -sun.global_transform.basis.z
 
 func apply_settings() -> void:
-	sun.shadow_enabled = Settings.get_q("shadows")
+	sun.shadow_enabled = Settings.get_q("shadows") and float(mo.el) > 0.5
 	env.fog_enabled = Settings.get_q("fog")
 	env.volumetric_fog_enabled = Settings.get_q("volumetric_fog")
 	env.ssao_enabled = Settings.get_q("ssao")

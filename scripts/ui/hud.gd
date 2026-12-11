@@ -141,10 +141,10 @@ func set_map(tex: Texture2D, rect: Rect2) -> void:
 	_map_tex = tex
 	_map_rect = rect
 	_map_white = _whiten_map(tex)
-	_lighthouse = _find_lighthouse()
-	_reefs = _const_array("REEFS")
-	_reef_heads = _const_array("REEF_HEADS")
-	_reef_buoys = _const_array("REEF_BUOYS")
+	_lighthouse = Terrain.lighthouse()
+	_reefs = Terrain.reefs()
+	_reef_heads = Terrain.reef_heads()
+	_reef_buoys = Terrain.reef_buoys()
 	queue_redraw()
 
 ## Carte en blanc : eau transparente, terre blanche à 35 %, trait de côte blanc opaque.
@@ -345,7 +345,7 @@ func _draw() -> void:
 		_draw_top_left(vp)
 		if _mm != null:
 			_mm.visible = false
-		_draw_hints(vp)
+		# remi 11 déc. : liste des commandes seulement dans le menu Échap (plus à droite en jeu)
 		_draw_arrows_tuto(vp)
 		_draw_gust(vp)
 		_draw_mark_pointer()
@@ -1218,8 +1218,8 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 	var rp = _rider_screen()
 	var c := Vector2(vp.x * 0.62, vp.y * 0.52)
 	if rp is Vector2:
-		c = (rp as Vector2) + Vector2(vp.x * 0.15, -vp.y * 0.16)
-	c.x = clampf(c.x, _p(150), vp.x - _p(260))
+		c = (rp as Vector2) + Vector2(vp.x * 0.27, -vp.y * 0.12)
+	c.x = clampf(c.x, _p(150), vp.x - _p(200))
 	c.y = clampf(c.y, _p(120), vp.y - _p(200))
 	var classic := UITheme.controls_scheme() == "classique"
 	# [direction, libellé]
@@ -1252,8 +1252,8 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 		draw_colored_polygon(box, Color(0.0, 0.03, 0.08, 0.45 * a))
 		var outl := box.duplicate()
 		outl.append(box[0])
-		draw_polyline(outl, Color(1, 1, 1, 0.55 * a), maxf(1.0, _p(1.6)), true)
-		_arrow(kc, dir, _p(22), _p(8), col)
+		draw_polyline(outl, Color(1, 1, 1, 0.85 * a), maxf(2.0, _p(3.0)), true)
+		_arrow(kc, dir, _p(24), _p(11), col)
 		var lab: String = e[1]
 		if dir == Vector2.UP:
 			_t(kc + Vector2(0, -hh - _p(8)), lab, 17, col, 0, 1)
@@ -1682,7 +1682,7 @@ func _draw_race_end(vp: Vector2, race: Dictionary) -> void:
 	var rec := "  ·  NOUVEAU RECORD" if best > 0.0 and absf(best - el) < 0.05 else ""
 	_t(Vector2(vp.x * 0.5, cy + _p(30)), "TEMPS " + tt + rec, 30, col, 0, 0)
 	var fmt := str(race.get("format_name", "Régate"))
-	_t(Vector2(vp.x * 0.5, cy + _p(74)), "Merci d'avoir couru · " + fmt + " · Baie du Phare", 20, Color(WHITE_DIM, WHITE_DIM.a * a), 0, 0)
+	_t(Vector2(vp.x * 0.5, cy + _p(74)), "Merci d'avoir couru · " + fmt + " · " + Terrain.map_name(), 20, Color(WHITE_DIM, WHITE_DIM.a * a), 0, 0)
 
 func _draw_pops(vp: Vector2) -> void:
 	if _pops.is_empty():

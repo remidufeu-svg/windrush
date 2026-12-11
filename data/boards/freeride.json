@@ -1,0 +1,87 @@
+{
+	"_note": "stats : notes de 0 à 10 affichées dans l'écran Matériel. physics : multiplicateurs autour de 1 pour windsurfer.gd (1 = comportement actuel de BABOU SLALOM). tiers : niveaux achetables en FINS, leurs multiplicateurs s'ajoutent (multiplication) à ceux de physics. Rien n'est encore branché.",
+	"id": "freeride",
+	"family": "Freeride",
+	"name": "BABOU GLIDE",
+	"tagline": "Polyvalente et tolérante : part tôt au planing, pardonne tout.",
+	"shape": {
+		"volume_l": 125,
+		"length_cm": 240,
+		"width_cm": 74,
+		"weight_kg": 7.4,
+		"nose": "rond",
+		"tail": "arrière moyen avec wings",
+		"fin": {
+			"type": "aileron",
+			"box": "Power Box",
+			"length_cm": 40,
+			"kind": "freeride"
+		},
+		"straps": "4 à 6 positions, inserts doubles"
+	},
+	"sail_match": "SHOTSAIL FREERIDE (6 lattes, sans cams)",
+	"stats": {
+		"vitesse_max": 6,
+		"depart_planing": 9,
+		"maniabilite": 6,
+		"saut": 5,
+		"figures": 3,
+		"stabilite": 9
+	},
+	"wind_kts": [
+		12,
+		28
+	],
+	"sail_m2": [
+		5.0,
+		8.4
+	],
+	"physics": {
+		"plane_on_mult": 0.88,
+		"speed_mult": 0.95,
+		"drag_mult": 1.02,
+		"turn_mult": 1.0,
+		"jibe_turn_mult": 1.1,
+		"jump_mult": 0.95,
+		"air_lift_mult": 1.0,
+		"control_mult": 1.15,
+		"chop_mult": 0.85,
+		"displacement_mult": 0.85,
+		"default_fin_cm": 40
+	},
+	"tiers": {
+		"club": {
+			"label": "Club",
+			"price_fins": 1500,
+			"construction": "polyester / bois",
+			"weight_kg_delta": 1.2,
+			"speed_mult": 0.97,
+			"drag_mult": 1.04,
+			"plane_on_mult": 1.04,
+			"turn_mult": 0.95,
+			"jump_mult": 0.94
+		},
+		"serie": {
+			"label": "Série",
+			"price_fins": 6000,
+			"construction": "carbone / PVC",
+			"weight_kg_delta": 0.0,
+			"speed_mult": 1.0,
+			"drag_mult": 1.0,
+			"plane_on_mult": 1.0,
+			"turn_mult": 1.0,
+			"jump_mult": 1.0
+		},
+		"pro": {
+			"label": "Pro",
+			"price_fins": 20000,
+			"construction": "carbone full / sandwich",
+			"weight_kg_delta": -0.9,
+			"speed_mult": 1.04,
+			"drag_mult": 0.94,
+			"plane_on_mult": 0.95,
+			"turn_mult": 1.05,
+			"jump_mult": 1.06
+		}
+	}
+}

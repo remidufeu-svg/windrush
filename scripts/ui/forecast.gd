@@ -760,21 +760,21 @@ func _caps_text(ci: CanvasItem, p: Vector2, s: String, sz: float, col: Color, al
 
 func _paint_places(ci: CanvasItem) -> void:
 	var a := clampf((_view_z() - 0.25) / 0.2, 0.0, 1.0)
-	for pl in PLACES:
+	for pl in Terrain.places():
 		_caps_text(ci, _to_px(pl[1]), str(pl[0]).to_upper(), 14.0, Color(ICE, 0.8 * a))
 
 ## Balises de récif et phare (sans cercle autour).
 func _paint_marks(ci: CanvasItem) -> void:
 	# les récifs se lisent par l'eau peu profonde et l'écume du fond de carte : rien autour
-	for b in UITheme.class_const("Terrain", "REEF_BUOYS", []):
+	for b in Terrain.reef_buoys():
 		if b is Vector2:
 			var bp := _to_px(b)
 			var br := 3.6 * _s
 			ci.draw_circle(bp, br + _s, Color(ICE, 0.8), true, -1.0, true)
 			ci.draw_circle(bp, br, NIGHT, true, -1.0, true)
 			ci.draw_line(bp - Vector2(br * 0.9, 0), bp + Vector2(br * 0.9, 0), Color(ICE, 0.7), maxf(1.0, br * 0.6), true)
-	var lh = UITheme.class_const("Terrain", "LIGHTHOUSE", null)
-	if lh is Vector2:
+	var lh := Terrain.lighthouse()
+	if lh != Vector2.INF:
 		ci.draw_circle(_to_px(lh), 3.2 * _s, Color.WHITE, true, -1.0, true)
 
 ## Parcours de régate (mode course seulement) : trajectoire lissée qui contourne chaque bouée
@@ -952,7 +952,7 @@ func _paint_title(ci: CanvasItem, p: Vector2, e: float) -> void:
 	var a := e
 	var fb := UITheme.font_num()
 	var y := p.y + 34.0 * _s
-	_wtext(ci, fb, Vector2(x, y), MAP_NAME.to_upper(), _fs(42), a)
+	_wtext(ci, fb, Vector2(x, y), Terrain.map_name().to_upper(), _fs(42), a)
 	var x2 := p.x - 24.0 * _s * (1.0 - _slide(0.4))
 	_wtext(ci, UITheme.font(), Vector2(x2, y + 34.0 * _s), _mode_label(), _fs(24), a)
 	var kts := float(UITheme.sget("wind_kts", 18.0))

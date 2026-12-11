@@ -1,0 +1,98 @@
+{
+	"_note": "stats : notes de 0 à 10 affichées dans l'écran Matériel. physics : multiplicateurs autour de 1 pour windsurfer.gd (1 = comportement actuel de BABOU SLALOM). tiers : niveaux achetables en FINS, leurs multiplicateurs s'ajoutent (multiplication) à ceux de physics. Rien n'est encore branché.",
+	"id": "foil",
+	"family": "Foil",
+	"name": "BABOU SKYFISH",
+	"tagline": "Vole au-dessus de l'eau dès 8 nœuds, silencieuse, sans clapot.",
+	"shape": {
+		"volume_l": 140,
+		"length_cm": 215,
+		"width_cm": 85,
+		"weight_kg": 8.2,
+		"nose": "court et large",
+		"tail": "arrière très large et carré",
+		"fin": {
+			"type": "foil",
+			"box": "Deep Tuttle",
+			"mast_cm": 95,
+			"front_wing_cm2": 1000,
+			"stab_cm2": 210,
+			"fuselage_cm": 95
+		},
+		"straps": "2 rangs, arrière centré"
+	},
+	"sail_match": "SHOTSAIL FREERIDE ou voile foil (5 à 6 lattes, sans cams)",
+	"stats": {
+		"vitesse_max": 7,
+		"depart_planing": 10,
+		"maniabilite": 5,
+		"saut": 2,
+		"figures": 2,
+		"stabilite": 4
+	},
+	"wind_kts": [
+		8,
+		22
+	],
+	"sail_m2": [
+		5.0,
+		8.4
+	],
+	"physics": {
+		"plane_on_mult": 0.62,
+		"speed_mult": 0.98,
+		"drag_mult": 0.7,
+		"turn_mult": 0.9,
+		"jibe_turn_mult": 0.9,
+		"jump_mult": 0.6,
+		"air_lift_mult": 0.7,
+		"control_mult": 0.9,
+		"chop_mult": 0.2,
+		"displacement_mult": 0.8,
+		"default_fin_cm": 0,
+		"foil": {
+			"takeoff_speed_ms": 4.6,
+			"ride_height_m": 0.55,
+			"touchdown_speed_ms": 3.4,
+			"height_control_mult": 1.0,
+			"breach_crash_kts": 26,
+			"max_wind_kts": 24
+		}
+	},
+	"_note_foil": "Foil : physique nouvelle à écrire (décollage, hauteur de vol, retombée si le foil sort de l'eau). Les multiplicateurs ci-dessus ne valent que pour la phase sur l'eau / transition.",
+	"tiers": {
+		"club": {
+			"label": "Club",
+			"price_fins": 1500,
+			"construction": "polyester / bois",
+			"weight_kg_delta": 1.2,
+			"speed_mult": 0.97,
+			"drag_mult": 1.04,
+			"plane_on_mult": 1.04,
+			"turn_mult": 0.95,
+			"jump_mult": 0.94
+		},
+		"serie": {
+			"label": "Série",
+			"price_fins": 6000,
+			"construction": "carbone / PVC",
+			"weight_kg_delta": 0.0,
+			"speed_mult": 1.0,
+			"drag_mult": 1.0,
+			"plane_on_mult": 1.0,
+			"turn_mult": 1.0,
+			"jump_mult": 1.0
+		},
+		"pro": {
+			"label": "Pro",
+			"price_fins": 20000,
+			"construction": "carbone full / sandwich",
+			"weight_kg_delta": -0.9,
+			"speed_mult": 1.04,
+			"drag_mult": 0.94,
+			"plane_on_mult": 0.95,
+			"turn_mult": 1.05,
+			"jump_mult": 1.06
+		}
+	}
+}

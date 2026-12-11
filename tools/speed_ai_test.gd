@@ -19,6 +19,13 @@ func _process(delta: float) -> void:
 		print("SPD start mode=", main.crowd.mode, " n=", main.crowd._active)
 		return
 	_t += delta
+	var sr0: SpeedRun = main.disc.speed
+	if _t > 8.0 and _t - delta <= 8.0:
+		main.player.pos = Vector3(sr0.a.x + sr0.dir.x * 520.0, 0.0, sr0.a.y + sr0.dir.y * 520.0)
+		sr0._finish(40.0)
+		print("SPD joueur arrivé, u=", sr0.local(main.player.pos).x)
+	if _t > 13.0 and _t - delta <= 13.0:
+		print("SPD joueur après TP : u=", int(sr0.local(main.player.pos).x), " phase=", sr0.phase, " v=", main.player.vh.length())
 	if _t >= _next:
 		_next += 10.0
 		var sr: SpeedRun = main.disc.speed
@@ -29,6 +36,6 @@ func _process(delta: float) -> void:
 			var l := sr.local(w.pos)
 			line += "  [%s %s u=%d y=%d v=%.1f %s best=%.1f]" % [c.pilots[i].nick, c.mem[i].phase, int(l.x), int(l.y), w.vh.length(), w.state_name(), float(c.mem[i].best)]
 		print(line)
-	if _t > 240.0:
+	if _t > 150.0:
 		print("SPD ranking ", main.crowd.speed_ranking())
 		get_tree().quit()

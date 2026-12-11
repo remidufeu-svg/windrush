@@ -28,6 +28,19 @@ var _tumble_off := Vector3.ZERO
 var _tumble_v := Vector3.ZERO
 var _was_fall := false
 var _pov_spray_cd := 0.0
+# sensation de vitesse (3e personne) : suivi collé au rider (sans traîne qui l'éloigne quand
+# on accélère), caméra qui s'abaisse et se rapproche au planing, coups de carène sur le clapot
+var _anchor := Vector3.INF     # position du rider lissée en hauteur seulement
+var _rel := Vector3.ZERO       # décalage caméra -> rider, lissé
+var _look_rel := Vector3.INF   # point visé, relatif au rider, lissé
+var _spd_prev := 0.0
+var _acc_s := 0.0              # accélération lissée (m/s²) : la caméra décroche puis revient
+var _jolt := 0.0               # coup de carène : petit choc vertical amorti
+var _jolt_v := 0.0
+var _jroll := 0.0
+var _jroll_v := 0.0
+var _cam_bank := 0.0           # roulis léger en virage (modes 0 et 1)
+var _wet_cd := 0.0
 
 func _ready() -> void:
 	near = 0.08
@@ -167,6 +180,19 @@ func slam(a: float) -> void:
 	_slam = clampf(maxf(_slam, a * 0.5), 0.0, 1.2)
 	_slam_t = 0.0
 
+## La carène tape une vague de clapot (appelé par Sfx à chaque claquement) : la caméra
+## encaisse un petit choc sec, plus franc à grande vitesse.
+func hull_slap(k: float) -> void:
+	if not Settings.get_q("camera_shake"):
+		return
+	k = clampf(k, 0.0, 1.3)
+	_jolt_v -= k * 0.55
+	_jroll_v += randf_range(-1.0, 1.0) * k * 0.5
+	# grosse gerbe : quelques gouttes sur l'objectif, rarement, et seulement en 3e personne
+	if mode < 3 and k > 0.85 and _wet_cd <= 0.0 and randf() < 0.18 and main != null and main.get("weather") != null:
+		_wet_cd = randf_range(6.0, 12.0)
+		main.weather.splash_wet(0.16 + 0.1 * (k - 0.85))
+
 func impulse(a: float) -> void:
 	_impulse = maxf(_impulse, a)
 	# la caméra encaisse : elle plonge puis remonte
@@ -196,6 +222,14 @@ func reset() -> void:
 	_tumble_t = -1.0
 	_tumble_off = Vector3.ZERO
 	_tumble_a = Vector3.ZERO
+	_anchor = Vector3.INF
+	_look_rel = Vector3.INF
+	_acc_s = 0.0
+	_spd_prev = player.vh.length()
+	_jolt = 0.0
+	_jolt_v = 0.0
+	_jroll = 0.0
+	_jroll_v = 0.0
 
 var _snap := false
 var _pov_q := Basis.IDENTITY
@@ -272,19 +306,26 @@ func follow(dt: float) -> void:
 	var target := player.global_position + Vector3(0, 1.6, 0)
 	# côté au vent (côté du rider), avec une bascule douce à l'empannage et au virement
 	_side_s = lerpf(_side_s, player.side, 1.0 - exp(-1.2 * dt))
+	# au planing la caméra descend vers l'eau et se rapproche : l'eau défile tout près
+	var lowk := player.planing * smoothstep(0.3, 1.0, s01)
+	# accélération lissée : un coup de rafale fait décrocher la caméra, elle revient ensuite
+	var acc := (speed - _spd_prev) / maxf(dt, 0.001)
+	_spd_prev = speed
+	_acc_s = lerpf(_acc_s, clampf(acc, -6.0, 6.0), 1.0 - exp(-3.0 * dt))
+	var acc_back := clampf(_acc_s * 0.16, -0.35, 0.8) * player.planing
 	var desired: Vector3
 	match mode:
 		0:
 			# au planing on reste près du rider : le recul ne grandit presque plus avec la vitesse
-			var dist := 4.1 + s01 * 0.35
+			var dist := 4.1 + s01 * 0.35 - 0.55 * lowk + acc_back
 			# légèrement au vent pour voir la voile de trois quarts
 			# en saut : recul et hauteur pour garder rider, voile et réception dans le cadre
 			dist += 3.2 * _air + 2.6 * _far
-			desired = target + back * dist + side_dir * (_side_s * 1.9 - _turn_lag) + Vector3(0, -0.45 + orbit.y * 4.0 + s01 * 0.15 + 1.9 * _air + 0.9 * _far, 0)
+			desired = target + back * dist + side_dir * (_side_s * 1.9 - _turn_lag) + Vector3(0, -0.45 + orbit.y * 4.0 + s01 * 0.15 - 0.5 * lowk + 1.9 * _air + 0.9 * _far, 0)
 		1:
 			# 3e personne rapprochée : même cadrage que la poursuite, plus près du rider
-			var dist1 := 2.9 + s01 * 0.25 + 2.4 * _air + 2.0 * _far
-			desired = target + back * dist1 + side_dir * (_side_s * 1.4 - _turn_lag * 0.7) + Vector3(0, -0.55 + orbit.y * 3.0 + s01 * 0.1 + 1.4 * _air + 0.7 * _far, 0)
+			var dist1 := 2.9 + s01 * 0.25 - 0.35 * lowk + acc_back * 0.7 + 2.4 * _air + 2.0 * _far
+			desired = target + back * dist1 + side_dir * (_side_s * 1.4 - _turn_lag * 0.7) + Vector3(0, -0.55 + orbit.y * 3.0 + s01 * 0.1 - 0.4 * lowk + 1.4 * _air + 0.7 * _far, 0)
 		2:
 			desired = target + side_dir * player.side * 9.0 + back * 2.0 + Vector3(0, 1.2 + orbit.y * 5.0, 0)
 		_:
@@ -315,12 +356,21 @@ func follow(dt: float) -> void:
 			_bank = lerpf(_bank, -player.roll * 0.8, 1.0 - exp(-6.0 * dt))
 	if "hide_head" in player.rider:
 		player.rider.hide_head = mode == 4 and (intro == null or not intro.active)
+	# point d'ancrage : suit le rider exactement à l'horizontale (avant, la caméra traînait
+	# de ~v/3,6 m derrière lui : à 15 m/s elle reculait de 4 m et le rider rapetissait) ;
+	# en hauteur il est lissé pour ne pas sauter avec la planche sur le clapot
+	var pgp := player.global_position
+	if _anchor == Vector3.INF or _anchor.distance_to(pgp) > 25.0:
+		_anchor = pgp
+	_anchor = Vector3(pgp.x, lerpf(_anchor.y, pgp.y, 1.0 - exp(-4.0 * dt)), pgp.z)
 	if mode >= 3 or _snap:
 		_pos = desired
+		_rel = desired - _anchor
 		_snap = false
 	else:
-		# suivi souple : la caméra traîne un peu derrière la planche (inertie)
-		_pos = _pos.lerp(desired, 1.0 - exp(-(3.6 if mode != 1 else 4.2) * dt))
+		# suivi souple du cadrage (cap, côté, hauteur), mais collé au rider en vitesse
+		_rel = _rel.lerp(desired - _anchor, 1.0 - exp(-(3.6 if mode != 1 else 4.2) * dt))
+		_pos = _anchor + _rel
 	var wh := waves.sample(_pos.x, _pos.z, main.time_s).x
 	_pos.y = maxf(_pos.y, wh + 0.55)
 	# --- chute : départ de la vrille ---
@@ -382,7 +432,14 @@ func follow(dt: float) -> void:
 	# ressort de la plongée à la réception
 	_dip_v += (-_dip * 90.0 - _dip_v * 11.0) * dt
 	_dip += _dip_v * dt
-	var gp := _pos + shake + Vector3(0, _dip, 0)
+	# coups de carène : ressort raide et amorti (choc sec, pas de flottement)
+	_wet_cd -= dt
+	_jolt_v += (-_jolt * 420.0 - _jolt_v * 26.0) * dt
+	_jolt += _jolt_v * dt
+	_jroll_v += (-_jroll * 300.0 - _jroll_v * 22.0) * dt
+	_jroll += _jroll_v * dt
+	var jk := 0.35 if mode == 4 else 1.0
+	var gp := _pos + shake + Vector3(0, _dip + _jolt * jk, 0)
 	# jamais sous l'eau, même avec la plongée de réception et les secousses
 	gp.y = maxf(gp.y, waves.sample(gp.x, gp.z, main.time_s).x + 0.3)
 	global_position = gp
@@ -409,12 +466,15 @@ func follow(dt: float) -> void:
 		if mode == 4:
 			# regard vers l'avant, un peu au vent du mât : la voile reste sur le côté de l'image
 			look += Vector3(cos(ly), 0.0, -sin(ly)) * player.side * 1.2 + Vector3(0, -1.4, 0)
-	# point visé lissé : plus d'à-coups quand la planche tape le clapot
+	# point visé lissé (relatif au rider : plus de retard qui grandit avec la vitesse) :
+	# plus d'à-coups quand la planche tape le clapot
 	if mode < 3:
-		if _look_s == Vector3.INF or _look_s.distance_to(look) > 30.0:
-			_look_s = look
-		_look_s = _look_s.lerp(look, 1.0 - exp(-3.0 * dt))
-		look = _look_s
+		var lr := look - _anchor
+		if _look_rel == Vector3.INF or _look_rel.distance_to(lr) > 30.0:
+			_look_rel = lr
+		_look_rel = _look_rel.lerp(lr, 1.0 - exp(-3.0 * dt))
+		look = _anchor + _look_rel
+		_look_s = look
 	look_at(look, Vector3.UP)
 	if mode == 4 and player.hull != null and (intro == null or not intro.active):
 		# POV : la caméra suit le regard du rider, collée à la planche, y compris en looping,
@@ -427,6 +487,14 @@ func follow(dt: float) -> void:
 		basis = _pov_q
 	else:
 		_pov_ok = false
+	if mode < 3:
+		# virage appuyé à pleine vitesse : l'horizon penche un peu avec la planche
+		var bk := clampf(-player.yaw_rate * speed * 0.006, -0.07, 0.07) * player.planing
+		_cam_bank = lerpf(_cam_bank, bk, 1.0 - exp(-2.5 * dt))
+		rotate_object_local(Vector3.FORWARD, _cam_bank + _jroll * 0.05)
+	if Settings.get_q("camera_shake"):
+		# le choc de carène fait aussi piquer l'image d'un rien
+		rotate_object_local(Vector3.RIGHT, _jolt * 0.9 * jk)
 	if mode == 3:
 		rotate_object_local(Vector3.FORWARD, _bank)
 		# caméra fixée sur perche : elle encaisse le clapot (petits coups en tangage)
@@ -436,7 +504,8 @@ func follow(dt: float) -> void:
 		rotate_object_local(Vector3.UP, _tumble_a.y)
 		rotate_object_local(Vector3.FORWARD, _tumble_a.z)
 	# champ de vision qui s'ouvre fort au planing : c'est lui qui donne la vitesse
-	var fov_t := 56.0 + s01 * 5.0 + player.planing * s01 * 7.0
+	# 56° à l'arrêt -> ~74° lancé à fond : l'eau s'étire sur les bords
+	var fov_t := 56.0 + s01 * 4.0 + player.planing * smoothstep(0.2, 1.0, s01) * 14.0
 	if mode == 3:
 		fov_t = 82.0 + player.planing * s01 * 5.0    # caméra sur perche, grand angle modéré
 	elif mode == 4:

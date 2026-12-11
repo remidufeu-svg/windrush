@@ -252,7 +252,8 @@ void fragment() {
 	}
 	if (vignette_on > 0.5) {
 		float vg = smoothstep(0.3, 0.95, r * (1.0 + 0.15 * abs(c.x)));
-		col *= 1.0 - 0.34 * vg;
+		// lancé à fond le cadre se resserre un peu (tension), sans assombrir le centre
+		col *= 1.0 - (0.34 + 0.14 * speed01) * vg;
 		col = mix(col, col * vec3(0.92, 0.97, 1.04), vg * 0.5);
 	}
 	if (grain_on > 0.5) {

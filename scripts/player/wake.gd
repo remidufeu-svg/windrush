@@ -29,7 +29,8 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 	# point de départ sous la carène (milieu arrière) : le V sort déjà formé de la poupe,
 	# collé aux rails, au lieu de naître un mètre derrière
 	var tail := Vector2(p.x + back.x * 0.35, p.z + back.z * 0.35)
-	var force := clampf((speed - 0.5) / 6.0, 0.0, 1.0)
+	# lancé à fond le sillage creuse et blanchit plus (jusqu'à x1,5 vers 30 nœuds)
+	var force := clampf((speed - 0.5) / 6.0, 0.0, 1.0) * (1.0 + 0.5 * smoothstep(8.0, 16.0, speed))
 	if not active:
 		_gap = true
 	if active and force > 0.0 and tail.distance_to(_last) > SPACING:

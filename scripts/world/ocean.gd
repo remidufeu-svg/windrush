@@ -20,6 +20,15 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 	mat.set_shader_parameter("depth_tex", terrain.depth_tex)
 	var r := terrain.depth_rect()
 	mat.set_shader_parameter("depth_rect", Vector4(r.position.x, r.position.y, r.size.x, r.size.y))
+	# Dakala : lagon sans houle, eau claire ; Atlantique plus bleu que la Manche
+	if terrain.lagoon_tex != null:
+		mat.set_shader_parameter("lagoon_tex", terrain.lagoon_tex)
+		mat.set_shader_parameter("lagoon_on", 1.0)
+		mat.set_shader_parameter("deep_col", Color(0.006, 0.04, 0.085))
+		mat.set_shader_parameter("mid_col", Color(0.012, 0.1, 0.15))
+		mat.set_shader_parameter("shallow_col", Color(0.07, 0.45, 0.47))
+		mat.set_shader_parameter("inscatter", Color(0.02, 0.22, 0.34))
+		mat.set_shader_parameter("sss_col", Color(0.05, 0.32, 0.32))
 	mat.set_shader_parameter("gust_tex", wind.tex)
 	mat.set_shader_parameter("gust_tile", Wind.TILE)
 	mat.set_shader_parameter("micro_a", _normal_noise(1, 0.02, 256))
@@ -29,7 +38,7 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 	mat.set_shader_parameter("smooth_tex", _smooth_noise())
 	# récifs : la houle y déferle (écume calculée dans le shader)
 	var rf := PackedVector4Array()
-	for reef: Vector4 in Terrain.REEFS:
+	for reef: Vector4 in Terrain.reefs():
 		rf.append(reef)
 	while rf.size() < 4:
 		rf.append(Vector4(0, 0, 0, 0))
@@ -183,6 +192,13 @@ func update_waves() -> void:
 	mat.set_shader_parameter("wind_dir", Settings.wind_to_dir())
 	mat.set_shader_parameter("wind_ms", Settings.wind_ms())
 	mat.set_shader_parameter("gust_amount", Settings.gust_pct / 100.0)
+	# perfs : fond invisible sous l'eau -> rendu simplifié du terrain (marge : groupes de vagues et
+	# vagues de bord peuvent dépasser la somme des amplitudes de 60 %)
+	if terrain and terrain.material:
+		var amp := 0.0
+		for a: Vector4 in waves.a_list:
+			amp += maxf(a.w, 0.0)
+		terrain.material.set_shader_parameter("deep_cut", -1000.0 if waves.giga > 0.0 else -(amp * 1.6 + 2.5))
 
 func apply_settings() -> void:
 	build_mesh(int(Settings.get_q("ocean_detail")))
@@ -205,6 +221,8 @@ func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 	mat.set_shader_parameter("gust_offset", wind.offset())
 	mat.set_shader_parameter("sun_dir", sun_dir)
 
+var _cl_set := false
+
 ## Reflet de la voile et du rider du joueur (rayon réfléchi analytique dans ocean.gdshader)
 ## et force du soleil pour les pointes des vaguelettes. Appelé chaque image par main.
 func update_rig_reflect(pl: Node3D, sky: SkyEnv) -> void:
@@ -214,6 +232,23 @@ func update_rig_reflect(pl: Node3D, sky: SkyEnv) -> void:
 		if not sky.sun.visible:
 			sk = 0.0
 		mat.set_shader_parameter("sun_k", sk)
+		# reflet du soleil sur l'eau à la couleur de la lumière (orangé au coucher)
+		var lc := sky.sun.light_color
+		mat.set_shader_parameter("sun_col", Color(lc.r, lc.g * 0.97, lc.b * 0.92))
+	# ombres des nuages sur la mer : mêmes cartes, couverture et dérive que le ciel
+	if sky != null and sky.sky_mat != null:
+		var sm := sky.sky_mat
+		if not _cl_set:
+			_cl_set = true
+			mat.set_shader_parameter("cl_noise", sm.get_shader_parameter("cloud_noise"))
+			mat.set_shader_parameter("cl_shape", sm.get_shader_parameter("cloud_shape"))
+		var con = sm.get_shader_parameter("clouds_on")
+		var cov = sm.get_shader_parameter("cover")
+		var on_k := 1.0 if con == null else float(con)
+		mat.set_shader_parameter("cl_cover", (0.0 if cov == null else float(cov)) * on_k * (1.0 if Settings.q.get("cloud_shadows", true) else 0.0))
+		var csp = sm.get_shader_parameter("cloud_speed")
+		if csp != null:
+			mat.set_shader_parameter("cl_speed", float(csp))
 	var rig = pl.get("rig") if pl != null else null
 	var on: bool = pl != null and pl.is_visible_in_tree() and rig != null and rig.is_visible_in_tree() \
 		and Settings.q.get("rig_reflect", true) and Settings.get_q("ocean_refraction")

@@ -119,6 +119,11 @@ func _target() -> Dictionary:
 		cover = lerpf(sk[0], 1.0, grain_k * 0.6)
 		dark = lerpf(sk[1], maxf(sk[1], 0.6), grain_k * 0.6)
 		rain = maxf(sk[2], 0.6 * smoothstep(0.35, 0.8, grain_k)) if ciel > 1 else 0.0
+	elif ciel == 0 and storm <= 0.0 and Terrain.is_dakala():
+		# Dakala : alizé du désert, grand soleil même à 30 nds ; ciel voilé seulement sous un grain
+		cover = lerpf(0.2, 0.75, grain_k)
+		dark = lerpf(0.0, 0.35, grain_k)
+		rain = 0.0
 	return {
 		"kts": base_kts * (1.0 + 0.35 * g),
 		"gust": minf(base_gust + 15.0 * g, 35.0),

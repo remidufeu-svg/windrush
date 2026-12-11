@@ -218,6 +218,8 @@ static func _build_board_raw(accent: Color, fin_cm: float = 44.0, model: String 
 	st_fin.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_build_fin(st_fin, fin_cm)
 	_commit(st_fin, mesh, carbon_material(5.2, true))
+	# nommé : Windsurfer le masque quand il est sous l'eau (sinon trait fin vu à travers la mer)
+	mesh.surface_set_name(mesh.get_surface_count() - 1, "fin")
 
 	var st_hw := SurfaceTool.new()
 	st_hw.begin(Mesh.PRIMITIVE_TRIANGLES)

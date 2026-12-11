@@ -3,6 +3,94 @@ extends Node3D
 ## Baie bretonne générée par code : plage de sable au centre, côte rocheuse de granit,
 ## falaise haute à l'est, cap plus bas à l'ouest, îlot du phare et roches au large.
 ## Nord = -Z (la mer), la plage est à z ≈ 0.
+## Deux maps : "frenetrat" (cette côte, ex-Baie du Phare) et "dakala" (désert, lagon et dune,
+## relief dans scripts/world/dakala.gd). La map se choisit dans le menu Jouer ; en changer
+## recharge toute la scène (main.switch_map).
+
+const DK := preload("res://scripts/world/dakala.gd")
+const MAP_CFG := "user://map.cfg"
+const MAP_NAMES := {"frenetrat": "Frénétrat", "dakala": "Dakala"}
+static var map_id := ""
+static var _dk := false
+## Page du menu à rouvrir une fois la nouvelle map chargée ("" = accueil).
+static var pending_page := ""
+
+## Map choisie la dernière fois (Frénétrat par défaut).
+static func load_choice() -> void:
+	if map_id != "":
+		return
+	var cf := ConfigFile.new()
+	var id := "frenetrat"
+	if cf.load(MAP_CFG) == OK:
+		id = str(cf.get_value("map", "id", "frenetrat"))
+	_set_id(id)
+
+static func set_map(id: String) -> void:
+	_set_id(id)
+	var cf := ConfigFile.new()
+	cf.set_value("map", "id", map_id)
+	cf.save(MAP_CFG)
+
+static func _set_id(id: String) -> void:
+	map_id = id if MAP_NAMES.has(id) else "frenetrat"
+	_dk = map_id == "dakala"
+
+static func is_dakala() -> bool:
+	return _dk
+
+static func map_name() -> String:
+	if map_id == "":
+		load_choice()
+	return str(MAP_NAMES.get(map_id, "Frénétrat"))
+
+## Listes du décor de la map en cours (vides sur Dakala : ni récifs ni phare).
+static func reefs() -> Array:
+	return [] if _dk else REEFS
+static func rocks() -> Array:
+	return [] if _dk else ROCKS
+static func reef_heads() -> Array:
+	return [] if _dk else REEF_HEADS
+static func reef_buoys() -> Array:
+	return [] if _dk else REEF_BUOYS
+## Balises (x, z, type IALA) : Dakala = dangers isolés sur les bancs, cardinales de part et d'autre de la passe.
+static func beacons() -> Array:
+	if _dk:
+		return [Vector3(-470.0, -560.0, 0.0), Vector3(300.0, -620.0, 0.0), Vector3(335.0, -790.0, 2.0), Vector3(525.0, -790.0, 4.0)]
+	return BEACONS
+static func lighthouse() -> Vector2:
+	return Vector2.INF if _dk else LIGHTHOUSE
+
+## Noms de lieux de la carte des prévisions : [texte, position (x, z)].
+static func places() -> Array:
+	if _dk:
+		return [["lagon", Vector2(-60.0, -380.0)], ["dune blanche", Vector2(-40.0, -830.0)],
+			["la passe", Vector2(520.0, -820.0)], ["estran", Vector2(480.0, -90.0)],
+			["îlot", Vector2(-300.0, -300.0)], ["pleine mer", Vector2(0.0, -1300.0)],
+			["mesas", Vector2(-700.0, 430.0)]]
+	return [["plage", Vector2(0.0, 40.0)], ["phare", Vector2(432.0, -790.0)],
+		["falaises", Vector2(880.0, -250.0)], ["pointe ouest", Vector2(-720.0, -200.0)],
+		["récif", Vector2(-330.0, -330.0)], ["récif", Vector2(190.0, -400.0)],
+		["au large", Vector2(0.0, -1450.0)]]
+
+## Départ du mode libre (Dakala : dans le lagon, la dune en face).
+static func free_spawn_pos() -> Vector3:
+	return Vector3(-80.0, 0.0, -250.0) if _dk else Vector3(-96.0, 0.0, -95.0)
+
+## Départ du STORM CHALLENGE (Dakala : côté pleine mer, devant la plage de la flèche).
+static func storm_spawn(fallback: Vector3) -> Vector3:
+	return Vector3(-260.0, 0.0, -1010.0) if _dk else fallback
+
+## Zone des parcours de course : [centre souhaité, coin min, coin max] (x, z).
+## Zone de navigation des IA du mode libre : Rect2 (x, z).
+static func ai_box() -> Rect2:
+	if _dk:
+		return Rect2(-600.0, -700.0, 1200.0, 620.0)
+	return Rect2(-900.0, -1200.0, 1800.0, 1080.0)
+
+static func race_area(prefer: Vector2, bay_min: Vector2, bay_max: Vector2) -> Array:
+	if _dk:
+		return [Vector2(0.0, -400.0), Vector2(-620.0, -740.0), Vector2(620.0, -60.0)]
+	return [prefer, bay_min, bay_max]
 
 const X0 := -1700.0
 const X1 := 1700.0
@@ -104,6 +192,8 @@ func depth_rect() -> Rect2:
 	return Rect2(X0, Z0, X1 - X0, Z1 - Z0)
 
 func shore_z(x: float) -> float:
+	if _dk:
+		return DK.shore_z(x)
 	var ax := absf(x)
 	var cap := smoothstep(250.0, 640.0, ax)
 	var e := -360.0 if x > 0.0 else -290.0
@@ -116,6 +206,8 @@ func shore_z(x: float) -> float:
 ## Trait de côte lissé (sans les criques) : les vagues de bord se réfractent et suivent
 ## la forme générale de la baie, pas chaque petite découpe des rochers.
 func shore_smooth_z(x: float) -> float:
+	if _dk:
+		return DK.ocean_z_smooth(x)
 	var ax := absf(x)
 	var cap := smoothstep(250.0, 640.0, ax)
 	var e := -360.0 if x > 0.0 else -290.0
@@ -127,6 +219,8 @@ func shore_smooth_z(x: float) -> float:
 ## Largeur de la zone de vagues de bord (m depuis la côte) : varie le long du littoral,
 ## de ~150 m (pointes, fonds qui tombent vite) à ~800 m (bancs de sable qui portent loin).
 func surf_width(x: float, z: float) -> float:
+	if _dk:
+		return maxf(DK.surf_width(x, z), 120.0)
 	var n := noise3.get_noise_1d(x * 0.09 + 2600.0) * 0.6 + noise.get_noise_1d(x * 0.35 + 410.0) * 0.4
 	var w := lerpf(150.0, 800.0, smoothstep(-0.4, 0.45, n))
 	# devant la plage, le banc de sable porte toujours les vagues assez loin
@@ -179,6 +273,8 @@ func wall_taper(x: float) -> float:
 	return smoothstep(WALL_X0, WALL_X0 + 40.0, ax) * (1.0 - smoothstep(WALL_X1 - 50.0, WALL_X1, ax))
 
 func height(x: float, z: float) -> float:
+	if _dk:
+		return DK.height(x, z)
 	return _height(x, z, CLIFF_RECESS)
 
 ## recess : recul de la rampe de falaise sous la paroi (0 = profil « vrai » de la paroi).
@@ -261,8 +357,14 @@ func slope_at(x: float, z: float) -> float:
 	return Vector2(hx, hz).length() / 4.0
 
 func build() -> void:
+	if map_id == "":
+		load_choice()
 	_build_depth()
 	_build_map()
+	if _dk:
+		_build_lagoon()
+		_build_mesh_dk()
+		return
 	_needle_cap = 2.5
 	_build_mesh()
 	_build_cliffs()
@@ -286,6 +388,9 @@ func _build_map() -> void:
 		for i in DEPTH_W:
 			var h := depth_img.get_pixel(i, j).r
 			var c: Color
+			if _dk:
+				map_img.set_pixel(i, j, _map_col_dk(i, j, h))
+				continue
 			if h < 0.0:
 				var t := clampf(-h / 22.0, 0.0, 1.0)
 				c = Color(0.36, 0.62, 0.66).lerp(Color(0.08, 0.2, 0.3), sqrt(t))
@@ -540,3 +645,134 @@ static func _find(dir: String, keys: Array) -> String:
 			if f.find(k) >= 0:
 				return dir.path_join(f)
 	return ""
+
+# --- Dakala -----------------------------------------------------------------------
+
+## Lagon pour la mer : r = lagon (ni houle ni vagues de bord), g = clarté de l'eau.
+var lagoon_img: Image
+var lagoon_tex: ImageTexture
+
+func _build_lagoon() -> void:
+	lagoon_img = Image.create(DEPTH_W, DEPTH_H, false, Image.FORMAT_RG8)
+	for j in DEPTH_H:
+		var z := lerpf(Z0, Z1, float(j) / float(DEPTH_H - 1))
+		for i in DEPTH_W:
+			var x := lerpf(X0, X1, float(i) / float(DEPTH_W - 1))
+			var m: Vector2 = DK.lagoon_mask(x, z)
+			lagoon_img.set_pixel(i, j, Color(m.x, m.y, 0.0))
+	lagoon_tex = ImageTexture.create_from_image(lagoon_img)
+
+## Part de lagon au point (0 au large, 1 dans le lagon) ; toujours 0 sur Frénétrat.
+func lagoon_at(x: float, z: float) -> float:
+	if lagoon_img == null:
+		return 0.0
+	var u := (x - X0) / (X1 - X0) * float(DEPTH_W - 1)
+	var v := (z - Z0) / (Z1 - Z0) * float(DEPTH_H - 1)
+	if u < 0.0 or v < 0.0 or u > DEPTH_W - 1 or v > DEPTH_H - 1:
+		return 0.0
+	var i := int(u)
+	var j := int(v)
+	var fu := u - i
+	var fv := v - j
+	var i1 := mini(i + 1, DEPTH_W - 1)
+	var j1 := mini(j + 1, DEPTH_H - 1)
+	return lerpf(lerpf(lagoon_img.get_pixel(i, j).r, lagoon_img.get_pixel(i1, j).r, fu),
+		lerpf(lagoon_img.get_pixel(i, j1).r, lagoon_img.get_pixel(i1, j1).r, fu), fv)
+
+## Couleurs de la carte (prévisions) : mer bleue, lagon turquoise, sable, mesas ocre.
+func _map_col_dk(i: int, j: int, h: float) -> Color:
+	var x := lerpf(X0, X1, float(i) / float(DEPTH_W - 1))
+	var z := lerpf(Z0, Z1, float(j) / float(DEPTH_H - 1))
+	if h < 0.0:
+		var lg: float = DK.lagoon_mask(x, z).x
+		var t := clampf(-h / 22.0, 0.0, 1.0)
+		var sea := Color(0.2, 0.52, 0.66).lerp(Color(0.04, 0.17, 0.34), sqrt(t))
+		var lag := Color(0.42, 0.78, 0.74).lerp(Color(0.22, 0.62, 0.66), clampf(-h / 7.0, 0.0, 1.0))
+		var c := sea.lerp(lag, lg)
+		return c.lerp(Color(0.33, 0.45, 0.3), DK.green(x, z) * 0.55 * (1.0 - clampf(-h / 2.0, 0.0, 1.0)))
+	var gx := 0.0
+	if i > 0 and i < DEPTH_W - 1:
+		gx = absf(depth_img.get_pixel(i + 1, j).r - depth_img.get_pixel(i - 1, j).r)
+	var gz := 0.0
+	if j > 0 and j < DEPTH_H - 1:
+		gz = absf(depth_img.get_pixel(i, j + 1).r - depth_img.get_pixel(i, j - 1).r)
+	var steep := clampf((gx + gz) / 10.0, 0.0, 1.0)
+	var c2 := Color(0.86, 0.78, 0.64).lerp(Color(0.72, 0.6, 0.47), clampf(h / 60.0, 0.0, 1.0))
+	c2 = c2.lerp(Color(0.6, 0.46, 0.36), steep * 0.8)
+	c2 = c2.lerp(Color(0.95, 0.93, 0.88), DK.dune_k(x, z))
+	return c2.lerp(Color(0.45, 0.5, 0.33), DK.green(x, z) * 0.6)
+
+## Axe du maillage de Dakala : pas fin au centre (lagon, dune, mesas proches), large au loin.
+static func _axis_dk(a0: float, a1: float, c0: float, c1: float, step_in: float, step_out: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var v := a0
+	while v < a1:
+		out.append(v)
+		var inside := v >= c0 and v < c1
+		var st := step_in if inside else step_out
+		if not inside and v < c0 and v + st > c0:
+			st = c0 - v
+		v += maxf(st, 1.0)
+	out.append(a1)
+	return out
+
+func _build_mesh_dk() -> void:
+	var xs := _axis_dk(-3400.0, 3400.0, -1050.0, 1050.0, 8.5, 90.0)
+	var zs := PackedFloat32Array()
+	# au nord, fond marin vu à travers l'eau : pas plus lâche
+	for z in _axis_dk(-1700.0, 3300.0, -1080.0, 780.0, 8.5, 90.0):
+		if z < -1080.0 and zs.size() > 0 and z - zs[zs.size() - 1] < 30.0:
+			continue
+		zs.append(z)
+	var nx := xs.size()
+	var nz := zs.size()
+	var hs := PackedFloat32Array()
+	hs.resize(nx * nz)
+	for j in nz:
+		for i in nx:
+			hs[j * nx + i] = height(xs[i], zs[j])
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	verts.resize(nx * nz)
+	norms.resize(nx * nz)
+	cols.resize(nx * nz)
+	for j in nz:
+		for i in nx:
+			var k := j * nx + i
+			var x := xs[i]
+			var z := zs[j]
+			verts[k] = Vector3(x, hs[k], z)
+			var il := maxi(i - 1, 0)
+			var ir := mini(i + 1, nx - 1)
+			var jd := maxi(j - 1, 0)
+			var ju := mini(j + 1, nz - 1)
+			var dx := (hs[j * nx + ir] - hs[j * nx + il]) / maxf(xs[ir] - xs[il], 0.01)
+			var dz := (hs[ju * nx + i] - hs[jd * nx + i]) / maxf(zs[ju] - zs[jd], 0.01)
+			norms[k] = Vector3(-dx, 1.0, -dz).normalized()
+			# r = mesa (roche en strates), g = bruit, b = vert (algues, végétation), a = dune blanche
+			cols[k] = Color(DK.mesa_k(x, z), noise2.get_noise_2d(x * 3.0, z * 3.0) * 0.5 + 0.5, DK.green(x, z), DK.dune_k(x, z))
+	var idx := PackedInt32Array()
+	for j in nz - 1:
+		for i in nx - 1:
+			var a := j * nx + i
+			var b := a + 1
+			var c := a + nx
+			var d := c + 1
+			idx.append_array([a, b, c, b, d, c])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	material = ShaderMaterial.new()
+	material.shader = load("res://shaders/terrain_dakala.gdshader")
+	mesh.surface_set_material(0, material)
+	mesh_inst = MeshInstance3D.new()
+	mesh_inst.mesh = mesh
+	mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mesh_inst)
+	_load_textures()
