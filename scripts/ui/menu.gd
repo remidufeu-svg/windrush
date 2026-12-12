@@ -482,12 +482,13 @@ func _open_modes() -> void:
 const MAPS := [
 	["frenetrat", "FRÉNÉTRAT", "Côte normande : falaises de craie, récifs, phare et houle du large qui déferle au bord.", "res://assets/ui/preview_free.jpg"],
 	["dakala", "DAKALA", "Désert et lagon turquoise : eau plate à clapot court dans la baie, mer formée au large, dune et mesas.", "res://assets/ui/preview_dakala.jpg"],
+	["hookoka", "HOOKOKA", "Spot tropical, niveau difficile : grosse houle qui casse sur le récif, criques de lave noire, montagne au loin.", "res://assets/ui/preview_hookoka.jpg"],
 ]
 
 func _open_maps() -> void:
 	_show(Page.MAPS)
 
-## Choix de la map : deux grandes vignettes. Changer de map recharge la scène (relief, mer, carte).
+## Choix de la map : une grande vignette par map. Changer de map recharge la scène (relief, mer, carte).
 func _make_maps() -> Control:
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -503,7 +504,7 @@ func _make_maps() -> Control:
 	v.add_child(_spacer(8))
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(520), vp.y * 0.5)
-	var cw := minf(ch * 1.15, (vp.x - _p(220) - _p(18)) / 2.0)
+	var cw := minf(ch * 1.15, (vp.x - _p(220) - _p(18) * (MAPS.size() - 1)) / float(MAPS.size()))
 	_map_cards.clear()
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(18)))

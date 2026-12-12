@@ -537,7 +537,8 @@ func _draw_energy(vp: Vector2) -> void:
 		var sx0 := x + (sw + gap) * i
 		var bg := PackedVector2Array([Vector2(sx0 + sk, y - sh), Vector2(sx0 + sw + sk, y - sh), Vector2(sx0 + sw - sk, y), Vector2(sx0 - sk, y)])
 		draw_colored_polygon(bg, Color(1, 1, 1, (0.16 + 0.2 * (1.0 - blink) * float(out)) * a2))
-		if f > 0.0:
+		# segment presque vide : polygone trop fin, la triangulation de Godot échoue
+		if sw * f >= 0.75:
 			var fx := sx0 + sw * f
 			var fg := PackedVector2Array([Vector2(sx0 + sk, y - sh), Vector2(fx + sk, y - sh), Vector2(fx - sk, y), Vector2(sx0 - sk, y)])
 			draw_colored_polygon(fg, Color(1, 1, 1, (0.85 + 0.15 * _en_flash) * a2))
@@ -808,7 +809,7 @@ func _draw_prompt(vp: Vector2) -> void:
 		return PackedVector2Array([Vector2(x0 + sk, y0), Vector2(x1 + sk, y0), Vector2(x1 - sk, y1), Vector2(x0 - sk, y1)])
 	var box: PackedVector2Array = para.call(c.x - hw, c.x + hw, c.y - hh, c.y + hh)
 	draw_colored_polygon(box, Color(0.0, 0.03, 0.08, 0.45 * a))
-	if fill > 0.005:
+	if 2.0 * hw * fill >= 0.75:
 		draw_colored_polygon(para.call(c.x - hw, c.x - hw + 2.0 * hw * fill, c.y - hh, c.y + hh), Color(1, 1, 1, 0.28 * a))
 	if cur.has("sweet"):
 		# zone parfaite de la jauge de saut, en bout de course

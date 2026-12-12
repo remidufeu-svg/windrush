@@ -1,17 +1,21 @@
 class_name Terrain
 extends Node3D
-## Baie bretonne générée par code : plage de sable au centre, côte rocheuse de granit,
-## falaise haute à l'est, cap plus bas à l'ouest, îlot du phare et roches au large.
+## Frénétrat, côte de craie normande générée par code (relief dans scripts/world/frenetrat.gd) :
+## grande plage au centre, pointe d'Amont à l'ouest et pointe du Phare à l'est, anse des Galets
+## et plage de l'Est, île du phare au bout de la chaussée, récifs au pied des pointes.
 ## Nord = -Z (la mer), la plage est à z ≈ 0.
 ## Deux maps : "frenetrat" (cette côte, ex-Baie du Phare) et "dakala" (désert, lagon et dune,
 ## relief dans scripts/world/dakala.gd). La map se choisit dans le menu Jouer ; en changer
 ## recharge toute la scène (main.switch_map).
 
 const DK := preload("res://scripts/world/dakala.gd")
+const HK := preload("res://scripts/world/hookoka.gd")
+const FR := preload("res://scripts/world/frenetrat.gd")
 const MAP_CFG := "user://map.cfg"
-const MAP_NAMES := {"frenetrat": "Frénétrat", "dakala": "Dakala"}
+const MAP_NAMES := {"frenetrat": "Frénétrat", "dakala": "Dakala", "hookoka": "Hookoka"}
 static var map_id := ""
 static var _dk := false
+static var _hk := false
 ## Page du menu à rouvrir une fois la nouvelle map chargée ("" = accueil).
 static var pending_page := ""
 
@@ -34,9 +38,14 @@ static func set_map(id: String) -> void:
 static func _set_id(id: String) -> void:
 	map_id = id if MAP_NAMES.has(id) else "frenetrat"
 	_dk = map_id == "dakala"
+	_hk = map_id == "hookoka"
 
 static func is_dakala() -> bool:
 	return _dk
+
+## Hookoka : spot de vagues tropical (relief dans scripts/world/hookoka.gd).
+static func is_hookoka() -> bool:
+	return _hk
 
 static func map_name() -> String:
 	if map_id == "":
@@ -45,13 +54,13 @@ static func map_name() -> String:
 
 ## Listes du décor de la map en cours (vides sur Dakala : ni récifs ni phare).
 static func reefs() -> Array:
-	return [] if _dk else REEFS
+	return [] if _dk or _hk else REEFS
 static func rocks() -> Array:
-	return [] if _dk else ROCKS
+	return [] if _dk or _hk else ROCKS
 static func reef_heads() -> Array:
-	return [] if _dk else REEF_HEADS
+	return [] if _dk or _hk else REEF_HEADS
 static func reef_buoys() -> Array:
-	return [] if _dk else REEF_BUOYS
+	return [] if _dk or _hk else REEF_BUOYS
 ## Balises (x, z, type IALA) : Dakala = dangers isolés sur les bancs, cardinales de part et d'autre de la passe.
 static func beacons() -> Array:
 	if _dk:
@@ -64,40 +73,62 @@ static func beacons() -> Array:
 			out.append(Vector3(c.x + c.y - 14.0, zc, 5.0))
 			out.append(Vector3(c.x - c.y + 14.0, zc, 6.0))
 		return out
+	if _hk:
+		# passes du récif (IALA A, en entrant du large cap au sud) : rouge à l'est, vert à l'ouest
+		var hk_out: Array = []
+		for g: Vector2 in HK.GAPS:
+			var zr := HK.reef_z(g.x)
+			hk_out.append(Vector3(g.x + g.y * 0.75, zr - 25.0, 5.0))
+			hk_out.append(Vector3(g.x - g.y * 0.75, zr - 25.0, 6.0))
+		return hk_out
 	return BEACONS
 static func lighthouse() -> Vector2:
-	return Vector2.INF if _dk else LIGHTHOUSE
+	return Vector2.INF if _dk or _hk else LIGHTHOUSE
 
 ## Noms de lieux de la carte des prévisions : [texte, position (x, z)].
 static func places() -> Array:
+	if _hk:
+		return [["plage", Vector2(-40.0, 60.0)], ["le récif", Vector2(150.0, -380.0)],
+			["passe ouest", Vector2(-300.0, -470.0)], ["passe est", Vector2(430.0, -440.0)],
+			["pointe ouest", Vector2(-780.0, -260.0)], ["pointe est", Vector2(720.0, -200.0)],
+			["au large", Vector2(0.0, -1300.0)]]
 	if _dk:
 		return [["lagon", Vector2(-60.0, -380.0)], ["dune blanche", Vector2(-40.0, -830.0)],
 			["la passe", Vector2(520.0, -820.0)], ["estran", Vector2(480.0, -90.0)],
 			["îlot", Vector2(-300.0, -300.0)], ["pleine mer", Vector2(0.0, -1300.0)],
 			["mesas", Vector2(-750.0, 420.0)]]
-	return [["plage", Vector2(0.0, 40.0)], ["phare", Vector2(432.0, -790.0)],
-		["falaises", Vector2(880.0, -250.0)], ["pointe ouest", Vector2(-720.0, -200.0)],
-		["récif", Vector2(-330.0, -330.0)], ["récif", Vector2(190.0, -400.0)],
-		["au large", Vector2(0.0, -1450.0)]]
+	return [["plage", Vector2(-20.0, 40.0)], ["phare", Vector2(560.0, -1000.0)],
+		["pointe du Phare", Vector2(590.0, -540.0)], ["pointe d'Amont", Vector2(-700.0, -560.0)],
+		["anse des Galets", Vector2(-465.0, -290.0)], ["plage de l'Est", Vector2(800.0, -290.0)],
+		["la chaussée", Vector2(610.0, -760.0)], ["les Ormes", Vector2(-300.0, -600.0)],
+		["au large", Vector2(0.0, -1350.0)]]
 
 ## Départ du mode libre (Dakala : dans le lagon, la dune en face).
 static func free_spawn_pos() -> Vector3:
+	if _hk:
+		return Vector3(60.0, 0.0, -600.0)
 	return Vector3(-80.0, 0.0, -250.0) if _dk else Vector3(-96.0, 0.0, -95.0)
 
 ## Départ du STORM CHALLENGE (Dakala : côté pleine mer, devant la plage de la flèche).
 static func storm_spawn(fallback: Vector3) -> Vector3:
+	if _hk:
+		return Vector3(-60.0, 0.0, -680.0)
 	return Vector3(-260.0, 0.0, -1010.0) if _dk else fallback
 
 ## Zone des parcours de course : [centre souhaité, coin min, coin max] (x, z).
 ## Zone de navigation des IA du mode libre : Rect2 (x, z).
 static func ai_box() -> Rect2:
+	if _hk:
+		return Rect2(-1100.0, -1350.0, 2200.0, 800.0)
 	if _dk:
 		return Rect2(-950.0, -660.0, 1850.0, 600.0)
-	return Rect2(-900.0, -1200.0, 1800.0, 1080.0)
+	return Rect2(-760.0, -1150.0, 1480.0, 1030.0)
 
 static func race_area(prefer: Vector2, bay_min: Vector2, bay_max: Vector2) -> Array:
 	if _dk:
 		return [Vector2(-60.0, -380.0), Vector2(-1000.0, -720.0), Vector2(950.0, -40.0)]
+	if _hk:
+		return [Vector2(0.0, -880.0), Vector2(-1100.0, -1350.0), Vector2(1100.0, -580.0)]
 	return [prefer, bay_min, bay_max]
 
 const X0 := -1700.0
@@ -107,61 +138,67 @@ const Z1 := 900.0
 const DEPTH_W := 384
 const DEPTH_H := 294
 
-## Îlot du phare et cailloux : (x, z, rayon, hauteur)
+## Aiguilles et cailloux : (x, z, rayon, hauteur) ; aiguille si hauteur > 0,6 x rayon.
+## L'île du phare est un relief à part (FR.isle_height).
 const ROCKS := [
-	Vector4(430.0, -720.0, 60.0, 10.0),
-	Vector4(372.0, -650.0, 18.0, 5.5),
-	Vector4(505.0, -795.0, 15.0, 4.5),
-	Vector4(-385.0, -520.0, 24.0, 5.5),
-	Vector4(-330.0, -560.0, 9.0, 3.5),
-	Vector4(235.0, -540.0, 10.0, 4.0),
-	Vector4(-60.0, -980.0, 12.0, 4.0),
-	# aiguilles de granit au pied des falaises
-	Vector4(612.0, -398.0, 9.0, 14.0),
-	Vector4(676.0, -384.0, 6.0, 9.0),
-	Vector4(822.0, -425.0, 11.0, 16.0),
-	Vector4(-522.0, -262.0, 8.0, 7.0),
-	Vector4(-598.0, -306.0, 5.5, 5.0),
+	# aiguilles de craie au bout des pointes
+	Vector4(607.0, -652.0, 8.0, 15.0),
+	Vector4(657.0, -586.0, 6.0, 9.0),
+	Vector4(-704.0, -662.0, 7.0, 10.0),
+	Vector4(-398.0, -400.0, 6.0, 7.0),
+	# cailloux autour de l'île et dans l'anse de l'ouest
+	Vector4(494.0, -986.0, 11.0, 4.5),
+	Vector4(768.0, -818.0, 9.0, 3.0),
+	Vector4(-960.0, -545.0, 10.0, 4.0),
 ]
-const LIGHTHOUSE := Vector2(432.0, -722.0)
-## Récifs du large (« remontées rocheuses ») : (x, z, rayon, profondeur au sommet du plateau).
+## Phare : au sommet de la tête de l'île.
+const LIGHTHOUSE := Vector2(548.0, -935.0)
+## Récifs (« remontées rocheuses ») : (x, z, rayon, profondeur au sommet du plateau).
+## Chaussées dans le prolongement des deux pointes, plateau des Ormes sur le haut-fond de l'ouest.
 const REEFS := [
-	Vector4(-330.0, -400.0, 55.0, 0.8),    # R1 : ~385 m du départ, à l'ouest de la zone de nav
-	Vector4(190.0, -470.0, 50.0, 0.9),     # R2 : ~470 m du départ, à l'est
-	Vector4(650.0, -1020.0, 60.0, 0.7),    # R3 : au large, derrière le phare
+	Vector4(574.0, -694.0, 40.0, 1.1),     # chaussée du Phare, entre la pointe et l'île
+	Vector4(561.0, -772.0, 42.0, 0.9),
+	Vector4(552.0, -846.0, 32.0, 1.0),
+	Vector4(-714.0, -702.0, 42.0, 1.0),    # chaussée d'Amont, au large de la pointe ouest
+	Vector4(-748.0, -778.0, 44.0, 1.3),
+	Vector4(-768.0, -846.0, 32.0, 1.6),
+	Vector4(-300.0, -560.0, 52.0, 0.8),    # les Ormes, haut-fond isolé de l'ouest de la baie
 ]
 ## Têtes de roche qui découvrent sur les récifs (x, z, rayon, hauteur) : assez larges pour
 ## que l'image de profondeur (~9 m/pixel) les voie, donc solides pour la planche.
 const REEF_HEADS := [
-	Vector4(-342.0, -410.0, 16.0, 4.0),
-	Vector4(-311.0, -386.0, 13.0, 3.0),
-	Vector4(-360.0, -379.0, 12.0, 2.2),
-	Vector4(642.0, -1034.0, 17.0, 3.8),
-	Vector4(672.0, -1004.0, 13.0, 2.5),
-	Vector4(178.0, -482.0, 15.0, 3.6),
-	Vector4(208.0, -453.0, 12.0, 2.3),
+	Vector4(577.0, -676.0, 12.0, 2.6),
+	Vector4(559.0, -752.0, 15.0, 3.2),
+	Vector4(568.0, -800.0, 10.0, 1.8),
+	Vector4(549.0, -840.0, 12.0, 2.4),
+	Vector4(-708.0, -690.0, 13.0, 3.2),
+	Vector4(-736.0, -748.0, 15.0, 3.6),
+	Vector4(-760.0, -806.0, 11.0, 2.0),
+	Vector4(-312.0, -572.0, 15.0, 3.6),
+	Vector4(-282.0, -546.0, 12.0, 2.2),
+	Vector4(-322.0, -538.0, 9.0, 1.5),
 ]
 ## Balisage IALA des récifs : Vector3(x, z, type) ; type 0 danger isolé (posé sur le récif),
 ## 1 cardinale nord, 2 est, 3 sud, 4 ouest (chacune du côté des eaux saines). Nord = -Z, est = +X.
 const BEACONS := [
-	Vector3(-318.0, -432.0, 0.0),
-	Vector3(193.0, -518.0, 1.0),
-	Vector3(190.0, -420.0, 3.0),
-	Vector3(602.0, -1019.0, 4.0),
-	Vector3(716.0, -1010.0, 2.0),
+	Vector3(-292.0, -596.0, 0.0),
+	Vector3(506.0, -760.0, 4.0),
+	Vector3(628.0, -744.0, 2.0),
+	Vector3(-782.0, -902.0, 1.0),
+	Vector3(-655.0, -760.0, 2.0),
 ]
 ## Positions des balises (x, z), pour la mini-carte.
 const REEF_BUOYS := [
-	Vector2(-318.0, -432.0),
-	Vector2(193.0, -518.0),
-	Vector2(190.0, -420.0),
-	Vector2(602.0, -1019.0),
-	Vector2(716.0, -1010.0),
+	Vector2(-292.0, -596.0),
+	Vector2(506.0, -760.0),
+	Vector2(628.0, -744.0),
+	Vector2(-782.0, -902.0),
+	Vector2(-655.0, -760.0),
 ]
 
 ## Paroi rocheuse 3D posée devant la falaise du relief (qui est reculée dessous).
 const CLIFF_RECESS := 7.0
-const WALL_X0 := 290.0
+const WALL_X0 := -1450.0
 const WALL_X1 := 1450.0
 const WALL_DX := 2.0
 const WALL_ROWS := 36
@@ -200,39 +237,43 @@ func depth_rect() -> Rect2:
 	return Rect2(X0, Z0, X1 - X0, Z1 - Z0)
 
 func shore_z(x: float) -> float:
+	if _hk:
+		return HK.shore_z(x)
 	if _dk:
 		return DK.shore_z(x)
-	var ax := absf(x)
-	var cap := smoothstep(250.0, 640.0, ax)
-	var e := -360.0 if x > 0.0 else -290.0
-	var far := smoothstep(1000.0, 1650.0, ax) * -560.0
-	# criques et pointes rocheuses : deux échelles de découpe, la plage reste lisse
-	var cut := noise.get_noise_1d(x * 0.7 + 300.0) * 22.0 + noise2.get_noise_1d(x * 0.25 + 90.0) * 16.0 \
-		+ noise3.get_noise_1d(x * 1.6 + 500.0) * 9.0
-	return lerpf(0.0, e, cap) + far + cut * cap
+	# criques et caps rocheux : deux échelles de découpe ; les plages restent lisses
+	var cut := noise.get_noise_1d(x * 0.7 + 300.0) * 16.0 + noise2.get_noise_1d(x * 0.25 + 90.0) * 10.0 \
+		+ noise3.get_noise_1d(x * 1.6 + 500.0) * 6.0
+	return FR.shore(x).x + cut * (1.0 - FR.beach_k(x))
+
+## Part de plage en x (Frénétrat) : 1 sur le sable, 0 le long des falaises.
+func beach_k(x: float) -> float:
+	return 0.0 if _dk else FR.beach_k(x)
 
 ## Trait de côte lissé (sans les criques) : les vagues de bord se réfractent et suivent
 ## la forme générale de la baie, pas chaque petite découpe des rochers.
 func shore_smooth_z(x: float) -> float:
+	if _hk:
+		return HK.shore_smooth_z(x)
 	if _dk:
 		return DK.ocean_z_smooth(x)
-	var ax := absf(x)
-	var cap := smoothstep(250.0, 640.0, ax)
-	var e := -360.0 if x > 0.0 else -290.0
-	var far := smoothstep(1000.0, 1650.0, ax) * -560.0
 	# légère ondulation à grande échelle, pour que les crêtes ne soient jamais des droites
-	var wob := noise.get_noise_1d(x * 0.12 + 1800.0) * 14.0
-	return lerpf(0.0, e, cap) + far + wob
+	var wob := noise.get_noise_1d(x * 0.12 + 1800.0) * 10.0
+	return FR.shore(x).x + wob
 
 ## Largeur de la zone de vagues de bord (m depuis la côte) : varie le long du littoral,
 ## de ~150 m (pointes, fonds qui tombent vite) à ~800 m (bancs de sable qui portent loin).
 func surf_width(x: float, z: float) -> float:
+	if _hk:
+		return HK.surf_width(x, z)
 	if _dk:
 		return maxf(DK.surf_width(x, z), 120.0)
 	var n := noise3.get_noise_1d(x * 0.09 + 2600.0) * 0.6 + noise.get_noise_1d(x * 0.35 + 410.0) * 0.4
 	var w := lerpf(150.0, 800.0, smoothstep(-0.4, 0.45, n))
-	# devant la plage, le banc de sable porte toujours les vagues assez loin
-	w = maxf(w, lerpf(420.0, 0.0, smoothstep(200.0, 420.0, absf(x))))
+	# devant les plages, le banc de sable porte toujours les vagues assez loin ;
+	# au bout des pointes, le fond tombe vite et la zone est étroite
+	w = maxf(w, 420.0 * FR.beach_k(x))
+	w = minf(w, lerpf(800.0, 220.0, smoothstep(-470.0, -590.0, FR.shore(x).x)))
 	# bord du large irrégulier, pas une ligne régulière
 	w += noise2.get_noise_2d(x * 0.25 + 70.0, z * 0.25) * 75.0
 	return maxf(w, 120.0)
@@ -272,50 +313,73 @@ func coast_at(x: float, z: float) -> Vector3:
 
 ## Ravines étroites (~12 m) qui entaillent la falaise tous les 100 à 180 m : 1 au fond.
 func gully(x: float) -> float:
-	var p := x * 0.045 + noise.get_noise_1d(x * 0.5 + 40.0) * 2.2
-	return pow(maxf(0.0, cos(p)), 18.0) * smoothstep(300.0, 360.0, absf(x))
+	var p := x * 0.032 + noise.get_noise_1d(x * 0.5 + 40.0) * 2.2
+	# rares : seulement là où le bruit le permet, jamais sur les plages ni au bout des pointes
+	var keep := smoothstep(0.05, 0.3, noise3.get_noise_1d(x * 0.06 + 1200.0))
+	return pow(maxf(0.0, cos(p)), 22.0) * keep * (1.0 - smoothstep(0.0, 0.25, FR.beach_k(x))) \
+		* smoothstep(-520.0, -440.0, FR.shore(x).x)
 
 ## Présence de la paroi 3D (0 aux extrémités).
 func wall_taper(x: float) -> float:
 	var ax := absf(x)
-	return smoothstep(WALL_X0, WALL_X0 + 40.0, ax) * (1.0 - smoothstep(WALL_X1 - 50.0, WALL_X1, ax))
+	return (1.0 - smoothstep(0.0, 0.6, FR.beach_k(x))) * (1.0 - smoothstep(WALL_X1 - 50.0, WALL_X1, ax))
 
 func height(x: float, z: float) -> float:
+	if _hk:
+		return HK.height(x, z)
 	if _dk:
 		return DK.height(x, z)
 	return _height(x, z, CLIFF_RECESS)
 
 ## recess : recul de la rampe de falaise sous la paroi (0 = profil « vrai » de la paroi).
 func _height(x: float, z: float, recess: float) -> float:
-	var d := z - shore_z(x)
-	var ax := absf(x)
-	var rocky := smoothstep(225.0, 330.0, ax)
-	var east := smoothstep(-50.0, 50.0, x)
+	var sh := FR.shore(x)
+	# distance à la côte prise perpendiculairement au trait de base (les flancs des pointes)
+	# la découpe des criques s'efface au large et dans les terres (pas de rayures nord-sud)
+	var nl := sqrt(1.0 + sh.y * sh.y)
+	var cutv := shore_z(x) - sh.x
+	var d := (z - sh.x - cutv * (1.0 - smoothstep(80.0, 260.0, absf(z - sh.x) / nl))) / nl
+	var bk := FR.beach_k(x)
+	var rocky := 1.0 - bk
 	var g := gully(x)
 	var dc := d - recess * rocky * wall_taper(x) - 12.0 * g
-	# Fond marin : pente douce devant la plage, plus raide le long des roches.
-	var sea := maxf(-0.35 + d * 0.021 - d * d * 0.000016, -30.0)
-	var sea_r := maxf(-1.5 + d * 0.085, -30.0)
+	# Fond marin : pente douce devant les plages (avec une barre de sable), plus raide le long des roches.
+	# Au large, distance vraie à la côte (la distance « verticale » rayerait le fond au droit des pointes).
+	var ds := d
+	if d < -60.0:
+		ds = -lerpf(-d, FR.coast_dist(x, z), smoothstep(60.0, 200.0, -d))
+	var sea := maxf(-0.35 + ds * 0.021 - ds * ds * 0.000016, -30.0)
+	sea += 0.9 * exp(-pow((d + 165.0) / 45.0, 2.0)) * bk
+	var sea_r := maxf(-1.5 + ds * 0.085, -30.0)
 	# platier : banc de roche presque à fleur d'eau au pied des falaises
 	if d > -38.0:
 		sea_r = maxf(sea_r, -0.9 + noise2.get_noise_2d(x * 1.7, z * 1.7) * 1.1)
-	var h_sea := lerpf(sea, sea_r, rocky)
-	# Plage, dune puis lande qui monte pour cacher les bords.
+	# au large, le fond ne dépend plus de la nature de la côte
+	var h_sea := lerpf(sea, sea_r, lerpf(rocky, 0.45, smoothstep(60.0, 260.0, -ds)))
+	# Plage, dune puis lande (dans les valleuses derrière les plages) qui monte pour cacher les bords.
 	var beach := d * 0.045
 	if d > 55.0:
 		beach = 2.48 + (d - 55.0) * 0.11
 	beach = minf(beach, 8.0 + smoothstep(120.0, 650.0, d) * 34.0)
 	# hauteur de falaise irrégulière : caps hauts, creux, ravines
-	var cliff_h := lerpf(15.0, 40.0, east)
-	cliff_h *= 0.86 + 0.32 * noise.get_noise_1d(x * 1.3 + 700.0) + 0.12 * noise2.get_noise_1d(x * 0.4)
-	cliff_h *= 1.0 - 0.55 * g
+	var cliff_h := FR.cliff_h(x)
+	cliff_h *= 0.88 + 0.26 * noise.get_noise_2d(x * 1.3 + 700.0, d * 0.8) + 0.1 * noise2.get_noise_1d(x * 0.4)
+	cliff_h *= 1.0 - 0.55 * g * (1.0 - smoothstep(40.0, 140.0, d))
 	var cliff := cliff_h * smoothstep(-3.0, 20.0, dc) + smoothstep(90.0, 650.0, d) * 22.0
-	var h_land := lerpf(beach, cliff, rocky)
+	# à terre, la valleuse derrière la plage se referme en remontant vers l'intérieur
+	var rk := rocky
+	if d > 0.0:
+		rk = lerpf(rocky, 1.0 - FR.valley_k(x, d), smoothstep(0.0, 40.0, d))
+	var h_land := lerpf(beach, cliff, rk)
 	var h := lerpf(h_sea, h_land, smoothstep(-5.0, 5.0, d))
 	var n := noise.get_noise_2d(x, z)
 	var n2 := noise2.get_noise_2d(x, z)
-	h += (n * 5.0 + n2 * 1.8) * rocky * smoothstep(-45.0, 6.0, d)
+	h += (n * 5.0 + n2 * 1.8) * rk * smoothstep(-45.0, 6.0, d)
 	h += n * 3.5 * smoothstep(60.0, 220.0, d)
+	# île du phare
+	var hi := FR.isle_height(x, z, noise3.get_noise_2d(x * 1.5, z * 1.5), n2)
+	if hi > h:
+		h = hi
 	# récifs du large : plateau rocheux bosselé qui remonte à ~0,5-2 m de la surface
 	for rf: Vector4 in REEFS:
 		var dr := Vector2(x - rf.x, z - rf.y).length()
@@ -373,6 +437,11 @@ func build() -> void:
 		_build_lagoon()
 		_build_mesh_dk()
 		return
+	if _hk:
+		_build_reef_hk()
+		_build_mesh_dk()
+		_build_far_hk()
+		return
 	_needle_cap = 2.5
 	_build_mesh()
 	_build_cliffs()
@@ -399,6 +468,9 @@ func _build_map() -> void:
 			if _dk:
 				map_img.set_pixel(i, j, _map_col_dk(i, j, h))
 				continue
+			if _hk:
+				map_img.set_pixel(i, j, _map_col_hk(i, j, h))
+				continue
 			if h < 0.0:
 				var t := clampf(-h / 22.0, 0.0, 1.0)
 				c = Color(0.36, 0.62, 0.66).lerp(Color(0.08, 0.2, 0.3), sqrt(t))
@@ -417,21 +489,19 @@ func _build_map() -> void:
 			map_img.set_pixel(i, j, c)
 	map_tex = ImageTexture.create_from_image(map_img)
 
+## Pas du maillage de Frénétrat sur la baie (m).
+const FR_STEP := 7.0
+
 func _axis(t: float, lo: float, mid: float, hi: float) -> float:
 	var f := 0.3 * t + 0.7 * t * t * t
 	return mid + (f * (mid - lo) if t < 0.0 else f * (hi - mid))
 
 func _build_mesh() -> void:
-	var nx := 300
-	var nz := 230
-	var xs := PackedFloat32Array()
-	var zs := PackedFloat32Array()
-	xs.resize(nx)
-	zs.resize(nz)
-	for i in nx:
-		xs[i] = _axis(lerpf(-1.0, 1.0, float(i) / float(nx - 1)), X0, 0.0, X1)
-	for j in nz:
-		zs[j] = _axis(lerpf(-1.0, 1.0, float(j) / float(nz - 1)), Z0, -200.0, Z1)
+	# pas de 7 m sur la baie et l'île, large au loin (~140k triangles comme avant)
+	var xs := _axis_dk(X0, X1, -1050.0, 1050.0, FR_STEP, 70.0)
+	var zs := _axis_dk(Z0, Z1, -1160.0, 300.0, FR_STEP, 70.0)
+	var nx := xs.size()
+	var nz := zs.size()
 	var hs := PackedFloat32Array()
 	hs.resize(nx * nz)
 	for j in nz:
@@ -456,7 +526,9 @@ func _build_mesh() -> void:
 			var dx := (hs[j * nx + ir] - hs[j * nx + il]) / maxf(xs[ir] - xs[il], 0.01)
 			var dz := (hs[ju * nx + i] - hs[jd * nx + i]) / maxf(zs[ju] - zs[jd], 0.01)
 			norms[k] = Vector3(-dx, 1.0, -dz).normalized()
-			var rocky := smoothstep(225.0, 330.0, absf(x))
+			var rocky := maxf(1.0 - FR.beach_k(x), FR.isle_rock(x, z))
+			if z < shore_z(x) - 120.0:
+				rocky = FR.isle_rock(x, z)
 			for r: Vector4 in ROCKS:
 				if Vector2(x - r.x, z - r.y).length() < r.z * 1.1:
 					rocky = 1.0
@@ -471,7 +543,11 @@ func _build_mesh() -> void:
 			var b := a + 1
 			var c := a + nx
 			var d := c + 1
-			idx.append_array([a, b, c, b, d, c])
+			# diagonale qui suit la pente (falaises de l'île sans dents de scie)
+			if absf(hs[a] - hs[d]) < absf(hs[b] - hs[c]):
+				idx.append_array([a, b, d, a, d, c])
+			else:
+				idx.append_array([a, b, c, b, d, c])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
@@ -518,10 +594,28 @@ func _build_cliffs() -> void:
 	var prof := PackedFloat32Array()
 	prof.resize(PROF_N)
 	cliff_foot.clear()
-	for side: float in [-1.0, 1.0]:
+	# colonnes gardées (hors plages) ; une bande de paroi par suite de colonnes contiguës
+	var runs: Array = []
+	var cur := PackedFloat32Array()
+	for ci in cols:
+		var x := WALL_X0 + ci * WALL_DX
+		if FR.beach_k(x) < 0.9:
+			cur.append(x)
+		elif cur.size() > 0:
+			runs.append(cur)
+			cur = PackedFloat32Array()
+	if cur.size() > 1:
+		runs.append(cur)
+	var run_base := PackedInt32Array()
+	var run_n := PackedInt32Array()
+	for xs: PackedFloat32Array in runs:
+		if xs.size() < 2:
+			continue
 		var base := verts.size()
-		for ci in cols:
-			var x := (-WALL_X1 + ci * WALL_DX) if side < 0.0 else (WALL_X0 + ci * WALL_DX)
+		run_base.append(base)
+		run_n.append(xs.size())
+		for ci in xs.size():
+			var x := xs[ci]
 			var taper := wall_taper(x)
 			var sz := shore_z(x)
 			var ds := (shore_z(x + 1.0) - shore_z(x - 1.0)) * 0.5
@@ -565,29 +659,29 @@ func _build_cliffs() -> void:
 				colors.append(Color(1.0, 0.5, 1.0, 1.0))
 			if ci % 3 == 0 and taper > 0.5:
 				cliff_foot.append(verts[verts.size() - rows + 3])
-		for ci in cols - 1:
+		for ci in xs.size() - 1:
 			for j in rows - 1:
 				var a := base + ci * rows + j
 				var b := a + rows
 				var c := a + 1
 				var d := b + 1
 				idx.append_array([a, b, c, b, d, c])
-	# normales par différences centrées sur la grille
+	# normales par différences centrées sur la grille de chaque bande
 	var norms := PackedVector3Array()
 	norms.resize(verts.size())
-	var per_side := cols * rows
-	for v in verts.size():
-		@warning_ignore("integer_division")
-		var s0 := (v / per_side) * per_side
-		@warning_ignore("integer_division")
-		var ci := (v - s0) / rows
-		var j := (v - s0) % rows
-		var il := s0 + maxi(ci - 1, 0) * rows + j
-		var ir := s0 + mini(ci + 1, cols - 1) * rows + j
-		var jd := s0 + ci * rows + maxi(j - 1, 0)
-		var ju := s0 + ci * rows + mini(j + 1, rows - 1)
-		var n := (verts[ju] - verts[jd]).cross(verts[ir] - verts[il])
-		norms[v] = n.normalized() if n.length_squared() > 1e-10 else Vector3.UP
+	for r in run_base.size():
+		var s0 := run_base[r]
+		var rc := run_n[r]
+		for v in range(s0, s0 + rc * rows):
+			@warning_ignore("integer_division")
+			var ci := (v - s0) / rows
+			var j := (v - s0) % rows
+			var il := s0 + maxi(ci - 1, 0) * rows + j
+			var ir := s0 + mini(ci + 1, rc - 1) * rows + j
+			var jd := s0 + ci * rows + maxi(j - 1, 0)
+			var ju := s0 + ci * rows + mini(j + 1, rows - 1)
+			var n := (verts[ju] - verts[jd]).cross(verts[ir] - verts[il])
+			norms[v] = n.normalized() if n.length_squared() > 1e-10 else Vector3.UP
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
@@ -661,6 +755,21 @@ static func _find(dir: String, keys: Array) -> String:
 ## Lagon pour la mer : r = lagon (ni houle ni vagues de bord), g = clarté de l'eau.
 var lagoon_img: Image
 var lagoon_tex: ImageTexture
+## Hookoka : distance signée à la crête du récif et passes, pour l'écume de la barre (ocean.gdshader)
+var reef_tex: ImageTexture
+
+func _build_reef_hk() -> void:
+	var img := Image.create(DEPTH_W, DEPTH_H, false, Image.FORMAT_RGH)
+	for i in DEPTH_W:
+		var x := lerpf(X0, X1, float(i) / float(DEPTH_W - 1))
+		var rz := HK.reef_z(x)
+		var g := 1.0 - HK.gap_k(x)
+		g *= 1.0 - smoothstep(1500.0, 1800.0, absf(x))
+		for j in DEPTH_H:
+			var z := lerpf(Z0, Z1, float(j) / float(DEPTH_H - 1))
+			var d := clampf(z - rz, -100.0, 400.0)
+			img.set_pixel(i, j, Color(d, g, 0.0))
+	reef_tex = ImageTexture.create_from_image(img)
 
 func _build_lagoon() -> void:
 	lagoon_img = Image.create(DEPTH_W, DEPTH_H, false, Image.FORMAT_RG8)
@@ -711,6 +820,73 @@ func _map_col_dk(i: int, j: int, h: float) -> Color:
 	c2 = c2.lerp(Color(0.6, 0.46, 0.36), steep * 0.8)
 	c2 = c2.lerp(Color(0.95, 0.93, 0.88), DK.dune_k(x, z))
 	return c2.lerp(Color(0.45, 0.5, 0.33), DK.green(x, z) * 0.6)
+
+## Couleurs de la carte de Hookoka : mer bleu profond, récif turquoise, plage dorée, herbe.
+func _map_col_hk(i: int, j: int, h: float) -> Color:
+	var x := lerpf(X0, X1, float(i) / float(DEPTH_W - 1))
+	var z := lerpf(Z0, Z1, float(j) / float(DEPTH_H - 1))
+	if h < 0.0:
+		var t := clampf(-h / 25.0, 0.0, 1.0)
+		var c := Color(0.25, 0.62, 0.7).lerp(Color(0.03, 0.14, 0.36), sqrt(t))
+		return c.lerp(Color(0.12, 0.2, 0.22), HK.rock_k(x, z) * 0.35 * (1.0 - t))
+	var c2 := Color(0.86, 0.74, 0.5).lerp(Color(0.3, 0.42, 0.2), HK.grass_k(x, z))
+	return c2.lerp(Color(0.16, 0.15, 0.14), HK.rock_k(x, z) * 0.7)
+
+## Montagne lointaine de Hookoka : maillage grossier à part, sans brouillard de profondeur
+## (sinon elle disparaîtrait dans la brume) ; le shader la bleuit lui-même avec la distance.
+func _build_far_hk() -> void:
+	var step := 80.0
+	var x0 := HK.FAR_C.x - 4600.0
+	var x1 := HK.FAR_C.x + 3600.0
+	var z0 := HK.FAR_C.y - 4400.0
+	var z1 := HK.FAR_C.y + 4200.0
+	var nx := int((x1 - x0) / step) + 1
+	var nz := int((z1 - z0) / step) + 1
+	var hs := PackedFloat32Array()
+	hs.resize(nx * nz)
+	for j in nz:
+		for i in nx:
+			hs[j * nx + i] = HK.far_height(x0 + i * step, z0 + j * step)
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	verts.resize(nx * nz)
+	norms.resize(nx * nz)
+	for j in nz:
+		for i in nx:
+			var k := j * nx + i
+			verts[k] = Vector3(x0 + i * step, hs[k], z0 + j * step)
+			var dx := hs[j * nx + mini(i + 1, nx - 1)] - hs[j * nx + maxi(i - 1, 0)]
+			var dz := hs[mini(j + 1, nz - 1) * nx + i] - hs[maxi(j - 1, 0) * nx + i]
+			norms[k] = Vector3(-dx, 2.0 * step, -dz).normalized()
+	var idx := PackedInt32Array()
+	for j in nz - 1:
+		for i in nx - 1:
+			var a := j * nx + i
+			var b := a + 1
+			var c := a + nx
+			var d := c + 1
+			# rien sous l'eau
+			if maxf(maxf(hs[a], hs[b]), maxf(hs[c], hs[d])) < -2.0:
+				continue
+			if absf(hs[a] - hs[d]) < absf(hs[b] - hs[c]):
+				idx.append_array([a, b, d, a, d, c])
+			else:
+				idx.append_array([a, b, c, b, d, c])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/far_mountain.gdshader")
+	mesh.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 200.0
+	add_child(mi)
 
 ## Axe du maillage de Dakala : pas fin au centre (lagon, dune, mesas proches), large au loin.
 const DK_STEP := 6.0
@@ -765,6 +941,10 @@ func _build_mesh_dk() -> void:
 			norms[k] = Vector3(-dx, 1.0, -dz).normalized()
 			# r = mesa (roche en strates), g = bruit, b = vert (algues, végétation), a = dune blanche
 			# roche seulement au-dessus du sable (évite le calcul sur le lagon et la mer)
+			if _hk:
+				# Hookoka : r = roche volcanique, g = bruit, b = herbe, a = sable doré
+				cols[k] = Color(HK.rock_k(x, z), noise2.get_noise_2d(x * 3.0, z * 3.0) * 0.5 + 0.5, HK.grass_k(x, z), HK.sand_k(x, z))
+				continue
 			var mk := DK.mesa_k(x, z) if hs[k] > 1.5 else 0.0
 			cols[k] = Color(mk, noise2.get_noise_2d(x * 3.0, z * 3.0) * 0.5 + 0.5, DK.green(x, z), DK.dune_k(x, z))
 	var idx := PackedInt32Array()
@@ -791,7 +971,7 @@ func _build_mesh_dk() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	material = ShaderMaterial.new()
-	material.shader = load("res://shaders/terrain_dakala.gdshader")
+	material.shader = load("res://shaders/terrain_hookoka.gdshader" if _hk else "res://shaders/terrain_dakala.gdshader")
 	mesh.surface_set_material(0, material)
 	mesh_inst = MeshInstance3D.new()
 	mesh_inst.mesh = mesh

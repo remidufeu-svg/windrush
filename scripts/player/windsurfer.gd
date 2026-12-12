@@ -1983,6 +1983,8 @@ func _ground(dt: float) -> void:
 	for o in main.props.obstacles:
 		var a: Vector2 = o[0]
 		var b: Vector2 = o[1]
+		if absf(pos.x - a.x) > 60.0 and absf(pos.x - b.x) > 60.0:
+			continue
 		var p := Vector2(pos.x, pos.z)
 		var ab := b - a
 		var tt := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
@@ -1991,7 +1993,7 @@ func _ground(dt: float) -> void:
 		var top: float = o[3]
 		if d < half and pos.y < top:
 			if spd > 2.5:
-				died.emit("Dans le ponton !")
+				died.emit(str(o[4]) if o.size() > 4 else "Dans le ponton !")
 			else:
 				var push := (p - (a + ab * tt)).normalized() * (half - d)
 				pos.x += push.x

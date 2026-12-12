@@ -8,7 +8,9 @@ var STEPS := ["storm", "race"]
 func _ready() -> void:
 	if OS.get_cmdline_user_args().has("map"):
 		STEPS = ["map"]
-	Terrain._set_id("dakala")
+	Terrain._set_id("hookoka" if OS.get_cmdline_user_args().has("hookoka") else "dakala")
+	if OS.get_cmdline_user_args().has("hookoka") and not OS.get_cmdline_user_args().has("map"):
+		STEPS = ["storm", "race", "free"]
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 

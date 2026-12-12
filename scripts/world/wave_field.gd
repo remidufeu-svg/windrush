@@ -29,6 +29,12 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	a_list.clear()
 	b_list.clear()
 	swell_m *= swell_boost
+	# Hookoka (map « crazy ») : grosse houle du large en permanence, gros shorebreak sur le
+	# récif et dans les criques, même par beau temps
+	var surf_k := surf
+	if Terrain.is_hookoka() and giga <= 0.0:
+		swell_m = maxf(swell_m, 2.0) * 1.5
+		surf_k = surf * 2.5
 	var wf := clampf(wind_ms / 10.0, 0.0, 2.5)
 	var swell_dir := Vector2(0.3, 1.0).normalized()
 	var sw := swell_m * (0.65 + 0.35 * wf)
@@ -88,9 +94,9 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 		_add(wind_to.rotated(dirs[i]), L, amps[i] * norm * chop, 0.55 * qs, fposmod(float(i) * 2.39996 + 0.4, TAU), 1)
 	var shore_amp := 0.3 + 0.5 * swell_m
 	# surf > 1 : vagues plus hautes et plus longues (plus de place entre les séries pour surfer)
-	var sl := 1.0 + (surf - 1.0) * 0.3
-	_add(Vector2(0.04, 1.0).normalized(), 32.0 * sl, 0.55 * shore_amp * surf, 0.8, 0.5, 2)
-	_add(Vector2(-0.1, 1.0).normalized(), 21.0 * sl, 0.3 * shore_amp * lerpf(1.0, surf, 0.7), 0.75, 2.4, 2)
+	var sl := 1.0 + (surf_k - 1.0) * 0.3
+	_add(Vector2(0.04, 1.0).normalized(), 32.0 * sl, 0.55 * shore_amp * surf_k, 0.8, 0.5, 2)
+	_add(Vector2(-0.1, 1.0).normalized(), 21.0 * sl, 0.3 * shore_amp * lerpf(1.0, surf_k, 0.7), 0.75, 2.4, 2)
 	while a_list.size() < MAX_WAVES:
 		_add(Vector2(1.0, 0.0), 10.0, 0.0, 0.0, 0.0, 1)
 

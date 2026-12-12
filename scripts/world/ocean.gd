@@ -29,6 +29,17 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 		mat.set_shader_parameter("shallow_col", Color(0.07, 0.45, 0.47))
 		mat.set_shader_parameter("inscatter", Color(0.02, 0.22, 0.34))
 		mat.set_shader_parameter("sss_col", Color(0.05, 0.32, 0.32))
+	# Hookoka : Pacifique bleu profond et éclatant, turquoise sur le récif ; la houle casse
+	# sur toute la barrière (écume selon la profondeur, uniforme reef_line_on)
+	if Terrain.is_hookoka():
+		mat.set_shader_parameter("deep_col", Color(0.004, 0.03, 0.12))
+		mat.set_shader_parameter("mid_col", Color(0.01, 0.08, 0.2))
+		mat.set_shader_parameter("shallow_col", Color(0.05, 0.36, 0.46))
+		mat.set_shader_parameter("inscatter", Color(0.02, 0.17, 0.36))
+		mat.set_shader_parameter("sss_col", Color(0.04, 0.34, 0.42))
+		mat.set_shader_parameter("reef_line_on", 1.0)
+		if terrain.reef_tex != null:
+			mat.set_shader_parameter("reef_tex", terrain.reef_tex)
 	mat.set_shader_parameter("gust_tex", wind.tex)
 	mat.set_shader_parameter("gust_tile", Wind.TILE)
 	mat.set_shader_parameter("micro_a", _normal_noise(1, 0.02, 256))

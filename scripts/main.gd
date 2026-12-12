@@ -160,7 +160,7 @@ func _build() -> void:
 	sky.build()
 
 	Terrain.load_choice()
-	await _step(0.15, "Dunes, mesas et lagon" if Terrain.is_dakala() else "Relief de la côte, falaises et rochers")
+	await _step(0.15, "Dunes, mesas et lagon" if Terrain.is_dakala() else ("Criques, récif et montagne" if Terrain.is_hookoka() else "Relief de la côte, falaises et rochers"))
 	terrain = Terrain.new()
 	add_child(terrain)
 	terrain.build()
@@ -181,7 +181,7 @@ func _build() -> void:
 	add_child(ocean)
 	ocean.setup(waves, terrain, wind)
 
-	await _step(0.68, "Balises et bouées" if Terrain.is_dakala() else "Phare et blocs de granit")
+	await _step(0.68, "Balises et bouées" if Terrain.is_dakala() else ("Rochers de lave et hautes herbes" if Terrain.is_hookoka() else "Phare et blocs de granit"))
 	props = Props.new()
 	add_child(props)
 	props.build(terrain)
@@ -921,10 +921,12 @@ func _on_forecast_closed() -> void:
 ## direction choisie par le joueur.
 static var _player_wind_deg := -1.0
 func _map_wind() -> void:
-	if Terrain.is_dakala():
+	if Terrain.is_dakala() or Terrain.is_hookoka():
 		if _player_wind_deg < 0.0:
 			_player_wind_deg = Settings.wind_from_deg
-		Settings.set_value("wind_from_deg", fposmod(30.0 + randf_range(-10.0, 10.0), 360.0))
+		# Dakala : de la mer à 30° ; Hookoka : alizé d'ENE, de côté-terre venant de la droite
+		var base := 30.0 if Terrain.is_dakala() else 65.0
+		Settings.set_value("wind_from_deg", fposmod(base + randf_range(-10.0, 10.0), 360.0))
 	elif _player_wind_deg >= 0.0:
 		Settings.set_value("wind_from_deg", _player_wind_deg)
 		_player_wind_deg = -1.0

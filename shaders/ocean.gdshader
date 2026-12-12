@@ -56,6 +56,10 @@ uniform float rain = 0.0;
 uniform float storm = 0.0;  // 0..1 : tempête (STORM CHALLENGE) : eau sombre gris-vert, écume partout
 uniform float giga = 0.0;   // mode Nazaré (identique à WaveField.giga)
 uniform vec4 reefs[4];   // x, z, rayon, profondeur du plateau
+// Hookoka : barrière de récif le long de la côte ; la houle y casse là où le fond remonte
+uniform float reef_line_on = 0.0;
+// r = distance signée à la crête du récif en m (-100..400, > 0 côté terre), g = 1 hors des passes
+uniform sampler2D reef_tex : filter_linear, repeat_disable;
 // Map Dakala : lagon (r = ni houle ni vagues de bord, petit clapot ; g = clarté de l'eau)
 uniform sampler2D lagoon_tex : filter_linear, repeat_disable;
 uniform float lagoon_on = 0.0;
@@ -806,6 +810,29 @@ void fragment() {
 			float boil = plateau * (0.4 + 0.3 * sin(time_s * 0.7 + dr * 6.0)) * sea;
 			reef_cov = max(reef_cov, clamp(max(br, boil), 0.0, 1.0));
 		}
+		if (reef_line_on > 0.5) {
+			// chaque crête casse en arrivant sur le tombant (fond qui passe de ~8 à ~2 m), le
+			// plateau reste blanc et bouillonne derrière ; rien dans les passes profondes
+			vec2 ruv = (p - depth_rect.xy) / depth_rect.zw;
+			vec2 rt = texture(reef_tex, ruv).rg;
+			float rd = rt.r;
+			if (rt.g > 0.01 && rd > -90.0 && rd < 260.0) {
+				// séries : la barre s'allume par paquets qui courent le long du récif
+				float sets = 0.55 + 0.45 * sin(time_s * 0.31 + p.x * 0.0045 + blob * 1.5);
+				float lip = smoothstep(0.3, 0.9, sw_s) * smoothstep(-0.2, 0.5, -sw_c);
+				// barre blanche sur la crête, plus large côté large quand la série arrive
+				float crest = smoothstep(-58.0 - 22.0 * sets, -24.0, rd) * smoothstep(42.0, 10.0, rd);
+				// rouleaux de mousse qui filent vers la côte et s'éteignent dans l'eau du récif
+				float wob = (texture(smooth_tex, p * 0.01 + 0.2).r - 0.5) * 22.0;
+				float ph = fract((rd + wob) / 48.0 - time_s * 0.12);
+				float roll = smoothstep(0.0, 0.06, ph) * smoothstep(0.45, 0.08, ph);
+				float inside = smoothstep(-6.0, 12.0, rd) * (1.0 - smoothstep(60.0, 250.0, rd));
+				float churn = smoothstep(0.3, 0.7, blob) * inside * 0.35 * (1.0 - smoothstep(20.0, 140.0, rd));
+				float white = crest * (0.62 + 0.38 * max(sets, lip)) + inside * roll * mix(0.95, 0.2, smoothstep(10.0, 240.0, rd)) * (0.5 + 0.5 * sets);
+				white = max(white, churn) * mix(0.75, 1.0, blob);
+				reef_cov = max(reef_cov, clamp(white * rt.g, 0.0, 1.0));
+			}
+		}
 		// chutes du rider : tache d'écume qui s'ouvre puis se dissout dans la mer
 		float splash_cov = 0.0;
 		for (int k = 0; k < 2; k++) {
@@ -855,6 +882,8 @@ void fragment() {
 		}
 		// au loin le détail se perd : densité moyenne, encore modulée par les grandes taches
 		foam = mix(foam, foam_cov * (0.22 + 0.4 * blob), smoothstep(220.0, 1100.0, v_dist));
+		// barre du récif (Hookoka) : blanc franc même de loin, la dentelle seule y paraît grise
+		foam = max(foam, reef_line_on * mix(0.8, 1.0, smoothstep(0.25, 0.7, blob)) * smoothstep(0.3, 0.7, reef_cov));
 		foam *= clamp(1.0 - v_dist / 2500.0, 0.0, 1.0);
 	}
 

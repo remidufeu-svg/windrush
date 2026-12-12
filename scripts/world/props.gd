@@ -70,6 +70,12 @@ func _cyl(top: float, bottom: float, h: float, pos: Vector3, mat: Material, segs
 
 func build(p_terrain: Terrain) -> void:
 	terrain = p_terrain
+	if Terrain.is_hookoka():
+		# Hookoka : ni phare ni granit ; rochers de lave noire pointus, hautes herbes, balises des passes
+		_lava_rocks()
+		_tall_grass()
+		_danger_buoys()
+		return
 	if Terrain.is_dakala():
 		# Dakala : pas de phare ni de granit ; balises sur les bancs et à la passe, bouées dans le lagon
 		_danger_buoys()
@@ -82,6 +88,232 @@ func build(p_terrain: Terrain) -> void:
 	_danger_buoys()
 	_swim_buoys()
 	# barges flottantes retirées (remi, 11 déc.) : _barges() n'est plus appelé
+
+## --- Hookoka ---------------------------------------------------------------
+
+const HK := preload("res://scripts/world/hookoka.gd")
+
+## Bloc de lave : icosaèdre subdivisé, étiré vers le haut en pointe, arêtes déchiquetées,
+## faces plates de basalte noir (80 triangles).
+func _lava_rock(rock_seed: int, spike: float) -> ArrayMesh:
+	var base := _lowpoly_rock(rock_seed)
+	var arr := base.surface_get_arrays(0)
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = rock_seed * 7 + 1
+	var lean := Vector2(rng.randf_range(-0.35, 0.35), rng.randf_range(-0.35, 0.35))
+	# même déformation pour un même sommet (les faces restent jointives)
+	var moved := {}
+	for i in v.size():
+		var p := v[i]
+		var key := Vector3i(roundi(p.x * 1000.0), roundi(p.y * 1000.0), roundi(p.z * 1000.0))
+		if moved.has(key):
+			v[i] = moved[key]
+			continue
+		var t := clampf(p.y * 0.5 + 0.5, 0.0, 1.0)
+		var q := Vector3(p.x * lerpf(1.0, 0.45, t * spike), p.y * (1.0 + spike * 0.6 * t), p.z * lerpf(1.0, 0.5, t * spike))
+		q.x += lean.x * t * t * spike
+		q.z += lean.y * t * t * spike
+		q += Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(-0.1, 0.18), rng.randf_range(-0.12, 0.12))
+		moved[key] = q
+		v[i] = q
+	var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+	for i in cols.size():
+		var s := rng.randf_range(0.7, 1.2)
+		cols[i] = Color(0.055 * s, 0.052 * s, 0.05 * s, 1.0)
+	# normales des faces recalculées après la déformation
+	var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	for f in v.size() / 3:
+		var a := v[f * 3]
+		var b := v[f * 3 + 1]
+		var c := v[f * 3 + 2]
+		var nn := (b - a).cross(c - a).normalized()
+		if nn.dot(a + b + c) < 0.0:
+			nn = -nn
+		nrm[f * 3] = nn
+		nrm[f * 3 + 1] = nn
+		nrm[f * 3 + 2] = nn
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_NORMAL] = nrm
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+## Rochers de lave : très nombreux et pointus sur le banc au pied des falaises et dans les
+## criques, aiguilles isolées devant les pointes, têtes qui découvrent sur le récif.
+## Trois formes en MultiMesh ; les plus gros dans l'eau sont des obstacles pour la planche.
+func _lava_rocks() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 911
+	var meshes := [_lava_rock(5, 0.3), _lava_rock(17, 0.6), _lava_rock(29, 0.95)]
+	var groups := [[], [], []]
+	var add := func(pos: Vector3, s: float, sy: float, kind: int) -> void:
+		# jamais d'aiguille plus fine qu'un tiers de sa hauteur
+		s = maxf(s, sy * 0.45)
+		var b := Basis().rotated(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(-0.2, 0.2)).scaled(Vector3(s * rng.randf_range(0.8, 1.2), sy, s))
+		groups[kind].append(Transform3D(b, pos))
+		if pos.y + sy * 1.3 > 0.4 and terrain.height(pos.x, pos.z) < 0.5 and s > 1.4:
+			obstacles.append([Vector2(pos.x, pos.z), Vector2(pos.x, pos.z) + Vector2(0.01, 0.0), s * 0.8, pos.y + sy * 1.3, "Dans les rochers !"])
+	# banc de lave et pied des falaises : amas serrés de blocs pointus
+	var tries := 0
+	var n := 0
+	while n < 1400 and tries < 30000:
+		tries += 1
+		var x := rng.randf_range(-1650.0, 1650.0)
+		if HK.beach_k(x) > 0.25 and rng.randf() < 0.85:
+			continue
+		var z := terrain.shore_z(x) + rng.randf_range(-60.0, 8.0)
+		var h := terrain.height(x, z)
+		if h < -3.0 or h > 5.0:
+			continue
+		n += 1
+		var s := rng.randf_range(0.5, 2.6) * (1.0 if rng.randf() < 0.8 else 1.8)
+		var kind := rng.randi_range(0, 2)
+		var top := maxf(h, 0.0) + s * rng.randf_range(0.4, 1.6) * (1.0 + kind * 0.4)
+		var sy := (top - h) * 0.5 + s * 0.3
+		add.call(Vector3(x, h - s * 0.2, z), s, sy, kind)
+	# aiguilles et pitons isolés devant les pointes et entre les criques
+	for i in 40:
+		var x := rng.randf_range(-1500.0, 1500.0)
+		var z := terrain.shore_z(x) - rng.randf_range(25.0, 110.0)
+		var h := terrain.height(x, z)
+		if h > -0.5:
+			continue
+		var s := rng.randf_range(2.5, 6.0)
+		var top := rng.randf_range(3.0, 11.0)
+		add.call(Vector3(x, h - 0.5, z), s, (top - h) * 0.5, 2)
+		for k in rng.randi_range(2, 5):
+			var a := rng.randf() * TAU
+			var p := Vector3(x + cos(a) * s * 1.6, 0.0, z + sin(a) * s * 1.6)
+			var h2 := terrain.height(p.x, p.z)
+			var s2 := s * rng.randf_range(0.25, 0.5)
+			add.call(Vector3(p.x, h2 - 0.3, p.z), s2, (rng.randf_range(0.5, top * 0.5) - h2) * 0.5, rng.randi_range(0, 1))
+	# récif : têtes de lave qui découvrent par endroits
+	for i in 70:
+		var x := rng.randf_range(-1600.0, 1600.0)
+		if HK.gap_k(x) > 0.1:
+			continue
+		var z := HK.reef_z(x) + rng.randf_range(-12.0, 25.0)
+		var h := terrain.height(x, z)
+		var s := rng.randf_range(1.2, 3.5)
+		var top := rng.randf_range(0.2, 1.8)
+		add.call(Vector3(x, h - 0.3, z), s, (top - h) * 0.5, rng.randi_range(0, 2))
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/rock_lowpoly.gdshader")
+	mat.set_shader_parameter("desat", 0.3)
+	mat.set_shader_parameter("grey_tint", Color(1.0, 1.0, 1.0))
+	for g in 3:
+		var ts: Array = groups[g]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = meshes[g]
+		mm.instance_count = ts.size()
+		for i in ts.size():
+			mm.set_instance_transform(i, ts[i])
+			mm.set_instance_custom_data(i, Color(1.0, 1.0, 1.0) * rng.randf_range(0.8, 1.35))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		add_child(mmi)
+
+## Hautes herbes : touffes de brins effilés (MultiMesh par case de 150 m, visibles jusqu'à
+## ~420 m) sur le haut des falaises et au-dessus des criques, vertes ou jaunies par plaques,
+## qui ondulent au vent (shaders/tall_grass.gdshader).
+func _tall_grass() -> void:
+	var mesh := _grass_clump()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1234
+	var cells := {}
+	var n := 0
+	var tries := 0
+	while n < 26000 and tries < 90000:
+		tries += 1
+		var x := rng.randf_range(-1700.0, 1700.0)
+		var z := terrain.shore_z(x) + rng.randf_range(6.0, 110.0)
+		var gk := HK.grass_k(x, z)
+		if gk < 0.45 or rng.randf() > gk:
+			continue
+		var h := terrain.height(x, z)
+		if h < 1.5:
+			continue
+		var sl := terrain.slope_at(x, z) if terrain.depth_img != null else 0.0
+		if sl > 0.9:
+			continue
+		# touffes groupées en massifs (plus dense à l'oeil qu'un semis régulier)
+		var dk := HK.grass_k(x + 300.0, z)
+		var key := Vector2i(floori(x / 150.0), floori(z / 150.0))
+		if not cells.has(key):
+			cells[key] = []
+		var rad := rng.randf_range(1.5, 4.5)
+		for c in rng.randi_range(5, 12):
+			var cx := x
+			var cz := z
+			var ch := h
+			if c > 0:
+				var a := rng.randf() * TAU
+				var r := rad * sqrt(rng.randf())
+				cx = x + cos(a) * r
+				cz = z + sin(a) * r
+				ch = terrain.height(cx, cz)
+				if ch < 1.3:
+					continue
+			n += 1
+			var s := rng.randf_range(0.9, 1.8)
+			var b := Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.8, 1.4), s))
+			cells[key].append([Transform3D(b, Vector3(cx, ch - 0.05, cz)), dk])
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/tall_grass.gdshader")
+	for key: Vector2i in cells:
+		var list: Array = cells[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = mesh
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i][0])
+			# r = jauni (par plaques, selon un second échantillon de grass_k décalé), g = phase
+			var dry := clampf(1.2 - float(list[i][1]) + rng.randf_range(-0.25, 0.25), 0.0, 1.0)
+			mm.set_instance_custom_data(i, Color(dry, rng.randf(), 0.0, 0.0))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 420.0
+		mmi.visibility_range_end_margin = 60.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		add_child(mmi)
+
+## Touffe : 9 brins effilés (triangles fins) qui s'écartent du centre, ~1 m de haut.
+func _grass_clump() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 55
+	for i in 9:
+		var a := float(i) / 9.0 * TAU + rng.randf_range(-0.3, 0.3)
+		var dirv := Vector3(cos(a), 0.0, sin(a))
+		var side := Vector3(-dirv.z, 0.0, dirv.x)
+		var r0 := rng.randf_range(0.02, 0.18)
+		var hgt := rng.randf_range(0.7, 1.25)
+		var w := rng.randf_range(0.05, 0.08)
+		var base := dirv * r0
+		var tip := dirv * (r0 + rng.randf_range(0.15, 0.45)) + Vector3(0.0, hgt, 0.0)
+		var nn := (side.cross(tip - base)).normalized()
+		if nn.y < 0.0:
+			nn = -nn
+		nn = (nn + Vector3(0.0, 0.8, 0.0)).normalized()
+		for p: Vector3 in [base - side * w, base + side * w, tip]:
+			st.set_normal(nn)
+			st.set_uv(Vector2(0.0, p.y / 1.25))
+			st.add_vertex(p)
+		for p: Vector3 in [base + side * w, base - side * w, tip]:
+			st.set_normal((-nn + Vector3(0.0, 1.6, 0.0)).normalized())
+			st.set_uv(Vector2(0.0, p.y / 1.25))
+			st.add_vertex(p)
+	return st.commit()
 
 func _lighthouse() -> void:
 	var p := Terrain.LIGHTHOUSE
@@ -453,8 +685,8 @@ func _rock_layout() -> Array:
 	# le bloc principal des amas posés dans l'eau sort franchement (écueils)
 	while list.size() < 260 and tries < 9000:
 		tries += 1
-		var x := rng.randf_range(-1000.0, 1000.0)
-		if absf(x) < 235.0:
+		var x := rng.randf_range(-1100.0, 1100.0)
+		if terrain.beach_k(x) > 0.35:
 			continue
 		var z := terrain.shore_z(x) + rng.randf_range(-40.0, 10.0)
 		var h := terrain.height(x, z)
@@ -483,7 +715,7 @@ func _rock_layout() -> Array:
 	while reefs < 80 and tries < 6000:
 		tries += 1
 		var x := rng.randf_range(-1100.0, 1100.0)
-		if absf(x) < 300.0:
+		if terrain.beach_k(x) > 0.05:
 			continue
 		var z := terrain.shore_z(x) - rng.randf_range(8.0, 45.0)
 		var hh := terrain.height(x, z)
@@ -503,11 +735,16 @@ func _rock_layout() -> Array:
 			var h2 := terrain.height(p.x, p.z)
 			var kk := RockKind.ROUND if s2 > 1.1 else RockKind.SCREE
 			list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s2, s2 * 0.8, s2)), Vector3(p.x, maxf(h2, -0.6) - s2 * 0.2, p.z)), kk])
-	# galets en haut de plage, aux deux extrémités
-	for i in 50:
-		var x := rng.randf_range(-245.0, 245.0) * (1.0 if rng.randf() < 0.5 else -1.0)
-		if absf(x) < 150.0:
+	# galets en haut de plage, aux extrémités des plages (là où le sable rejoint la roche)
+	tries = 0
+	var peb := 0
+	while peb < 60 and tries < 4000:
+		tries += 1
+		var x := rng.randf_range(-560.0, 900.0)
+		var bk := terrain.beach_k(x)
+		if bk < 0.3 or bk > 0.97:
 			continue
+		peb += 1
 		var z := terrain.shore_z(x) + rng.randf_range(18.0, 40.0)
 		var s := rng.randf_range(0.2, 0.45)
 		list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), Vector3(x, terrain.height(x, z) - s * 0.2, z)), RockKind.PEBBLE])
@@ -550,6 +787,8 @@ func _rock_layout() -> Array:
 			var s := rng.randf_range(1.4, 3.2)
 			var kind := RockKind.ROUND if rng.randf() < 0.5 else (RockKind.BLOCK if rng.randf() < 0.6 else RockKind.SLAB)
 			list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * 1.3, s * 0.8, s)), Vector3(x, h - s * 0.15, z)), kind])
+	# île du phare : blocs au pied de ses falaises (pas dans l'anse de sable)
+	_isle_rocks(rng, list)
 	# îlots et cailloux du large ; aiguilles de granit au pied des falaises
 	for r in Terrain.ROCKS:
 		var needle: bool = r.w > r.z * 0.6
@@ -591,6 +830,31 @@ func _rock_layout() -> Array:
 				y = top - _rock_ext(kind, sy)
 			list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, sy, s)), Vector3(x, y, z)), kind])
 	return list
+
+## Éboulis autour de l'île du phare (Frénétrat) : blocs posés au pied des falaises, qui
+## découvrent ; l'anse de sable côté sud reste dégagée.
+func _isle_rocks(rng: RandomNumberGenerator, list: Array) -> void:
+	var fr = Terrain.FR
+	var placed := 0
+	var tries := 0
+	while placed < 46 and tries < 3000:
+		tries += 1
+		var x := rng.randf_range(440.0, 790.0)
+		var z := rng.randf_range(-1010.0, -790.0)
+		var sd: float = fr.isle_sd(x, z)
+		if sd < -4.0 or sd > 14.0 or fr.isle_cove_k(x, z) > 0.15:
+			continue
+		placed += 1
+		var hh := terrain.height(x, z)
+		var s := rng.randf_range(1.4, 3.8)
+		var kind := RockKind.ROUND if rng.randf() < 0.45 else (RockKind.BLOCK if rng.randf() < 0.75 else RockKind.SLAB)
+		var sy := s * rng.randf_range(0.7, 1.0)
+		var y := hh - s * 0.25
+		if hh < 0.3 and rng.randf() < 0.5:
+			var top := rng.randf_range(0.6, 2.6)
+			sy = _emerge(kind, sy, hh, top)
+			y = top - _rock_ext(kind, sy)
+		list.append([Transform3D(Basis().rotated(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(-0.2, 0.2)).scaled(Vector3(s, sy, s)), Vector3(x, y, z)), kind])
 
 ## Range les blocs en MultiMesh par case et par forme ; les petites formes ne projettent pas
 ## d'ombre et s'effacent avec la distance.

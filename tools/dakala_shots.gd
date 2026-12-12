@@ -27,6 +27,18 @@ const VIEWS := [
 	["l3_bord", Vector3(70.0, 1.7, 5.0), Vector3(110.0, 0.0, 42.0)],
 ]
 
+## Vues de Hookoka (-- <dossier> hookoka)
+const HK_VIEWS := [
+	["h0_preview", Vector3(330.0, 26.0, -120.0), Vector3(-350.0, 0.0, -420.0)],
+	["h1_crique", Vector3(-40.0, 3.0, -170.0), Vector3(-40.0, 6.0, 60.0)],
+	["h2_recif", Vector3(80.0, 4.5, -480.0), Vector3(-260.0, 0.0, -330.0)],
+	["h3_montagne", Vector3(0.0, 3.5, -520.0), Vector3(-4300.0, 350.0, -2900.0)],
+	["h4_aerienne", Vector3(0.0, 380.0, 450.0), Vector3(0.0, 0.0, -420.0)],
+	["h5_cote_est", Vector3(480.0, 3.0, -330.0), Vector3(820.0, 12.0, -170.0)],
+	["h6_herbes", Vector3(330.0, 22.0, 40.0), Vector3(-500.0, 0.0, -500.0)],
+	["h7_vague", Vector3(300.0, 2.5, -150.0), Vector3(-80.0, 1.0, -40.0)],
+]
+
 var main: Node
 var cam: Camera3D
 var _t := 0.0
@@ -36,6 +48,7 @@ var _dir := ""
 var VIEWS_ := VIEWS
 
 func _ready() -> void:
+	process_priority = 100
 	var args := OS.get_cmdline_user_args()
 	if args.has("cliff"):
 		VIEWS_ = [VIEWS[10], VIEWS[11], VIEWS[7], VIEWS[16], VIEWS[17], VIEWS[18]]
@@ -47,7 +60,11 @@ func _ready() -> void:
 		VIEWS_ = [VIEWS[11], VIEWS[18]]
 	if args.has("few"):
 		VIEWS_ = VIEWS.slice(0, 3) + [VIEWS[5], VIEWS[6], VIEWS[9], VIEWS[10], VIEWS[11]]
-	Terrain._set_id("frenetrat" if args.has("frenetrat") else "dakala")
+	Terrain._set_id("frenetrat" if args.has("frenetrat") else ("hookoka" if args.has("hookoka") else "dakala"))
+	if args.has("hookoka"):
+		VIEWS_ = HK_VIEWS.slice(0, 2) if args.has("few") else HK_VIEWS
+		if args.has("hkr"):
+			VIEWS_ = [HK_VIEWS[2], HK_VIEWS[4]]
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	_dir = ProjectSettings.globalize_path("res://shots/" + (args[0] if args.size() > 0 else "dakala"))
@@ -73,6 +90,8 @@ func _process(delta: float) -> void:
 		main.menu.hide_all()
 	var v = VIEWS_[_i]
 	cam.look_at_from_position(v[1], v[2], Vector3.UP if absf((v[2] - v[1]).normalized().y) < 0.99 else Vector3(0, 0, -1))
+	# la mer est centrée sur la caméra de capture (sinon, loin du joueur, son maillage est grossier)
+	main.ocean.tick(cam.global_position, main.time_s, -main.sky.sun_dir())
 	_t += delta
 	if _t > 2.0:
 		var img := get_viewport().get_texture().get_image()

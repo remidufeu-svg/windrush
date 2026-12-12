@@ -22,6 +22,13 @@ const D := {
 	"îlot": "islet",
 	"pleine mer": "open sea",
 	"mesas": "mesas",
+	"Spot tropical, niveau difficile : grosse houle qui casse sur le récif, criques de lave noire, montagne au loin.": "Tropical spot, hard level: big swell breaking on the reef, black lava coves, a mountain in the distance.",
+	"Criques, récif et montagne": "Coves, reef and mountain",
+	"Rochers de lave et hautes herbes": "Lava rocks and tall grass",
+	"le récif": "the reef",
+	"passe ouest": "west pass",
+	"passe est": "east pass",
+	"pointe est": "east point",
 	# tutoriel guidé (scripts/game/tutorial.gd, menu)
 	"Tutoriel": "Tutorial",
 	"TUTORIEL": "TUTORIAL",

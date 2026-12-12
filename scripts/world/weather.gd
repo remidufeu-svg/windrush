@@ -119,6 +119,11 @@ func _target() -> Dictionary:
 		cover = lerpf(sk[0], 1.0, grain_k * 0.6)
 		dark = lerpf(sk[1], maxf(sk[1], 0.6), grain_k * 0.6)
 		rn = maxf(sk[2], 0.6 * smoothstep(0.35, 0.8, grain_k)) if ciel > 1 else 0.0
+	elif ciel == 0 and storm <= 0.0 and Terrain.is_hookoka():
+		# Hookoka : alizé sous ciel bleu, cumulus blancs ; la mer est grosse mais il fait beau
+		cover = lerpf(0.32, 0.7, grain_k)
+		dark = lerpf(0.0, 0.25, grain_k)
+		rn = 0.0
 	elif ciel == 0 and storm <= 0.0 and Terrain.is_dakala():
 		# Dakala : alizé du désert, grand soleil même à 30 nds ; ciel voilé seulement sous un grain
 		cover = lerpf(0.2, 0.75, grain_k)
