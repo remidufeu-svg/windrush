@@ -1223,8 +1223,18 @@ static func _decal(text: String) -> Image:
 	var img: Image = null
 	if DECAL_FILES.has(text):
 		var path := "res://assets/decals/%s.png" % DECAL_FILES[text]
-		if FileAccess.file_exists(path):
-			img = Image.load_from_file(path)
+		# ressource importée (marche aussi à l'export) ; fichier brut seulement en secours
+		if ResourceLoader.exists(path):
+			var tex := load(path) as Texture2D
+			if tex != null:
+				img = tex.get_image()
+		if img == null and FileAccess.file_exists(path):
+			img = Image.load_from_file(ProjectSettings.globalize_path(path))
+		if img != null and img.is_compressed():
+			img = img.duplicate()
+			img.decompress()
+		if img != null and img.is_empty():
+			img = null
 	_decal_img[text] = img
 	return img
 
