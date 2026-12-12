@@ -91,6 +91,9 @@ uniform float cl_cover = 0.0;   // 0 : pas d'ombre (nuages coupés)
 uniform float cl_speed = 0.004;
 uniform vec4 board_fx = vec4(0.0, 0.0, 0.0, -1.0);
 uniform float board_spd = 0.0;
+// maillage polaire (Ocean.build_mesh) : écart entre sommets ≈ max(mesh_s0, distance * mesh_k)
+uniform float mesh_k = 0.062;
+uniform float mesh_s0 = 0.55;
 
 // impacts de pluie : petits anneaux qui s'ouvrent et s'effacent (deux couches de cellules)
 vec2 rain_ripples(vec2 p, float t, float amount) {
@@ -152,6 +155,15 @@ float lag_k(float kind, float lg) {
 // ~85 % de la profondeur, toutes les vagues sont réduites ensemble (identique à WaveField)
 float bottom_k(float amp_sum, float depth) {
 	return min(1.0, max(depth - 0.15, 0.0) * 0.85 / max(amp_sum, 0.0001));
+}
+
+// cambrure limite d'une composante du clapot (A·k), groupes compris : au gros temps le clapot
+// plafonne et ses crêtes s'aiguisent au lieu de grossir en bosses rondes (identique à
+// WaveField.SAT_AK / sat_amp)
+const float SAT_AK = 0.11;
+float sat_amp(float A, float k) {
+	float c = SAT_AK / k;
+	return A / sqrt(1.0 + (A / c) * (A / c));
 }
 
 float kind_mask(float kind, float depth, float band) {
@@ -410,9 +422,14 @@ void vertex() {
 		vec4 b = wave_b[i];
 		if (a.w <= 0.0) continue;
 		float k = 6.2831853 / a.z;
-		// on efface les vagues plus courtes que l'espacement des sommets au loin
-		float fade = clamp(2.0 - dist / (a.z * 9.0), 0.0, 1.0);
-		float A = a.w * kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * grp(p, a, b, zn) * fade * deep_k(a, b, depth);
+		// on efface les vagues que le maillage ne peut plus dessiner (moins de 4 sommets par
+		// longueur d'onde) : sinon elles crénellent en bosses rondes ; les normales du pixel
+		// les gardent plus loin
+		float fade = clamp((a.z / max(mesh_s0, dist * mesh_k) - 2.5) / 1.5, 0.0, 1.0);
+		if (fade <= 0.0) continue;
+		float A = a.w * kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * grp(p, a, b, zn) * deep_k(a, b, depth);
+		if (b.z > 0.5 && b.z < 1.5) A = sat_amp(A, k);
+		A *= fade;
 		vec2 se = shore_env(a, b, p, co, time_s);
 		A *= se.x;
 		amp_sum += A;
@@ -472,12 +489,17 @@ void fragment() {
 	float surf_cov = 0.0;   // déferlement des vagues de bord
 	float g_pre = mix(0.5, gust_at(p), gust_on);
 	// part des crêtes du clapot qui moutonnent : rien sous ~5 m/s, beaucoup au-delà de 12 m/s
-	float cap_p = smoothstep(4.5, 14.0, wind_ms * mix(0.8, 1.25, g_pre));
+	float w_cap = wind_ms * mix(0.8, 1.25, g_pre);
+	// au-delà de ~20 nœuds la mer devient moutonneuse : presque toutes les crêtes cassent
+	float hw = smoothstep(6.5, 15.0, wind_ms);
+	float cap_p = smoothstep(3.0, 10.0, w_cap) * (1.0 + 0.6 * smoothstep(8.0, 17.0, w_cap));
 	// les moutons vont par zones (groupes de vagues, veines de vent) : quelques plaques
 	// blanches, de grands espaces presque sans écume, jamais un semis régulier
 	vec2 wdc = normalize(wind_dir);
 	float czone = textureLod(smooth_tex, p * 0.0029 - wdc * time_s * 0.0011 + vec2(0.17, 0.61), 0.0).r;
-	cap_p *= mix(0.3, 1.4, smoothstep(0.36, 0.68, czone));
+	cap_p *= mix(mix(0.3, 1.15, hw), 1.4, smoothstep(0.36, 0.68, czone));
+	float wc_core = 0.0;    // tête blanche franche du mouton, juste sur la crête qui casse
+	float cap_len = mix(8.0, 4.5, hw);   // plus courtes vagues qui portent des moutons
 	vec3 zn = zone(p);
 	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
@@ -489,8 +511,10 @@ void fragment() {
 		// perfs : vague sans effet sur ce pixel (vague de bord hors de sa zone, ou clapot court
 		// effacé au loin qui ne porte pas de moutons) : on saute ses bruits et ses textures
 		if (b.z > 1.5 && km <= 0.0) continue;
-		if (fade <= 0.0 && b.z > 0.5 && b.z < 1.5 && !(a.z > 8.0 && cap_p > 0.0)) continue;
-		float A = a.w * km * grp(p, a, b, zn) * fade * deep_k(a, b, depth);
+		if (fade <= 0.0 && b.z > 0.5 && b.z < 1.5 && !(a.z > cap_len && cap_p > 0.0)) continue;
+		float A = a.w * km * grp(p, a, b, zn) * deep_k(a, b, depth);
+		if (b.z > 0.5 && b.z < 1.5) A = sat_amp(A, k);
+		A *= fade;
 		vec2 se = shore_env(a, b, p, co, time_s);
 		A *= se.x;
 		amp_sum += A;
@@ -507,7 +531,7 @@ void fragment() {
 		float behind = rel - crest_n * 6.2831853 - 3.1415927;
 		vec2 kd = normalize(kdir(a, b.z, co));
 		float along = dot(p, vec2(-kd.y, kd.x));
-		if (b.z > 0.5 && b.z < 1.5 && a.z > 8.0 && cap_p > 0.0) {
+		if (b.z > 0.5 && b.z < 1.5 && a.z > cap_len && cap_p > 0.0) {
 			// chaque crête casse par tronçons de quelques mètres, différents à chaque crête
 			// (tronçons de 2 à 6 m : moutons, pas des lignes)
 			// crête ondulée (plus de ligne droite) : la phase est tordue par un bruit 2D
@@ -518,13 +542,22 @@ void fragment() {
 			// l'écume déjà trouvée (ou reste invisible), le résultat ne change pas : on saute
 			if (trail * 0.85 > max(wc_cov, 0.002)) {
 				float segn = textureLod(smooth_tex, vec2(along * 0.11, bh * 0.05) + vec2(crest_n * 0.373, crest_n * 0.619 + float(i) * 0.21), log2(max(fwp * 0.11, 1.0))).r;
-				float brk = smoothstep(1.0 - cap_p * 0.5, 1.12 - cap_p * 0.5, segn * mix(0.8, 1.12, clamp(grp(p, a, b, zn) - 0.85, 0.0, 1.0)));
+				float brk = smoothstep(1.0 - cap_p * 0.6, 1.1 - cap_p * 0.6, segn * mix(0.9, 1.12, clamp(grp(p, a, b, zn) - 0.85, 0.0, 1.0)));
 				if (brk > 0.0) {
 					// moutons en taches arrondies de quelques mètres, différentes à chaque crête
 					float patch = textureLod(smooth_tex, p * 0.13 + vec2(crest_n * 0.377, float(i) * 0.213), log2(max(fwp * 0.13, 1.0))).r;
-					brk *= smoothstep(0.32, 0.6, patch);
+					brk *= smoothstep(0.32 - 0.14 * hw, 0.6 - 0.1 * hw, patch);
 					trail *= 0.6 + 0.4 * textureLod(smooth_tex, p * 0.3 + float(i) * 0.31, log2(max(fwp * 0.3, 1.0))).r;
 					wc_cov = max(wc_cov, brk * trail * 0.85);
+					// tête du mouton : blanc franc sur la crête et juste derrière
+					// seulement là où la composante est raide (proche de sa cambrure limite) et par
+					// taches : des moutons, pas des lignes blanches continues
+					// (lagon de Dakala : clapot court et raide, il moutonne autant qu'au large)
+					float steep = A * k / SAT_AK / mix(1.0, 0.45, lg.x);
+					float blot = textureLod(smooth_tex, p * 0.21 + vec2(crest_n * 0.53, float(i) * 0.37 + 0.5), log2(max(fwp * 0.21, 1.0))).r;
+					float core = brk * (bh > 0.0 ? exp(-bh * 2.2) : exp(bh * 6.0));
+					core *= smoothstep(0.12, 0.5, steep + 0.5 * hw) * smoothstep(0.42, 0.68, blot);
+					wc_core = max(wc_core, core);
 				}
 			}
 		}
@@ -563,6 +596,7 @@ void fragment() {
 	}
 	// tempête : les crêtes du clapot moutonnent presque toutes
 	wc_cov = min(1.0, wc_cov * (1.0 + 1.3 * storm));
+	wc_core = min(1.0, wc_core * (1.0 + 0.6 * storm));
 	// sillage : relief et écume (pente par différences finies, seulement près de la planche)
 	vec2 wk = vec2(0.0);
 	if (wake_n >= 2 && length(p - wake_pts[0].xy) < 60.0) {
@@ -663,8 +697,10 @@ void fragment() {
 		vec2 d5 = m5.xy * (0.16 + 0.24 * wind01) * mix(0.6, 1.2, rz);
 		n = normalize(n + vec3(wd.x * d5.x - wd.y * d5.y, 0.0, wd.y * d5.x + wd.x * d5.y));
 		// clapot moyen (1 à 3 m) qui casse les grands reflets
-		vec3 m4 = texture(micro_a, wpp * vec2(0.021, 0.03) - vec2(time_s * 0.03, time_s * 0.011)).xyz * 2.0 - 1.0;
-		vec2 d4 = m4.xy * (0.16 + 0.3 * rough_w) * far * mix(0.6, 1.2, rz);
+		// étiré en travers du vent (crêtes allongées, pas des bosses rondes) et plafonné par
+		// vent fort : le relief du gros temps vient des vagues, pas de ce bruit
+		vec3 m4 = texture(micro_a, wpp * vec2(0.03, 0.012) - vec2(time_s * 0.03, time_s * 0.011)).xyz * 2.0 - 1.0;
+		vec2 d4 = m4.xy * (0.14 + 0.1 * rough_w) * far * mix(0.6, 1.2, rz);
 		n = normalize(n + vec3(wd.x * d4.x - wd.y * d4.y, 0.0, wd.y * d4.x + wd.x * d4.y));
 	}
 	if (rain > 0.01 && v_dist < 90.0) {
@@ -857,6 +893,9 @@ void fragment() {
 		float aa = clamp(fwidth(lace) * 1.5, 0.02, 0.3);
 		foam = smoothstep(thr - 0.2 - aa, thr + 0.3 + aa, lace) * smoothstep(0.0, 0.35, foam_cov);
 		foam *= 0.45 + 0.5 * foam_cov;
+		// moutons : tête blanche pleine sur la crête (bords mangés par la dentelle), la traîne
+		// derrière reste en dentelle
+		foam = max(foam, smoothstep(0.3, 0.75, wc_core * (0.55 + 0.7 * lace)) * 0.95);
 		// voile laiteux sous la mousse : l'eau blanchit avant que les bulles n'apparaissent
 		foam = max(foam, foam_cov * foam_cov * 0.2 * (0.5 + blob));
 		// sillage : traînée blanche franche (pas seulement les parois de bulles), texturée par la dentelle

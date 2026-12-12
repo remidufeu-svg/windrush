@@ -160,6 +160,9 @@ func build_mesh(detail: int) -> void:
 	var segs: int = [72, 120, 180][detail]
 	var step0: float = [0.9, 0.55, 0.35][detail]
 	var growth: float = [0.085, 0.062, 0.048][detail]
+	# écart entre sommets, pour que le shader efface les vagues trop courtes pour le maillage
+	mat.set_shader_parameter("mesh_k", maxf(growth, TAU / float(segs)))
+	mat.set_shader_parameter("mesh_s0", step0)
 	var radii := PackedFloat32Array([0.0])
 	var r := 0.0
 	while r < 4500.0:

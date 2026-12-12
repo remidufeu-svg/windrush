@@ -12,6 +12,9 @@ extends RefCounted
 
 const MAX_WAVES := 16
 const G := 9.81
+## Cambrure limite d'une composante de la mer du vent (A·k), groupes compris : le clapot
+## plafonne au lieu de grossir en bosses arrondies (identique au shader).
+const SAT_AK := 0.11
 
 var a_list := PackedVector4Array()   # dir.x, dir.z, longueur d'onde, amplitude
 var b_list := PackedVector4Array()   # cambrure Q, phase, famille, célérité
@@ -60,15 +63,18 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 		_add(swell_dir.rotated(-0.22), 46.0 * sqrt(lm), 0.13 * sw, 0.45, 2.1, 0)
 		# houle de fond, très longue (≈ 13 à 16 s) et douce, seulement au large
 		_add(swell_dir.rotated(0.05), 260.0 * sqrt(lm), 0.16 + 0.22 * sw, 0.12, 0.7, 0)
-	# Mer du vent : 10 composantes tirées d'un spectre JONSWAP (fetch ~20 km), fréquences non
+	# Mer du vent : 9 composantes tirées d'un spectre JONSWAP (fetch ~20 km), fréquences non
 	# multiples entre elles, directions étalées sur ±40° autour du vent (plus large pour les
 	# courtes). Hs ≈ 0,0039 V² (V en m/s), réparti selon le spectre.
+	# Gros temps : le clapot ne grossit pas sans limite. Chaque composante plafonne à sa
+	# cambrure limite (A·k ≤ SAT_AK, voir sat_amp) : au-delà, l'énergie en trop passe dans
+	# une mer du vent longue (dixième composante, 2,2 fois le pic) qui fait la houle formée.
 	sea_dir = wind_to.normalized()
 	var U := maxf(wind_ms, 1.0)
 	var wp := 22.0 * pow(G * G / (U * 20000.0), 1.0 / 3.0)
-	var hs := 0.00386 * U * U
-	var ratios := [0.82, 0.97, 1.09, 1.23, 1.41, 1.63, 1.9, 2.24, 2.67, 3.2]
-	var dirs := [0.0, -0.17, 0.23, -0.4, 0.47, -0.6, 0.68, -0.3, 0.11, -0.69]
+	var hs := 0.00386 * U * U * chop
+	var ratios := [0.82, 0.97, 1.09, 1.23, 1.41, 1.63, 1.9, 2.24, 2.67]
+	var dirs := [0.0, -0.17, 0.23, -0.4, 0.47, -0.6, 0.68, -0.3, 0.11]
 	var amps: Array = []
 	var sum2 := 0.0
 	for i in ratios.size():
@@ -82,16 +88,37 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 		amps.append(sqrt(S * dw))
 		sum2 += S * dw
 	var norm := sqrt(hs * hs / 8.0 / maxf(sum2, 1e-9))
-	# cambrure : la somme Q·k·A reste sous ~0,85 même au cœur des groupes (×2,5)
-	var qka := 0.0
+	# plafond de cambrure dès la construction (avec la marge des groupes ×2) ; l'énergie
+	# retirée (½A²) est comptée pour la mer du vent longue
+	var e_ex := 0.0
+	for i in ratios.size():
+		var w1: float = wp * ratios[i]
+		var k1 := w1 * w1 / G
+		var a0: float = amps[i] * norm
+		var acap := SAT_AK * 0.5 / k1
+		if a0 > acap:
+			e_ex += 0.5 * (a0 * a0 - acap * acap)
+			a0 = acap
+		amps[i] = a0
+	# mer du vent longue : née au-dessus de ~18 nœuds (houle formée par le gros temps), plus
+	# l'énergie que le clapot ne peut plus porter
+	var wl := wp * 0.67
+	var kl := wl * wl / G
+	var a_long := sqrt(maxf(2.0 * e_ex, 0.0) + pow(0.009 * maxf(U - 9.0, 0.0) * maxf(U - 9.0, 0.0) * chop, 2.0))
+	a_long = minf(a_long, SAT_AK * 0.9 / kl)
+	# crêtes : plus pointues quand le vent forcit (Q plus fort), sans jamais faire de boucle :
+	# la somme Q·k·A reste sous ~0,85 même au cœur des groupes (plafonnés par sat_amp)
+	var q_w := lerpf(0.55, 1.0, smoothstep(6.0, 15.0, U))
+	var qka := q_w * minf(2.2 * a_long * kl, SAT_AK)
 	for i in ratios.size():
 		var w2: float = wp * ratios[i]
-		qka += 0.55 * (w2 * w2 / G) * amps[i] * norm
-	var qs := minf(1.0, 0.85 / maxf(qka * 2.5, 1e-6))
+		qka += q_w * minf(2.2 * (w2 * w2 / G) * amps[i], SAT_AK)
+	var qs := minf(1.0, 0.85 / maxf(qka, 1e-6))
 	for i in ratios.size():
 		var w3: float = wp * ratios[i]
 		var L := TAU * G / (w3 * w3)
-		_add(wind_to.rotated(dirs[i]), L, amps[i] * norm * chop, 0.55 * qs, fposmod(float(i) * 2.39996 + 0.4, TAU), 1)
+		_add(wind_to.rotated(dirs[i]), L, amps[i], q_w * qs, fposmod(float(i) * 2.39996 + 0.4, TAU), 1)
+	_add(wind_to.rotated(0.08), TAU / kl, a_long, q_w * qs, 1.9, 1)
 	var shore_amp := 0.3 + 0.5 * swell_m
 	# surf > 1 : vagues plus hautes et plus longues (plus de place entre les séries pour surfer)
 	var sl := 1.0 + (surf_k - 1.0) * 0.3
@@ -148,6 +175,11 @@ func grp(p: Vector2, a: Vector4, b: Vector4, t: float, zn: Vector3) -> float:
 	g *= (0.65 + 0.7 * zn.x) * (1.0 + 0.7 * (zn.y * 2.0 - 1.0) * side)
 	var gust_amt := Settings.gust_pct / 100.0 if Settings else 0.25
 	return g * (1.0 + 0.6 * gust_amt * (2.0 * zn.z - 1.0))
+
+## Plafond doux de l'amplitude locale d'une composante du clapot (A·k ≤ SAT_AK), identique au shader.
+static func sat_amp(A: float, k: float) -> float:
+	var c := SAT_AK / k
+	return A / sqrt(1.0 + (A / c) * (A / c))
 
 func _depth(x: float, z: float) -> float:
 	return terrain.depth_at(x, z) if terrain else 30.0
@@ -289,7 +321,7 @@ func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
 			else:
 				var g := 0.3 + 1.35 * smoothstep(0.15, 0.85, _vn((along - cgt) / (a.z * 5.0) + sd, perp / (a.z * 3.0) + sd * 0.61))
 				var side := clampf((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0)
-				A *= km1 * g * gz_zone * (1.0 + gz_side * side) * gz_gust
+				A = sat_amp(A * km1 * g * gz_zone * (1.0 + gz_side * side) * gz_gust, TAU / a.z)
 		amp_sum += A
 		var k := TAU / a.z
 		var th := k * (ph + se_off) - b.w * k * t + b.y
@@ -330,7 +362,10 @@ func phase_of(kind: int, x: float, z: float, t: float) -> Vector4:
 	var th := k * (_ph(a, b2.z, p, co) + se.y) - b2.w * k * t + b2.y
 	var g := grp(p, a, b2, t, zone(p, t)) * se.x
 	var dp := _depth(x, z)
-	return Vector4(sin(th), cos(th), a.w * kind_mask(b2.z, dp, co.z) * _lag_k(b2.z, _lagoon(x, z)) * g * _deep_k(a, b2, dp), g)
+	var amp := a.w * kind_mask(b2.z, dp, co.z) * _lag_k(b2.z, _lagoon(x, z)) * g * _deep_k(a, b2, dp)
+	if kind == 1:
+		amp = sat_amp(amp, k)
+	return Vector4(sin(th), cos(th), amp, g)
 
 ## Sens de déplacement de la plus grande vague d'une famille. Pour les vagues de bord,
 ## donner le point (x, z) : elles arrivent face à la côte, leur sens dépend de l'endroit.
