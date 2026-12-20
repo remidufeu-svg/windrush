@@ -9,6 +9,7 @@ uniform float chroma = 0.011;      // aberration chromatique au bord
 uniform float blur = 2.8;          // flou au bord (niveau de mipmap)
 uniform float inner = 0.30;        // rayon net au centre (0 centre, 1 coin)
 uniform float vignette = 0.62;
+uniform float edge_tint = 0.35;    // voile bleu sur les bords (0 = couleurs d'origine)
 uniform float grain = 0.04;
 uniform float aspect = 1.78;
 uniform float time = 0.0;
@@ -37,7 +38,7 @@ void fragment() {
 	float cb = tap(uv - off, lod, px).b;
 	vec3 c = vec3(cr, cg, cb);
 	// bords : flou teinté et vignettage vers le bleu nuit (#050B14), pas vers le noir
-	c = mix(c, c * vec3(0.62, 0.76, 1.0), e * 0.35);
+	c = mix(c, c * vec3(0.62, 0.76, 1.0), e * edge_tint);
 	c = mix(c, vec3(0.020, 0.043, 0.078), vignette * smoothstep(0.3, 1.1, r));
 	c += (hash(floor(uv / SCREEN_PIXEL_SIZE) + fract(time * 7.0) * 61.0) - 0.5) * grain;
 	COLOR = vec4(c, amount);

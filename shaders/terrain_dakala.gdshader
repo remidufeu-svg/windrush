@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/cloud_shadow.gdshaderinc"
 
 // Map DAKALA : désert côtier. Sable clair et chaud ridé par le vent, grande dune blanche,
 // fond du lagon en sable blanc (l'eau paraît turquoise), herbiers et estran d'algues vertes
@@ -164,6 +165,19 @@ void fragment() {
 	nd += vec2(0.3, 0.95) * cos(dot(wp.xz, vec2(0.3, 0.95)) * 3.1 + fbm(wp.xz * 0.05) * 9.0) * 0.22 * dnear * smoothstep(0.1, 0.6, dune);
 	// grandes ondulations de la face au vent
 	dn *= 0.93 + 0.1 * fbm(vec2(wp.x * 0.012, wp.z * 0.035) + 9.0);
+	// 19 déc. (remi : dune pas assez texturée) : plusieurs échelles de détail. Grandes plaques
+	// ocre / pâles, crêtes de vent en éventail, grain fin et rides secondaires croisées
+	float dpa = fbm(wp.xz * 0.0045 + 23.0);
+	dn *= mix(vec3(1.0), vec3(1.06, 0.97, 0.87), smoothstep(0.35, 0.65, dpa));
+	dn *= 0.9 + 0.2 * fbm(wp.xz * 0.11 + 5.0);
+	float crest = abs(sin(dot(wp.xz, vec2(0.12, 0.99)) * 0.55 + fbm(wp.xz * 0.02) * 6.0));
+	dn *= 0.94 + 0.1 * smoothstep(0.0, 0.9, crest);
+	dn *= 0.95 + 0.1 * n2;
+	if (use_sand) dn *= 0.82 + 0.36 * dot(texture(tex_sand, wp.xz * 0.9).rgb, vec3(0.333));
+	// rides fines croisées et grain, en relief sur la normale (près de la caméra seulement)
+	float dnear2 = 1.0 - smoothstep(40.0, 260.0, dist);
+	nd += vec2(0.95, -0.3) * cos(dot(wp.xz, vec2(0.95, -0.3)) * 9.0 + fbm(wp.xz * 0.3) * 5.0) * 0.1 * dnear2 * smoothstep(0.1, 0.6, dune);
+	nd += (vec2(fbm(wp.xz * 2.3), fbm(wp.xz * 2.3 + 8.7)) - 0.5) * 0.35 * dnear2 * smoothstep(0.1, 0.6, dune);
 	ground = mix(ground, dn, smoothstep(0.1, 0.6, dune));
 	}
 
@@ -295,7 +309,7 @@ void fragment() {
 		float c = caustic(wp.xz * 0.9, time_s) * exp(-depth * 0.16) * uw;
 		col += vec3(0.8, 0.97, 0.92) * c * 0.5 * max(sun_dir.y, 0.0);
 	}
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wp.xz);   // ombre des nuages
 	// arêtes vives sur la roche : normale à facettes (dérivées écran) mêlée à la normale lisse
 	// des sommets sur les parois et les rebords, pour que les corniches ne paraissent pas arrondies
 	float rk = smoothstep(0.2, 0.6, mesa);

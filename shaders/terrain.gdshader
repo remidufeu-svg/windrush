@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/cloud_shadow.gdshaderinc"
 
 // Côte bretonne : sable clair ridé, sable mouillé, galets en haut de plage, granit, falaises
 // feuilletées, roche à varech, lande (terre caillouteuse, herbe rase, bruyère, ajoncs).
@@ -301,7 +302,7 @@ void fragment() {
 		float c = caustic(wp.xz * 0.9, time_s) * exp(-depth * 0.22) * under;
 		col += vec3(0.75, 0.95, 0.9) * c * 0.45 * max(sun_dir.y, 0.0);
 	}
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wp.xz);   // ombre des nuages
 	// relief des textures, atténué au loin (moins de scintillement)
 	vec3 pn = normalize(wn + vec3(nd.x, 0.0, -nd.y) * 0.55 * (0.35 + 0.65 * near));
 	// bosselage par dérivées d'écran (strates, fissures) : vaut aussi sur les faces verticales

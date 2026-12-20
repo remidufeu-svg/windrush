@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley;
+#include "res://shaders/cloud_shadow.gdshaderinc"
 // Rochers low poly (Props) : facettes plates (couleur de sommet), teinte propre à chaque bloc
 // (couleur d'instance) proche de la falaise, pied mouillé sombre et algues au ras de l'eau.
 // De près (< pbr_far m), matière PBR triplanaire (albedo, normale, rugosité) ramenée vers la
@@ -72,7 +73,7 @@ void fragment() {
 	float alg = (1.0 - smoothstep(-0.4, 0.35, h)) * 0.8;
 	c = mix(c, algae * (0.8 + 0.4 * COLOR.r / max(tint.r, 0.01)), alg);
 	c = mix(c, vec3(0.05, 0.1, 0.1), smoothstep(-0.5, -2.5, h) * 0.7);
-	ALBEDO = c;
+	ALBEDO = c * cloud_light(wp.xz);   // ombre des nuages
 	ROUGHNESS = mix(rough, 0.35, wet);
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 }

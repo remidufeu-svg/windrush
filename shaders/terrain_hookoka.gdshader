@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/cloud_shadow.gdshaderinc"
 
 // Map HOOKOKA : côte volcanique tropicale. Criques de sable doré, basalte noir (falaises basses,
 // banc de lave, récif), hautes herbes vertes et jaunies sur le plateau, terre rouge dans les
@@ -164,7 +165,7 @@ void fragment() {
 		float c = caustic(wp.xz * 0.9, time_s) * exp(-depth * 0.18) * uw;
 		col += vec3(0.8, 0.97, 0.92) * c * 0.45 * max(sun_dir.y, 0.0);
 	}
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wp.xz);   // ombre des nuages
 	float rk = max(rockv, cliffk);
 	vec3 pn = normalize(wn + vec3(nd.x, 0.0, -nd.y) * 0.5 * (0.35 + 0.65 * near) + ndw * rk);
 	NORMAL = normalize((VIEW_MATRIX * vec4(pn, 0.0)).xyz);

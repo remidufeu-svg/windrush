@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://shaders/cloud_shadow.gdshaderinc"
 // Blocs de granit (MultiMesh de Props) : textures PBR triplanaires en coordonnées monde,
 // plus des détails qui se lisent de loin : teinte propre à chaque bloc, bande mouillée et
 // algues au ras de l'eau, balanes en dessous, lichens jaunes et gris sur les faces du dessus.
@@ -93,7 +94,7 @@ void fragment() {
 	// creux plus sombres (occlusion à bon marché)
 	col *= 0.78 + 0.22 * smoothstep(0.2, 0.75, n1);
 
-	ALBEDO = col;
+	ALBEDO = col * cloud_light(wp.xz);   // ombre des nuages
 	ROUGHNESS = clamp(rough, 0.05, 1.0);
 	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(mix(nw, wn, 0.5 * weed)), 0.0)).xyz);
 }

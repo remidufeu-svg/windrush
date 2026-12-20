@@ -1,0 +1,44 @@
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/map_tune.gdshaderinc"
+// Feuillage/aiguilles en cartes alpha. COLOR.rgb = teinte x ombrage d'amas, COLOR.a = poids du vent.
+// NORMAL = normale "de couronne" (arrondie) pour un éclairage doux malgré les cartes plates.
+uniform sampler2D tex : source_color, filter_linear_mipmap, repeat_disable;
+uniform float cutoff : hint_range(0.0, 1.0) = 0.42;
+uniform float wind_amp = 0.16;
+uniform float wind_speed = 1.5;
+uniform vec3 wind_dir = vec3(1.0, 0.0, 0.35);
+uniform vec3 tone = vec3(1.0);
+uniform float desat = 0.0;
+uniform float lift = 0.0;
+uniform float sss : hint_range(0.0, 1.0) = 0.3;
+varying vec3 vn;
+varying vec3 vtint;
+
+void vertex() {
+	vtint = COLOR.rgb;
+	vn = normalize(MODELVIEW_NORMAL_MATRIX * NORMAL);
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float t = TIME * wind_speed;
+	float g = sin(t + wp.x * 0.33 + wp.z * 0.27) + 0.5 * sin(t * 2.3 + wp.x * 0.9 + wp.z * 0.7);
+	float flut = sin(t * 5.1 + wp.x * 2.3 + wp.y * 1.7) * 0.25;
+	VERTEX += normalize(wind_dir) * (g * wind_amp * COLOR.a);
+	VERTEX.y += flut * wind_amp * 0.5 * COLOR.a;
+}
+
+void fragment() {
+	vec4 c = texture(tex, UV);
+	vec3 al = c.rgb * vtint * tone;
+	float lu = dot(al, vec3(0.299, 0.587, 0.114));
+	al = mix(al, vec3(lu), desat);
+	ALBEDO = mix(al, vec3(0.62, 0.68, 0.56) * lu * 1.5, lift);
+	ALPHA = c.a;
+	ALPHA_SCISSOR_THRESHOLD = cutoff;
+	ROUGHNESS = 0.82;
+	SPECULAR = 0.25;
+	ALBEDO = tune_col(ALBEDO);
+	ROUGHNESS = clamp(ROUGHNESS + tune_rough, 0.02, 1.0);
+	SPECULAR *= tune_spec;
+	NORMAL = normalize(vn);
+	BACKLIGHT = ALBEDO * sss;
+}

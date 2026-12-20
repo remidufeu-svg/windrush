@@ -1,0 +1,316 @@
+shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/cloud_shadow.gdshaderinc"
+
+// Map PORZ GWENN (Côtes-d'Armor, inspirée de Port-Blanc) : relief précalculé
+// (maps/porz_gwenn, tools/porz_bake.gd). Textures du sol lues dans splat_tex :
+// r = granit, g = galets, b = lande, a = sable. Le granit est celui des rochers et des murs
+// (porz_common.gdshaderinc). Bocage (champs et talus) procédural sur les terres hautes.
+
+#include "res://shaders/porz_common.gdshaderinc"
+#include "res://shaders/porz_shore.gdshaderinc"
+#include "res://shaders/map_tune.gdshaderinc"
+
+uniform sampler2D splat_tex : filter_linear_mipmap, repeat_disable;
+uniform vec4 splat_rect = vec4(-1736.0, -2296.0, 3472.0, 3632.0);
+
+uniform vec3 sand_col : source_color = vec3(0.70, 0.65, 0.54);
+uniform vec3 wet_col : source_color = vec3(0.40, 0.37, 0.31);
+uniform vec3 floor_col : source_color = vec3(0.60, 0.58, 0.49);
+uniform vec3 gal_col : source_color = vec3(0.52, 0.50, 0.47);
+uniform vec3 lande_col : source_color = vec3(0.33, 0.36, 0.22);
+uniform vec3 heather_col : source_color = vec3(0.36, 0.30, 0.29);
+uniform vec3 gorse_col : source_color = vec3(0.19, 0.24, 0.13);
+uniform vec3 bloom_col : source_color = vec3(0.64, 0.57, 0.27);
+uniform vec3 field_a : source_color = vec3(0.42, 0.46, 0.27);
+uniform vec3 field_b : source_color = vec3(0.52, 0.50, 0.33);
+uniform vec3 hedge_col : source_color = vec3(0.16, 0.20, 0.11);
+uniform vec3 algae_a : source_color = vec3(0.10, 0.085, 0.04);
+uniform vec3 algae_b : source_color = vec3(0.05, 0.07, 0.045);
+uniform vec3 soil_col : source_color = vec3(0.36, 0.31, 0.25);
+
+uniform bool use_sand = false;
+uniform bool use_gal = false;
+uniform bool use_wet = false;
+uniform sampler2D tex_sand : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D nrm_sand : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_gal : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D nrm_gal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tex_wet : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+
+uniform float time_s = 0.0;
+uniform float caustics_on = 1.0;
+uniform vec3 sun_dir = vec3(0.4, 0.7, 0.5);
+uniform float deep_cut = -1000.0;
+
+// relief des matières au sol (1 = ancien rendu)
+uniform float sand_nk = 1.35;       // normal map du sable
+uniform float gal_nk = 1.5;         // galets
+uniform float lande_nk = 0.55;      // herbe rase / lande
+uniform float ripple_k = 0.1;       // rides de vent sur le sable sec
+
+varying vec3 wp;
+varying vec3 wn;
+
+float caustic(vec2 p, float t) {
+	float c = 0.0;
+	for (int k = 0; k < 2; k++) {
+		vec2 q = p * (0.55 + float(k) * 0.37) + vec2(t * 0.21, -t * 0.17) * (float(k) * 2.0 - 1.0);
+		vec2 i = floor(q);
+		vec2 f = fract(q);
+		float m = 1.0;
+		for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+			vec2 g = vec2(float(x), float(y));
+			vec2 o = vec2(pz_hash(i + g), pz_hash(i + g + 7.3));
+			o = 0.5 + 0.45 * sin(t * 0.9 + 6.2831 * o);
+			m = min(m, length(g + o - f));
+		}
+		c += pow(1.0 - smoothstep(0.0, 0.55, m), 3.0);
+	}
+	return c * 0.5;
+}
+
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+// valeur en paliers (transitions étroites) : une taille de bloc qui varierait en continu le long
+// de la paroi ferait glisser la phase du motif (chevrons) ; en paliers, chaque tronçon est net
+float cliff_lv(float c) {
+	float l = c * 4.0;
+	return (floor(l) + smoothstep(0.42, 0.58, fract(l))) * 0.25;
+}
+
+// assises de blocs de falaise le long d'une coordonnée horizontale u : x = bombé du bloc
+// (0 dans les joints), y = nuance du bloc
+vec3 cliff_pat(float u, float y, vec2 sz, float shear) {
+	vec2 bq = vec2(u / sz.x, y / sz.y);
+	bq.x += pz_hash(vec2(floor(bq.y), 3.0)) * 0.8 + bq.y * shear;
+	bq += (vec2(pz_fbm(vec2(u, y) * 0.09), pz_fbm(vec2(u, y) * 0.07 + 5.0)) - 0.5) * 0.7;
+	vec2 bf = fract(bq) - 0.5;
+	float pil = (1.0 - pow(abs(bf.x) * 2.0, 4.0)) * (1.0 - pow(abs(bf.y) * 2.0, 2.5));
+	return vec3(pil, pz_hash(floor(bq)), 0.0);
+}
+
+void fragment() {
+	if (wp.y < deep_cut && CAMERA_POSITION_WORLD.y > 0.5) {
+		ALBEDO = wet_col * 0.35;
+		ROUGHNESS = 0.9;
+		SPECULAR = 0.2;
+		NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	} else {
+	float h = wp.y;
+	float slope = 1.0 - clamp(wn.y, 0.0, 1.0);
+	float near = pz_near(wp, CAMERA_POSITION_WORLD);
+	float cdist = length(CAMERA_POSITION_WORLD - wp);
+	vec2 suv = (wp.xz - splat_rect.xy) / splat_rect.zw;
+	vec4 sp = texture(splat_tex, suv);
+	float n = pz_fbm(wp.xz * 0.05);
+	float n2 = pz_fbm(wp.xz * 0.45 + 3.1);
+	vec2 uv = wp.xz;
+	vec3 pn = wn;
+
+	// --- granit (pentes raides toujours en granit)
+	float gk = clamp(sp.r + smoothstep(0.5, 0.75, slope + (n - 0.5) * 0.2), 0.0, 1.0);
+	vec3 gn;
+	float grough;
+	float gcav;
+	vec3 gran = pz_granite(wp, wn, near, n2, gn, grough, gcav);
+
+	// --- sable : sec, mouillé près de l'eau, fond clair ridé sous l'eau
+	vec3 sand = sand_col * (0.9 + 0.18 * n2);
+	vec2 snd = vec2(0.0);
+	float scav = 1.0;
+	float srv = 0.0;
+	if (use_sand && near > 0.0) {
+		vec3 st = texture(tex_sand, uv * 0.28).rgb;
+		sand = mix(sand, pz_grade(st, sand_col), near);
+		// relief : grain moyen + grain fin de très près (deux échelles de la même photo)
+		float fine = 1.0 - smoothstep(10.0, 55.0, cdist);
+		vec2 s1 = texture(nrm_sand, uv * 0.28).xy * 2.0 - 1.0;
+		vec2 s2 = texture(nrm_sand, uv * 1.9 + 0.37).xy * 2.0 - 1.0;
+		snd = (s1 * sand_nk + s2 * 0.8 * fine) * near;
+		float sl = dot(st, vec3(0.299, 0.587, 0.114));
+		scav = mix(1.0, mix(0.7, 1.0, smoothstep(0.2, 0.6, sl)), near);
+		srv = (0.5 - sl) * 0.25 * near;
+	}
+	// rides de vent sur le sable sec du haut de plage (pas dans la zone mouillée)
+	float dry_s = smoothstep(1.0, 2.2, h) * (1.0 - smoothstep(0.12, 0.3, slope));
+	float rph = dot(wp.xz, vec2(0.83, 0.56)) * 2.6 + n * 9.0 + pz_vn(wp.xz * 0.7) * 2.0;
+	float rfade = 1.0 - smoothstep(30.0, 130.0, cdist);
+	vec2 rdir = vec2(0.83, 0.56);
+	snd += rdir * cos(rph) * ripple_k * dry_s * rfade * (0.5 + 0.8 * pz_vn(wp.xz * 0.13));
+	float wet = 1.0 - smoothstep(0.1, 1.1, h + (n2 - 0.5) * 0.5);
+	vec3 wetc = wet_col * (0.9 + 0.2 * n2);
+	if (use_wet && near > 0.0) wetc = mix(wetc, pz_grade(texture(tex_wet, uv * 0.3).rgb, wet_col), near);
+	sand = mix(sand, wetc, wet);
+	scav = mix(scav, 1.0, wet * 0.6);
+	snd *= mix(1.0, 0.45, wet);   // sable mouillé : plus lisse, reflets moins grésillants
+
+	// --- galets : gris, gros grain
+	vec3 gal = gal_col * (0.85 + 0.3 * n2);
+	vec2 gnd = vec2(0.0);
+	if (use_gal && near > 0.0) {
+		gal = mix(gal, pz_grade(texture(tex_gal, uv * 0.35).rgb, gal_col), near);
+		gnd = (texture(nrm_gal, uv * 0.35).xy * 2.0 - 1.0) * gal_nk * near;
+	}
+	gal = mix(gal, gal * 0.55, wet * 0.8);
+
+	// --- lande : herbe rase olive, bruyère, touffes d'ajonc fleuri ; bocage sur le plateau
+	float heath = smoothstep(0.45, 0.7, pz_fbm(wp.xz * 0.012 + 5.0));
+	vec3 lande = mix(lande_col, heather_col, heath * 0.7) * (0.85 + 0.3 * n2);
+	vec2 lnd = vec2(0.0);
+	if (use_gal && near > 0.0) lnd = (texture(nrm_gal, uv * 0.8 + 0.5).xy * 2.0 - 1.0) * lande_nk * near;
+	float gorse = smoothstep(0.58, 0.72, pz_vn(wp.xz * 0.11) * 0.7 + pz_vn(wp.xz * 0.5) * 0.3);
+	lande = mix(lande, gorse_col * (0.8 + 0.4 * n2), gorse * 0.85);
+	lande = mix(lande, bloom_col, gorse * smoothstep(0.7, 0.85, pz_vn(wp.xz * 2.3)) * 0.5);
+	// champs : parcelles irrégulières (cellules de Voronoï étirées), talus plantés entre elles
+	vec2 fq = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94)) * wp.xz / vec2(105.0, 70.0);
+	fq += vec2(pz_fbm(wp.xz * 0.004), pz_fbm(wp.xz * 0.004 + 7.0)) * 0.9;
+	vec2 fi = floor(fq);
+	vec2 ff = fract(fq);
+	float d1 = 8.0;
+	float d2 = 8.0;
+	vec2 best = vec2(0.0);
+	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+		vec2 g = vec2(float(x), float(y));
+		vec2 o = vec2(pz_hash(fi + g), pz_hash(fi + g + 17.1)) * 0.8 + 0.1;
+		float dd = length(g + o - ff);
+		if (dd < d1) { d2 = d1; d1 = dd; best = fi + g; } else if (dd < d2) { d2 = dd; }
+	}
+	float edge = (d2 - d1) * 80.0;
+	float fh = pz_hash(best);
+	vec3 field = mix(field_a, field_b, fh) * (0.92 + 0.12 * n2);
+	field = mix(field, soil_col, step(0.82, fh) * 0.7);
+	field = mix(lande, field, 0.75);
+	field *= 0.95 + 0.05 * sin(dot(wp.xz, vec2(cos(fh * 6.28), sin(fh * 6.28))) * 1.6) * near;
+	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * smoothstep(0.5, 0.62, pz_fbm(wp.xz * 0.003 + 2.0));
+	// talus : fins de près, fondus en simple assombrissement de loin (pas de quadrillage noir)
+	float flod = 1.0 - smoothstep(0.004, 0.02, length(fwidth(fq)));
+	float hedge = (1.0 - smoothstep(1.5, 3.5, edge)) * fieldk * mix(0.25, 1.0, flod);
+	lande = mix(lande, field, fieldk);
+	lande = mix(lande, hedge_col * (0.8 + 0.4 * n2), hedge);
+
+	// --- sous l'eau, le canal lande = fond d'algues (laminaires brun-olive, quelques dalles nues)
+	float under_b = 1.0 - smoothstep(-0.8, 0.0, h);
+	vec3 algae = mix(algae_a, algae_b, pz_fbm(wp.xz * 0.05 + 4.0)) * (0.7 + 0.6 * n2);
+	algae = mix(algae, gran * 0.55, smoothstep(0.62, 0.76, pz_fbm(wp.xz * 0.02 + 8.0)) * 0.6);
+	lande = mix(lande, algae, under_b);
+
+	// --- mélange
+	float sum = max(sp.g + sp.b + sp.a, 0.001);
+	vec3 soft = (gal * sp.g + lande * sp.b + sand * sp.a) / sum;
+	vec2 nd = (gnd * sp.g + lnd * sp.b + snd * sp.a) / sum;
+	float cavs = mix(1.0, scav, sp.a / sum);
+	// sous l'eau : fond de sable/vase plus sombre en profondeur, herbiers par endroits
+	float under = 1.0 - smoothstep(-1.0, -0.1, h);
+	vec3 floorc = floor_col * (0.85 + 0.25 * n2) * mix(1.0, 0.7, smoothstep(2.0, 14.0, -h));
+	floorc = mix(floorc, wrack_col * 1.3, smoothstep(0.6, 0.75, pz_fbm(wp.xz * 0.03 + 9.0)) * 0.6 * (1.0 - smoothstep(6.0, 12.0, -h)));
+	floorc *= 0.94 + 0.08 * sin(wp.x * 0.5 + wp.z * 0.3 + n * 8.0);
+	soft = mix(soft, floorc, under * sp.a / sum);
+
+	// --- laisse de mer : cordon de varech sec, coquilles et bois flotté en haut de plage
+	float wrk_k = 0.0;
+	{
+		vec3 wc = vec3(0.0);
+		vec2 wb = vec2(0.0);
+		float wr = 0.95;
+		float wao = 1.0;
+		float beach = (sp.a + sp.g) / sum;
+		if (h > 0.25 && h < 3.4 && beach > 0.2 && wn.y > 0.8 && cdist < 420.0) {
+			float wk = sh_strand(wp, wn, sp.g / max(sp.g + sp.a, 0.001), cdist, wc, wb, wr, wao);
+			wrk_k = wk * beach * (1.0 - gk);
+			soft = mix(soft, wc, wrk_k);
+			nd += wb * wrk_k;
+			cavs = min(cavs, mix(1.0, wao, beach * (1.0 - gk)));
+		}
+	}
+
+	vec3 col = mix(soft, gran, gk);
+	vec3 nrm = normalize(mix(normalize(pn + vec3(nd.x, 0.0, -nd.y) * 0.8), gn, gk));
+	// --- flaques de marée basse sur les replats de granit : eau sombre qui reflète le ciel
+	float pool_k = 0.0;
+	float rim_k = 0.0;
+	if (gk > 0.4 && wn.y > 0.88 && h > 0.15 && h < 3.9 && cdist < 520.0) {
+		vec3 pcol;
+		float prim;
+		float pk = sh_pool(wp, wn, col, pcol, prim);
+		pool_k = pk * smoothstep(0.4, 0.8, gk);
+		rim_k = prim * smoothstep(0.4, 0.8, gk);
+		col = mix(col * mix(1.0, 0.62, rim_k), pcol, pool_k);
+		nrm = normalize(mix(nrm, normalize(vec3(wn.x * 0.15, 1.0, wn.z * 0.15)), pool_k));
+	}
+	// --- falaises : blocs de granit arrondis en assises, diaclases sombres, contreforts,
+	// coulures noires ; relief par gradient de surface (dérivées écran), occlusion dans les joints
+	float occl = 1.0;
+	float ck = smoothstep(0.38, 0.68, slope) * gk * smoothstep(-0.6, 1.5, h);
+	if (ck > 0.01) {
+		// motif calculé sur les deux axes horizontaux (x et z) et fondu selon l'orientation de la
+		// paroi : une coordonnée tangente unique sautait d'un coup aux arêtes (rayures zébrées)
+		vec2 hz = abs(wn.xz) + 1e-3;
+		float wx = smoothstep(0.4, 0.6, hz.y / (hz.x + hz.y));
+		float wq = abs(wx * 2.0 - 1.0);                          // 0 sur les arêtes diagonales
+		// caractère du tronçon (très lent) : gros blocs massifs, dalles minces, colonnes
+		// verticales ou éboulis ; teinte rose, grise ou ocre ; coulures plus ou moins marquées
+		float cA = pz_fbm(wp.xz * 0.0045 + 21.0);
+		float cB = pz_fbm(wp.xz * 0.006 + 57.0);
+		float cC = pz_fbm(wp.xz * 0.0035 + 90.0);
+		float qA = cliff_lv(cA);
+		float qB = cliff_lv(cB);
+		float qC = cliff_lv(cC);
+		vec2 bsz = vec2(mix(5.5, 15.0, smoothstep(0.3, 0.7, qA)), mix(2.2, 6.0, smoothstep(0.3, 0.7, qB)));
+		bsz.x *= mix(1.0, 0.65, smoothstep(0.62, 0.8, qC));      // colonnes étroites
+		bsz.y *= mix(1.0, 2.2, smoothstep(0.62, 0.8, qC));
+		float shear = 0.0;                          // assises inclinées
+		vec3 pa = cliff_pat(wp.x, wp.y, bsz, shear);
+		vec3 pb = cliff_pat(wp.z + 31.0, wp.y, bsz, shear);
+		float pil = mix(pb.x, pa.x, wx);
+		float bh = mix(pb.y, pa.y, wx);
+		float u = mix(wp.z, wp.x, wx);
+		float lodk = 1.0 - smoothstep(0.12, 0.35, length(fwidth(wp.xz)) / bsz.x + fwidth(wp.y) / bsz.y);
+		float bt = sin(u * mix(0.07, 0.17, qA) + pz_fbm(wp.xz * 0.02) * 4.0) * 0.5 + 0.5;
+		float hb = (pil * lodk * 1.2 * mix(0.25, 1.0, wq) + bt * 2.2 + pz_fbm(vec2(u, wp.y) * 0.35) * 0.6) * ck;
+		vec3 dpx = dFdx(wp);
+		vec3 dpy = dFdy(wp);
+		vec3 r1 = cross(dpy, nrm);
+		vec3 r2 = cross(nrm, dpx);
+		float det = dot(dpx, r1);
+		vec3 sg = sign(det) * (dFdx(hb) * r1 + dFdy(hb) * r2);
+		sg /= max(1.0, length(sg) * 1.6 / (abs(det) * 1.2 + 1e-6));
+		nrm = normalize(abs(det) * nrm - sg * 1.6);
+		float joint = 1.0 - smoothstep(0.0, 0.3, pil);
+		occl = mix(1.0, mix(1.0, 0.3, joint * lodk) * mix(0.62, 1.0, bt), ck);
+		float streak = smoothstep(mix(0.62, 0.42, cC), mix(0.85, 0.7, cC), pz_vn(vec2(u * 0.11, wp.y * 0.012 + 3.0))) * smoothstep(1.5, 5.0, h);
+		vec3 cc = col * (0.78 + 0.36 * bh) * mix(1.0, 0.5, streak);
+		// teinte du tronçon : granit rose, gris froid ou ocre rouillé
+		vec3 tint = mix(vec3(1.06, 0.95, 0.92), vec3(0.88, 0.94, 1.02), smoothstep(0.35, 0.6, cB));
+		tint = mix(tint, vec3(1.14, 0.98, 0.78), smoothstep(0.6, 0.8, cA) * 0.4);
+		cc *= mix(vec3(1.0), tint, 0.65);
+		cc *= mix(0.95, 1.2, smoothstep(0.3, 0.7, cC));
+		// replats : touffes d'herbe rase et d'armérie sur les vires hautes
+		float ledge = smoothstep(0.62, 0.8, pz_vn(vec2(u * 0.05, wp.y * 0.35 + cA * 9.0))) * smoothstep(6.0, 14.0, h) * (1.0 - smoothstep(0.5, 0.62, slope));
+		cc = mix(cc, lande_col * 0.9, ledge * 0.55);
+		col = mix(col, cc * occl, ck);
+	}
+
+	float uw = 1.0 - smoothstep(-0.2, 0.15, h);
+	if (caustics_on > 0.5 && uw > 0.0) {
+		float depth = max(-h, 0.0);
+		float c = caustic(wp.xz * 0.9, time_s) * exp(-depth * 0.2) * uw;
+		col += vec3(0.8, 0.95, 0.9) * c * 0.4 * max(sun_dir.y, 0.0);
+	}
+	ALBEDO = col * cloud_light(wp.xz);   // ombre des nuages
+	NORMAL = normalize((VIEW_MATRIX * vec4(nrm, 0.0)).xyz);
+	float srough = clamp(mix(0.92 + srv, 0.35, wet * (sp.a + sp.g) / sum), 0.3, 1.0);
+	ROUGHNESS = mix(srough, grough, gk);
+	ROUGHNESS = mix(ROUGHNESS, 0.95, wrk_k * 0.8);
+	ROUGHNESS = mix(mix(ROUGHNESS, 0.42, rim_k), 0.03, pool_k);
+	SPECULAR = mix(0.35 * occl, 0.55, pool_k);
+	AO = mix(occl * mix(cavs, gcav, gk), 1.0, pool_k);
+	AO_LIGHT_AFFECT = 0.35;
+	ALBEDO = tune_col(ALBEDO);
+	ROUGHNESS = clamp(ROUGHNESS + tune_rough, 0.02, 1.0);
+	SPECULAR *= tune_spec;
+	}
+}

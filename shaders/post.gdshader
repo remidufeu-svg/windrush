@@ -15,13 +15,26 @@ uniform float death = 0.0;       // transition de chute grave : ralenti, désatu
 uniform float glare = 1.0;       // éblouissement face au soleil
 uniform float wet = 0.0;          // eau sur l'objectif 0..1
 uniform float gopro = 0.0;        // vue embarquée : grand angle bombé, bords flous
+uniform float murk = 0.0;         // STORM : image bouchée (flou léger aux bords, délavée, objectif sale)
 uniform float aspect = 1.78;
+// flou de mouvement caméra (Ciné Studio) : le fond file pendant l'obturation, le sujet reste net
+uniform float mb_on = 0.0;
+uniform vec2 mb_vec = vec2(0.0);       // déplacement du fond pendant l'obturation (UV)
+uniform float mb_zoom = 0.0;           // dilatation radiale autour du sujet (travelling avant/arrière)
+uniform vec2 mb_center = vec2(0.5);    // sujet à l'écran (UV)
+uniform float mb_sharp = 0.10;         // rayon net autour du sujet (en hauteur d'écran)
+uniform float mb_soft = 0.15;          // largeur du fondu net -> flou
+uniform int mb_n = 12;                 // échantillons
 uniform vec2 sun_uv = vec2(0.5, 0.2);
 uniform float sun_vis = 0.0;      // soleil à l'écran et pas caché par le gros temps
+uniform float sun_rad = 0.025;    // rayon du disque du soleil à l'écran (en hauteur d'écran, dépend du FOV)
 uniform float rays_on = 1.0;
 uniform float wipe = 0.0;         // glissement cumulé des gouttes vers les bords (vitesse)
-uniform float contrast = 1.07;
-uniform float saturation = 1.04;
+// remi 15 déc. : un peu plus lumineux et contrasté, très légèrement moins saturé
+// (avant : contraste 1.07, saturation 1.04, pas de luminosité). photo_mode.gd reprend ces valeurs.
+uniform float contrast = 1.15;
+uniform float saturation = 0.98;
+uniform float brightness = 1.14;   // 1 = neutre ; éclaircit sans brûler l'écume ni le ciel
 uniform vec3 shadow_tint = vec3(0.93, 1.0, 1.05);
 uniform vec3 high_tint = vec3(1.04, 1.01, 0.96);
 
@@ -34,12 +47,17 @@ vec3 hash3(vec2 p) {
 // Renvoie (décalage de réfraction xy, masque).
 vec3 static_drops(vec2 uv, float t, float amount, float scale) {
 	vec2 g = uv * vec2(aspect, 1.0) * scale;
+	// 20 déc. (remi : gouttes trop régulières, ça fait cheap) : grille tournée selon l'échelle et
+	// déformée par un bruit lent, donc plus d'alignement visible ; centres répartis sur toute la cellule
+	float ga = 0.45 + scale * 0.031;
+	g = mat2(vec2(cos(ga), sin(ga)), vec2(-sin(ga), cos(ga))) * g;
+	g += 0.55 * vec2(sin(g.y * 0.83 + 1.3) + 0.5 * sin(g.y * 2.1), cos(g.x * 0.71 + 0.4) + 0.5 * sin(g.x * 1.9));
 	vec2 id = floor(g);
 	vec2 f = fract(g) - 0.5;
 	vec3 h = hash3(id);
 	float life = fract(t * (0.06 + h.z * 0.08) + h.x);
-	float show = step(h.y, amount * 0.85) * smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.6, 1.0, life));
-	vec2 c = (h.xy - 0.5) * 0.5;
+	float show = step(h.y, amount * 0.55) * smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.6, 1.0, life));
+	vec2 c = (hash3(id + 7.7).xy - 0.5) * 0.62;
 	vec2 d = f - c;
 	// formes variées : rondes, ovales, gouttes étirées par le vent de la course
 	float ang = h.x * 6.283;
@@ -47,18 +65,22 @@ vec3 static_drops(vec2 uv, float t, float amount, float scale) {
 	vec2 ds = rot * d;
 	ds *= vec2(1.0, 0.55 + h.z * 0.9);
 	ds.x /= 1.0 + speed01 * 1.8;
-	float r = 0.06 + 0.3 * h.z * h.z;
-	float m = smoothstep(r, r * 0.5, length(ds)) * show;
-	return vec3(d * m * 1.6, m);
+	// beaucoup de petites gouttes, quelques grosses ; bord plus net, réfraction plus douce
+	float r = 0.035 + 0.26 * h.z * h.z * h.z;
+	float m = smoothstep(r, r * 0.7, length(ds)) * show;
+	return vec3(d * m * 1.1, m);
 }
 
 // Gouttes qui coulent : une par colonne, elle zigzague vers le bas en laissant un sillage de gouttelettes.
 vec3 sliding_drops(vec2 uv, float t, float amount) {
 	vec2 g = uv * vec2(aspect, 1.0) * vec2(9.0, 3.0);
+	// colonnes irrégulières : léger penchant et ondulation lente (plus de 9 colonnes alignées)
+	g = mat2(vec2(0.985, 0.17), vec2(-0.17, 0.985)) * g;
+	g.x += 0.45 * sin(g.y * 0.9 + 2.0) + 0.3 * sin(g.y * 2.3);
 	vec2 id = floor(g);
 	vec2 f = fract(g);
 	vec3 h = hash3(id + 3.1);
-	if (h.z > amount) return vec3(0.0);
+	if (h.z > amount * 0.45) return vec3(0.0);
 	float speed = 0.18 + h.x * 0.35;
 	float y = fract(t * speed + h.y);
 	y = y * y * 1.1 - 0.05;                      // accélère en descendant
@@ -103,14 +125,19 @@ void vertex() {
 			}
 		}
 		if (glare > 0.5) {
+			// part du disque du soleil encore visible : 19 points répartis DANS le disque (centre,
+			// 6 à mi-rayon, 12 près du bord), chacun plus ou moins blanc ; la moyenne donne une
+			// occultation progressive (avant : minimum de 5 points = tout ou rien, la moitié
+			// du soleil cachée coupait déjà tout le halo, ou rien du tout)
 			vec2 sc0 = clamp(sun_uv, vec2(0.0), vec2(1.0));
-			vec2 so = vec2(0.006 / aspect, 0.006);
-			float occ_l = dot(textureLod(screen, sc0, 1.0).rgb, vec3(0.333));
-			occ_l = min(occ_l, dot(textureLod(screen, sc0 + vec2(so.x, 0.0), 1.0).rgb, vec3(0.333)));
-			occ_l = min(occ_l, dot(textureLod(screen, sc0 - vec2(so.x, 0.0), 1.0).rgb, vec3(0.333)));
-			occ_l = min(occ_l, dot(textureLod(screen, sc0 + vec2(0.0, so.y), 1.0).rgb, vec3(0.333)));
-			occ_l = min(occ_l, dot(textureLod(screen, sc0 - vec2(0.0, so.y), 1.0).rgb, vec3(0.333)));
-			v_occ = smoothstep(0.9, 0.985, occ_l);
+			float occ_s = smoothstep(0.78, 0.96, dot(textureLod(screen, sc0, 1.0).rgb, vec3(0.333)));
+			for (int oi = 0; oi < 18; oi++) {
+				float ring = oi < 6 ? 0.45 : 0.85;
+				float oa = (oi < 6 ? float(oi) / 6.0 : (float(oi - 6) + 0.5) / 12.0) * 6.2831853;
+				vec2 oo = vec2(cos(oa) / aspect, sin(oa)) * sun_rad * ring;
+				occ_s += smoothstep(0.78, 0.96, dot(textureLod(screen, clamp(sc0 + oo, vec2(0.0), vec2(1.0)), 1.0).rgb, vec3(0.333)));
+			}
+			v_occ = smoothstep(0.0, 1.0, occ_s / 19.0);
 		}
 	}
 }
@@ -144,9 +171,10 @@ void fragment() {
 	float r = length(c);
 	vec3 col;
 	float sp = speed01 * lines_on;
-	if (ca_on > 0.5) {
-		// aberration d'objectif : nulle au centre, discrète sur les bords, un peu plus en vitesse
-		float ca = (0.0045 + 0.006 * speed01) * r;
+	if (ca_on > 0.5 && r > 0.4) {
+		// aberration d'objectif (19 déc., remi : image trop chargée) : coupée sur tout le centre
+		// et quasi invisible sur les bords, plus de franges colorées sur la voile ni avec la vitesse
+		float ca = 0.0012 * smoothstep(0.4, 0.75, r);
 		col.r = textureLod(screen, uv + c * ca, 0.0).r;
 		col.g = textureLod(screen, uv, 0.0).g;
 		col.b = textureLod(screen, uv - c * ca * 0.9, 0.0).b;
@@ -155,13 +183,33 @@ void fragment() {
 	}
 	// filé de vitesse : les bords de l'image s'étirent vers l'extérieur, le centre reste net
 	// perfs : le centre de l'image (poids nul) ne fait pas les 5 lectures
-	if (sp > 0.02 && r > 0.22) {
-		float edge = smoothstep(0.22, 0.62, r) * sp;
+	// (12 déc. : plus marqué et commence plus près du centre, surtout dans le bas de l'image
+	// où l'eau défile tout près : sensation de vitesse sans élargir le champ ; même coût)
+	// 19 déc. (remi : flou trop fort, on ne lit plus la mer ni la voile) : filé divisé par ~3,
+	// limité aux bords extrêmes (le bas de l'image garde de la texture), même coût
+	if (sp > 0.02 && r > 0.30) {
+		float edge = smoothstep(0.30, 0.72, r) * sp * (1.0 + 0.3 * smoothstep(0.0, 0.4, c.y));
 		vec3 acc = col;
 		for (int i = 1; i < 6; i++) {
-			acc += textureLod(screen, uv - c * float(i) * 0.011 * edge, 0.0).rgb;
+			acc += textureLod(screen, uv - c * float(i) * 0.007 * edge, 0.0).rgb;
 		}
-		col = mix(col, acc / 6.0, clamp(edge * 1.4, 0.0, 0.85));
+		col = mix(col, acc / 6.0, clamp(edge * 0.9, 0.0, 0.4));
+	}
+	// flou de mouvement caméra : moyenne le long du déplacement du fond, nul autour du sujet
+	if (mb_on > 0.5) {
+		vec2 md = (uv - mb_center) * vec2(aspect, 1.0);
+		float mm = smoothstep(mb_sharp, mb_sharp + mb_soft, length(md));
+		vec2 mv = (mb_vec + (uv - mb_center) * mb_zoom) * mm;
+		if (dot(mv, mv) > 1.0e-9) {
+			vec3 macc = vec3(0.0);
+			float jit = hash(uv * 913.7 + fract(TIME)) - 0.5;
+			for (int i = 0; i < 48; i++) {
+				if (i >= mb_n) break;
+				float f = (float(i) + 0.5 + jit) / float(mb_n) - 0.5;
+				macc += textureLod(screen, clamp(uv + mv * f, vec2(0.001), vec2(0.999)), 0.0).rgb;
+			}
+			col = macc / float(max(mb_n, 1));
+		}
 	}
 	// voile d'eau : l'image entière s'adoucit un peu sous la pluie, plus dans les gouttes
 	if (wet > 0.01) {
@@ -238,10 +286,10 @@ void fragment() {
 	if (sp > 0.02) {
 		// flou radial sur les bords
 		vec3 acc = col;
-		float w = smoothstep(0.12, 0.65, r) * sp;
+		float w = smoothstep(0.32, 0.8, r) * sp * 0.45;
 		if (w > 0.0) {
 			for (int i = 1; i <= 5; i++) {
-				acc += textureLod(screen, uv - c * float(i) * 0.02 * w, 0.0).rgb;
+				acc += textureLod(screen, uv - c * float(i) * 0.01 * w, 0.0).rgb;
 			}
 			col = mix(col, acc / 6.0, w);
 		}
@@ -251,7 +299,7 @@ void fragment() {
 		float h = hash(vec2(id, 1.7));
 		float run = fract(h * 13.0 - TIME * (1.6 + h * 2.0));
 		float streak = step(0.86, h) * smoothstep(0.3, 0.75, r) * smoothstep(0.0, 0.25, run) * (1.0 - smoothstep(0.25, 0.6, run));
-		col = mix(col, vec3(0.95, 0.98, 1.0), streak * sp * 0.22);
+		col = mix(col, vec3(0.95, 0.98, 1.0), streak * sp * 0.0);   // 20 déc. : traits radiaux retirés
 	}
 	// vue embarquée : le centre reste net, les bords se brouillent (petite optique, profondeur de champ)
 	if (gopro > 0.01) {
@@ -260,12 +308,32 @@ void fragment() {
 		vec3 b2 = textureLod(screen, uv, 3.0).rgb;
 		col = mix(col, mix(b1, b2, e), e * 0.85 * gopro);
 	}
+	if (murk > 0.01) {
+		// tempête (remi, 13 déc. soir : « on doit voir moins loin, tout flou, sale ») :
+		// flou doux partout (plus fort aux bords), embruns en suspension qui délavent l'image,
+		// objectif sale (taches de sel), couleurs passées. Deux lectures floues de l'écran.
+		float e2 = smoothstep(0.15, 0.8, length(c * vec2(aspect / 1.78, 1.0)));
+		vec3 bl = textureLod(screen, uv, 1.6 + 1.2 * e2).rgb;
+		col = mix(col, bl, murk * (0.08 + 0.4 * e2));   // remi : il faut encore voir, centre net
+		vec3 haze = textureLod(screen, uv, 5.0).rgb;
+		col = mix(col, haze * 0.9 + vec3(0.05, 0.055, 0.06), murk * 0.1);
+		// sel séché sur l'objectif : taches grises floues, fixes, surtout vers les bords
+		vec2 sp2 = uv * vec2(aspect, 1.0) * 3.5;
+		float smudge = hash(floor(sp2)) * hash(floor(sp2 * 2.3 + 0.7));
+		vec2 fs = fract(sp2) - 0.5;
+		float sm = smoothstep(0.45, 0.05, length(fs)) * step(0.55, smudge) * (0.35 + 0.65 * e2);
+		col = mix(col, vec3(0.42, 0.44, 0.44), sm * murk * 0.15);
+		float lm = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		col = mix(col, vec3(lm) * vec3(0.96, 1.0, 1.0), murk * 0.4);
+		col = (col - 0.45) * (1.0 - 0.12 * murk) + 0.45;
+	}
 	if (grading_on > 0.5) {
 		// halo doux (bloom pellicule) : les hautes lumières bavent un peu, une seule lecture floue
 		vec3 hb = textureLod(screen, uv, 4.0).rgb;
 		col += max(hb - vec3(0.78), vec3(0.0)) * vec3(1.0, 0.96, 0.9) * 0.28;
 		float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
 		col *= mix(shadow_tint, high_tint, smoothstep(0.05, 0.75, l));
+		col = 1.0 - pow(1.0 - clamp(col, vec3(0.0), vec3(1.0)), vec3(brightness));
 		col = (col - 0.42) * contrast + 0.42;
 		float l2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
 		col = mix(vec3(l2), col, saturation);
