@@ -64,7 +64,7 @@ func start() -> void:
 	_reset_ride()
 	_air = false
 	var key := UITheme.key_label(FreestyleContest.ACTION)
-	message.emit("VAGUE ET FREESTYLE : 5 min. 2 meilleures vagues + meilleur saut + meilleure figure (%s + direction), sur 40" % (key if key != "" else "G"), "info")
+	message.emit("VAGUE  ·  5 min  ·  2 vagues + 1 saut + 1 figure (%s + direction)" % (key if key != "" else "G"), "info")
 
 func stop() -> void:
 	active = false
@@ -106,7 +106,7 @@ func add_figure(_id: String, label: String, pts: float) -> void:
 		return
 	var s := clampf(pts / FIG_PTS_PER_10 * 10.0, 0.5, 10.0)
 	figures.append(s)
-	message.emit("%s : figure notée %.1f / 10" % [label, s], "good")
+	message.emit("%s : %.1f / 10" % [label, s], "good")
 
 func update(dt: float, p: Windsurfer) -> void:
 	if not active:
@@ -225,7 +225,7 @@ func _close_ride(fell: bool) -> void:
 	if s < 0.3:
 		return
 	rides.append(s)
-	message.emit("Vague notée %.1f / 10%s" % [s, "  (chute)" if fell else ""], "good")
+	message.emit("Vague %.1f / 10%s" % [s, "  (chute)" if fell else ""], "good")
 
 # --- Sauts ---------------------------------------------------------------------------
 
@@ -258,7 +258,7 @@ func _track_air(st: int, p: Windsurfer) -> void:
 			_close_ride(true)
 		return
 	if not landed:
-		message.emit("Saut raté : pas noté", "warn")
+		message.emit("Saut raté", "warn")
 		return
 	if _air_h < 0.8:
 		return
@@ -273,7 +273,7 @@ func _track_air(st: int, p: Windsurfer) -> void:
 		s += 0.8
 	s = clampf(s, 0.0, 10.0)
 	jumps.append(s)
-	message.emit("Saut noté %.1f / 10" % s, "good")
+	message.emit("Saut %.1f / 10" % s, "good")
 
 func _finish() -> void:
 	if riding:
@@ -283,9 +283,14 @@ func _finish() -> void:
 	if last > best:
 		best = last
 		store.set_rec("wave_free_best", best)
-		message.emit("Fin de manche : %.2f / 40. Nouveau record !" % last, "trick")
+		message.emit("%.2f / 40  ·  RECORD !" % last, "trick")
 	else:
-		message.emit("Fin de manche : %.2f / 40 (record %.2f). R pour rejouer" % [last, best], "info")
+		message.emit("%.2f / 40  ·  record %.2f  ·  R : rejouer" % [last, best], "info")
+	# bilan des FINS de la manche (session_bilan.gd) : après le message de résultat
+	if main != null and main.get("bilan") != null:
+		main.get_tree().create_timer(1.8, true, false, true).timeout.connect(func() -> void:
+			if main != null and main.bilan != null and str(main.mode) != "menu":
+				main.bilan.show_bilan("Vague", false))
 
 func _top(arr: Array, n: int) -> Array:
 	var r := arr.duplicate()
@@ -306,6 +311,6 @@ func hud_data() -> Dictionary:
 	lines.append(rs + "     " + js + "     " + fs + "     total %.2f" % total())
 	if riding:
 		lines.append("sur la vague  %.1f / 10  ·  %s" % [ride_score(), " ".join(ride_moves.slice(-3)) if not ride_moves.is_empty() else "faites des bottom turns"])
-	lines.append("record  %.2f / 40%s" % [best, "   ·   R pour rejouer" if done else ""])
+	lines.append("record  %.2f / 40%s" % [best, "   ·   R : rejouer" if done else ""])
 	d["lines"] = lines
 	return d

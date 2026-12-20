@@ -7,6 +7,7 @@ extends RefCounted
 ##   hélico 200, double hélico 450
 ##   backflip / frontflip 300, double 750, triple 1 200
 ##   plusieurs figures de style dans le même saut : 150 par figure
+##   passage en saut entre les pales d'une éolienne : 400, pale frôlée (< 1,5 m) : 600
 ##   combo (figures enchaînées) : +50 % par cran, jusqu'à x3
 
 const SAVE_PATH := "user://wallet.cfg"
@@ -17,6 +18,15 @@ const COMBO_MAX := 3.0
 static var balance := 0        # solde actuel
 static var total := 0          # tout ce qui a été gagné depuis le début
 static var _loaded := false
+## Vrai pendant le tutoriel du tout premier lancement : aucun gain ni perte de FINS.
+static var suspended := false
+
+## Remet le solde et le total à 0 (fin du tutoriel du premier lancement uniquement).
+static func reset() -> void:
+	_loaded = true
+	balance = 0
+	total = 0
+	_save()
 
 static func _ensure() -> void:
 	if _loaded:
@@ -47,13 +57,28 @@ static func flip_fins(turns: int) -> int:
 static func spin_fins(spins: int) -> int:
 	return 200 + 250 * maxi(spins - 1, 0)
 
+## Fins d'un saut entre les pales d'une éolienne offshore (close : une pale est passée à < 1,5 m).
+static func blade_fins(close: bool) -> int:
+	return 600 if close else 400
+
 static func add(n: int) -> void:
-	if n <= 0:
+	if n <= 0 or suspended:
 		return
 	_ensure()
 	balance += n
 	total += n
 	_save()
+
+## Perte (mort sur impact violent) : jamais en dessous de 0. Renvoie ce qui a vraiment été retiré.
+static func lose(n: int) -> int:
+	if suspended:
+		return 0
+	_ensure()
+	var k := clampi(n, 0, balance)
+	if k > 0:
+		balance -= k
+		_save()
+	return k
 
 ## Pour les futurs cosmétiques : renvoie false si le solde ne suffit pas.
 static func spend(n: int) -> bool:

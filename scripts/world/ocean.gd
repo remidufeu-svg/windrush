@@ -40,10 +40,26 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 		mat.set_shader_parameter("reef_line_on", 1.0)
 		if terrain.reef_tex != null:
 			mat.set_shader_parameter("reef_tex", terrain.reef_tex)
+	if Terrain.is_porz():
+		# Manche bretonne : bleu profond et sombre au large, transparent sur les petits fonds
+		mat.set_shader_parameter("deep_col", Color(0.005, 0.022, 0.052))
+		mat.set_shader_parameter("mid_col", Color(0.009, 0.04, 0.085))
+		mat.set_shader_parameter("shallow_col", Color(0.04, 0.15, 0.22))
+		mat.set_shader_parameter("inscatter", Color(0.02, 0.085, 0.16))
+		mat.set_shader_parameter("sss_col", Color(0.03, 0.12, 0.18))
+		mat.set_shader_parameter("absorb", Vector3(0.7, 0.24, 0.17))
+		mat.set_shader_parameter("shore_rough", 1.0)
+		mat.set_shader_parameter("scum_k", 1.0)   # écume jaunâtre sous le vent, au fond des criques
+		_set_boat_shadows(Terrain.PG.boat_shadows())
 	mat.set_shader_parameter("gust_tex", wind.tex)
 	mat.set_shader_parameter("gust_tile", Wind.TILE)
-	mat.set_shader_parameter("micro_a", _normal_noise(1, 0.02, 256))
-	mat.set_shader_parameter("micro_b", _normal_noise(2, 0.05, 256))
+	# 16 déc. (photoréalisme) : rides et vagues de vent issues d'un spectre de mer (FFT,
+	# assets/textures/ocean, générées par tools/gen_ocean_tex.py) ; repli : bruit simplex
+	mat.set_shader_parameter("micro_a", _wave_tex("wave_n_a", 1, 0.02))
+	mat.set_shader_parameter("micro_b", _wave_tex("wave_n_b", 2, 0.05))
+	var bub := _wave_tex("foam_bubbles", -1, 0.0)
+	if bub != null:
+		mat.set_shader_parameter("bub_tex", bub)
 	mat.set_shader_parameter("foam_tex", _foam_noise())
 	mat.set_shader_parameter("lace_tex", _lace_noise())
 	mat.set_shader_parameter("smooth_tex", _smooth_noise())
@@ -58,6 +74,35 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 	build_mesh(int(Settings.get_q("ocean_detail")))
 	apply_settings()
 	update_waves()
+
+## Accueil (remi 17 déc. : "de la couleur, mer BLEUE") : eau plus claire et plus bleue le temps du
+## menu ; les couleurs du jeu sont mémorisées puis rendues en quittant l'accueil.
+const MENU_SEA := {
+	"deep_col": Color(0.015, 0.1, 0.2), "mid_col": Color(0.04, 0.2, 0.32), "shallow_col": Color(0.12, 0.4, 0.46),
+	"inscatter": Color(0.06, 0.26, 0.4), "sss_col": Color(0.07, 0.3, 0.4),
+}
+var _menu_saved := {}
+
+func set_menu_tint(on: bool) -> void:
+	if mat == null:
+		return
+	if on:
+		if _menu_saved.is_empty():
+			for k: String in MENU_SEA:
+				_menu_saved[k] = mat.get_shader_parameter(k)
+		for k: String in MENU_SEA:
+			mat.set_shader_parameter(k, MENU_SEA[k])
+	elif not _menu_saved.is_empty():
+		for k: String in _menu_saved:
+			mat.set_shader_parameter(k, _menu_saved[k])
+		_menu_saved = {}
+
+## Texture de mer sur disque (normales de vagues ou écume à bulles) ; sinon bruit équivalent.
+func _wave_tex(nm: String, sd: int, freq: float) -> Texture2D:
+	var p := "res://assets/textures/ocean/%s.png" % nm
+	if ResourceLoader.exists(p):
+		return load(p)
+	return _normal_noise(sd, freq, 256) if sd >= 0 else null
 
 func _normal_noise(sd: int, freq: float, size: int) -> NoiseTexture2D:
 	var n := FastNoiseLite.new()
@@ -222,8 +267,14 @@ func apply_settings() -> void:
 	mat.set_shader_parameter("refr_on", 1.0 if Settings.get_q("ocean_refraction") else 0.0)
 	mat.set_shader_parameter("gust_on", 1.0 if Settings.get_q("gust_patches") else 0.0)
 	mat.set_shader_parameter("shore_on", 1.0 if Settings.get_q("shore_waves") else 0.0)
-	mat.set_shader_parameter("ssr_on", 1.0 if Settings.q.get("ocean_ssr", false) else 0.0)
-	mat.set_shader_parameter("curl_on", 1.0 if Settings.q.get("breakers_3d", true) else 0.0)
+	mat.set_shader_parameter("ssr_on", 1.0 if Settings.qv("ocean_ssr", false) else 0.0)
+	mat.set_shader_parameter("ssr_dist", 300.0)
+	if Terrain.is_porz() and Settings.get_q("ocean_refraction"):
+		# Porz Gwenn : les îles se reflètent dans l'eau jusqu'à 1,8 km
+		mat.set_shader_parameter("ssr_on", 1.0)
+		mat.set_shader_parameter("ssr_dist", 1800.0)
+	mat.set_shader_parameter("curl_on", 1.0 if Settings.qv("breakers_3d", true) else 0.0)
+	mat.set_shader_parameter("fx_on", 1.0 if Settings.fx() else 0.0)
 
 func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 	# pas d'accrochage à une grille : le maillage radial ne tombe jamais sur les mêmes points
@@ -233,6 +284,10 @@ func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 	mat.set_shader_parameter("time_s", t)
 	mat.set_shader_parameter("cam_center", cam_pos)
 	mat.set_shader_parameter("gust_offset", wind.offset())
+	# rafales visibles : même état que Wind.patch01 (vent et poussée en jeu)
+	wind.tick_patches(t, Vector2(cam_pos.x, cam_pos.z))
+	mat.set_shader_parameter("gp_a", wind.gp_a)
+	mat.set_shader_parameter("gp_b", wind.gp_b)
 	mat.set_shader_parameter("sun_dir", sun_dir)
 
 var _cl_set := false
@@ -259,13 +314,13 @@ func update_rig_reflect(pl: Node3D, sky: SkyEnv) -> void:
 		var con = sm.get_shader_parameter("clouds_on")
 		var cov = sm.get_shader_parameter("cover")
 		var on_k := 1.0 if con == null else float(con)
-		mat.set_shader_parameter("cl_cover", (0.0 if cov == null else float(cov)) * on_k * (1.0 if Settings.q.get("cloud_shadows", true) else 0.0))
+		mat.set_shader_parameter("cl_cover", (0.0 if cov == null else float(cov)) * on_k * (1.0 if Settings.qv("cloud_shadows", true) else 0.0))
 		var csp = sm.get_shader_parameter("cloud_speed")
 		if csp != null:
 			mat.set_shader_parameter("cl_speed", float(csp))
 	var rig = pl.get("rig") if pl != null else null
 	var on: bool = pl != null and pl.is_visible_in_tree() and rig != null and rig.is_visible_in_tree() \
-		and Settings.q.get("rig_reflect", true) and Settings.get_q("ocean_refraction")
+		and Settings.qv("rig_reflect", true) and Settings.get_q("ocean_refraction")
 	mat.set_shader_parameter("rf_on", 1.0 if on else 0.0)
 	if not on:
 		return
@@ -284,3 +339,26 @@ func update_rig_reflect(pl: Node3D, sky: SkyEnv) -> void:
 		var amb := Color(0.5, 0.55, 0.6) * sky.env.ambient_light_energy
 		var sun_c := sky.sun.light_color * (sky.sun.light_energy * 0.35 if sky.sun.visible else 0.0)
 		mat.set_shader_parameter("rf_lit", Color(amb.r + sun_c.r, amb.g + sun_c.g, amb.b + sun_c.b))
+
+## Ombres des bateaux au mouillage (Porz Gwenn) : calculées dans ocean.gdshader (boat_shadow),
+## la mer ne reçoit pas les ombres du moteur.
+func _set_boat_shadows(bl: Array) -> void:
+	var a := PackedVector4Array()
+	var b := PackedVector4Array()
+	a.resize(32)
+	b.resize(32)
+	var n := mini(bl.size(), 32)
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for i in n:
+		var e: Array = bl[i]
+		a[i] = e[0]
+		b[i] = e[1]
+		var c := Vector2(a[i].x, a[i].y)
+		lo = lo.min(c)
+		hi = hi.max(c)
+	mat.set_shader_parameter("boat_a", a)
+	mat.set_shader_parameter("boat_b", b)
+	mat.set_shader_parameter("boat_n", n)
+	if n > 0:
+		mat.set_shader_parameter("boat_box", Vector4(lo.x - 40.0, lo.y - 40.0, hi.x + 40.0, hi.y + 40.0))

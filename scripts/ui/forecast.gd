@@ -70,6 +70,9 @@ var _wind_obj: Object = null
 var _fv: PackedVector2Array = PackedVector2Array()   # vent (m/s) par case
 var _shelter: PackedFloat32Array = PackedFloat32Array()
 var _shelter_key := ""
+var _venturi: PackedFloat32Array = PackedFloat32Array()
+var _zone: PackedByteArray = PackedByteArray()   # 0 vent établi, 1 risée, 2 molle, 3 dévent, 4 venturi
+var _zone_tex: ImageTexture = null
 var _field_tex: ImageTexture = null
 var _field_key := ""
 var _resample_t := 0.0
@@ -393,19 +396,37 @@ func _resample() -> void:
 	var gp := float(UITheme.sget("gust_pct", 25.0)) / 100.0
 	if _wind_obj != null:
 		var key := "%.3f|%.3f" % [to_dir.x, to_dir.y]
-		if key != _shelter_key or _shelter.size() != n:
+		if key != _shelter_key or _shelter.size() != n or _venturi.size() != n:
 			_shelter.resize(n)
+			_venturi.resize(n)
+			var has_v := _wind_obj.has_method("venturi")
 			for j in FIELD_H:
 				for i in FIELD_W:
 					var c := _cell_world(i, j)
 					_shelter[j * FIELD_W + i] = float(_wind_obj.call("shelter", c.x, c.y, to_dir))
+					_venturi[j * FIELD_W + i] = float(_wind_obj.call("venturi", c.x, c.y, to_dir)) if has_v else 1.0
 			_shelter_key = key
+		_zone.resize(n)
 		for j in FIELD_H:
 			for i in FIELD_W:
 				var c := _cell_world(i, j)
+				var idx := j * FIELD_W + i
 				var g := float(_wind_obj.call("gust01", c.x, c.y))
 				var d := to_dir.rotated((g - 0.5) * 0.22)
-				_fv[j * FIELD_W + i] = d * ms * (1.0 + gp * (g * 2.0 - 1.0)) * _shelter[j * FIELD_W + i]
+				# même amplitude que le jeu (Wind.gust_factor : risées adoucies)
+				var gk := float(_wind_obj.call("gust_factor", c.x, c.y)) if _wind_obj.has_method("gust_factor") else 1.0 + gp * (g * 2.0 - 1.0)
+				_fv[idx] = d * ms * gk * _shelter[idx] * _venturi[idx]
+				var zn := 0
+				if _shelter[idx] < 0.975:
+					zn = 3
+				elif _venturi[idx] > 1.015:
+					zn = 4
+				elif g > 0.66:
+					zn = 1
+				elif g < 0.3:
+					zn = 2
+				_zone[idx] = 0 if _land_at(c) else zn
+		_zone_tex = null
 	else:
 		for j in FIELD_H:
 			for i in FIELD_W:
@@ -499,27 +520,47 @@ func _soft_box(ci: CanvasItem, r: Rect2, a: float) -> void:
 # --- Caméra -------------------------------------------------------------------
 
 func _zoom_min() -> float:
+	if _mq_on():
+		return maxf(size.x / (MQ_W * MQ_VIEW_MAX), size.y / (MQ_H * MQ_VIEW_MAX))
 	if _map_rect.size.x <= 1.0:
 		return 0.2
 	return maxf(size.x / _map_rect.size.x, size.y / _map_rect.size.y)
 
 func _zoom_max() -> float:
+	if _mq_on():
+		return maxf(_zoom_min() * 1.05, 1.5 * maxf(_s, 0.75))
 	return 3.2 * maxf(_s, 0.5)
 
 ## Vue par défaut : la baie entière, centrée entre la zone de navigation et le planchiste.
 func _reset_view() -> void:
 	_s = UITheme.ui_scale(self)
-	_tz = clampf(size.x / 2700.0, _zoom_min(), _zoom_max())
-	var c := Vector2(0.0, -560.0)
+	if _mq_on():
+		_tz = _zoom_min()
+		var pm := _player_pos()
+		var c0 := Vector2(MQ_W, MQ_H) * 0.5
+		if pm != Vector2.INF:
+			c0 = c0.lerp(_mq_proj(pm), 0.35)
+		# un peu vers le nord : le parc éolien du large doit tenir dans le cadre d'ouverture
+		c0 += Vector2(0.0, -130.0)
+		_tc = _clamp_center(c0, _tz)
+		_cam_c = _tc
+		_cam_z = _tz
+		return
+	_tz = clampf(size.x / (3300.0 if _chart_on() else 2700.0), _zoom_min(), _zoom_max())
+	var c := Vector2(0.0, -1000.0 if _chart_on() else -560.0)
 	var pp := _player_pos()
 	if pp != Vector2.INF:
-		c = c.lerp(pp, 0.5)
+		c = c.lerp(pp, 0.2 if _chart_on() else 0.5)
 	_tc = _clamp_center(c, _tz)
 	_cam_c = _tc
 	_cam_z = _tz
 
 func _recenter() -> void:
 	var pp := _player_pos()
+	if _mq_on():
+		_tz = clampf(maxf(_tz, _zoom_min() * 1.4), _zoom_min(), _zoom_max())
+		_tc = _clamp_center(_mq_proj(pp) if pp != Vector2.INF else Vector2(MQ_W, MQ_H) * 0.5, _tz)
+		return
 	if pp != Vector2.INF:
 		_tz = clampf(maxf(_tz, size.x / 1100.0), _zoom_min(), _zoom_max())
 		_tc = _clamp_center(pp, _tz)
@@ -527,6 +568,9 @@ func _recenter() -> void:
 		_tc = _clamp_center(Vector2(0.0, -560.0), _tz)
 
 func _clamp_center(c: Vector2, z: float) -> Vector2:
+	if _mq_on():
+		var hf := size / (2.0 * z)
+		return Vector2(clampf(c.x, hf.x, maxf(hf.x, MQ_W - hf.x)), clampf(c.y, hf.y, maxf(hf.y, MQ_H - hf.y)))
 	if _map_rect.size.x <= 1.0:
 		return c
 	var half := size / (2.0 * z)
@@ -541,12 +585,24 @@ func _zoom_at(p: Vector2, factor: float) -> void:
 
 ## Zoom affiché : léger zoom arrière pendant l'ouverture (la carte « se pose »).
 func _view_z() -> float:
+	if _mq_on():
+		return _zoom_img() * _mq_ppm
 	return _cam_z * lerpf(1.16, 1.0, _ease(_t))
 
 func _to_px(wp: Vector2) -> Vector2:
+	if _mq_on():
+		return (_mq_proj(wp) - _mq_cc()) * _zoom_img() + size * 0.5
 	return (wp - _cam_c) * _view_z() + size * 0.5
 
+## Comme _to_px, mais à la hauteur du relief (lieux, phares : le haut des îles est exagéré).
+func _to_px_h(wp: Vector2) -> Vector2:
+	if _mq_on():
+		return (_mq_proj(wp, _mq_h(wp)) - _mq_cc()) * _zoom_img() + size * 0.5
+	return _to_px(wp)
+
 func _to_world(p: Vector2) -> Vector2:
+	if _mq_on():
+		return _mq_unproj((p - size * 0.5) / _zoom_img() + _mq_cc())
 	return (p - size * 0.5) / _view_z() + _cam_c
 
 static func _ease(x: float) -> float:
@@ -601,6 +657,22 @@ func _update_shaders() -> void:
 	_back_mat.set_shader_parameter("amount", smoothstep(0.0, 0.45, _t))
 	_reveal_mat.set_shader_parameter("reveal", reveal)
 	_land_mat.set_shader_parameter("reveal", reveal)
+	# Port Gwen (remi 14 déc. : « met la en couleur normale ») : la vue du ciel garde ses vraies
+	# couleurs (pas de recoloration bleu nuit de map_land), bords sans voile bleu
+	var pz := Terrain.is_porz() and _porz_map() != null
+	var lm: ShaderMaterial = _reveal_mat if pz else _land_mat
+	if _mq_on():
+		if _mq_mat == null:
+			_mq_mat = _mat("res://shaders/map_maquette.gdshader")
+		lm = _mq_mat
+		var zi := _zoom_img()
+		_mq_mat.set_shader_parameter("reveal", reveal)
+		_mq_mat.set_shader_parameter("uv_per_px", Vector2(1.0 / (MQ_W * zi), 1.0 / (MQ_H * zi)))
+		_mq_mat.set_shader_parameter("blur_px", 7.0 * maxf(_s, 0.8))
+		_mq_mat.set_shader_parameter("time", _time)
+	if _l_land.material != lm:
+		_l_land.material = lm
+	_fx_mat.set_shader_parameter("edge_tint", 0.0 if pz else 0.35)
 	if _depth_img != null:
 		_land_mat.set_shader_parameter("texel", Vector2(1.0 / _depth_img.get_width(), 1.0 / _depth_img.get_height()))
 		_land_mat.set_shader_parameter("m_per_texel", _map_rect.size.x / float(_depth_img.get_width()))
@@ -614,9 +686,9 @@ func _update_shaders() -> void:
 	_fx_mat.set_shader_parameter("amount", smoothstep(0.0, 0.3, _t))
 	_fx_mat.set_shader_parameter("pulse", sin(clampf(_t, 0.0, 1.0) * PI) * 0.45)
 	_fx_mat.set_shader_parameter("chroma", fx_chroma)
-	_fx_mat.set_shader_parameter("blur", fx_blur)
+	_fx_mat.set_shader_parameter("blur", 0.0 if (_mq_on() or _chart_on()) else fx_blur)
 	_fx_mat.set_shader_parameter("inner", fx_inner)
-	_fx_mat.set_shader_parameter("vignette", fx_vignette)
+	_fx_mat.set_shader_parameter("vignette", fx_vignette * (0.2 if _chart_on() else (0.5 if Terrain.is_porz() else 1.0)))
 	_fx_mat.set_shader_parameter("grain", fx_grain)
 	_fx_mat.set_shader_parameter("aspect", size.x / maxf(size.y, 1.0))
 	_fx_mat.set_shader_parameter("time", _time)
@@ -701,18 +773,56 @@ func _paint_field(ci: CanvasItem) -> void:
 	ci.draw_rect(Rect2(Vector2.ZERO, size), SEA_OUT)
 
 func _paint_land(ci: CanvasItem) -> void:
+	if _mq_on():
+		var z := _zoom_img()
+		ci.draw_texture_rect(_mq_tex(), Rect2(size * 0.5 - _mq_cc() * z, Vector2(MQ_W, MQ_H) * z), false)
+		return
+	if Terrain.is_porz() and _porz_map() != null:
+		# Port Gwen (remi 14 déc.) : vraie vue du ciel en fond de carte
+		var a := _to_px(PORZ_RECT.position)
+		ci.draw_texture_rect(_porz_tex, Rect2(a, PORZ_RECT.size * _view_z()), false)
+		if _chart_on() and _view_z() > CHUNK_Z_MIN:
+			_paint_chunks(ci)
+		return
 	if _depth_tex != null:
 		ci.draw_texture_rect(_depth_tex, _map_px_rect(), false)
 	elif _map_tex != null:
 		ci.draw_texture_rect(_map_tex, _map_px_rect(), false, Color(1, 1, 1, 0.5))
 
 func _paint_top(ci: CanvasItem) -> void:
-	_paint_arrows(ci)
-	_paint_marks(ci)
+	if Terrain.is_porz():
+		# Port Gwen : pas de zones colorées, quelques flèches dont la taille suit la force du
+		# vent, bouées en pictos de carte marine, sauts et lieux remarquables
+		_paint_arrows_porz(ci)
+		_paint_marks_porz(ci)
+	else:
+		_paint_zones(ci)
+		_paint_arrows(ci)
+		_paint_marks(ci)
 	_paint_places(ci)
 	_paint_course(ci)
 	_paint_player(ci)
+	_paint_net_players(ci)
 	_paint_tp_marks(ci)
+
+## Zones de vent (remi 13 déc.) : risée, molle, dévent (abri d'un relief au vent), venturi
+## (goulet entre deux terres), voile de couleur douce sur l'eau seulement.
+const ZONE_COLS := [Color(0, 0, 0, 0), Color(0.62, 0.84, 0.96, 0.30), Color(0.05, 0.09, 0.15, 0.42),
+		Color(0.55, 0.58, 0.62, 0.40), Color(0.941, 0.533, 0.243, 0.38)]
+const ZONE_NAMES := ["", "Risée", "Molle", "Dévent", "Venturi"]
+# « Molle » veut déjà dire « Loose » (bordure de voile) dans lang_en.gd : ici c'est une zone de vent
+const ZONE_NAMES_EN := ["", "Gust", "Lull", "Wind shadow", "Venturi"]
+func _paint_zones(ci: CanvasItem) -> void:
+	if _zone.size() != FIELD_W * FIELD_H:
+		return
+	if _zone_tex == null:
+		var img := Image.create(FIELD_W, FIELD_H, false, Image.FORMAT_RGBA8)
+		for j in FIELD_H:
+			for i in FIELD_W:
+				img.set_pixel(i, j, ZONE_COLS[_zone[j * FIELD_W + i]])
+		img.resize(FIELD_W * FIELD_UP, FIELD_H * FIELD_UP, Image.INTERPOLATE_BILINEAR)
+		_zone_tex = ImageTexture.create_from_image(img)
+	ci.draw_texture_rect(_zone_tex, _map_px_rect(), false)
 
 ## Indicateurs de vent façon Windy : petits triangles pleins (6 px à 1080p), pointe vers où va
 ## le vent, sur une grille espacée fixée au monde (ils ne glissent pas quand on déplace la carte).
@@ -755,13 +865,28 @@ func _caps_text(ci: CanvasItem, p: Vector2, s: String, sz: float, col: Color, al
 	var fs := maxi(8, roundi(sz * _s))
 	var tw := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var x := p.x - (tw * 0.5 if align == 0 else (tw if align > 0 else 0.0))
-	ci.draw_string(f, Vector2(x, p.y + 1.5 * _s), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.02, 0.06, 0.1, 0.5 * col.a))
+	if _chart_on():
+		# carte marine claire : encre bleu marine, léger halo clair ; noms de sauts en brun orangé
+		var ink := Color(0.80, 0.90, 1.0, col.a)
+		if col.r > 0.9:
+			ink = Color(0.86, 0.78, 0.66, col.a)
+		for o in [Vector2(-1.3, 0.0), Vector2(1.3, 0.0), Vector2(0.0, -1.3), Vector2(0.0, 1.3)]:
+			ci.draw_string(f, Vector2(x, p.y) + o * _s, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.0, 0.03, 0.08, 0.6 * col.a))
+		ci.draw_string(f, Vector2(x, p.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(ink, minf(1.0, col.a * 1.25)))
+		return
+	if _mq_on():
+		# sur l'image claire de la maquette : contour sombre pour rester lisible
+		for o in [Vector2(-1.4, 0.0), Vector2(1.4, 0.0), Vector2(0.0, -1.4), Vector2(0.0, 1.4), Vector2(1.2, 1.2), Vector2(-1.2, 1.2)]:
+			ci.draw_string(f, Vector2(x, p.y) + o * _s + Vector2(0.0, 1.0 * _s), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.01, 0.07, 0.16, 0.62 * col.a))
+		col = Color(1.0, 1.0, 1.0, col.a)
+	else:
+		ci.draw_string(f, Vector2(x, p.y + 1.5 * _s), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.02, 0.06, 0.1, 0.5 * col.a))
 	ci.draw_string(f, Vector2(x, p.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 func _paint_places(ci: CanvasItem) -> void:
 	var a := clampf((_view_z() - 0.25) / 0.2, 0.0, 1.0)
 	for pl in Terrain.places():
-		_caps_text(ci, _to_px(pl[1]), str(pl[0]).to_upper(), 14.0, Color(ICE, 0.8 * a))
+		_caps_text(ci, _to_px_h(pl[1]), str(pl[0]).to_upper(), 14.0, Color(ICE, 0.8 * a))
 
 ## Balises de récif et phare (sans cercle autour).
 func _paint_marks(ci: CanvasItem) -> void:
@@ -777,10 +902,56 @@ func _paint_marks(ci: CanvasItem) -> void:
 	if lh != Vector2.INF:
 		ci.draw_circle(_to_px(lh), 3.2 * _s, Color.WHITE, true, -1.0, true)
 
+## Carte marine x3 (3 px/m) découpée en carrés de 512 m : seuls ceux qui sont à l'écran sont chargés
+## (threads), la vue d'ensemble (1 px/m) reste dessinée dessous pendant le chargement.
+const CHUNK_DIR := "res://assets/ui/porz_marine_chunks/c_%d_%d.jpg"
+const CHUNK_M := 512.0
+const CHUNK_Z_MIN := 0.8
+var _chunk_tex: Dictionary = {}
+var _chunk_req: Dictionary = {}
+
+func _paint_chunks(ci: CanvasItem) -> void:
+	var vb := _view_bounds()
+	var nx := ceili(PORZ_RECT.size.x / CHUNK_M)
+	var ny := ceili(PORZ_RECT.size.y / CHUNK_M)
+	var i0 := clampi(floori((vb.position.x - PORZ_RECT.position.x) / CHUNK_M), 0, nx - 1)
+	var i1 := clampi(floori((vb.end.x - PORZ_RECT.position.x) / CHUNK_M), 0, nx - 1)
+	var j0 := clampi(floori((vb.position.y - PORZ_RECT.position.y) / CHUNK_M), 0, ny - 1)
+	var j1 := clampi(floori((vb.end.y - PORZ_RECT.position.y) / CHUNK_M), 0, ny - 1)
+	var z := _view_z()
+	var seen := {}
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			var key := j * 100 + i
+			seen[key] = true
+			var tex = _chunk_tex.get(key)
+			if tex == null:
+				var path := CHUNK_DIR % [i, j]
+				if not _chunk_req.has(key):
+					if ResourceLoader.exists(path):
+						ResourceLoader.load_threaded_request(path)
+						_chunk_req[key] = path
+				elif ResourceLoader.load_threaded_get_status(_chunk_req[key]) == ResourceLoader.THREAD_LOAD_LOADED:
+					tex = ResourceLoader.load_threaded_get(_chunk_req[key])
+					_chunk_tex[key] = tex
+					_chunk_req.erase(key)
+			if tex == null:
+				continue
+			var wp := PORZ_RECT.position + Vector2(i, j) * CHUNK_M
+			var wsz := Vector2(minf(CHUNK_M, PORZ_RECT.end.x - wp.x), minf(CHUNK_M, PORZ_RECT.end.y - wp.y))
+			ci.draw_texture_rect(tex, Rect2(_to_px(wp) - Vector2(0.5, 0.5), wsz * z + Vector2(1.0, 1.0)), false)
+	if _chunk_tex.size() > 24:
+		for k in _chunk_tex.keys():
+			if not seen.has(k):
+				_chunk_tex.erase(k)
+
 ## Parcours de régate (mode course seulement) : trajectoire lissée qui contourne chaque bouée
 ## en arc de cercle (rayon COURSE_R, du côté de passage : la bouée à l'intérieur du virage),
 ## courbes douces entre les bouées, bouées orange numérotées, distances le long des bords.
 const COURSE_R := 16.0
+
+func _acc(c: Color) -> Color:
+	return c.lerp(Color(0.66, 0.60, 0.54), 0.55) if _chart_on() else c
 
 func _paint_course(ci: CanvasItem) -> void:
 	if _main == null or _main.get("mode") != "race":
@@ -808,7 +979,11 @@ func _paint_course(ci: CanvasItem) -> void:
 		sh.append(pq + Vector2(0, 1.5) * _s)
 	if px.size() >= 2:
 		ci.draw_polyline(sh, Color(0, 0.02, 0.08, 0.35 * a), lw + 2.0 * _s, true)
-		ci.draw_polyline(px, Color(1, 1, 1, 0.92 * a), lw, true)
+		if _chart_on():
+			ci.draw_polyline(px, Color(0.0, 0.02, 0.08, 0.7 * a), lw + 2.4 * _s, true)
+			ci.draw_polyline(px, Color(0.80, 0.86, 0.94, 0.92 * a), lw, true)
+		else:
+			ci.draw_polyline(px, Color(1, 1, 1, 0.92 * a), lw, true)
 	# distance de chaque bord, au milieu de la corde entre les bouées
 	for i in range(path.size() - 1):
 		var p0 := _to_px(path[i])
@@ -834,9 +1009,9 @@ func _paint_course(ci: CanvasItem) -> void:
 		var c: Vector2 = ln[0]
 		var q0 := _to_px(c - lat)
 		var q1 := _to_px(c + lat)
-		ci.draw_line(q0, q1, Color(ACCENT, a), maxf(1.5, 2.2 * _s), true)
-		ci.draw_circle(q0, 3.0 * _s, Color(ACCENT, a), true, -1.0, true)
-		ci.draw_circle(q1, 3.0 * _s, Color(ACCENT, a), true, -1.0, true)
+		ci.draw_line(q0, q1, Color(_acc(ACCENT), a), maxf(1.5, 2.2 * _s), true)
+		ci.draw_circle(q0, 3.0 * _s, Color(_acc(ACCENT), a), true, -1.0, true)
+		ci.draw_circle(q1, 3.0 * _s, Color(_acc(ACCENT), a), true, -1.0, true)
 		_caps_text(ci, _to_px(c) + Vector2(0, 22.0 * _s), str(ln[1]).to_upper(), 13.0, Color(1, 1, 1, 0.85 * a))
 	# bouées numérotées
 	var fb := UITheme.font_bold()
@@ -846,7 +1021,7 @@ func _paint_course(ci: CanvasItem) -> void:
 		var hot := active and leg == i + 1
 		var rad := 11.0 * _s
 		ci.draw_circle(mp + Vector2(0, 1.5) * _s, rad, Color(0, 0.02, 0.08, 0.4), true, -1.0, true)
-		ci.draw_circle(mp, rad, ACCENT if not hot else ACCENT_HOT, true, -1.0, true)
+		ci.draw_circle(mp, rad, _acc(ACCENT if not hot else ACCENT_HOT), true, -1.0, true)
 		var lbl := str(i + 1)
 		var tw := fb.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		ci.draw_string(fb, mp + Vector2(-tw * 0.5, fs * 0.36), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
@@ -908,6 +1083,7 @@ func _paint_player(ci: CanvasItem) -> void:
 	var pp := _to_px(Vector2(p.global_position.x, p.global_position.z))
 	var yaw := float(p.get("yaw")) if p.get("yaw") != null else p.rotation.y
 	var fwd := Vector2(-sin(yaw), -cos(yaw))
+	fwd = _mq_dir(Vector2(p.global_position.x, p.global_position.z), fwd)
 	var nrm := Vector2(-fwd.y, fwd.x)
 	var sz := 13.0 * _s
 	var tri := PackedVector2Array([pp + fwd * sz, pp - fwd * sz * 0.7 + nrm * sz * 0.68, pp - fwd * sz * 0.3, pp - fwd * sz * 0.7 - nrm * sz * 0.68])
@@ -920,6 +1096,33 @@ func _paint_player(ci: CanvasItem) -> void:
 	for q in tri:
 		inner.append(pp + (q - pp) * 0.55)
 	ci.draw_colored_polygon(inner, ACCENT)
+
+## Jeu en réseau : les autres planchistes sur la carte, avec leur pseudo (net_game.map_marks).
+const NET_COLS := [Color(1.0, 0.78, 0.25), Color(0.4, 0.9, 0.55), Color(1.0, 0.5, 0.45), Color(0.65, 0.55, 1.0),
+		Color(0.4, 0.85, 1.0), Color(1.0, 0.6, 0.9), Color(0.85, 0.9, 0.4), Color(0.9, 0.7, 0.5)]
+func _paint_net_players(ci: CanvasItem) -> void:
+	var ng = _main.get("netgame") if _main != null else null
+	if ng == null or not ng.get("active"):
+		return
+	var font: Font = UITheme.font_title()
+	for m in ng.call("map_marks"):
+		var wp := Vector2(float(m.x), float(m.z))
+		var pp := _to_px(wp)
+		var yaw := float(m.yaw)
+		var fwd := _mq_dir(wp, Vector2(-sin(yaw), -cos(yaw)))
+		var nrm := Vector2(-fwd.y, fwd.x)
+		var sz := 11.0 * _s
+		var col: Color = NET_COLS[int(m.slot) % NET_COLS.size()]
+		var tri := PackedVector2Array([pp + fwd * sz, pp - fwd * sz * 0.7 + nrm * sz * 0.68, pp - fwd * sz * 0.3, pp - fwd * sz * 0.7 - nrm * sz * 0.68])
+		var sh := PackedVector2Array()
+		for q in tri:
+			sh.append(q + Vector2(1.0, 2.0) * _s)
+		ci.draw_colored_polygon(sh, Color(0, 0.02, 0.08, 0.5))
+		ci.draw_colored_polygon(tri, col)
+		var fs := _fs(15.0)
+		var tp := pp + Vector2(sz * 1.3, -sz * 0.9)
+		ci.draw_string(font, tp + Vector2(1.0, 1.5) * _s, str(m.name).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0, 0.02, 0.08, 0.8))
+		ci.draw_string(font, tp, str(m.name).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 # --- Dessin : panneaux ----------------------------------------------------------------
 
@@ -942,7 +1145,7 @@ func _paint_ui(ci: CanvasItem) -> void:
 ## légende posés dessus, sans boîte.
 func _paint_top_shade(ci: CanvasItem, e: float) -> void:
 	var h := 200.0 * _s
-	var top := Color(0, 0, 0, 0.6 * e)
+	var top := Color(0, 0.03, 0.1, 0.6 * e)
 	var bot := Color(0, 0, 0, 0.0)
 	ci.draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0.0), Vector2(size.x, h), Vector2(0.0, h)]),
 		PackedColorArray([top, top, bot, bot]))
@@ -991,6 +1194,21 @@ func _paint_legend(ci: CanvasItem, e: float) -> void:
 	ci.draw_line(Vector2(sx, sy - 5.0 * _s), Vector2(sx, sy + 1.0), col, maxf(1.0, 2.0 * _s))
 	ci.draw_line(Vector2(bar.end.x, sy - 5.0 * _s), Vector2(bar.end.x, sy + 1.0), col, maxf(1.0, 2.0 * _s))
 	_wtext(ci, UITheme.font(), Vector2(sx - 8.0 * _s, sy + 5.0 * _s), "%d m" % int(len_m), _fs(15), a, 1)
+	# zones de vent : petites cases parallélogrammes + nom, sous l'échelle de distance
+	var zy := sy + 34.0 * _s
+	if Terrain.is_porz():
+		zy = -1000.0
+	var zx := bar.position.x
+	var zw := w / 4.0
+	for zi in (range(1, 5) if zy > 0.0 else []):
+		var zc: Color = ZONE_COLS[zi]
+		var bx := zx + zw * float(zi - 1)
+		var sk := 3.0 * _s
+		var hh := 10.0 * _s
+		var ww := 18.0 * _s
+		var box := PackedVector2Array([Vector2(bx + sk, zy - hh), Vector2(bx + ww + sk, zy - hh), Vector2(bx + ww - sk, zy), Vector2(bx - sk, zy)])
+		ci.draw_colored_polygon(box, Color(zc.r, zc.g, zc.b, minf(1.0, zc.a * 2.2) * a))
+		_wtext(ci, UITheme.font(), Vector2(bx + ww + 6.0 * _s, zy), (ZONE_NAMES_EN[zi] if TranslationServer.get_locale().begins_with("en") else ZONE_NAMES[zi]), _fs(14), a)
 	# nord
 	var np := Vector2(bar.position.x + 12.0 * _s, sy - 4.0 * _s)
 	UITheme.arrow(ci, np, Vector2(0, -1), 22.0 * _s, 6.0 * _s, col)
@@ -1097,7 +1315,7 @@ func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
 		if _dragging:
-			_tc = _clamp_center(_tc - mm.relative / _view_z(), _tz)
+			_tc = _clamp_center(_tc - mm.relative / (_zoom_img() if _mq_on() else _view_z()), _tz)
 			_cam_c = _tc
 		var h := _col_at(mm.position)
 		if h != _hover:
@@ -1231,3 +1449,270 @@ func _step_hour(d: int) -> void:
 	_pin = clampi(cur + d, 0, _rows.size() - 1)
 	if _pin == _now_i:
 		_pin = -1
+
+# --- Port Gwen : carte maquette (remi 17 déc.) -----------------------------------------------
+# Image rendue une fois (tools/maq_bake.gd : scène Port Gwen, relief x2,5, eau stylisée, caméra en
+# plongée à focale serrée). Les repères sont projetés avec la MÊME caméra, donc ils restent collés
+# au décor. En maquette, _cam_c / _tc sont en pixels de l'image et _cam_z / _tz en pixels écran par
+# pixel d'image ; _view_z() renvoie des pixels écran par mètre (échelle au centre) pour les pictos.
+const MQ_PATH := "res://assets/ui/porz_maquette.jpg"
+const MQ_W := 5120.0
+const MQ_H := 2880.0
+## Dézoom maximal (remi 17 déc.) : l'écran montre au plus cette part de la largeur de l'image.
+const MQ_VIEW_MAX := 0.41
+const MQ_PITCH := 40.0
+const MQ_FOV := 30.0
+const MQ_DIST := 4800.0
+const MQ_TGT := Vector2(0.0, -700.0)
+const MQ_YS := 2.5
+var _mq_tex_res: Texture2D = null
+var _mq_tried := false
+var _mq_ready := false
+var _mq_pos := Vector3.ZERO
+var _mq_basis := Basis.IDENTITY
+var _mq_f := 1.0
+var _mq_ppm := 0.3
+var _mq_mat: ShaderMaterial = null
+
+func _mq_tex() -> Texture2D:
+	if not _mq_tried:
+		_mq_tried = true
+		if ResourceLoader.exists(MQ_PATH):
+			_mq_tex_res = load(MQ_PATH) as Texture2D
+		if _mq_tex_res != null:
+			var pr := deg_to_rad(MQ_PITCH)
+			var tg := Vector3(MQ_TGT.x, 0.0, MQ_TGT.y)
+			_mq_pos = tg + Vector3(0.0, sin(pr), cos(pr)) * MQ_DIST
+			_mq_basis = Basis.looking_at(tg - _mq_pos, Vector3.UP)
+			_mq_f = (MQ_H * 0.5) / tan(deg_to_rad(MQ_FOV) * 0.5)
+			_mq_ready = true
+			_mq_ppm = absf(_mq_proj(MQ_TGT + Vector2(100.0, 0.0)).x - _mq_proj(MQ_TGT).x) / 100.0
+	return _mq_tex_res
+
+## Carte marine (remi 18 déc.) : fond de carte à plat style SHOM, la vue maquette 3D est coupée.
+const CHART := true
+
+func _mq_on() -> bool:
+	return not CHART and Terrain.is_porz() and _mq_tex() != null
+
+func _chart_on() -> bool:
+	return CHART and Terrain.is_porz()
+
+## Position monde (x, z, hauteur h) -> pixel de l'image maquette.
+func _mq_proj(wp: Vector2, h: float = 0.0) -> Vector2:
+	var d := _mq_basis.transposed() * (Vector3(wp.x, h, wp.y) - _mq_pos)
+	var dz := maxf(-d.z, 1.0)
+	return Vector2(MQ_W * 0.5 + d.x / dz * _mq_f, MQ_H * 0.5 - d.y / dz * _mq_f)
+
+## Pixel de l'image -> point du plan de la mer (hauteur 0).
+func _mq_unproj(ip: Vector2) -> Vector2:
+	var r := Vector3((ip.x - MQ_W * 0.5) / _mq_f, -(ip.y - MQ_H * 0.5) / _mq_f, -1.0)
+	var dw := _mq_basis * r
+	if dw.y > -0.001:
+		dw.y = -0.001
+	var q := _mq_pos + dw * (-_mq_pos.y / dw.y)
+	return Vector2(q.x, q.z)
+
+## Hauteur du relief (exagérée comme dans le rendu) pour poser un picto sur une île.
+func _mq_h(wp: Vector2) -> float:
+	if _main == null:
+		return 0.0
+	var terr = _main.get("terrain")
+	if terr is Object and (terr as Object).has_method("height_fast"):
+		return maxf(0.0, float(terr.call("height_fast", wp.x, wp.y))) * MQ_YS
+	return 0.0
+
+## Centre affiché : une très lente dérive donne un peu de vie à la maquette.
+func _mq_cc() -> Vector2:
+	return _cam_c + Vector2(sin(_time * 0.31) * 2.5, cos(_time * 0.23) * 1.8) * clampf(_t, 0.0, 1.0)
+
+## Zoom affiché (pixels écran par pixel d'image), avec le léger recul de l'ouverture.
+func _zoom_img() -> float:
+	return _cam_z * lerpf(1.10, 1.0, _ease(_t))
+
+## Échelle locale d'un point par rapport au centre de la carte (perspective) : pictos et flèches.
+func _mq_lk(wp: Vector2) -> float:
+	if not _mq_on():
+		return 1.0
+	var a := _mq_proj(wp)
+	var b := _mq_proj(wp + Vector2(40.0, 0.0))
+	return clampf(absf(b.x - a.x) / 40.0 / _mq_ppm, 0.55, 1.6)
+
+## Rectangle monde couvrant l'écran (maquette : enveloppe des 4 coins, limitée à la carte).
+func _view_bounds() -> Rect2:
+	if not _mq_on():
+		var a := _to_world(Vector2.ZERO)
+		return Rect2(a, _to_world(size) - a)
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for q in [Vector2.ZERO, Vector2(size.x, 0.0), Vector2(0.0, size.y), size]:
+		var w := _to_world(q)
+		lo = lo.min(w)
+		hi = hi.max(w)
+	var r := Rect2(lo, hi - lo)
+	return r.intersection(PORZ_RECT) if _map_rect.size.x <= 1.0 else r.intersection(_map_rect)
+
+## Direction à l'écran (unitaire) d'un vecteur monde posé en wp.
+func _mq_dir(wp: Vector2, d: Vector2) -> Vector2:
+	if not _mq_on():
+		return d
+	var v := _mq_proj(wp + d.normalized() * 30.0) - _mq_proj(wp)
+	return v.normalized() if v.length_squared() > 1e-6 else d
+
+# --- Port Gwen : carte vue du ciel, pictos, sauts ----------------------------------------
+
+const PORZ_RECT := Rect2(-1736.0, -2296.0, 3472.0, 3632.0)
+const PORZ_MAP := "res://assets/ui/porz_marine.jpg"
+const PORZ_ICONS := "res://assets/ui/porz_icons/b%d.png"
+var _porz_tex: Texture2D = null
+var _porz_icons: Dictionary = {}
+
+func _porz_map() -> Texture2D:
+	if _porz_tex == null and ResourceLoader.exists(PORZ_MAP):
+		_porz_tex = load(PORZ_MAP)
+	return _porz_tex
+
+func _porz_icon(kind: int) -> Texture2D:
+	if not _porz_icons.has(kind):
+		var path := PORZ_ICONS % kind
+		_porz_icons[kind] = load(path) if ResourceLoader.exists(path) else null
+	return _porz_icons[kind]
+
+## Flèches de vent espacées : longueur et épaisseur croissent avec la force, couleur de
+## l'échelle du vent, liseré sombre pour rester lisible sur la photo.
+func _paint_arrows_porz(ci: CanvasItem) -> void:
+	# triangles en quinconce comme sur les autres cartes (remi : « met en plus, avec les
+	# triangles »), plus gros et plus chauds quand le vent forcit
+	if _fv.is_empty():
+		return
+	var z := _view_z()
+	var step_w := 72.0 * _s / z
+	var vb := _view_bounds()
+	var lo := vb.position
+	var hi := vb.end
+	if _mq_on():
+		step_w = maxf(step_w * 1.7, 90.0)
+	elif _chart_on():
+		step_w *= 1.9
+	for j in range(floori(lo.y / step_w), ceili(hi.y / step_w) + 1):
+		for i in range(floori(lo.x / step_w), ceili(hi.x / step_w) + 1):
+			var wp := Vector2((float(i) + 0.5 * float(j & 1)) * step_w, float(j) * step_w)
+			if _land_at(wp):
+				continue
+			var v := _wind_at(wp)
+			var kts := v.length() / KTS
+			if kts < 1.0:
+				continue
+			var d := v / v.length()
+			var c := _to_px(wp)
+			var f := clampf(kts / 30.0, 0.0, 1.0)
+			var k := (5.0 + 8.0 * f) * _s
+			if _chart_on():
+				k *= 0.9
+			if _mq_on():
+				if not Rect2(Vector2(-30, -30), size + Vector2(60, 60)).has_point(c):
+					continue
+				d = _mq_dir(wp, d)
+				k *= _mq_lk(wp) * 0.78
+			var n := d.orthogonal()
+			var tri := PackedVector2Array([c + d * k, c - d * k * 0.6 + n * k * 0.55, c - d * k * 0.6 - n * k * 0.55])
+			var sh := PackedVector2Array()
+			for q in tri:
+				sh.append(q + Vector2(0.0, 1.2 * _s))
+			if not _chart_on():
+				ci.draw_colored_polygon(sh, Color(0.0, 0.03, 0.08, 0.4))
+			var wave := 0.5 + 0.5 * sin(_time * 2.2 - (wp.x * d.x + wp.y * d.y) * 0.012)
+			var col := _windy(kts)
+			if _chart_on():
+				col = col.lerp(Color(0.72, 0.80, 0.90), 0.7)
+			if _mq_on():
+				col = col.lerp(Color(0.85, 0.93, 1.0), 0.45)
+			col.a = (0.72 if _mq_on() else (0.55 if _chart_on() else 0.8)) + 0.12 * wave
+			ci.draw_colored_polygon(tri, col)
+			tri.append(tri[0])
+			ci.draw_polyline(tri, Color(0.02, 0.05, 0.1, 0.6), maxf(1.0, 0.9 * _s), true)
+
+## Parc éolien du large (4 machines en file N-S, voir offshore_wind.gd) : petit dessin d'éolienne,
+## mât blanc cerclé de sombre, trois pales fixes (non animées).
+const WIND_FARM := [Vector2(0.0, -1855.0), Vector2(0.0, -1725.0), Vector2(0.0, -1595.0), Vector2(0.0, -1465.0)]
+
+func _paint_wind_farm(ci: CanvasItem, z: float) -> void:
+	var ik := clampf(0.6 + z * 0.9, 0.55, 1.25) * 0.62
+	var dark := Color(0.02, 0.06, 0.12, 0.85)
+	for i in WIND_FARM.size():
+		var wp: Vector2 = WIND_FARM[i]
+		var c := _to_px(wp)
+		if not Rect2(Vector2(-60, -80), size + Vector2(120, 140)).has_point(c):
+			continue
+		var k := ik * 2.3 * _s * _mq_lk(wp)
+		var hub := c + Vector2(0.0, -24.0) * k
+		ci.draw_circle(c + Vector2(0.0, 1.0) * k, 5.0 * k, Color(1.0, 1.0, 1.0, 0.22), true, -1.0, true)
+		ci.draw_circle(c, 3.2 * k, Color(0.0, 0.03, 0.08, 0.55), true, -1.0, true)
+		ci.draw_line(c, hub, dark, 4.6 * k, true)
+		ci.draw_line(c, hub, Color(0.97, 0.98, 1.0), 2.4 * k, true)
+		var a0 := 0.52  # pictogramme fixe : les éoliennes ne tournent pas sur la carte
+		for b in 3:
+			var ang := a0 + float(b) * TAU / 3.0
+			var d := Vector2.from_angle(ang)
+			var nn := d.orthogonal()
+			var tip := hub + d * 16.0 * k
+			var blade := PackedVector2Array([hub + nn * 1.5 * k, hub + d * 5.0 * k + nn * 1.9 * k, tip, hub + d * 5.0 * k - nn * 1.0 * k, hub - nn * 1.5 * k])
+			ci.draw_colored_polygon(blade, Color(0.97, 0.98, 1.0))
+			blade.append(blade[0])
+			ci.draw_polyline(blade, dark, maxf(1.0, 1.0 * k), true)
+		ci.draw_circle(hub, 2.6 * k, dark, true, -1.0, true)
+		ci.draw_circle(hub, 1.5 * k, Color(1.0, 1.0, 1.0), true, -1.0, true)
+
+## Bouées (pictos de carte marine penchés, ancrés sur leur position), bouée météo, bouées de
+## baignade, phares et sémaphores, sauts numérotés avec leur nom.
+func _paint_marks_porz(ci: CanvasItem) -> void:
+	var obj: Dictionary = Terrain.PG.obj if Terrain.PG.data() != null else {}
+	if obj.is_empty():
+		return
+	var z := _view_z()
+	var isz0 := clampf(0.6 + z * 0.9, 0.55, 1.25) * 64.0 * _s * 0.62
+	var put := func(p: Vector2, kind: int) -> void:
+		var tx := _porz_icon(kind)
+		if tx == null:
+			return
+		# ancre du picto (petit rond de position) : (32, 54) sur 64
+		var c := _to_px(p)
+		var isz := isz0 * _mq_lk(p)
+		ci.draw_texture_rect(tx, Rect2(c - Vector2(32.0, 54.0) / 64.0 * isz, Vector2(isz, isz)), false, Color(0.78, 0.82, 0.88) if _chart_on() else Color.WHITE)
+	for b in obj.get("beacons", []):
+		put.call(Vector2(b[0], b[1]), int(b[2]))
+	if obj.has("meteo"):
+		put.call(Vector2(obj["meteo"][0], obj["meteo"][1]), 7)
+	if z > 0.35:
+		for sw in obj.get("swim", []):
+			put.call(Vector2(sw[0], sw[1]), 8)
+	_paint_wind_farm(ci, z)
+	# feux : phares (goutte magenta), sémaphores (carré blanc à mât)
+	var lights: Array = [Vector2(obj["lighthouse"][0], obj["lighthouse"][1]), Vector2(516.0, 400.0)]
+	for lp in lights:
+		var c := _to_px_h(lp)
+		var k := 1.4 * _s * _mq_lk(lp)
+		ci.draw_colored_polygon(PackedVector2Array([c, c + Vector2(10, -22) * k, c + Vector2(3, -26) * k, c + Vector2(-2, -20) * k]), Color(0.78, 0.16, 0.63, 0.92).lerp(Color(0.80, 0.72, 0.50), 0.8 if _chart_on() else 0.0))
+		ci.draw_circle(c, 4.0 * k, Color(0.05, 0.05, 0.06), true, -1.0, true)
+	for sp in [Vector2(obj["semaphore"][0], obj["semaphore"][1]), Vector2(-1932.0, 324.0)]:
+		var c := _to_px_h(sp)
+		var k := 1.4 * _s * _mq_lk(sp)
+		ci.draw_rect(Rect2(c - Vector2(4, 4) * k, Vector2(8, 8) * k), Color(0.05, 0.05, 0.06))
+		ci.draw_rect(Rect2(c - Vector2(2.6, 2.6) * k, Vector2(5.2, 5.2) * k), Color(1, 1, 1))
+		ci.draw_line(c - Vector2(0, 4) * k, c - Vector2(0, 16) * k, Color(0.05, 0.05, 0.06), maxf(1.0, 1.6 * k), true)
+		ci.draw_line(c - Vector2(5, 12) * k, c - Vector2(-5, 12) * k, Color(0.05, 0.05, 0.06), maxf(1.0, 1.4 * k), true)
+	# sauts : pastille orange numérotée, nom à côté quand on zoome
+	var ja := clampf((z - 0.22) / 0.15, 0.0, 1.0)
+	for jp in obj.get("jumps", []):
+		var c := _to_px(Vector2(jp[2][0], jp[2][1]))
+		var r := 9.0 * _s
+		ci.draw_circle(c + Vector2(0, 1.5) * _s, r + 1.5 * _s, Color(0, 0.02, 0.06, 0.45), true, -1.0, true)
+		ci.draw_circle(c, r + 1.5 * _s, Color(1, 1, 1, 0.95), true, -1.0, true)
+		ci.draw_circle(c, r, Color(0.96, 0.45, 0.12).lerp(Color(0.62, 0.52, 0.42), 0.65 if _chart_on() else 0.0), true, -1.0, true)
+		var f := UITheme.font_bold()
+		var fs := maxi(8, roundi(12.0 * _s))
+		var t := str(jp[0])
+		var tw := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		ci.draw_string(f, c + Vector2(-tw * 0.5, fs * 0.36), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		if ja > 0.01:
+			_caps_text(ci, c + Vector2(r + 6.0 * _s, 4.0 * _s), str(jp[1]).to_upper(), 12.0, Color(1.0, 0.86, 0.7, 0.95 * ja), -1)

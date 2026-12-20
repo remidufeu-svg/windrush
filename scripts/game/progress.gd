@@ -13,6 +13,7 @@ extends Node
 
 const Wallet = preload("res://scripts/core/wallet.gd")
 const GhostScript = preload("res://scripts/game/ghost.gd")
+const RiderLevel = preload("res://scripts/core/rider_level.gd")   # BOUTIQUE
 
 const SAVE_PATH := "user://progress.cfg"
 const MS_TO_KTS := 1.0 / 0.514444
@@ -42,7 +43,7 @@ const BEST_KIND := ["speed", "jump", "air", "combo", "speedrun", "storm"]
 
 static var _cf: ConfigFile
 static var _loaded := false
-static var ghost_on := true
+static var ghost_on := false
 
 # --- Données (statiques, partagées avec le menu) ------------------------------------
 
@@ -52,7 +53,7 @@ static func _ensure() -> void:
 	_loaded = true
 	_cf = ConfigFile.new()
 	_cf.load(SAVE_PATH)
-	ghost_on = bool(_cf.get_value("options", "ghost", true))
+	ghost_on = bool(_cf.get_value("options", "ghost", false))
 
 static func _save() -> void:
 	_ensure()
@@ -187,6 +188,8 @@ var _race_counted := false
 var _sr_phase := ""
 var _sr_runs := 0
 var _storm_done := false
+var _xp_flux := 0.0      # XP de distance et de planing, versée par paquets
+var _lv_connected := false
 
 func setup(p_main: Node) -> void:
 	main = p_main
@@ -197,6 +200,10 @@ func setup(p_main: Node) -> void:
 	add_child(ghost)
 	if main.player != null:
 		main.player.notify.connect(_on_player_notify)
+	RiderLevel.get_level()
+	if not _lv_connected:
+		_lv_connected = true
+		RiderLevel.bus().leveled.connect(_on_level_up)
 
 func _in_game() -> bool:
 	if main == null or not main.built or main.paused:
@@ -231,9 +238,11 @@ func _process(delta: float) -> void:
 		if m < 3.0:   # téléportation : ne compte pas
 			add_stat("dist_m", m)
 			_sess_m += m
+			_xp_flux += m / 1000.0 * 10.0
 			_daily_add("dist", m / 1000.0)
 		if p.planing > 0.8 and st != Windsurfer.S.AIR:
 			add_stat("plane_s", dt)
+			_xp_flux += dt / 60.0 * 5.0
 			_daily_add("plane", dt / 60.0)
 	# vitesse de pointe (lissée : pas de pic d'une image)
 	var v: float = p.vh.length() * MS_TO_KTS if moving else 0.0
@@ -257,8 +266,10 @@ func _process(delta: float) -> void:
 				_daily_best("air", at)
 				if rj and h > 2.5:
 					_notify("Record de hauteur : %s m" % _fr(h, 1), "good")
+					_xp(200, "record")
 				elif ra and at > 2.0:
 					_notify("Record de vol : %s s" % _fr(at, 1), "good")
+					_xp(200, "record")
 	if st == Windsurfer.S.FALL and _prev_state != Windsurfer.S.FALL and _prev_state != -1:
 		add_stat("falls", 1)
 	_prev_state = st
@@ -267,8 +278,16 @@ func _process(delta: float) -> void:
 	if _save_t > 10.0:
 		_save_t = 0.0
 		_save()
+		if _xp_flux >= 1.0:
+			var fx := int(_xp_flux)
+			_xp_flux -= float(fx)
+			RiderLevel.add(fx, "route")
 
 func _exit_tree() -> void:
+	if _lv_connected and RiderLevel.bus().leveled.is_connected(_on_level_up):
+		RiderLevel.bus().leveled.disconnect(_on_level_up)
+	if _xp_flux >= 1.0:
+		RiderLevel.add(int(_xp_flux), "route")
 	if _loaded:
 		_save()
 
@@ -280,7 +299,7 @@ func _notification(what: int) -> void:
 func _on_player_notify(text: String, kind: String) -> void:
 	if not _in_game():
 		return
-	if text.begins_with("Jibe réussi") or text.begins_with("Jibe planant") or text.begins_with("Jibe couché") or text.begins_with("Jibe laborieux"):
+	if text.begins_with("Jibe réussi") or text.begins_with("Jibe planant") or text.begins_with("Racing jibe") or text.begins_with("Jibe couché") or text.begins_with("Jibe laborieux"):
 		add_stat("jibes", 1)
 		_daily_add("jibes", 1.0)
 	elif text.begins_with("Virement réussi"):
@@ -289,14 +308,20 @@ func _on_player_notify(text: String, kind: String) -> void:
 		return
 	add_stat("tricks", 1)
 	_daily_add("tricks", 1.0)
+	var xp := 15
 	if text.contains("FLIP"):
 		var n := 3 if text.begins_with("TRIPLE") else (2 if text.begins_with("DOUBLE") else 1)
 		add_stat("flips", n)
 		_daily_add("flip", float(n))
+		xp = 30 + 15 * n
+		_first("first_flip", "premier flip")
 	elif text.contains("HÉLICO"):
 		var n2 := 2 if text.begins_with("DOUBLE") else 1
 		add_stat("helicos", n2)
 		_daily_add("helico", float(n2))
+		xp = 25 + 15 * n2
+		_first("first_helico", "premier hélico")
+	_xp(xp, "figure")
 
 ## Fins de course, runs de vitesse, manches Storm.
 func _watch_modes() -> void:
@@ -309,9 +334,11 @@ func _watch_modes() -> void:
 			_race_counted = true
 			add_stat("races", 1)
 			_daily_add("race", 1.0)
+			_first("first_race", "première course")
 			var rk := 1
 			if main.crowd != null and main.crowd.mode == "race":
 				rk = int(main.crowd.player_rank().get("rank", 1))
+			_xp(100 + (250 if rk == 1 else (150 if rk <= 3 else 0)), "course")
 			if rk == 1:
 				add_stat("wins", 1)
 			if rk <= 3:
@@ -327,6 +354,8 @@ func _watch_modes() -> void:
 		var sr = d.speed
 		if sr.runs > _sr_runs:
 			add_stat("speed_runs", sr.runs - _sr_runs)
+			_xp(100, "vitesse")
+			_first("first_speed", "premier run de vitesse")
 			_daily_best("speedrun", float(sr.last_avg))
 			_save()
 		_sr_runs = sr.runs
@@ -337,6 +366,7 @@ func _watch_modes() -> void:
 		var done: bool = main.challenge.done
 		if done and not _storm_done:
 			add_stat("storms", 1)
+			_xp(100, "storm")
 			_daily_best("storm", float(main.challenge.last))
 			_save()
 		_storm_done = done
@@ -366,6 +396,7 @@ func _daily_set(id: String, v: float, best: bool) -> void:
 func _complete(c: Dictionary, list: Array) -> void:
 	add_stat("daily_done", 1)
 	_give(int(c.fins))
+	_xp(150, "défi")
 	_notify("DÉFI RÉUSSI : %s · +%d FINS" % [str(c.text), int(c.fins)], "trick")
 	var all := true
 	for o in list:
@@ -373,13 +404,40 @@ func _complete(c: Dictionary, list: Array) -> void:
 	if all and not daily_bonus_done():
 		_cf.set_value("daily", "bonus", true)
 		_give(BONUS_ALL)
-		_notify("TOUS LES DÉFIS DU JOUR · +%d FINS" % BONUS_ALL, "trick")
+		_xp(300, "défis")
+		_notify("TOUS LES DÉFIS · +%d FINS" % BONUS_ALL, "trick")
 	_save()
+
+## XP du rider (niveau, boutique). Les montées de niveau sont annoncées par _on_level_up.
+func _xp(n: int, why: String) -> void:
+	RiderLevel.add(n, why)
+	if why != "figure" and main != null and main.hud != null and n >= 100:
+		_notify("+%d XP" % n, "good")
+
+## Première fois : 300 XP une seule fois.
+func _first(key: String, label: String) -> void:
+	if stat(key) > 0.0:
+		return
+	add_stat(key, 1)
+	_xp(300, "première fois")
+	_notify("Première fois : %s" % label, "good")
+
+func _on_level_up(level: int, fins: int) -> void:
+	if main != null and main.hud != null:
+		if main.get("levelfx") == null:   # sinon la bannière de niveau (level_up_fx.gd) l'annonce
+			_notify("NIVEAU %d · +%d FINS" % [level, fins], "trick")
+		if main.hud.has_method("add_fins_gain"):
+			main.hud.add_fins_gain(fins)
+		elif "_fins_gain" in main.hud:
+			main.hud._fins_gain = (int(main.hud._fins_gain) if float(main.hud._fins_gain_t) < 1.4 else 0) + fins
+			main.hud._fins_gain_t = 0.0
 
 func _give(n: int) -> void:
 	Wallet.add(n)
 	var hud = main.hud
-	if hud != null and "_fins_gain" in hud:
+	if hud != null and hud.has_method("add_fins_gain"):
+		hud.add_fins_gain(n)
+	elif hud != null and "_fins_gain" in hud:
 		hud._fins_gain = (int(hud._fins_gain) if float(hud._fins_gain_t) < 1.4 else 0) + n
 		hud._fins_gain_t = 0.0
 

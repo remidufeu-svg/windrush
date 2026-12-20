@@ -6,6 +6,8 @@ extends Node3D
 
 const SPOT := Vector2(-132.0, 26.0)
 const STAND_H := 0.72
+const STANDS_ON := false   # remi 20 déc. : même vue de réglage qu'avant, sans tréteaux
+var _stands: Node3D
 
 var main: Node
 var hull: Node3D
@@ -16,12 +18,24 @@ var _fin_built := -1.0
 var _t := 0.0
 var _flap := 0.0
 var _yaw := 0.0
+var _home_pos := Vector3.ZERO   # lieu d'origine (île du Château), pour restore_spot
 var sail_lock := 0.0   # voile imposée par le mode lancé (m²), 0 = celle du joueur
+## setup_vue_d : sport réglé (main._open_setup) ; wingfoil = planche SKYWING + foil + wing, sans gréement
+var sport := ""
+## setup_vue_d : posé au-dessus de l'eau devant la caméra de l'accueil (foil monté, dans l'eau)
+var floating := false
+var _wing: Node3D = null
+var _wing_key := ""
+const WingRigScript := preload("res://scripts/player/wing_rig.gd")
 
 func setup(p_main: Node) -> void:
 	main = p_main
-	var ground: float = main.terrain.height(SPOT.x, SPOT.y)
-	position = Vector3(SPOT.x, maxf(ground, 0.3), SPOT.y)
+	# Port Gwen (remi 14 déc.) : sur l'île du Château, replat d'herbe au-dessus de la mer, face
+	# aux ruines, plutôt que dans l'eau
+	var spot := Terrain.PG.stage_spot() if Terrain.is_porz() else SPOT
+	var ground: float = main.terrain.height(spot.x, spot.y)
+	position = Vector3(spot.x, maxf(ground, 0.3), spot.y)
+	_home_pos = position
 	_build_stands()
 	hull = Node3D.new()
 	hull.position = Vector3(0, STAND_H, 0)
@@ -30,6 +44,13 @@ func setup(p_main: Node) -> void:
 	hull.add_child(rig)
 	rebuild()
 	visible = false
+
+## Déplace la scène (Matériel posé sur la plage de l'accueil, remi 17 déc.).
+func move_to(p: Vector3) -> void:
+	position = p
+
+func restore_spot() -> void:
+	position = _home_pos
 
 const TRESTLE_PATH := "res://assets/props/treteau_bois.glb"
 const TRESTLE_H := 0.75     # dessus de la poutre du tréteau Meshy (origine au sol)
@@ -40,6 +61,10 @@ const WOOD_TINT := Color(0.5, 0.4, 0.33)   # bois plus foncé
 ## Deux tréteaux en bois (modèle Meshy, pin légèrement usé) sous la planche, poutre en travers.
 ## Repli sur les tréteaux en boîtes si le modèle manque.
 func _build_stands() -> void:
+	_stands = Node3D.new()
+	_stands.name = "Stands"
+	_stands.visible = STANDS_ON
+	add_child(_stands)
 	var scene: PackedScene = load(TRESTLE_PATH) if ResourceLoader.exists(TRESTLE_PATH) else null
 	if scene == null:
 		_build_box_stands()
@@ -48,9 +73,10 @@ func _build_stands() -> void:
 			var t := scene.instantiate() as Node3D
 			# le dessus de la poutre arrive sous la coque ; les pieds s'enfoncent un peu dans le sable
 			t.position = Vector3(0, STAND_H - 0.004 - TRESTLE_H + float(STAND_LIFT[i]), float(STAND_Z[i]))
-			add_child(t)
+			_stands.add_child(t)
 			_darken(t)
-	_build_sand()
+	if not Terrain.is_porz():
+		_build_sand()    # sur l'herbe de Port Gwen, pas de sable
 
 ## Même texture de bois, teinte plus foncée.
 func _darken(n: Node) -> void:
@@ -70,7 +96,9 @@ func _darken(n: Node) -> void:
 ## Sable en relief sous les tréteaux (vue Matériel seulement : le nœud est caché en jeu).
 func _build_sand() -> void:
 	var half := 7.0
-	var n := 140
+	# 20 cm entre les sommets (le relief du jeu a un pas de 6-7 m, les rides sont dans le
+	# shader) : 4x moins de hauteurs calculées au chargement (remi 13 déc.)
+	var n := 70
 	var c := global_position if is_inside_tree() else position
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -130,7 +158,7 @@ func _build_box_stands() -> void:
 		top.mesh = bm
 		top.material_override = pad
 		top.position = Vector3(0, STAND_H - 0.08, z)
-		add_child(top)
+		_stands.add_child(top)
 		for x in [-0.36, 0.36]:
 			var leg := MeshInstance3D.new()
 			var lm := BoxMesh.new()
@@ -139,22 +167,59 @@ func _build_box_stands() -> void:
 			leg.material_override = wood
 			leg.position = Vector3(x, STAND_H * 0.5 - 0.06, z)
 			leg.rotation.z = signf(x) * 0.16
-			add_child(leg)
+			_stands.add_child(leg)
 
 ## Relit les réglages : aileron (reconstruit la planche), voile et pied de mât.
 var _board_key := ""
 func rebuild() -> void:
-	var key := "%s|%s" % [Settings.fin_cm, Settings.board_model]
+	var wg := sport == "wingfoil"
+	var bm: String = "wingfoil" if wg else str(Settings.board_model)
+	var bl: float = (Settings.wing_board_l if Settings.wing_board_l > 0.0 else -1.0) if wg else float(Settings.board_l)
+	var fc: float = (Settings.wing_foil_cm2 if Settings.wing_foil_cm2 > 0.0 else 1900.0) if wg else float(Settings.foil_cm2)
+	var key := "%s|%s|%s|%s|%s" % [Settings.fin_cm, bm, bl, fc, floating]
 	if key != _board_key:
 		if board:
 			board.queue_free()
-		board = Gear.build_board(Color(1.0, 0.42, 0.18), Settings.fin_cm, Settings.board_model)
+		board = Gear.build_board(Color(1.0, 0.42, 0.18), Settings.fin_cm, bm, bl, fc)
+		# la forme active de Gear sert au rider du joueur : on remet celle du joueur
+		Gear.use_shape(str(Settings.board_model), float(Settings.board_l))
 		hull.add_child(board)
 		hull.move_child(board, 0)
 		_board_key = key
-	rig.configure(sail_lock if sail_lock > 0.0 else Settings.sail_m2, Settings.outhaul, Settings.sail_model)
+		if not floating:
+			_place_foil()   # au-dessus de l'eau, le foil reste monté
+	rig.visible = not wg
+	var wk := "%s" % Settings.wing_m2 if wg else ""
+	if wk != _wing_key:
+		_wing_key = wk
+		if _wing != null:
+			_wing.queue_free()
+			_wing = null
+		if wg:
+			_wing = WingRigScript.build(Settings.wing_m2 if Settings.wing_m2 > 0.0 else 5.0, WingRigScript.saved_palette())
+			hull.add_child(_wing)
+			# au-dessus de la planche, bord d'attaque vers l'avant, toile vers la caméra (trois quarts)
+			var span := Vector3(0.25, 0.35, -1.0).normalized()
+			var tail := Vector3(1.0, -0.5, 0.15).normalized()
+			var up := tail.cross(span).normalized()
+			tail = span.cross(up).normalized()
+			_wing.transform = Transform3D(Basis(span, up, tail), Vector3(-0.6, 1.55, 0.9))
+	if wg:
+		return
+	rig.configure(sail_lock if sail_lock > 0.0 else Settings.sail_m2, Settings.outhaul, Settings.sail_model, Settings.boom_h)
 	rig.position = _mast_foot()
 	Gear.set_mast_foot(board, Settings.mast_foot)
+
+## Planche de foil sur tréteaux : le foil monté (85 cm de mât) passerait dans le sable.
+## Il est posé debout à côté, sur son aile et son stab, comme démonté pour le transport.
+func _place_foil() -> void:
+	var f := board.get_node_or_null("Foil") as MeshInstance3D if board != null else null
+	if f == null:
+		return
+	var ab := f.mesh.get_aabb()
+	# à côté de la planche (tribord, vers l'avant), fuselage parallèle à la planche
+	f.position = Vector3(1.05, -STAND_H - ab.position.y + 0.005, -0.35)
+	f.rotation = Vector3(0.0, 0.25, 0.0)
 
 func _mast_foot() -> Vector3:
 	return Gear.MAST_TRACK_BACK.lerp(Gear.MAST_TRACK_FRONT, Settings.mast_foot)
@@ -175,6 +240,8 @@ func tick(dt: float) -> void:
 	# le gréement oscille autour du lit du vent
 	var swing := sin(_t * 0.9) * 0.04 + sin(_t * 2.3 + 1.0) * 0.015 * w01
 	rig.rotation = Vector3(0, swing, 0)
+	if not rig.visible:
+		return   # wingfoil : pas de gréement
 	var camber := lerpf(0.1, 0.03, Settings.outhaul)
 	rig.set_state(1.0, 0.02 + absf(swing) * 0.5, camber, 0.6, _flap, dt)
 
@@ -202,6 +269,14 @@ func _focus_raw(part: String) -> Dictionary:
 			return {"target": hull.to_global(Vector3(0, 0.1, 0.1)), "dist": 2.9, "pitch": 0.55}
 		"fin":
 			return {"target": hull.to_global(Vector3(0, -0.35, 1.05)), "dist": 2.0, "pitch": -0.12}
+		"wing":
+			var f := board.get_node_or_null("Foil") as Node3D if board != null else null
+			if f != null:
+				return {"target": f.to_global(Vector3(0.0, -0.55, 0.45)), "dist": 2.6, "pitch": 0.3}
+		"boom":
+			var hb := rig.hand_targets(1.0)
+			var fb: Vector3 = hb.get("front", mast + Vector3(0, 1.4, 0))
+			return {"target": fb + Vector3(0, -0.25, 0), "dist": 2.8, "pitch": 0.12}
 		"mastfoot":
 			return {"target": mast + Vector3(0, 0.05, 0), "dist": 2.2, "pitch": 0.45}
 	return {"target": hull.global_position + Vector3(0, 1.2, 0), "dist": 5.6, "pitch": 0.15}

@@ -30,6 +30,11 @@ func _draw() -> void:
 		return
 	if m.hud != null and not m.hud.visible:
 		return
+	# interface masquée : rien ; épurée : ni cible ni classement (le bloc de manche reste dans hud.gd)
+	if int(UITheme.qget("hud_mode", 0)) >= 1 and disc.id != "freestyle":
+		return
+	if int(UITheme.qget("hud_mode", 0)) == 2:
+		return
 	_s = UITheme.ui_scale(self)
 	var vp := get_viewport_rect().size
 	if disc.id == "freestyle" or (disc.id == "wave" and disc.freestyle.embedded):

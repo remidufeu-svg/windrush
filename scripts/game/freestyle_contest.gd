@@ -85,7 +85,7 @@ func start() -> void:
 	_last_move = ""
 	_chain_t = 0.0
 	var key := UITheme.key_label(ACTION)
-	message.emit("FREESTYLE : 3 min. %s + direction = figure, rappuyez %s dans la zone blanche" % [key if key != "" else "G", key if key != "" else "G"], "info")
+	message.emit("FREESTYLE  ·  3 min  ·  figure : %s + direction" % (key if key != "" else "G"), "info")
 
 ## Démarre seulement les figures (sans chrono), pour la manche VAGUE ET FREESTYLE.
 func start_embedded() -> void:
@@ -167,13 +167,13 @@ func _try_start(p: Windsurfer) -> void:
 	if kts < float(m.min_kts):
 		if _fail_cd <= 0.0:
 			_fail_cd = 1.0
-			message.emit("Trop lent pour un %s (%d nds mini)" % [m.name, int(m.min_kts)], "warn")
+			message.emit("%s : %d nds mini" % [m.name, int(m.min_kts)], "warn")
 		return
 	# énergie : à bout de souffle, plus de figure ; chaque figure coûte, la même enchaînée plus encore
 	if p.energy.exhausted:
 		if _fail_cd <= 0.0:
 			_fail_cd = 1.0
-			message.emit("À bout de souffle : récupérez avant la prochaine figure", "warn")
+			message.emit("À bout de souffle", "warn")
 		return
 	p.energy.spend(Energy.MOVE_COST + (Energy.MOVE_REPEAT if id == _last_move and _chain_t > 0.0 else 0.0))
 	move = id
@@ -306,9 +306,14 @@ func _finish(p: Windsurfer) -> void:
 	if last > best:
 		best = last
 		store.set_rec("freestyle_best", best)
-		message.emit("Fin de manche : %d points. Nouveau record !" % last, "trick")
+		message.emit("%d pts  ·  RECORD !" % last, "trick")
 	else:
-		message.emit("Fin de manche : %d points (record %d). R pour rejouer" % [last, best], "info")
+		message.emit("%d pts  ·  record %d  ·  R : rejouer" % [last, best], "info")
+	# bilan des FINS de la manche (session_bilan.gd) : après le message de résultat
+	if main != null and main.get("bilan") != null:
+		main.get_tree().create_timer(1.8, true, false, true).timeout.connect(func() -> void:
+			if main != null and main.bilan != null and str(main.mode) != "menu":
+				main.bilan.show_bilan("Freestyle", false))
 
 ## Jauge de la figure en cours pour le HUD : {name, k, lo, hi, pressed}.
 func gauge() -> Dictionary:

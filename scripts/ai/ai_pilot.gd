@@ -62,6 +62,7 @@ var lazy := 0.0              # 0 normal .. 1 balade (voile choquée, vitesse ré
 var brake := false           # voile à contre : freine (attente avant le départ)
 var aggr := 0.5               # caractère : 0 prudent (cède, s'écarte) .. 1 agressif (force le passage)
 var jibe_only := false       # slalom : changements de bord uniquement en empannage (jamais de virement)
+var force_man := ""         # contournement de bouée : "tack" ou "jibe" imposé (sens du virage autour de la bouée)
 var twa_up := deg_to_rad(48.0)
 var twa_dn := deg_to_rad(150.0)
 var noise_amp := deg_to_rad(3.0)
@@ -70,7 +71,8 @@ var _noise := 0.0
 var _noise_t := 0.0
 var _noise_tgt := 0.0
 var _jibe_tap := 0            # images où l'on force « choquer » après l'appui (empannage garanti)
-var _jibe_lag := 0.0          # retard de validation de l'empannage, tiré à chaque manœuvre
+var _jibe_lag := 0.0          # racing jibe : angle (après le vent arrière) où l'IA flippe la voile
+var _jibe_err := 0.0          # racing jibe : erreur de dosage de la carre
 var _plan := ""              # "" | "jibe" | "tack"
 var _plan_t := 0.0
 var _man_cd := 2.0
@@ -96,6 +98,12 @@ var _t_need := 0.0
 var _air_prev := false
 var _greed_t := 0.0          # sur-bordé par gourmandise (débutants : catapultes)
 var _greed_cd := 20.0
+var _trim_bias := 0.0         # écoute plus ouverte (-) ou plus bordée (+), propre à chaque IA
+var _trim_ph := 0.0
+var _trim_rate := 0.5
+var _ease_bias := 0.0
+var _aul_t := 0.0             # auloffée en cours (lofe dans une rafale, petite faute visible)
+var _aul_cd := 30.0
 var _ws_delay := 0.0
 var _water_t := 0.0
 var landed_tricks := 0
@@ -109,12 +117,18 @@ func setup(p_w: Windsurfer, p_main: Node, seed_v: int) -> void:
 	_jump_cd = rng.randf_range(2.0, 8.0)
 	_greed_cd = rng.randf_range(15.0, 60.0)
 	_think = rng.randf() * 0.12
+	_trim_bias = rng.randf_range(-0.07, 0.07)
+	_trim_ph = rng.randf() * TAU
+	_trim_rate = rng.randf_range(0.35, 0.8)
+	_ease_bias = rng.randf_range(-0.06, 0.06)
 
 ## Réglages selon le style et le niveau (appelé après le choix de skill/style).
 func configure() -> void:
 	noise_amp = deg_to_rad(lerpf(9.0, 1.5, skill))
-	twa_up = deg_to_rad(lerpf(55.0, 46.0, skill))
-	twa_dn = deg_to_rad(lerpf(140.0, 155.0, skill))
+	# chacune a sa façon de tenir le cap (avant : toutes les IA d'un niveau sur le même angle,
+	# bords parallèles comme sur des rails)
+	twa_up = deg_to_rad(lerpf(55.0, 46.0, skill) + clampf(rng.randfn(0.0, 1.8), -3.5, 3.5))
+	twa_dn = deg_to_rad(lerpf(140.0, 155.0, skill) + clampf(rng.randfn(0.0, 3.0), -6.0, 6.0))
 	tack_margin = deg_to_rad(rng.randf_range(4.0, 22.0))
 	pump_p = lerpf(0.25, 0.9, skill)
 	match style:
@@ -171,7 +185,9 @@ func _safe_dir(dir: Vector2, reach: float) -> bool:
 		var q: Vector2 = p + dir * reach * float(k)
 		if terr.depth_at(q.x, q.y) < 2.4:
 			return false
-		if absf(q.x) > 1380.0 or q.y < -1450.0:
+		# marge de 120 m à l'intérieur de la zone navigable de la map
+		var pb := Terrain.play_bounds().grow(-120.0)
+		if q.x < pb.position.x or q.x > pb.end.x or q.y < pb.position.y:
 			return false
 	return true
 
@@ -234,13 +250,14 @@ func update(dt: float) -> void:
 		if absf(w.twa) > deg_to_rad(112.0) or (_plan_t > 6.0 and absf(w.twa) > deg_to_rad(75.0)):
 			_tap_("manoeuvre")
 			_jibe_tap = 3
+			_jibe_roll()
 			_plan = ""
 			_man_cd = rng.randf_range(3.5, 6.0)
 			_lay_this = w.planing > 0.4 and rng.randf() < lay_p
 		elif _plan_t > 12.0:
 			_plan = ""
 			_man_cd = 1.0
-	elif _plan == "tack" and jibe_only:
+	elif _plan == "tack" and jibe_only and force_man != "tack":
 		_plan = "jibe"
 		_plan_t = 0.0
 	elif _plan == "tack":
@@ -250,6 +267,18 @@ func update(dt: float) -> void:
 			_tap_("manoeuvre")
 			_plan = ""
 			_man_cd = rng.randf_range(4.0, 7.0)
+	# auloffée de temps en temps au planing (rafale mal gérée) : elle lofe 1-2 s puis revient
+	_aul_cd -= dt
+	if _aul_t > 0.0:
+		_aul_t -= dt
+		if _plan == "":
+			var lo := deg_to_rad(22.0) * sin(clampf(_aul_t / 1.4, 0.0, 1.0) * PI)
+			tgt = w.side * maxf(absf(tgt) - lo, twa_up * 0.9)
+	elif _aul_cd <= 0.0:
+		_aul_cd = rng.randf_range(25.0, 70.0) * lerpf(0.7, 2.2, skill)
+		if _plan == "" and not brake and lazy < 0.3 and w.planing > 0.6 and absf(w.twa) > deg_to_rad(65.0) \
+				and rng.randf() < lerpf(0.6, 0.25, skill):
+			_aul_t = 1.4
 	_steer_twa(tgt)
 	_sheet(dt)
 	if _jibe_tap > 0:
@@ -284,7 +313,7 @@ func _decide() -> void:
 		if ab < twa_up:
 			want = s * twa_up
 			if beta * s < -(twa_up - tack_margin) and _man_cd <= 0.0:
-				_start_plan("jibe" if jibe_only else "tack")
+				_start_plan(force_man if force_man != "" else ("jibe" if jibe_only else "tack"))
 		elif ab > twa_dn:
 			want = s * twa_dn
 			if not same and ab < twa_dn + deg_to_rad(12.0) + tack_margin * 0.5 and _man_cd <= 0.0:
@@ -295,7 +324,10 @@ func _decide() -> void:
 			want = s * ab
 			if _man_cd <= 0.0:
 				# au planing on empanne dès que le but est un peu sous le travers (plus fluide)
-				_start_plan("jibe" if jibe_only or ab > deg_to_rad(78.0 if w.planing > 0.5 else 100.0) else "tack")
+				if force_man != "":
+					_start_plan(force_man)
+				else:
+					_start_plan("jibe" if jibe_only or ab > deg_to_rad(78.0 if w.planing > 0.5 else 100.0) else "tack")
 	want += _noise * s
 	want = s * clampf(absf(want), twa_up * 0.95, deg_to_rad(165.0))
 	# fond ou bord de carte devant : on cherche un cap sûr sur ce bord, sinon on change de bord
@@ -319,6 +351,18 @@ func _decide() -> void:
 			_start_plan("jibe" if jibe_only or absf(w.twa) > deg_to_rad(100.0) else "tack")
 	_want_twa = want
 
+## Jibe demandé de l'extérieur (frime autour du joueur) : part tout de suite, même si la dernière
+## manœuvre est récente. Rien si une manœuvre est déjà prévue ou en cours.
+func jibe_now() -> bool:
+	if w.state != SAILING or _plan != "":
+		return false
+	_plan = "jibe"
+	_plan_t = 0.0
+	return true
+
+func busy() -> bool:
+	return _plan != "" or w.state != SAILING
+
 func _start_plan(kind: String) -> void:
 	if _plan != "":
 		return
@@ -328,7 +372,10 @@ func _start_plan(kind: String) -> void:
 ## Écoute : bien bordé, on choque dans la surcharge, on borde dans les molles.
 func _sheet(dt: float) -> void:
 	var fr := w.force_ratio
-	var tgt := lerpf(0.78, 0.3, lazy)
+	# façon de border propre à chaque IA (écoute plus ou moins ouverte) + petites corrections
+	# lentes (le bordage respire au lieu de rester figé)
+	_trim_ph += dt * _trim_rate
+	var tgt := lerpf(0.78, 0.3, lazy) + _trim_bias + 0.05 * sin(_trim_ph) * (1.0 - 0.5 * skill)
 	var sh := 0.0
 	_greed_cd -= dt
 	if _greed_cd <= 0.0 and w.planing > 0.5:
@@ -343,7 +390,7 @@ func _sheet(dt: float) -> void:
 	if brake:
 		_press("deborder")
 		return
-	var ease_at := lerpf(1.05, 1.2, skill)
+	var ease_at := lerpf(1.05, 1.2, skill) + _ease_bias
 	if fr > ease_at:
 		sh = -1.0
 	elif fr < w.lean - 0.4 and w.sheet < w.sheet_max - 0.02:
@@ -366,19 +413,24 @@ func _pump() -> void:
 # --- Empannage -----------------------------------------------------------------------
 
 func _jibe(_dt: float) -> void:
-	# appui dans le virage (cf. Windsurfer : cin = steer * side * jibe_side)
-	var carve := lerpf(0.65, 1.0, skill)
-	_set_steer(carve * w.side * w.jibe_side)
-	if _lay_this and not w.jibe_flipped:
-		_press("manoeuvre")
-	# fenêtre de validation (1 s) : les bons valident vite, les débutants tard ou jamais
-	var win := w.jibe_window()
-	if win >= 0.0 and not w.jibe_flipped and not _lay_this:
-		# toujours dans la fenêtre (avant 0,85 s) : un empannage raté coûte trop cher en course
-		if Windsurfer.JIBE_WIN - win >= minf(lerpf(0.6, 0.12, skill) + _jibe_lag, 0.85):
+	# appui relatif au virage (cf. Windsurfer._jibe_input) : « abattre » serre la courbe
+	var c := lerpf(0.2, 0.55, skill)
+	if w._jb_kind == Windsurfer.JK_RACE:
+		# racing jibe : vise la bande idéale de pression, plus ou moins juste selon le niveau.
+		# Physique du 16 déc. : pression visée par le jeu = 0,4 + 0,6 c (c > 0), 0,4 + 0,4 c (c < 0),
+		# donc on convertit la pression voulue en appui
+		var tp := clampf((w._jb_band.x + w._jb_band.y) * 0.5 + _jibe_err, 0.0, 1.0)
+		c = (tp - 0.4) / 0.6 if tp >= 0.4 else (tp - 0.4) / 0.4
+		# puis flippe la voile : les bons dans la zone idéale, les débutants trop tôt ou tard
+		if not w.jibe_flipped and w.jibe_phi >= _jibe_lag:
 			_tap_("manoeuvre")
-	elif win < 0.0:
-		_jibe_lag = rng.randf_range(0.0, lerpf(0.3, 0.08, skill))
+	_str["abattre"] = maxf(c, 0.0)
+	_str["lofer"] = maxf(-c, 0.0)
+
+## Tirage des erreurs du prochain jibe (carre et moment du flip), selon le niveau.
+func _jibe_roll() -> void:
+	_jibe_err = rng.randf_range(-1.0, 1.0) * lerpf(0.3, 0.05, skill)
+	_jibe_lag = lerpf(0.32, 0.1, skill) + rng.randf_range(-1.0, 1.0) * lerpf(0.3, 0.07, skill)
 
 # --- Waterstart --------------------------------------------------------------------------
 

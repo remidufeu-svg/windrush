@@ -1,11 +1,11 @@
 class_name Race
 extends Node3D
-## Régate en SLALOM : tous les bords au portant ou au travers (TWA 100° à 135°), jamais plus
+## Régate en SLALOM : tous les bords au largue de planing (TWA 100° à 115°), jamais plus
 ## près que 90° du vent. Départ au travers, bouées d'empannage qui descendent sous le vent en
 ## zigzag, ligne d'arrivée. Le parcours est posé selon le vent actuel au lancement, dans la
 ## baie, loin des falaises et à plus de 80 m des récifs.
 ##
-## Phases : "prep" (compte à rebours 15 s), "ocs" (départ anticipé), "racing", "finished".
+## Phases : "prep" (compte à rebours 20 s), "ocs" (départ anticipé), "racing", "finished".
 ## `best_s` vaut 0 tant qu'aucun temps n'est enregistré pour ce parcours.
 ##
 ## Champs HUD ajoutés au contrat : `legs` (nombre de bords), `splits` (temps cumulés à chaque
@@ -15,7 +15,12 @@ extends Node3D
 signal message(text: String, kind: String)
 signal sound(name: String)
 
-const PREP_S := 10.0
+const BoatFleet := preload("res://scripts/world/boat_fleet.gd")   # lot bateaux_c
+
+const PREP_S := 20.0
+## Mise à l'eau loin derrière la ligne (remi 12 déc.) : ~150 m, réduite si le fond manque.
+const START_BACK := 150.0
+const START_BACK_MIN := 60.0
 const LINE_HALF := 45.0           # lignes de départ et d'arrivée de 90 m
 const GYBE_RADIUS := 50.0         # zone d'empannage autour d'une bouée
 const MIN_DEPTH := 4.0
@@ -25,20 +30,29 @@ var PREFER := Vector2(0.0, -560.0)   # centre souhaité du parcours
 var BAY_MIN := Vector2(-430.0, -1150.0)
 var BAY_MAX := Vector2(430.0, -140.0)
 const RECORDS := "user://records.cfg"
-const BEEPS := [10.0, 5.0, 4.0, 3.0, 2.0, 1.0]
+const BEEPS := [20.0, 15.0, 10.0, 5.0, 4.0, 3.0, 2.0, 1.0]
 const ORANGE := Color(1.0, 0.4, 0.04)
 const YELLOW_LINE := Color(1.0, 0.55, 0.1)
 ## Bords : angle au vent réel (TWA, degrés) et longueur de base (m). Le côté alterne à
 ## chaque empannage. Le premier bord est le départ au travers.
-const LEGS := [[100.0, 260.0], [130.0, 230.0], [135.0, 230.0], [125.0, 210.0]]
+## Remi (13 déc.) : bords trop sous le vent, on plane mal. Polaire du jeu (voile 7,8 m²) :
+## pointe de vitesse entre 100° et 120° du vent réel ; à 130° on décroche déjà du planing
+## par 20 nds. Tous les bords du slalom sont donc au largue de planing, 105-115°.
+const LEGS := [[100.0, 260.0], [112.0, 240.0], [115.0, 240.0], [110.0, 220.0]]
 const SCALES := [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+## Foil Race (remi, 16 déc.) : tout le monde en windfoil. Le foil vole dès 45-50° du vent et
+## pointe entre 90° et 110° (banc _fpolar, 1750 cm², 18 nds : 25-27 nds au travers), mais
+## ralentit beaucoup au grand largue. Bords plus longs et plus serrés au vent que le slalom
+## (92-105° contre 100-115°) : 5 bords, ~1,5 km, 4 jibes en vol. Tous au-delà de 90° pour que
+## le parcours descende (sinon les bouées d'un même côté se superposent).
+const FOIL_LEGS := [[92.0, 320.0], [100.0, 300.0], [105.0, 300.0], [100.0, 290.0], [95.0, 290.0]]
 ## Formats : "downwind" = Downwind Slalom (bouées en zigzag qui descendent sous le vent),
 ## "fig8" = Figure 8 Slalom (deux bouées alignées en travers du vent, on enchaîne des huit
 ## en empannant autour de chacune, départ et arrivée sur la ligne entre les deux).
 ## "classic" = régate classique (parcours banane) : départ en bas, une bouée au vent à
 ## contourner, une porte sous le vent (deux bouées, on passe entre), re-bouée au vent, arrivée
 ## au portant sur la ligne de départ.
-const FORMATS := {"classic": "Régate classique", "downwind": "Downwind Slalom", "fig8": "Figure 8 Slalom"}
+const FORMATS := {"classic": "Régate classique", "downwind": "Downwind Slalom", "fig8": "Figure 8 Slalom", "foil": "Foil Race"}
 const CLASSIC_LEN := 340.0    # ligne de départ -> bouée au vent (m)
 const GATE_UP := 70.0         # porte sous le vent : à 70 m au-dessus de la ligne
 const GATE_HALF := 20.0       # porte de 40 m
@@ -74,6 +88,7 @@ var leg_lens: Array = []
 var course_len := 0.0
 var _t := Vector2(1.0, 0.0)            # direction vers où souffle le vent
 var _placed := false
+var spawn_back := START_BACK          # recul réel de la mise à l'eau (m)
 
 var _buoys: Array = []                 # [{node, pos: Vector2, draft, up: Vector3, spin}]
 var _prev_side := 0.0
@@ -125,12 +140,14 @@ func start(fmt: String = "") -> void:
 	_show_buoys(true)
 	_update_buoys(0.0, true)
 	sound.emit("horn")
-	var how := "jibez à chaque bouée en descendant sous le vent"
+	var how := "jibez à chaque bouée"
 	if format == "fig8":
-		how = "%d tours en huit autour des deux bouées" % FIG8_LAPS
+		how = "%d tours en huit" % FIG8_LAPS
 	elif format == "classic":
-		how = "bouée au vent, porte sous le vent, bouée au vent, arrivée au portant"
-	message.emit("%s : départ dans %d s, %s. Restez derrière la ligne." % [FORMATS[format], int(PREP_S), how], "info")
+		how = "au vent, porte, au vent, arrivée"
+	elif format == "foil":
+		how = "jibez en vol à chaque bouée"
+	message.emit("%s  ·  départ dans %d s  ·  %s" % [FORMATS[format], int(PREP_S), how], "info")
 
 
 func stop() -> void:
@@ -144,6 +161,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 	if not active:
 		return
 	_update_buoys(dt, false)
+	_update_xray(dt)
 	_collide(dt)
 	var pp := Vector2(player_pos.x, player_pos.z)
 	if _have_prev and dt > 0.0:
@@ -169,12 +187,14 @@ func update(dt: float, player_pos: Vector3) -> void:
 				if before > th and countdown <= th:
 					sound.emit("beep")
 			if before > 30.0 and countdown <= 30.0:
-				message.emit("30 secondes", "info")
+				message.emit("30 s", "info")
+			if before > 15.0 and countdown <= 15.0:
+				message.emit("15 s : vers la ligne", "info")
 			if before > 10.0 and countdown <= 10.0:
-				message.emit("10 secondes : lancez-vous au travers", "warn")
+				message.emit("10 s : lancez-vous", "warn")
 			if countdown <= 5.0 and side > 0.0 and not _warned_line:
 				_warned_line = true
-				message.emit("Attention : vous êtes au-delà de la ligne", "warn")
+				message.emit("Au-delà de la ligne !", "warn")
 			if countdown <= 0.0:
 				elapsed = -countdown
 				countdown = 0.0
@@ -183,11 +203,11 @@ func update(dt: float, player_pos: Vector3) -> void:
 					phase = "ocs"
 					_ocs_t = 0.0
 					# rappel individuel : pavillon X et second coup de corne
-					message.emit("DÉPART VOLÉ (OCS) : repassez derrière la ligne", "bad")
+					message.emit("DÉPART VOLÉ", "bad")
 					sound.emit("horn")
 				else:
 					phase = "racing"
-					message.emit("Partez ! Franchissez la ligne", "good")
+					message.emit("Partez !", "good")
 		"ocs":
 			elapsed += dt
 			_ocs_t += dt
@@ -195,14 +215,14 @@ func update(dt: float, player_pos: Vector3) -> void:
 				sound.emit("beep")
 			if side < 0.0:
 				phase = "racing"
-				message.emit("Départ réparé : franchissez la ligne", "info")
+				message.emit("Départ réparé : partez", "info")
 		"racing":
 			elapsed += dt
 			if leg == 0:
 				if _crossed(side, lat):
 					leg = 1
 					splits.append(elapsed)
-					message.emit("Départ ! Cap sur la bouée 1", "good")
+					message.emit("Cap sur la bouée 1", "good")
 			elif leg < n_legs:
 				_track_mark(pp)
 			elif _crossed(side, lat):
@@ -221,7 +241,7 @@ func get_spawn() -> Dictionary:
 	if not _placed:
 		_place_course()
 	var h: Vector2 = headings[0]
-	var s := start_c - h * 60.0
+	var s := start_c - h * spawn_back
 	# premier bord au près (parcours classique) : ne jamais partir face au vent, on se
 	# place au travers, comme demandé par la procédure (« lancez-vous au travers »)
 	var hy := h
@@ -280,6 +300,9 @@ func hud_data() -> Dictionary:
 		"phase": phase,
 		"countdown_s": countdown,
 		"line_side": _line_side,
+		# extrémités de la ligne de départ (repère à l'écran avant le franchissement)
+		"line_a": start_c - Vector2(-headings[0].y, headings[0].x) * LINE_HALF if not headings.is_empty() else Vector2.ZERO,
+		"line_b": start_c + Vector2(-headings[0].y, headings[0].x) * LINE_HALF if not headings.is_empty() else Vector2.ZERO,
 		"elapsed_s": elapsed,
 		"next_mark": label,
 		"next_xz": _target_point(),
@@ -405,7 +428,7 @@ func _shape(sc: float, s0: float) -> Array:
 			prev = q
 		return [hs, ls, offs]
 	var side: float = s0
-	for lg in LEGS:
+	for lg in (FOIL_LEGS if format == "foil" else LEGS):
 		hs.append(_heading(_t, lg[0], side))
 		ls.append(lg[1] * sc)
 		side = -side
@@ -431,7 +454,28 @@ func _apply_course(s: Vector2, hs: Array, ls: Array, offs: Array) -> void:
 	if format == "classic":
 		mark_kinds = ["round", "gate", "round"]
 	finish_c = s + offs[-1]
+	spawn_back = _fit_back(s, hs[0])
 	_build_buoys()
+
+
+## Recul de la mise à l'eau : le plus grand (jusqu'à START_BACK) dont toute la route jusqu'à la
+## ligne est en eau navigable (> 2,5 m) et loin des récifs.
+func _fit_back(s: Vector2, h0: Vector2) -> float:
+	var reefs := _reefs()
+	var d := START_BACK
+	while d > START_BACK_MIN:
+		var ok := true
+		var x := 0.0
+		while x <= d:
+			var c := s - h0 * x
+			if _depth(c) <= 2.5 or not _clear_of_reefs(c, reefs, 15.0):
+				ok = false
+				break
+			x += 15.0
+		if ok:
+			return d
+		d -= 10.0
+	return START_BACK_MIN
 
 
 func _depth(v: Vector2) -> float:
@@ -623,7 +667,11 @@ func mark_side(k: int) -> int:
 	if _kind(k) == "round":
 		return -1   # bouée au vent laissée à gauche (bâbord), comme en régate
 	if format == "fig8":
-		return 1 if k % 2 == 0 else -1
+		# remi (17 déc.) : en slalom, que des empannages aux bouées. Les deux bouées sont en travers
+		# du vent : le sens du virage (donc le côté où l'on laisse la bouée) est celui qui passe par
+		# le vent arrière (avant, k % 2 : tout le huit se virait par le vent debout)
+		var hh: Vector2 = headings[k]
+		return 1 if hh.x * _t.y - hh.y * _t.x > 0.0 else -1
 	var h_in: Vector2 = headings[k]
 	var h_out: Vector2 = headings[k + 1] if k + 1 < headings.size() else h_in
 	var c := h_in.x * h_out.y - h_in.y * h_out.x
@@ -694,7 +742,7 @@ func _track_mark(pp: Vector2) -> void:
 	if bool(_trk.get("wrong", false)) and not _wrong_warned:
 		_wrong_warned = true
 		var sd := mark_side(k)
-		message.emit("Mauvais côté : laissez la bouée à %s et faites-en le tour" % ("droite" if sd > 0 else "gauche"), "warn")
+		message.emit("Mauvais côté : bouée à %s" % ("droite" if sd > 0 else "gauche"), "warn")
 	if done:
 		_mark_done(k)
 
@@ -730,13 +778,13 @@ func _mark_done(k: int) -> void:
 	_reset_gybe()
 	_trk = new_tracker()
 	if leg == headings.size():
-		message.emit("Dernier bord : cap sur l'arrivée", "info")
+		message.emit("Cap sur l'arrivée", "info")
 	else:
 		match _kind(leg - 1):
 			"round":
-				message.emit("Cap sur la bouée au vent : remontez en tirant des bords", "info")
+				message.emit("Cap sur la bouée au vent", "info")
 			"gate":
-				message.emit("Cap sur la porte sous le vent", "info")
+				message.emit("Cap sur la porte", "info")
 			_:
 				message.emit("Cap sur la bouée %d" % leg, "info")
 
@@ -750,14 +798,14 @@ func _finish() -> void:
 	if k < leg_best.size() and (leg_best[k] <= 0.0 or leg_times[k] < leg_best[k]):
 		leg_best[k] = leg_times[k]
 	sound.emit("horn")
-	var txt := "Arrivée ! Temps : %s" % _fmt(elapsed)
+	var txt := "Arrivée  ·  %s" % _fmt(elapsed)
 	if points > 0:
-		txt += " · %d points" % points
+		txt += "  ·  %d pts" % points
 	if best_s <= 0.0 or elapsed < best_s:
 		var had := best_s > 0.0
 		best_s = elapsed
 		message.emit(txt, "good")
-		message.emit("Nouveau record !" if had else "Premier temps enregistré", "trick")
+		message.emit("Nouveau record !" if had else "Premier temps", "trick")
 	else:
 		message.emit(txt + " (record : %s)" % _fmt(best_s), "good")
 	_save_best()
@@ -775,7 +823,7 @@ static func _fmt_delta(d: float) -> String:
 
 ## Clé de record : les temps ne se comparent que sur un parcours de même longueur.
 func _course_key() -> String:
-	var pre: String = {"fig8": "fig8", "classic": "banane"}.get(format, "slalom")
+	var pre: String = {"fig8": "fig8", "classic": "banane", "foil": "foil"}.get(format, "slalom")
 	return "%s_%d" % [pre, int(round(course_len / 10.0) * 10.0)]
 
 
@@ -822,6 +870,11 @@ func _make_meshes() -> void:
 		return
 	# PVC gonflable jaune brillant, très peu marqué (shaders/buoy_paint.gdshader)
 	_mat = Props._paint(MARK_YELLOW, 0.16, 0.18, 5.0, 0.0)
+	# contour blanc visible à travers la voile (passe sans profondeur, après la voile)
+	var xr := ShaderMaterial.new()
+	xr.shader = load("res://shaders/buoy_xray.gdshader")
+	xr.render_priority = 120
+	_mat.next_pass = xr
 	_band_mat = _mat
 	_handle_mat = StandardMaterial3D.new()
 	_handle_mat.albedo_color = Color(0.82, 0.66, 0.02)
@@ -927,6 +980,14 @@ func _build_buoys() -> void:
 			_add_buoy(w[0], _mark_mesh, 0.75, 0.8, 0.42, w[2])
 		else:
 			_add_buoy(w[0], _line_mesh, 0.58, 0.62, 0.32, w[2])
+			# côté B de la départ : c'est le bateau comité qui porte le pavillon
+			if w[0] != "DepartB":
+				_add_pole(_buoys[-1], 0.62)
+	# bateau comité au bout de la ligne de départ (côté B), en dehors de la ligne
+	if not headings.is_empty():
+		var h0b: Vector2 = headings[0]
+		var al := Vector2(-h0b.y, h0b.x)
+		_add_boat(start_c + al * (LINE_HALF + 5.0))
 	_show_buoys(vis)
 
 
@@ -939,6 +1000,7 @@ func _add_buoy(n: String, body: Mesh, half_w: float, half_h: float, draft: float
 	mi.position.y = half_h
 	mi.material_override = _mat
 	mi.set_instance_shader_parameter("y_off", half_h)
+	mi.set_instance_shader_parameter("xray", 0.0)
 	root.add_child(mi)
 	# poignées latérales (sangles soudées) sur deux faces opposées
 	for sd: float in [-1.0, 1.0]:
@@ -966,8 +1028,233 @@ func _add_buoy(n: String, body: Mesh, half_w: float, half_h: float, draft: float
 		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(q)
 	add_child(root)
-	_buoys.append({"node": root, "pos": pos, "draft": draft, "up": Vector3.UP,
+	_buoys.append({"node": root, "pos": pos, "draft": draft, "up": Vector3.UP, "body": mi, "xr": 0.0,
 		"spin": randf() * TAU, "hw": half_w, "hh": half_h, "off": Vector2.ZERO, "vel": Vector2.ZERO})
+
+
+## Mât et pavillon orange sur la bouée de ligne (côté gauche) ; bateau comité à l'autre bout.
+## Pavillon orange : signal réel des règles de course, il marque les extrémités de la ligne.
+const POLE_H := 4.2
+var _pole_mat: StandardMaterial3D
+
+func _line_mats() -> void:
+	if _pole_mat != null:
+		return
+	_pole_mat = StandardMaterial3D.new()
+	_pole_mat.albedo_color = Color(0.86, 0.87, 0.86)
+	_pole_mat.metallic = 0.6
+	_pole_mat.roughness = 0.35
+
+func _flag_material(c: Color) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/flag.gdshader")
+	m.set_shader_parameter("col", c)
+	m.set_shader_parameter("phase", randf() * TAU)
+	return m
+
+## Pavillon en tissu : quad subdivisé accroché par son bord gauche, orienté sous le vent
+## par _update_buoys. tex : image optionnelle (pavillon de classe).
+func _make_flag(parent: Node3D, pos: Vector3, w: float, h: float, mat: Material) -> Node3D:
+	var piv := Node3D.new()
+	piv.position = pos
+	var q := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.orientation = PlaneMesh.FACE_Z
+	pm.size = Vector2(w, h)
+	pm.subdivide_width = 16
+	pm.subdivide_depth = 4
+	q.mesh = pm
+	q.material_override = mat
+	q.position = Vector3(w * 0.5, -h * 0.5, 0.0)
+	q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	piv.add_child(q)
+	parent.add_child(piv)
+	return piv
+
+func _cyl(parent: Node3D, r0: float, r1: float, h: float, pos: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r0
+	cm.bottom_radius = r1
+	cm.height = h
+	cm.radial_segments = 10
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+func _box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+func _add_pole(b: Dictionary, top: float) -> void:
+	_line_mats()
+	var root: Node3D = b.node
+	var base := top * 2.0 - 0.1
+	_cyl(root, 0.03, 0.04, POLE_H, Vector3(0.0, base + POLE_H * 0.5, 0.0), _pole_mat)
+	b["flags"] = [_make_flag(root, Vector3(0.0, base + POLE_H - 0.08, 0.0), 1.2, 0.8, _flag_material(ORANGE))]
+
+## Bateau comité : vedette de 9 m (coque en V lissée, liston, bande de flottaison),
+## timonerie avec pare-brise incliné, main courante, mât de signaux avec vergue ;
+## pavillon orange d'un bord, pavillon de classe bleu et blanc de l'autre. Mouillé nez au vent.
+func _add_boat(pos: Vector2) -> void:
+	_line_mats()
+	var root := Node3D.new()
+	root.name = "Comite"
+	root.top_level = true
+	var navy := StandardMaterial3D.new()
+	navy.albedo_color = Color(0.06, 0.12, 0.24)
+	navy.roughness = 0.5
+	# coque et superstructure : bateau à deux moteurs du pack low poly (lot bateaux_c, 19 déc.), 10,7 m, proue vers -Z
+	root.add_child(BoatFleet.instance("deux_moteurs"))
+	# mât de signaux sur le toit, vergue, antenne
+	_cyl(root, 0.035, 0.05, 4.2, Vector3(0.0, 3.3 + 2.1, 0.9), _pole_mat)
+	_cyl(root, 0.02, 0.02, 2.4, Vector3(0.0, 6.32, 0.9), _pole_mat, Vector3(0.0, 0.0, PI * 0.5))
+	_cyl(root, 0.012, 0.02, 1.6, Vector3(0.6, 4.1, 1.6), navy)
+	var flags: Array = []
+	flags.append(_make_flag(root, Vector3(-1.15, 6.27, 0.9), 1.3, 0.85, _flag_material(ORANGE)))
+	flags.append(_make_flag(root, Vector3(1.15, 6.27, 0.9), 1.1, 0.75, _flag_material(Color(0.1, 0.25, 0.62))))
+	flags.append(_make_flag(root, Vector3(0.0, 7.5, 0.9), 0.9, 0.55, _flag_material(Color(0.95, 0.95, 0.93))))
+	for c in root.get_children():
+		if c is GeometryInstance3D:
+			(c as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(root)
+	_buoys.append({"node": root, "pos": pos, "draft": 0.0, "up": Vector3.UP, "boat": true,
+		"spin": atan2(_t.x, _t.y), "hw": 1.4, "hh": 0.7, "off": Vector2.ZERO, "vel": Vector2.ZERO,
+		"flags": flags})
+
+const BOAT_L := 9.0
+const BOAT_B := 1.45      # demi-largeur au maître-bau
+
+## Demi-largeur au niveau du pont selon z (étrave en -Z, tableau arrière en +Z).
+static func _half_beam(z: float) -> float:
+	var t := clampf((z + BOAT_L * 0.5) / BOAT_L, 0.0, 1.0)   # 0 étrave -> 1 arrière
+	return BOAT_B * (0.12 + 0.88 * pow(sin(minf(t * 1.6, 1.0) * PI * 0.5), 0.7))
+
+## Hauteur du liston : tonture qui monte vers l'étrave.
+static func _sheer(z: float) -> float:
+	var t := clampf((z + BOAT_L * 0.5) / BOAT_L, 0.0, 1.0)
+	return 0.95 + 0.55 * pow(1.0 - t, 2.0)
+
+## Profondeur de quille (tirant d'eau) : remonte à l'étrave.
+static func _keel(z: float) -> float:
+	var t := clampf((z + BOAT_L * 0.5) / BOAT_L, 0.0, 1.0)
+	return -0.55 + 0.75 * pow(1.0 - t, 3.0)
+
+static func _hull_col(y: float) -> Color:
+	if y < 0.08:
+		return Color(0.42, 0.08, 0.07)          # antifouling sous la flottaison
+	if y < 0.26:
+		return Color(0.06, 0.12, 0.26)          # bande de flottaison bleu marine
+	return Color(0.93, 0.94, 0.93)
+
+## Coque lissée : sections en V (quille, bouchain, liston) lofées de l'étrave au tableau.
+static func _hull_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nz := 28
+	var prof := 9          # points par demi-section, de la quille au liston
+	var secs: Array = []
+	for i in nz + 1:
+		var z := lerpf(-BOAT_L * 0.5, BOAT_L * 0.5, float(i) / nz)
+		var hb := _half_beam(z)
+		var ks := _keel(z)
+		var sh := _sheer(z)
+		var pts: Array = []
+		for k in prof + 1:
+			var u := float(k) / prof
+			# V avec bouchain arrondi : x suit une courbe, y monte de la quille au liston
+			var x := hb * pow(sin(u * PI * 0.5), 0.6) * (0.78 + 0.22 * u)
+			var y := lerpf(ks, sh, pow(u, 1.25))
+			pts.append(Vector3(x, y, z))
+		secs.append(pts)
+	for sd: float in [-1.0, 1.0]:
+		for i in nz:
+			for k in prof:
+				var a: Vector3 = secs[i][k]
+				var b: Vector3 = secs[i][k + 1]
+				var c: Vector3 = secs[i + 1][k]
+				var d: Vector3 = secs[i + 1][k + 1]
+				a.x *= sd; b.x *= sd; c.x *= sd; d.x *= sd
+				var quad := [a, c, d, a, d, b] if sd > 0 else [a, d, c, a, b, d]
+				for v: Vector3 in quad:
+					st.set_color(_hull_col(v.y))
+					st.add_vertex(v)
+	# tableau arrière
+	var last: Array = secs[nz]
+	for k in prof:
+		for sd: float in [-1.0, 1.0]:
+			var a: Vector3 = last[k]
+			var b: Vector3 = last[k + 1]
+			a.x *= sd; b.x *= sd
+			var c := Vector3(0.0, (a.y + b.y) * 0.5, a.z)
+			var tri := [a, b, c] if sd > 0 else [a, c, b]
+			for v: Vector3 in tri:
+				st.set_color(_hull_col(v.y))
+				st.add_vertex(v)
+	st.generate_normals()
+	return st.commit()
+
+## Pont : surface au niveau du liston, légèrement en retrait.
+static func _deck_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nz := 28
+	for i in nz:
+		var z0 := lerpf(-BOAT_L * 0.5, BOAT_L * 0.5, float(i) / nz)
+		var z1 := lerpf(-BOAT_L * 0.5, BOAT_L * 0.5, float(i + 1) / nz)
+		var b0 := _half_beam(z0) * 0.93
+		var b1 := _half_beam(z1) * 0.93
+		var y0 := _sheer(z0) - 0.04
+		var y1 := _sheer(z1) - 0.04
+		var p := [Vector3(-b0, y0, z0), Vector3(b0, y0, z0), Vector3(b1, y1, z1), Vector3(-b1, y1, z1)]
+		for v: Vector3 in [p[0], p[2], p[1], p[0], p[3], p[2]]:
+			st.add_vertex(v)
+	st.generate_normals()
+	return st.commit()
+
+## Bouée cachée par la voile du joueur : on teste les segments caméra -> bouée (pied, milieu,
+## haut) contre le triangle de la voile (amure, tête, point d'écoute) ; le contour blanc
+## apparaît en fondu. Quelques tests par bouée et par image, aucun coût GPU hors bouée cachée.
+func _update_xray(dt: float) -> void:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var pl = main.get("player") if main != null else null
+	var rig = pl.get("rig") if pl != null else null
+	var tri := PackedVector3Array()
+	if cam != null and rig != null and rig.has_method("sail_tri") and rig.is_visible_in_tree():
+		tri = rig.sail_tri()
+	var k := clampf(dt * 8.0, 0.0, 1.0)
+	for b in _buoys:
+		var mi = b.get("body")
+		if mi == null:
+			continue
+		var target := 0.0
+		if tri.size() == 3 and b.node.visible:
+			var c: Vector3 = cam.global_position
+			var bp: Vector3 = b.node.global_position
+			if c.distance_squared_to(bp) < 500.0 * 500.0:
+				var hh: float = b.hh
+				for y: float in [0.2, hh, 2.0 * hh]:
+					var hit = Geometry3D.segment_intersects_triangle(c, bp + Vector3(0.0, y, 0.0), tri[0], tri[1], tri[2])
+					if hit != null:
+						target = 1.0
+						break
+		var xr: float = lerpf(float(b.xr), target, k)
+		if absf(xr - float(b.xr)) > 0.002 or (target == 0.0 and xr < 0.01 and float(b.xr) != 0.0):
+			if target == 0.0 and xr < 0.01:
+				xr = 0.0
+			b.xr = xr
+			(mi as GeometryInstance3D).set_instance_shader_parameter("xray", xr)
 
 
 func _show_buoys(v: bool) -> void:
@@ -1003,6 +1290,11 @@ func _update_buoys(dt: float, snap: bool) -> void:
 		var q := Quaternion(Vector3.UP, cur)
 		var bs := Basis(q) * Basis(Vector3.UP, b.spin)
 		n.transform = Transform3D(bs, Vector3(bp.x, h - b.draft, bp.y))
+		# pavillons : orientés sous le vent, ils claquent un peu
+		for fl in b.get("flags", []):
+			var fn: Node3D = fl
+			var wy := atan2(_t.x, _t.y) - float(b.spin)
+			fn.rotation = Vector3(0.0, wy + PI * 0.5 + 0.05 * sin(t * 1.3 + float(b.spin) * 3.0), 0.0)
 
 
 # --- Collision avec les bouées ---------------------------------------------------------
@@ -1022,6 +1314,17 @@ func _collide(dt: float) -> void:
 		return
 	for b in _buoys:
 		if not b.node.visible:
+			continue
+		if b.get("boat", false):
+			# coque de 8 m : trois cercles le long de l'axe, le bateau ne bouge pas
+			var ax := Vector2(-sin(float(b.spin)), -cos(float(b.spin)))
+			var hit := false
+			for k: float in [-3.4, 0.0, 3.4]:
+				if _hit.check(b.pos + ax * k, 1.9, 0.0, false, b.node.position.y + 1.8, "Bateau comité percuté !") != Vector2.ZERO:
+					hit = true
+					break
+			if hit:
+				break
 			continue
 		var c: Vector2 = b.pos + b.off
 		var top: float = b.node.position.y + 2.0 * float(b.hh)
@@ -1055,6 +1358,8 @@ func _show_line(v: bool) -> void:
 		var m := _ocean_mat()
 		if m != null:
 			m.set_shader_parameter("rl_par", Vector4.ZERO)
+		if _wall != null:
+			_wall.visible = false
 
 ## Ligne peinte sur l'eau par le shader de la mer (ocean.gdshader, rl_*) : pointillés rouges
 ## pendant la procédure et en départ volé, avec des hachures légères côté parcours (zone
@@ -1081,11 +1386,54 @@ func _update_line() -> void:
 	line_state = st
 	line_visible = true
 	zone_visible = st == "red"
+	var along := Vector2(-h.y, h.x)
+	var col := LINE_RED if st == "red" else LINE_BLUE
+	var is_finish := phase == "racing" and leg == n_legs
+	_place_wall(c, along, col, is_finish)
 	var m := _ocean_mat()
 	if m == null:
 		return
-	var along := Vector2(-h.y, h.x)
 	m.set_shader_parameter("rl_geo", Vector4(c.x, c.y, along.x, along.y))
-	m.set_shader_parameter("rl_par", Vector4(LINE_HALF - 1.0, 1.0, 1.0 if zone_visible else 0.0, 0.0))
-	var col := LINE_RED if st == "red" else LINE_BLUE
+	m.set_shader_parameter("rl_par", Vector4(LINE_HALF - 1.0, 0.55, 0.0, 1.0 if is_finish else 0.0))
 	m.set_shader_parameter("rl_col", Vector3(col.r, col.g, col.b))
+
+# --- Rideau de lumière au-dessus de la ligne --------------------------------------------
+
+const WALL_H := 10.0      # hauteur du quad (m)
+const WALL_BASE := 1.8    # part du quad sous le niveau moyen de la mer (m)
+var _wall: MeshInstance3D
+var _wall_mat: ShaderMaterial
+
+## Voile translucide entre les deux bouées (race_line_wall.gdshader) : visible de loin, ne
+## dépend pas de la houle (la base s'efface dans l'eau). Rouge avant le départ, bleu ensuite,
+## bandeau damier à l'arrivée.
+func _place_wall(c: Vector2, along: Vector2, col: Color, is_finish: bool) -> void:
+	if _wall == null:
+		_wall_mat = ShaderMaterial.new()
+		_wall_mat.shader = load("res://shaders/race_line_wall.gdshader")
+		_wall_mat.render_priority = 2
+		var pm := PlaneMesh.new()
+		pm.orientation = PlaneMesh.FACE_Z
+		pm.size = Vector2(2.0, WALL_H)
+		_wall = MeshInstance3D.new()
+		_wall.name = "LigneRideau"
+		_wall.mesh = pm
+		_wall.material_override = _wall_mat
+		_wall.top_level = true
+		_wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_wall.extra_cull_margin = 100.0
+		add_child(_wall)
+	var half := LINE_HALF - 0.9
+	_wall.scale = Vector3(half, 1.0, 1.0)
+	# axe X du quad le long de la ligne, normale horizontale
+	var ax := Vector3(along.x, 0.0, along.y).normalized()
+	var basis := Basis(ax, Vector3.UP, ax.cross(Vector3.UP).normalized())
+	_wall.global_transform = Transform3D(basis.scaled(Vector3(half, 1.0, 1.0)),
+		Vector3(c.x, WALL_H * 0.5 - WALL_BASE, c.y))
+	_wall.visible = true
+	_wall_mat.set_shader_parameter("col", Vector3(col.r, col.g, col.b))
+	_wall_mat.set_shader_parameter("finish", 1.0 if is_finish else 0.0)
+	_wall_mat.set_shader_parameter("half_len", half)
+	_wall_mat.set_shader_parameter("wall_h", WALL_H)
+	_wall_mat.set_shader_parameter("base_y", WALL_BASE)
+

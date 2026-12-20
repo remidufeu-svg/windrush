@@ -35,7 +35,7 @@ func start() -> void:
 	left = HEAT_S
 	_warned = {}
 	# plus de banderoles sur la plage (remi, 10 déc.)
-	message.emit("STORM CHALLENGE : 3 minutes pour enchaîner les figures dans les vagues", "info")
+	message.emit("STORM CHALLENGE  ·  3 min de figures", "info")
 
 func stop() -> void:
 	active = false
@@ -115,9 +115,9 @@ func _finish(score: int) -> void:
 		var cf := ConfigFile.new()
 		cf.set_value("storm", "best", best)
 		cf.save(SAVE_PATH)
-		message.emit("Fin de manche : %d points. Nouveau record !" % score, "trick")
+		message.emit("%d pts  ·  RECORD !" % score, "trick")
 	else:
-		message.emit("Fin de manche : %d points (record %d). R pour rejouer" % [score, best], "info")
+		message.emit("%d pts  ·  record %d  ·  R : rejouer" % [score, best], "info")
 
 func hud_data() -> Dictionary:
 	if not active:

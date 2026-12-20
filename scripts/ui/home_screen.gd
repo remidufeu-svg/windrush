@@ -1,0 +1,761 @@
+extends Control
+## Page d'accueil (remi 12 déc., refaite le 16 déc.) : le planchiste au centre (scène 3D
+## home_scene.gd), le logo en haut à gauche, les FINS en haut à droite, à gauche la carte DÉFIS DU
+## JOUR puis la tuile RUSHCUSTOM (boutique, image de preview fournie par remi), QUITTER /
+## TUTORIEL / RÉGLAGES en bas à gauche (QUITTER tout à gauche) et le gros bouton JOUER en bas à
+## droite.
+## Construit par GameMenu._make_main() (menu.gd) : les boutons appellent les fonctions du menu.
+## Pas de class_name (preload), comme les autres scripts ajoutés hors éditeur.
+
+const Wallet := preload("res://scripts/core/wallet.gd")
+const Progress := preload("res://scripts/game/progress.gd")
+const ShopStyle := preload("res://scripts/ui/shop_style.gd")
+const BLUE := ShopStyle.BLUE
+const INK := Color(0.0, 0.03, 0.08)
+
+var menu: Control
+var _s := 1.0
+var play: Button
+var cont: Button
+var _row_w := 0.0
+var _last: Control = null   # carte REPRENDRE (accueil_btn_a)
+var daily: Button
+var shop: Button
+var _fins: Control
+var _sport_cards: Array = []   # [id, ModeCard]
+
+
+## jouer_a (20 déc.) : accueil épuré, JOUER (+ CONTINUER) seul en bas à droite ; le sport et le
+## multi se choisissent dans le parcours JOUER. true = ancien accueil (cartes sport, Multiplayer).
+const HOME_V1 := false
+
+func build(p_menu: Control, s: float) -> Control:
+	menu = p_menu
+	_s = s
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# remi 18 déc. : accueil refait. FINS en haut à droite, menu texte sans fond à gauche
+	# (BOUTIQUE, MATÉRIEL, CUSTOM, RÉGLAGES), le rider au centre, en bas à droite les trois sports
+	# en cartes penchées puis JOUER dessous.
+	var cw := _p(250)
+	var ch := _p(168)
+	var gap := _p(GameMenu.CARD_GAP)
+	var row_w := cw * 3.0 + gap * 2.0
+	var right := _p(64)
+	var play_h := _p(76)
+	var bottom := _p(56)
+	# JOUER en premier enfant : c'est lui qui prend le focus à l'ouverture de l'accueil
+	play = _PlayButton.new()
+	play.sc = s
+	play.anchor_left = 1.0
+	play.anchor_right = 1.0
+	play.anchor_top = 1.0
+	play.anchor_bottom = 1.0
+	play.offset_right = -right
+	play.offset_left = -right - row_w
+	play.offset_bottom = -bottom
+	play.offset_top = -bottom - play_h
+	play.pressed.connect(Callable(menu, "_open_modes"))
+	add_child(play)
+	# CONTINUER : relance la dernière session (sport, mode, map) ; caché tant qu'il n'y en a pas
+	cont = _PlayButton.new()
+	cont.sc = s
+	cont.label = "Continuer"
+	cont.light = true
+	cont.anchor_left = 1.0
+	cont.anchor_right = 1.0
+	cont.anchor_top = 1.0
+	cont.anchor_bottom = 1.0
+	cont.offset_right = -right
+	cont.offset_bottom = -bottom
+	cont.offset_top = -bottom - play_h
+	cont.pressed.connect(Callable(menu, "_continue_last"))
+	if not HOME_V1:
+		_last = _LastCard.new()
+		_last.sc = s
+		_last.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_last)
+	add_child(cont)
+	_row_w = row_w
+	_layout_play()
+	# FINS en haut à droite
+	_fins = _FinsChip.new()
+	_fins.sc = s
+	_fins.anchor_left = 1.0
+	_fins.anchor_right = 1.0
+	_fins.offset_right = -_p(64)
+	_fins.offset_left = _fins.offset_right - _p(640)
+	_fins.offset_top = _p(50)
+	_fins.offset_bottom = _p(50) + _p(70)
+	add_child(_fins)
+	# MULTIPLAYER (remi 19 déc.) : bouton en haut, entre le logo et les FINS ; ouvre la page des lobbies
+	var multi_btn := _PlayButton.new()
+	multi_btn.sc = s
+	multi_btn.label = "Multiplayer"
+	multi_btn.anchor_left = 0.5
+	multi_btn.anchor_right = 0.5
+	multi_btn.offset_left = -_p(170)
+	multi_btn.offset_right = _p(170)
+	multi_btn.offset_top = _p(58)
+	multi_btn.offset_bottom = _p(58) + _p(62)
+	multi_btn.pressed.connect(Callable(menu, "_open_net"))
+	if HOME_V1:
+		add_child(multi_btn)
+	else:
+		multi_btn.queue_free()
+	# logo WINDRUSH en haut à gauche
+	var logo := TextureRect.new()
+	var ltex: Texture2D = load("res://assets/ui/logo_windrush.png")
+	logo.texture = ltex
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	var lh := _p(56)   # logo sur une ligne (remi 20 déc.)
+	var lw := lh * float(ltex.get_width()) / float(ltex.get_height())
+	logo.position = Vector2(_p(64), _p(44))
+	logo.size = Vector2(lw, lh)
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(logo)
+	# les trois sports : cartes penchées, celle du sport en cours est allumée
+	_sport_cards.clear()
+	var cards := HBoxContainer.new()
+	cards.anchor_left = 1.0
+	cards.anchor_right = 1.0
+	cards.anchor_top = 1.0
+	cards.anchor_bottom = 1.0
+	cards.offset_right = -right
+	cards.offset_left = -right - row_w
+	cards.offset_bottom = -bottom - play_h - _p(26)
+	cards.offset_top = cards.offset_bottom - ch
+	cards.add_theme_constant_override("separation", roundi(gap))
+	cards.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for sp in GameMenu.SPORTS:
+		var c := ModeCard.new()
+		c.title = str(sp[1])
+		c.detail = ""
+		c.title_pad = 12.0
+		c.flat_select = true
+		var pv := str(sp[3])
+		if not ResourceLoader.exists(pv):
+			pv = "res://assets/ui/preview_race.jpg"
+		if ResourceLoader.exists(pv):
+			c.preview = load(pv)
+		c.custom_minimum_size = Vector2(cw, ch)
+		c.chosen.connect(Callable(menu, "_select_sport").bind(str(sp[0])))
+		cards.add_child(c)
+		_sport_cards.append([str(sp[0]), c])
+	if HOME_V1:
+		add_child(cards)
+	else:
+		_sport_cards.clear()
+		cards.queue_free()
+	_refresh_sport_cards()
+	# menu texte à gauche, sans fond
+	var col := VBoxContainer.new()
+	col.anchor_top = 0.0
+	col.offset_left = _p(64) - _p(24)   # le texte des entrées s'aligne sur le bord gauche du logo
+	col.offset_right = _p(64) + _p(520)
+	# fond_flou_a (remi) : bloc centré verticalement, entrées plus grosses et resserrées
+	col.anchor_top = 0.5
+	col.anchor_bottom = 0.5
+	col.offset_top = -_p(4.0 * 70.0) * 0.5
+	col.offset_bottom = _p(4.0 * 70.0) * 0.5
+	col.add_theme_constant_override("separation", 0)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for d in [["Surf Shop", "_open_shop"], ["My Rack", "_open_home_setup"], ["Custom", "_open_custom"], ["Réglages", "_open_settings"]]:
+		var it := _HomeItem.new()
+		it.sc = s
+		it.text = str(d[0]).to_upper()
+		it.custom_minimum_size = Vector2(_p(520), _p(70))
+		it.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		it.pressed.connect(Callable(menu, str(d[1])))
+		col.add_child(it)
+	add_child(col)
+	# petits boutons en bas à gauche : défis et records, tutoriel, quitter
+	var row := HBoxContainer.new()
+	row.anchor_top = 1.0
+	row.anchor_bottom = 1.0
+	row.offset_left = _p(64)
+	row.offset_right = _p(64) + _p(700)
+	row.offset_bottom = -_p(70)
+	row.offset_top = row.offset_bottom - _p(44)
+	row.add_theme_constant_override("separation", roundi(_p(34)))
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for d in [["Défis", "_open_records"], ["Tutoriel", "_start_tuto"], ["Quitter", "_quit"]]:
+		var b := _TextButton.new()
+		b.sc = s
+		b.label = d[0]
+		b.pressed.connect(Callable(menu, d[1]))
+		row.add_child(b)
+	add_child(row)
+	return self
+
+## JOUER prend toute la largeur ; avec une dernière session, CONTINUER se met à sa droite.
+func _layout_play() -> void:
+	if play == null or cont == null:
+		return
+	if not HOME_V1:
+		_layout_play_v2()
+		return
+	var right := _p(64)
+	var gap := _p(GameMenu.CARD_GAP)
+	var lbl := GameMenu.last_label()
+	cont.visible = lbl != ""
+	cont.sub = lbl
+	if lbl == "":
+		play.offset_right = -right
+		play.offset_left = -right - _row_w
+	else:
+		var cw := _row_w * 0.4
+		cont.offset_left = -right - cw
+		play.offset_right = -right - cw - gap
+		play.offset_left = -right - _row_w
+	cont.queue_redraw()
+	play.queue_redraw()
+
+## accueil_btn_a (maquette 01 ACCUEIL) : JOUER 560 x 110 en bas à droite ; au-dessus, la carte
+## REPRENDRE (vignette penchée, sport · mode, map) avec le bouton blanc CONTINUER dedans.
+func _layout_play_v2() -> void:
+	var right := _p(64)
+	var bottom := _p(64)
+	var w := _p(560)
+	for c in [play, cont, _last]:
+		if c == null:
+			continue
+		(c as Control).anchor_left = 1.0
+		(c as Control).anchor_right = 1.0
+		(c as Control).anchor_top = 1.0
+		(c as Control).anchor_bottom = 1.0
+	play.fs_k = 0.51
+	play.offset_right = -right
+	play.offset_left = -right - w
+	play.offset_bottom = -bottom
+	play.offset_top = -bottom - _p(110)
+	var d := GameMenu.last_session()
+	var on := not d.is_empty()
+	cont.visible = on
+	if _last != null:
+		_last.visible = on
+	if not on:
+		play.queue_redraw()
+		return
+	var cb := bottom + _p(110) + _p(48)     # bas de la carte
+	var ct := cb + _p(172)                  # haut de la carte
+	if _last != null:
+		_last.offset_right = -right
+		_last.offset_left = -right - w
+		_last.offset_bottom = -cb
+		_last.offset_top = -ct
+		_last.call("set_session", d)
+	cont.label = "Continuer"
+	cont.sub = ""
+	cont.fs_k = 0.58
+	cont.offset_left = -right - w + _p(219)
+	cont.offset_right = cont.offset_left + _p(300)
+	cont.offset_top = -ct + _p(120)
+	cont.offset_bottom = cont.offset_top + _p(52)
+	cont.queue_redraw()
+	play.queue_redraw()
+
+## Sports : allume la carte du sport en cours (GameMenu.sport).
+func _refresh_sport_cards() -> void:
+	for e in _sport_cards:
+		(e[1] as ModeCard).selected = str(e[0]) == GameMenu.sport
+		(e[1] as ModeCard).queue_redraw()
+
+func _p(v: float) -> float:
+	return v * _s
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
+		if _fins != null:
+			_fins.call("refresh")
+		_refresh_sport_cards()
+		_layout_play()
+
+## Bandes sombres légères en haut et en bas (lisibilité du logo et des boutons), la scène
+## reste libre au centre.
+func _draw() -> void:
+	var vp := size
+	var top := _p(230)
+	var c0 := Color(INK, 0.38)
+	var c1 := Color(INK, 0.0)
+	draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(vp.x, 0), Vector2(vp.x, top), Vector2(0, top)]), PackedColorArray([c0, c0, c1, c1]))
+	var bot := _p(260)
+	draw_polygon(PackedVector2Array([Vector2(0, vp.y - bot), Vector2(vp.x, vp.y - bot), vp, Vector2(0, vp.y)]), PackedColorArray([c1, c1, Color(INK, 0.45), Color(INK, 0.45)]))
+	# voile sombre à gauche derrière les défis, la tuile et les boutons (remi 16 déc. : "illisible") :
+	# dégradé doux sans bord net, qui s'éteint avant le planchiste
+	var lw := _p(780)
+	var m := lw * 0.4
+	var a0 := Color(INK, 0.66)
+	var a1 := Color(INK, 0.34)
+	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(m, 0), Vector2(m, vp.y), Vector2(0, vp.y)]), PackedColorArray([a0, a1, a1, a0]))
+	draw_polygon(PackedVector2Array([Vector2(m, 0), Vector2(lw, 0), Vector2(lw, vp.y), Vector2(m, vp.y)]), PackedColorArray([a1, c1, c1, a1]))
+
+
+## Bouton JOUER (remi 13 déc. : plus sobre) : aplat bleu penché sans liseré, texte blanc,
+## chevron fin à droite ; au survol il s'éclaircit, un reflet le traverse, le chevron avance.
+class _PlayButton extends Button:
+	var sc := 1.0
+	var label := "Jouer"
+	var light := false      # CONTINUER : blanc, texte sombre (style onglet choisi de SURF SHOP)
+	var sub := ""
+	var fs_k := 0.0          # accueil_btn_a : taille du texte / hauteur (0 = défaut)
+	var _hot := 0.0
+	var _sweep := 0.0
+
+	func _ready() -> void:
+		flat = true
+		text = ""
+		focus_mode = Control.FOCUS_ALL
+		set_meta("ui_sfx_kind", "play")   # son de validation JOUER (ui_sfx.gd)
+		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(st, StyleBoxEmpty.new())
+
+	func _process(dt: float) -> void:
+		var on := is_hovered() or has_focus()
+		var nv := move_toward(_hot, 1.0 if on else 0.0, dt * 5.0)
+		if on and _sweep < 1.0:
+			_sweep = minf(1.0, _sweep + dt * 1.6)
+			queue_redraw()
+		elif not on:
+			_sweep = 0.0
+		if nv != _hot:
+			_hot = nv
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var k := h * UITheme.BUTTON_SKEW * 0.5
+		var pts := PackedVector2Array([Vector2(k, 0), Vector2(w, 0), Vector2(w - k, h), Vector2(0, h)])
+		var c0 := BLUE.lightened(0.06 + 0.08 * _hot)
+		var c1 := BLUE.darkened(0.12 - 0.06 * _hot)
+		if light:
+			c0 = Color.WHITE.darkened(0.06 - 0.06 * _hot)
+			c1 = c0
+		draw_polygon(pts, PackedColorArray([c0, c0, c1, c1]))
+		# survol / focus : reflet qui traverse le bouton une fois, sans trait dessous
+		if _hot > 0.01:
+			var u := _sweep
+			var band := 46.0 * sc
+			var x0 := lerpf(-band - k, w + k, u)
+			var sh := PackedVector2Array([Vector2(x0 + k, 0), Vector2(x0 + k + band, 0), Vector2(x0 + band - k, h), Vector2(x0 - k, h)])
+			for poly in Geometry2D.intersect_polygons(sh, pts):
+				draw_colored_polygon(poly, Color(1, 1, 1, 0.16 * _hot))
+		var txt := tr(label).to_upper()
+		var fs := int(h * (fs_k if fs_k > 0.0 else (0.36 if light else 0.5)))
+		var ink := Color(0.04, 0.07, 0.12) if light else Color.WHITE
+		var cy := h * (0.40 if (light and sub != "") else 0.5)
+		UITheme.text_mid(self, UITheme.font_title(3), Vector2(k + 30.0 * sc, cy), txt, fs, ink)
+		if light and sub != "":
+			UITheme.text_mid(self, UITheme.font(), Vector2(k + 30.0 * sc, h * 0.74), tr(sub), maxi(int(h * 0.19), 6), Color(0.04, 0.07, 0.12, 0.7))
+		# chevron fin
+		var ax := w - k - 40.0 * sc + 6.0 * sc * _hot
+		var ay := h * 0.5
+		var a := 11.0 * sc
+		draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), ink, 3.0 * sc, true)
+
+
+## Entrée du menu de gauche : grand texte penché sans fond, gris au repos, blanc quand elle est
+## sélectionnée (clavier, manette ou survol), elle glisse un peu. Pas de trait coloré (style SURF SHOP).
+class _HomeItem extends Button:
+	var sc := 1.0
+	var _hot := 0.0
+
+	func _ready() -> void:
+		flat = true
+		focus_mode = Control.FOCUS_ALL
+		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(st, StyleBoxEmpty.new())
+		for cn in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color", "font_disabled_color"]:
+			add_theme_color_override(cn, Color(0, 0, 0, 0))
+		mouse_entered.connect(func() -> void:
+			if not has_focus():
+				grab_focus())
+		focus_entered.connect(queue_redraw)
+		focus_exited.connect(queue_redraw)
+
+	func _process(dt: float) -> void:
+		var n := move_toward(_hot, 1.0 if has_focus() else 0.0, dt * 9.0)
+		if n != _hot:
+			_hot = n
+			queue_redraw()
+
+	func _draw() -> void:
+		var h := size.y
+		# fond_flou_a (remi) : sans ombre ni glissement. accueil_btn_a : survol = blanc + barre penchée
+		# orange à gauche (maquette 01), repos = gris clair
+		var fs := int(h * 0.96)
+		var col := Color(0.85, 0.87, 0.91).lerp(Color.WHITE, _hot)
+		if _hot > 0.01:
+			var bh := h * 0.72
+			var by := (h - bh) * 0.5 + h * 0.04
+			var bk := bh * 0.12
+			var bw := 12.0 * sc
+			draw_colored_polygon(PackedVector2Array([Vector2(bk, by), Vector2(bk + bw, by), Vector2(bw, by + bh), Vector2(0, by + bh)]), Color(1.0, 0.45, 0.08, _hot))
+		UITheme.text(self, UITheme.font_title(), Vector2(30.0 * sc, h * 0.86), text, fs, col)
+
+
+## Bouton secondaire de l'accueil : texte seul en capitales, sans fond ; au survol / focus
+## il s'éclaircit et glisse un peu (pas de trait dessous, remi 13 déc.).
+class _TextButton extends Button:
+	var sc := 1.0
+	var label := ""
+	var _hot := 0.0
+
+	func _ready() -> void:
+		flat = true
+		text = ""
+		focus_mode = Control.FOCUS_ALL
+		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(st, StyleBoxEmpty.new())
+		var f := UITheme.font_title(2)
+		custom_minimum_size = Vector2(f.get_string_size(tr(label).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, int(24 * sc)).x + 4.0 * sc, 44.0 * sc)
+
+	func _process(dt: float) -> void:
+		var target := 1.0 if (is_hovered() or has_focus()) else 0.0
+		var nv := move_toward(_hot, target, dt * 6.0)
+		if nv != _hot:
+			_hot = nv
+			queue_redraw()
+
+	func _draw() -> void:
+		var h := size.y
+		var tx := tr(label).to_upper()
+		var f := UITheme.font_title(2)
+		var fs := int(24 * sc)
+		# survol discret : le texte s'éclaircit et glisse un peu à droite
+		var x := 5.0 * sc * _hot
+		UITheme.text_mid(self, f, Vector2(x + 1.5 * sc, h * 0.45 + 1.5 * sc), tx, fs, Color(0, 0, 0, 0.35))
+		UITheme.text_mid(self, f, Vector2(x, h * 0.45), tx, fs, Color(1, 1, 1, 0.72 + 0.28 * _hot))
+
+
+## Tuile RUSHCUSTOM (remi 16 déc. : la boutique doit donner envie). L'image de preview est à
+## poser par remi dans assets/ui/preview_custom.png (ou .jpg / .webp), 1200 x 450 conseillé
+## (rapport 400:150) : image de preview plein
+## cadre dans un parallélogramme (comme JOUER), titre en grand, sous-titre en capitales. Au
+## survol l'image zoome doucement et s'éclaircit, un trait blanc s'allonge sous le titre et la
+## flèche avance. Sans image : fond sobre qui indique où poser le fichier.
+class _ShopTile extends Button:
+	const PREVIEW_BASE := "res://assets/ui/preview_custom"
+	const PREVIEW_EXTS := ["png", "jpg", "jpeg", "webp"]
+	var sc := 1.0
+	var _tex: Texture2D
+	var _hot := 0.0
+
+	func _ready() -> void:
+		flat = true
+		text = ""
+		focus_mode = Control.FOCUS_ALL
+		set_meta("ui_sfx_kind", "play")
+		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(st, StyleBoxEmpty.new())
+		_tex = _load_preview()
+
+	## Charge l'image de remi : ressource importée si elle existe, sinon le fichier brut
+	## (posé dans le dossier du projet sans passer par l'éditeur).
+	static func _load_preview() -> Texture2D:
+		for e in PREVIEW_EXTS:
+			var path := "%s.%s" % [PREVIEW_BASE, e]
+			if ResourceLoader.exists(path):
+				var t = load(path)
+				if t is Texture2D:
+					return t
+		for e in PREVIEW_EXTS:
+			var path := "%s.%s" % [PREVIEW_BASE, e]
+			if FileAccess.file_exists(path) or FileAccess.file_exists(ProjectSettings.globalize_path(path)):
+				var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+				if img != null and not img.is_empty():
+					return ImageTexture.create_from_image(img)
+		return null
+
+	func _process(dt: float) -> void:
+		var target := 1.0 if (is_hovered() or has_focus()) else 0.0
+		var nv := move_toward(_hot, target, dt * 5.0)
+		if nv != _hot:
+			_hot = nv
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var k := 0.0   # tuile droite (pas penchée), alignée sur la carte des défis
+		var pts := PackedVector2Array([Vector2(k, 0), Vector2(w, 0), Vector2(w - k, h), Vector2(0, h)])
+		if _tex != null:
+			# image en "cover" dans le cadre, zoom léger au survol, un peu assombrie au repos
+			var tw := float(_tex.get_width())
+			var th := float(_tex.get_height())
+			var zoom := 1.0 + 0.07 * _hot
+			var rw := w
+			var rh := rw * th / tw
+			if rh < h:
+				rh = h
+				rw = rh * tw / th
+			rw *= zoom
+			rh *= zoom
+			var ox := (w - rw) * 0.5
+			var oy := (h - rh) * 0.5
+			var uvs := PackedVector2Array()
+			for p in pts:
+				uvs.append(Vector2((p.x - ox) / rw, (p.y - oy) / rh))
+			var b := 0.84 + 0.16 * _hot
+			var c := Color(b, b, b, 1.0)
+			draw_polygon(pts, PackedColorArray([c, c, c, c]), uvs, _tex)
+		else:
+			# placeholder sobre : dégradé bleu-gris, bandes de lumière penchées, consigne discrète
+			var c0 := Color(0.17, 0.22, 0.29).lightened(0.05 * _hot)
+			var c1 := Color(0.07, 0.10, 0.14)
+			draw_polygon(pts, PackedColorArray([c0, c0, c1, c1]))
+			for i in 4:
+				var x0 := w * (0.18 + 0.2 * i)
+				var band := PackedVector2Array([Vector2(x0 + k, 0), Vector2(x0 + k + 26.0 * sc, 0), Vector2(x0 + 26.0 * sc - k, h), Vector2(x0 - k, h)])
+				for poly in Geometry2D.intersect_polygons(band, pts):
+					draw_colored_polygon(poly, Color(1, 1, 1, 0.035))
+			var cf := UITheme.font_caps(2)
+			UITheme.text(self, cf, Vector2(w * 0.52, h * 0.28), tr("IMAGE DE PREVIEW"), int(15 * sc), Color(1, 1, 1, 0.55), 1)
+			UITheme.text(self, cf, Vector2(w * 0.52, h * 0.28 + 21.0 * sc), "preview_custom.png", int(13 * sc), Color(1, 1, 1, 0.38), 1)
+		# remi 17 déc. : étiquette refaite (l'ancienne, ombre + trait + flèche, était moche) :
+		# plaque sombre penchée, angles vifs, posée en bas à gauche, titre blanc seul
+		var fs := int(30 * sc)
+		var tf := UITheme.font_title(2)
+		var tw := tf.get_string_size("RUSHCUSTOM", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var ph := 52.0 * sc
+		var pk := ph * UITheme.BUTTON_SKEW * 0.5
+		var px := 0.0
+		var py := h - ph
+		var pw := tw + 44.0 * sc + pk
+		var pa := 0.62 + 0.18 * _hot
+		var plate := PackedVector2Array([Vector2(px + pk, py), Vector2(px + pw, py), Vector2(px + pw - pk, h), Vector2(px, h)])
+		draw_colored_polygon(plate, Color(0.02, 0.04, 0.08, pa))
+		UITheme.text(self, tf, Vector2(px + 22.0 * sc + pk * 0.5, py + ph * 0.7), "RUSHCUSTOM", fs, Color.WHITE)
+
+
+## Niveau du rider (comme la SURF SHOP) : « NIVEAU 7 », barre d'XP bleue, XP du niveau.
+class _LevelChip extends Control:
+	const RiderLevel := preload("res://scripts/core/rider_level.gd")
+	var sc := 1.0
+	var _p: Dictionary = {}
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		refresh()
+
+	func refresh() -> void:
+		_p = RiderLevel.progress()
+		queue_redraw()
+
+	func _draw() -> void:
+		if _p.is_empty():
+			return
+		var w := size.x
+		var h := size.y
+		var f := UITheme.font_title(2)
+		UITheme.text(self, f, Vector2(0, h * 0.52), "NIVEAU %d" % int(_p.get("level", 1)), int(h * 0.34), Color.WHITE)
+		var xp_txt := "%d / %d XP" % [int(_p.get("into", 0)), int(_p.get("need", 1))]
+		if bool(_p.get("max", false)):
+			xp_txt = "NIVEAU MAX"
+		UITheme.text(self, UITheme.font(), Vector2(w, h * 0.50), xp_txt, int(h * 0.2), Color(1, 1, 1, 0.75), 1)
+		var by := h * 0.62
+		var bh := maxf(4.0, 7.0 * sc)
+		draw_rect(Rect2(Vector2(0, by), Vector2(w, bh)), Color(1, 1, 1, 0.22))
+		draw_rect(Rect2(Vector2(0, by), Vector2(w * clampf(float(_p.get("frac", 0.0)), 0.0, 1.0), bh)), BLUE)
+
+
+## Solde de FINS : pièce 3D blanc bleuté qui tourne lentement (fin_coin_3d.gd, même
+## silhouette que le jeton du HUD) et compteur, sans fond.
+class _FinsChip extends Control:
+	const Wallet := preload("res://scripts/core/wallet.gd")
+	const Coin3D := preload("res://scripts/ui/fin_coin_3d.gd")
+	var sc := 1.0
+	var _val := 0
+	var _coin: Control
+	var _lvl: Control
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_coin = Coin3D.new()
+		add_child(_coin)
+		_lvl = _LevelChip.new()
+		_lvl.sc = sc
+		add_child(_lvl)
+		refresh()
+
+	func refresh() -> void:
+		_val = Wallet.get_balance()
+		if _lvl != null:
+			_lvl.call("refresh")
+		queue_redraw()
+
+	func _draw() -> void:
+		var h := size.y
+		var num := _fmt(_val)
+		var fs := int(h * 0.66)
+		var f := UITheme.font_title(1)
+		var tw := f.get_string_size(num, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var r := h * 0.5
+		# de droite à gauche : pièce, montant, bloc niveau (remi 18 déc.)
+		var coin_x := size.x - r * 2.0 + r * 0.16   # la pièce n'occupe que ~84 % de sa vignette
+		_coin.position = Vector2(coin_x, 0.0)
+		_coin.size = Vector2(r * 2.0, r * 2.0)
+		var tx := coin_x + r * 0.08 - 8.0 * sc - tw
+		var sh := Vector2(2.0, 2.0) * sc
+		UITheme.text(self, f, Vector2(tx, h * 0.72) + sh, num, fs, Color(0, 0, 0, 0.35))
+		UITheme.text(self, f, Vector2(tx, h * 0.72), num, fs, Color.WHITE)
+		var lw := 230.0 * sc
+		_lvl.position = Vector2(tx - 30.0 * sc - lw, 0.0)
+		_lvl.size = Vector2(lw, h)
+
+	static func _fmt(v: int) -> String:
+		var s := str(v)
+		var out := ""
+		var n := s.length()
+		for i in n:
+			out += s[i]
+			var left := n - 1 - i
+			if left > 0 and left % 3 == 0:
+				out += " "
+		return out
+
+
+## Carte DÉFIS DU JOUR : les trois défis, leur progression et leur gain, temps avant les
+## nouveaux défis. Cliquer ouvre la page DÉFIS ET RECORDS.
+class _DailyCard extends Button:
+	const Progress := preload("res://scripts/game/progress.gd")
+	var sc := 1.0
+	var _list: Array = []
+	var _bonus := false
+	var _hot := 0.0
+	var _clock := 0.0
+
+	func _ready() -> void:
+		flat = true
+		text = ""
+		focus_mode = Control.FOCUS_ALL
+		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(st, StyleBoxEmpty.new())
+		refresh()
+
+	func refresh() -> void:
+		_list = Progress.daily()
+		_bonus = Progress.daily_bonus_done()
+		queue_redraw()
+
+	func _process(dt: float) -> void:
+		var target := 1.0 if (is_hovered() or has_focus()) else 0.0
+		var nv := move_toward(_hot, target, dt * 6.0)
+		_clock += dt
+		if nv != _hot or _clock > 1.0:
+			_hot = nv
+			_clock = 0.0
+			queue_redraw()
+
+	## texte avec ombre douce (plus de fond sous la carte : il faut qu'il reste lisible sur le sable)
+	func _sh(f: Font, pos: Vector2, t: String, fs: int, col: Color, al: int = -1) -> void:
+		UITheme.text(self, f, pos + Vector2(1.5, 1.5) * sc, t, fs, Color(0.0, 0.02, 0.06, 0.5 * col.a), al)
+		UITheme.text(self, f, pos, t, fs, col, al)
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var head := 46.0 * sc
+		# en-tête penché
+		var k := head * UITheme.BUTTON_SKEW * 0.5
+		var hp := PackedVector2Array([Vector2(k, 0), Vector2(w, 0), Vector2(w - k, head), Vector2(0, head)])
+		var hc := Color(1, 1, 1, 0.1 + 0.1 * _hot)
+		draw_polygon(hp, PackedColorArray([hc, Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.0), hc]))
+		var tf := UITheme.font_title(2)
+		_sh(tf, Vector2(k + 16.0 * sc, head * 0.72), tr("DÉFIS DU JOUR"), int(26 * sc), Color.WHITE)
+		var sec := Progress.seconds_to_reset()
+		@warning_ignore("integer_division")
+		var left := "%d h %02d" % [sec / 3600, (sec % 3600) / 60]
+		_sh(UITheme.font_caps(1), Vector2(w - k - 14.0 * sc, head * 0.68), left, int(16 * sc), Color(1, 1, 1, 0.8), 1)
+		# corps : plus de fond (remi 16 déc. : pas de carré sombre sur le sable), textes ombrés
+		var body_top := head + 6.0 * sc
+		var row_h := (h - body_top - 44.0 * sc) / 3.0
+		var y := body_top + 12.0 * sc
+		var f := UITheme.font_hud()
+		for c: Dictionary in _list:
+			var done := bool(c.get("done", false))
+			var col := Color(1, 1, 1, 0.55) if done else Color.WHITE
+			_sh(f, Vector2(16.0 * sc, y + 20.0 * sc), tr(str(c.get("text", ""))), int(19 * sc), col)
+			# gain en FINS à droite
+			var g := "+%d" % int(c.get("fins", 0))
+			Hud.fin_coin(self, Vector2(w - 16.0 * sc - 8.0 * sc, y + 13.0 * sc), 8.0 * sc)
+			_sh(UITheme.font_num(), Vector2(w - 36.0 * sc, y + 20.0 * sc), g, int(17 * sc), col, 1)
+			# barre de progression (parallélogrammes fins)
+			var bw := w - 32.0 * sc
+			var by := y + 32.0 * sc
+			var bh := 5.0 * sc
+			var p := 1.0 if done else clampf(float(c.get("prog", 0.0)) / maxf(float(c.get("goal", 1.0)), 0.001), 0.0, 1.0)
+			_bar(Vector2(16.0 * sc, by), bw, bh, 1.0, Color(1, 1, 1, 0.16))
+			if p > 0.004:
+				_bar(Vector2(16.0 * sc, by), bw, bh, p, Color(1, 1, 1, 0.5) if done else Color(1, 1, 1, 0.92))
+			var pt := tr(Progress.progress_text(c))
+			_sh(UITheme.font_caps(1), Vector2(16.0 * sc, by + 21.0 * sc), pt, int(13 * sc), Color(1, 1, 1, 0.55) if done else Color(1, 1, 1, 0.7))
+			y += row_h
+		var foot := tr("Bonus des trois défis gagné") if _bonus else tr("Les trois défis : +%d FINS de bonus") % Progress.BONUS_ALL
+		_sh(UITheme.font_caps(1), Vector2(16.0 * sc, h - 14.0 * sc), foot.to_upper(), int(13 * sc), Color(1, 1, 1, 0.65 + 0.3 * _hot))
+
+	func _bar(p: Vector2, w: float, h: float, k: float, col: Color) -> void:
+		var s := h * 0.8
+		var ww := maxf(w * k, s * 1.5)
+		draw_colored_polygon(PackedVector2Array([p + Vector2(s, 0), p + Vector2(ww, 0), p + Vector2(ww - s, h), p + Vector2(0, h)]), col)
+
+
+## Carte REPRENDRE de l'accueil (maquette 01) : vignette penchée du mode, « REPRENDRE », sport · mode,
+## map. Le bouton CONTINUER est posé par-dessus (home_screen._layout_play_v2).
+class _LastCard extends Control:
+	var sc := 1.0
+	var _tex: Texture2D = null
+	var _l1 := ""
+	var _l2 := ""
+
+	func set_session(d: Dictionary) -> void:
+		var sig := str(d.get("sig", ""))
+		var mode_id := "free"
+		var mode_name := "FREE"
+		if sig == "start_race" or sig == "disc:speed":
+			mode_id = "races"
+			mode_name = "RACE"
+		elif sig == "disc:wave":
+			mode_id = "disc:wave"
+			mode_name = "WAVES"
+		var sp := str(d.get("sport", "windsurf"))
+		var sp_name := sp.to_upper()
+		for e in GameMenu.SPORTS:
+			if str(e[0]) == sp:
+				sp_name = str(e[1])
+		var mp := str(d.get("map", "")).to_upper()
+		for e in GameMenu.MAPS:
+			if str(e[0]) == str(d.get("map", "")):
+				mp = str(e[1])
+		_l1 = sp_name + " · " + mode_name
+		_l2 = mp
+		_tex = null
+		for m in GameMenu.SPORT_MODES.get(sp, []):
+			if str(m[0]) == mode_id and ResourceLoader.exists(str(m[3])):
+				_tex = load(str(m[3]))
+		queue_redraw()
+
+	func _draw() -> void:
+		var h := size.y
+		var tw := 241.0 * sc
+		var x0 := -31.0 * sc
+		var k := 23.0 * sc
+		var pts := PackedVector2Array([Vector2(x0 + k, 0), Vector2(x0 + tw, 0), Vector2(x0 + tw - k, h), Vector2(x0, h)])
+		if _tex != null:
+			# vignette recadrée au centre (couvre le parallélogramme)
+			var ts := _tex.get_size()
+			var box := Vector2(tw, h)
+			var s := maxf(box.x / ts.x, box.y / ts.y)
+			var uv0 := (ts - box / s) * 0.5
+			var uvs := PackedVector2Array()
+			for p in pts:
+				uvs.append((uv0 + (p - Vector2(x0, 0)) / s) / ts)
+			draw_colored_polygon(pts, Color.WHITE, uvs, _tex)
+		else:
+			draw_colored_polygon(pts, Color(0.1, 0.14, 0.2, 0.9))
+		var tx := 236.0 * sc
+		UITheme.text(self, UITheme.font_caps(2), Vector2(tx, 28.0 * sc), "REPRENDRE", int(18.0 * sc), Color(0.6, 0.65, 0.72))
+		UITheme.text(self, UITheme.font_title(), Vector2(tx - 2.0 * sc, 70.0 * sc), _l1, int(34.0 * sc), Color.WHITE)
+		UITheme.text(self, UITheme.font(), Vector2(tx, 100.0 * sc), _l2, int(22.0 * sc), Color(0.79, 0.82, 0.88))

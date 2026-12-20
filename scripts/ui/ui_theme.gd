@@ -353,10 +353,10 @@ static func make(s: float = 1.0) -> Theme:
 
 	# Boutons
 	var bn := _flat(Color(1, 1, 1, 0.035), LINE, s)
-	var bh := _flat(Color(0.8, 0.36, 0.35, 0.14), CORAL, s)
-	var bp := _flat(Color(0.8, 0.36, 0.35, 0.32), CORAL, s)
+	var bh := _flat(Color(0.8, 0.36, 0.35, 0.14), CORAL, s, 2.0 / s)   # contour 2 px quand surligné (remi 20 déc.)
+	var bp := _flat(Color(0.8, 0.36, 0.35, 0.32), CORAL, s, 2.0 / s)
 	var bd := _flat(Color(1, 1, 1, 0.02), Color(1, 1, 1, 0.06), s)
-	var bf := _flat(Color(0, 0, 0, 0), TURQ, s, 1.0)
+	var bf := _flat(Color(0, 0, 0, 0), TURQ, s, 2.0 / s)
 	bf.draw_center = false
 	t.set_stylebox("normal", "Button", bn)
 	t.set_stylebox("hover", "Button", bh)
@@ -377,9 +377,9 @@ static func make(s: float = 1.0) -> Theme:
 	_variation(t, "BigButton", "Button")
 	t.set_font_size("font_size", "BigButton", px(21, s))
 	var bbn := _flat(Color(1, 1, 1, 0.03), LINE, s, 1.0, 8.0, 26.0, 13.0)
-	var bbh := _flat(Color(0.8, 0.36, 0.35, 0.16), CORAL, s, 1.0, 8.0, 26.0, 13.0)
-	var bbp := _flat(Color(0.8, 0.36, 0.35, 0.34), CORAL, s, 1.0, 8.0, 26.0, 13.0)
-	var bbf := _flat(Color(0, 0, 0, 0), TURQ, s, 1.0, 8.0, 26.0, 13.0)
+	var bbh := _flat(Color(0.8, 0.36, 0.35, 0.16), CORAL, s, 2.0 / s, 8.0, 26.0, 13.0)
+	var bbp := _flat(Color(0.8, 0.36, 0.35, 0.34), CORAL, s, 2.0 / s, 8.0, 26.0, 13.0)
+	var bbf := _flat(Color(0, 0, 0, 0), TURQ, s, 2.0 / s, 8.0, 26.0, 13.0)
 	bbf.draw_center = false
 	t.set_stylebox("normal", "BigButton", bbn)
 	t.set_stylebox("hover", "BigButton", bbh)
@@ -621,6 +621,8 @@ static func fr(v: float, decimals: int = 1) -> String:
 
 ## Écrit un texte. align : -1 gauche, 0 centre, 1 droite. pos.y = ligne de base.
 static func text(ci: CanvasItem, f: Font, pos: Vector2, s: String, size: int, color: Color, align: int = -1) -> float:
+	if size <= 0:
+		return 0.0   # contrôle encore à taille nulle (mise en page pas faite) : rien à dessiner
 	s = TranslationServer.translate(s)
 	var w := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	var x := pos.x

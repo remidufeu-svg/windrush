@@ -1,33 +1,55 @@
 class_name Terrain
 extends Node3D
-## Frénétrat, côte de craie normande générée par code (relief dans scripts/world/frenetrat.gd) :
-## grande plage au centre, pointe d'Amont à l'ouest et pointe du Phare à l'est, anse des Galets
-## et plage de l'Est, île du phare au bout de la chaussée, récifs au pied des pointes.
-## Nord = -Z (la mer), la plage est à z ≈ 0.
-## Deux maps : "frenetrat" (cette côte, ex-Baie du Phare) et "dakala" (désert, lagon et dune,
-## relief dans scripts/world/dakala.gd). La map se choisit dans le menu Jouer ; en changer
-## recharge toute la scène (main.switch_map).
+## Relief, côte et fond de la map en cours. Nord = -Z (la mer).
+## Map jouable : "porz_gwenn" (Port Gwen, côte de granit bretonne, précalculée dans
+## maps/porz_gwenn, scripts/world/porz.gd), map par défaut partout.
+## Maps verrouillées (remi 16 déc., futures extensions, code gardé intact et fonctionnel) :
+## "dakala" (désert, lagon et dune, scripts/world/dakala.gd) et "hookoka" (spot tropical,
+## scripts/world/hookoka.gd). Elles restent chargeables par les outils (Terrain._set_id) mais
+## le menu les affiche avec un cadenas et une sauvegarde qui les désigne retombe sur Port Gwen.
+## Frénétrat (côte normande) est retirée du jeu (remi 16 déc.) : n'est plus choisissable ni
+## chargée. Son relief (scripts/world/frenetrat.gd) et ses branches par défaut ci-dessous
+## (REEFS, ROCKS, BEACONS, _height, _build_mesh, _build_cliffs...) restent seulement parce
+## qu'ils servent de repli au code commun ; ils ne sont plus atteints en jeu.
+## La map se choisit dans le menu Jouer ; en changer recharge toute la scène (main.switch_map).
 
 const DK := preload("res://scripts/world/dakala.gd")
 const HK := preload("res://scripts/world/hookoka.gd")
 const FR := preload("res://scripts/world/frenetrat.gd")
+## Porz Gwenn (4e map, Port-Blanc) : map précalculée, données et scène dans maps/porz_gwenn.
+const PG := preload("res://scripts/world/porz.gd")
 const MAP_CFG := "user://map.cfg"
-const MAP_NAMES := {"frenetrat": "Frénétrat", "dakala": "Dakala", "hookoka": "Hookoka"}
+const MAP_NAMES := {"dakala": "Dakala", "hookoka": "Hookoka", "porz_gwenn": "Port Gwen"}
+## Map par défaut (démarrage, accueil, sauvegarde absente ou périmée, modes à map imposée).
+const DEFAULT_MAP := "porz_gwenn"
+## Maps visibles mais verrouillées (cadenas dans le menu) : futures extensions.
+const LOCKED_MAPS := []
 static var map_id := ""
 static var _dk := false
 static var _hk := false
+static var _pg := false
 ## Page du menu à rouvrir une fois la nouvelle map chargée ("" = accueil).
 static var pending_page := ""
 
-## Map choisie la dernière fois (Frénétrat par défaut).
+## Map choisie la dernière fois (Port Gwen par défaut, et si la sauvegarde désigne une map
+## retirée ou verrouillée).
 static func load_choice() -> void:
 	if map_id != "":
 		return
 	var cf := ConfigFile.new()
-	var id := "frenetrat"
+	var id := DEFAULT_MAP
 	if cf.load(MAP_CFG) == OK:
-		id = str(cf.get_value("map", "id", "frenetrat"))
+		id = str(cf.get_value("map", "id", DEFAULT_MAP))
+	if not is_playable(id):
+		id = DEFAULT_MAP
 	_set_id(id)
+
+## Map jouable depuis le menu : connue et pas verrouillée.
+static func is_playable(id: String) -> bool:
+	return MAP_NAMES.has(id) and not LOCKED_MAPS.has(id)
+
+static func is_locked(id: String) -> bool:
+	return LOCKED_MAPS.has(id)
 
 static func set_map(id: String) -> void:
 	_set_id(id)
@@ -36,9 +58,25 @@ static func set_map(id: String) -> void:
 	cf.save(MAP_CFG)
 
 static func _set_id(id: String) -> void:
-	map_id = id if MAP_NAMES.has(id) else "frenetrat"
+	map_id = id if MAP_NAMES.has(id) else DEFAULT_MAP
 	_dk = map_id == "dakala"
 	_hk = map_id == "hookoka"
+	_pg = map_id == "porz_gwenn"
+	# image de la mer (fond, côte, vagues de bord) : Porz Gwenn est plus grande (pas de 8 m)
+	if _pg:
+		X0 = -1736.0
+		X1 = 1736.0
+		Z0 = -2296.0
+		Z1 = 1336.0
+		DEPTH_W = 435
+		DEPTH_H = 455
+	else:
+		X0 = -1700.0
+		X1 = 1700.0
+		Z0 = -1700.0
+		Z1 = 900.0
+		DEPTH_W = 384
+		DEPTH_H = 294
 
 static func is_dakala() -> bool:
 	return _dk
@@ -47,31 +85,69 @@ static func is_dakala() -> bool:
 static func is_hookoka() -> bool:
 	return _hk
 
+## Porz Gwenn : côte de granit bretonne, îles, mouillages (scripts/world/porz.gd).
+static func is_porz() -> bool:
+	return _pg
+
 static func map_name() -> String:
 	if map_id == "":
 		load_choice()
-	return str(MAP_NAMES.get(map_id, "Frénétrat"))
+	return str(MAP_NAMES.get(map_id, MAP_NAMES[DEFAULT_MAP]))
 
 ## Listes du décor de la map en cours (vides sur Dakala : ni récifs ni phare).
 static func reefs() -> Array:
-	return [] if _dk or _hk else REEFS
+	return [] if _dk or _hk or _pg else REEFS
 static func rocks() -> Array:
+	if _pg:
+		return PG.rocks()
 	return [] if _dk or _hk else ROCKS
 static func reef_heads() -> Array:
-	return [] if _dk or _hk else REEF_HEADS
+	return [] if _dk or _hk or _pg else REEF_HEADS
 static func reef_buoys() -> Array:
-	return [] if _dk or _hk else REEF_BUOYS
+	return [] if _dk or _hk or _pg else REEF_BUOYS
+## Dakala : ajoute une balise si l'eau y a la profondeur voulue ; variante forcée ou selon la
+## profondeur (>= 11 grosse, 6-11 petite, 2,2-6 perche, sinon perche).
+static func _dk_add(out: Array, x: float, z: float, mark: float, variant: int = -1) -> void:
+	var d := -DK.height(x, z)
+	if d < 1.6 or d > 40.0:
+		return
+	var v := variant
+	if v < 0:
+		v = 2 if d >= 11.0 else (1 if d >= 6.0 else 0)
+	out.append(Vector4(x, z, mark, float(v)))
+
 ## Balises (x, z, type IALA) : Dakala = dangers isolés sur les bancs, cardinales de part et d'autre de la passe.
 static func beacons() -> Array:
+	if _pg:
+		return PG.beacons()
 	if _dk:
+		# 19 déc. : balisage complet (variantes selon la profondeur, comme Port Gwen) :
+		# Vector4(x, z, marque, variante). Les points hors de l'eau ou trop profonds sont écartés.
+		var out: Array = []
 		# dangers isolés sur les hauts-fonds du lagon
-		var out: Array = [Vector3(-470.0, -560.0, 0.0), Vector3(300.0, -620.0, 0.0), Vector3(120.0, -120.0, 0.0), Vector3(-180.0, -650.0, 0.0)]
+		for q: Vector2 in [Vector2(-470.0, -560.0), Vector2(300.0, -620.0), Vector2(120.0, -120.0), Vector2(-180.0, -650.0),
+				Vector2(-760.0, -430.0), Vector2(-90.0, -330.0), Vector2(640.0, -300.0), Vector2(860.0, -520.0),
+				Vector2(-1000.0, -250.0), Vector2(450.0, -80.0), Vector2(-330.0, -140.0)]:
+			_dk_add(out, q.x, q.y, 0.0)
+		# deux hauts-fonds encadrés de quatre cardinales (nord, est, sud, ouest)
+		for c: Vector2 in [Vector2(-620.0, -300.0), Vector2(760.0, -420.0)]:
+			_dk_add(out, c.x, c.y - 42.0, 1.0)
+			_dk_add(out, c.x + 42.0, c.y, 2.0)
+			_dk_add(out, c.x, c.y + 42.0, 3.0)
+			_dk_add(out, c.x - 42.0, c.y, 4.0)
+		# eaux saines devant la passe, côté large
+		_dk_add(out, 430.0, -1080.0, 7.0, 2)
 		# chenal de la passe (IALA A, en entrant du large vers le lagon, cap au sud) :
-		# rouge à bâbord = côté est, vert à tribord = côté ouest
+		# rouge à bâbord = côté est, vert à tribord = côté ouest ; grosses bouées à l'entrée
+		var zi := 0
 		for zc: float in [-1010.0, -930.0, -850.0, -770.0]:
 			var c: Vector2 = DK.pass_axis(zc)
-			out.append(Vector3(c.x + c.y - 14.0, zc, 5.0))
-			out.append(Vector3(c.x - c.y + 14.0, zc, 6.0))
+			_dk_add(out, c.x + c.y - 14.0, zc, 5.0, 2 if zi == 0 else -1)
+			_dk_add(out, c.x - c.y + 14.0, zc, 6.0, 2 if zi == 0 else -1)
+			zi += 1
+		# zone de planche : marques spéciales jaunes en ligne devant la rive sud
+		for sx: float in [-640.0, -560.0, -480.0, -400.0]:
+			_dk_add(out, sx, DK.shore_z(sx) - 150.0, 8.0)
 		return out
 	if _hk:
 		# passes du récif (IALA A, en entrant du large cap au sud) : rouge à l'est, vert à l'ouest
@@ -83,10 +159,14 @@ static func beacons() -> Array:
 		return hk_out
 	return BEACONS
 static func lighthouse() -> Vector2:
+	if _pg:
+		return PG.lighthouse()
 	return Vector2.INF if _dk or _hk else LIGHTHOUSE
 
 ## Noms de lieux de la carte des prévisions : [texte, position (x, z)].
 static func places() -> Array:
+	if _pg:
+		return PG.places()
 	if _hk:
 		return [["plage", Vector2(-40.0, 60.0)], ["le récif", Vector2(150.0, -380.0)],
 			["passe ouest", Vector2(-300.0, -470.0)], ["passe est", Vector2(430.0, -440.0)],
@@ -105,12 +185,16 @@ static func places() -> Array:
 
 ## Départ du mode libre (Dakala : dans le lagon, la dune en face).
 static func free_spawn_pos() -> Vector3:
+	if _pg:
+		return PG.free_spawn()
 	if _hk:
 		return Vector3(60.0, 0.0, -600.0)
 	return Vector3(-80.0, 0.0, -250.0) if _dk else Vector3(-96.0, 0.0, -95.0)
 
 ## Départ du STORM CHALLENGE (Dakala : côté pleine mer, devant la plage de la flèche).
 static func storm_spawn(fallback: Vector3) -> Vector3:
+	if _pg:
+		return PG.storm_spawn()
 	if _hk:
 		return Vector3(-60.0, 0.0, -680.0)
 	return Vector3(-260.0, 0.0, -1010.0) if _dk else fallback
@@ -118,6 +202,8 @@ static func storm_spawn(fallback: Vector3) -> Vector3:
 ## Zone des parcours de course : [centre souhaité, coin min, coin max] (x, z).
 ## Zone de navigation des IA du mode libre : Rect2 (x, z).
 static func ai_box() -> Rect2:
+	if _pg:
+		return PG.ai_box()
 	if _hk:
 		return Rect2(-1100.0, -1350.0, 2200.0, 800.0)
 	if _dk:
@@ -125,18 +211,27 @@ static func ai_box() -> Rect2:
 	return Rect2(-760.0, -1150.0, 1480.0, 1030.0)
 
 static func race_area(prefer: Vector2, bay_min: Vector2, bay_max: Vector2) -> Array:
+	if _pg:
+		return PG.race_area()
 	if _dk:
 		return [Vector2(-60.0, -380.0), Vector2(-1000.0, -720.0), Vector2(950.0, -40.0)]
 	if _hk:
 		return [Vector2(0.0, -880.0), Vector2(-1100.0, -1350.0), Vector2(1100.0, -580.0)]
 	return [prefer, bay_min, bay_max]
 
-const X0 := -1700.0
-const X1 := 1700.0
-const Z0 := -1700.0
-const Z1 := 900.0
-const DEPTH_W := 384
-const DEPTH_H := 294
+## Zone navigable (x, z) : au-delà, « Trop au large » (windsurfer._bounds, sondes des IA).
+static func play_bounds() -> Rect2:
+	if _pg:
+		return PG.play_bounds()
+	return Rect2(-1500.0, -1550.0, 3000.0, 4000.0)
+
+## Emprise de l'image de la mer (depth_img) : fixée par _set_id selon la map.
+static var X0 := -1700.0
+static var X1 := 1700.0
+static var Z0 := -1700.0
+static var Z1 := 900.0
+static var DEPTH_W := 384
+static var DEPTH_H := 294
 
 ## Aiguilles et cailloux : (x, z, rayon, hauteur) ; aiguille si hauteur > 0,6 x rayon.
 ## L'île du phare est un relief à part (FR.isle_height).
@@ -237,6 +332,8 @@ func depth_rect() -> Rect2:
 	return Rect2(X0, Z0, X1 - X0, Z1 - Z0)
 
 func shore_z(x: float) -> float:
+	if _pg:
+		return PG.shore_z(x)
 	if _hk:
 		return HK.shore_z(x)
 	if _dk:
@@ -248,11 +345,15 @@ func shore_z(x: float) -> float:
 
 ## Part de plage en x (Frénétrat) : 1 sur le sable, 0 le long des falaises.
 func beach_k(x: float) -> float:
+	if _pg:
+		return PG.beach_k(x)
 	return 0.0 if _dk else FR.beach_k(x)
 
 ## Trait de côte lissé (sans les criques) : les vagues de bord se réfractent et suivent
 ## la forme générale de la baie, pas chaque petite découpe des rochers.
 func shore_smooth_z(x: float) -> float:
+	if _pg:
+		return PG.shore_z(x)
 	if _hk:
 		return HK.shore_smooth_z(x)
 	if _dk:
@@ -281,6 +382,9 @@ func surf_width(x: float, z: float) -> float:
 ## Côte vue par les vagues de bord, au point (x, z) :
 ## Vector3(distance signée à la côte lissée (< 0 en mer), cap de la normale vers la terre (rad), présence 0..1).
 func coast_raw(x: float, z: float) -> Vector3:
+	if _pg:
+		# Porz Gwenn : précalculée (porz_data.res), lue par coast_at
+		return Vector3(-1000.0, PI * 0.5, 0.0)
 	var s := shore_smooth_z(x)
 	var ds := (shore_smooth_z(x + 2.0) - shore_smooth_z(x - 2.0)) * 0.25
 	var nl := sqrt(1.0 + ds * ds)
@@ -288,12 +392,19 @@ func coast_raw(x: float, z: float) -> Vector3:
 	var ang := atan2(1.0, -ds)
 	var w := surf_width(x, z)
 	var band := 1.0 - smoothstep(w * 0.55, w, -dist)
+	if _hk:
+		# Hookoka (14 déc.) : la houle casse sur la barrière de récif ; derrière (hors des
+		# passes), il n'en reste qu'un tiers, qui se reforme et recasse au bord des criques
+		var rd := z - HK.reef_z(x)
+		band *= 1.0 - 0.62 * smoothstep(15.0, 70.0, rd) * (1.0 - HK.gap_k(x))
 	return Vector3(dist, ang, band)
 
 ## Même chose, lu dans l'image précalculée (identique au shader de la mer).
 func coast_at(x: float, z: float) -> Vector3:
-	if depth_img == null:
-		return coast_raw(x, z)
+	# image d'une autre map (changement de map : l'ancienne scène tourne encore pendant le fondu
+	# alors que les bornes statiques sont déjà celles de la nouvelle)
+	if depth_img == null or depth_img.get_height() != DEPTH_H or depth_img.get_width() != DEPTH_W:
+		return coast_raw(x, z) if depth_img == null else Vector3(-1000.0, PI * 0.5, 0.0)
 	var u := (x - X0) / (X1 - X0) * float(DEPTH_W - 1)
 	var v := (z - Z0) / (Z1 - Z0) * float(DEPTH_H - 1)
 	if u < 0.0 or v < 0.0 or u > DEPTH_W - 1 or v > DEPTH_H - 1:
@@ -325,6 +436,8 @@ func wall_taper(x: float) -> float:
 	return (1.0 - smoothstep(0.0, 0.6, FR.beach_k(x))) * (1.0 - smoothstep(WALL_X1 - 50.0, WALL_X1, ax))
 
 func height(x: float, z: float) -> float:
+	if _pg:
+		return PG.height(x, z)
 	if _hk:
 		return HK.height(x, z)
 	if _dk:
@@ -407,6 +520,8 @@ func depth_at(x: float, z: float) -> float:
 func height_fast(x: float, z: float) -> float:
 	if depth_img == null:
 		return height(x, z)
+	if depth_img.get_height() != DEPTH_H or depth_img.get_width() != DEPTH_W:
+		return -30.0
 	var u := (x - X0) / (X1 - X0) * float(DEPTH_W - 1)
 	var v := (z - Z0) / (Z1 - Z0) * float(DEPTH_H - 1)
 	if u < 0.0 or v < 0.0 or u > DEPTH_W - 1 or v > DEPTH_H - 1:
@@ -431,6 +546,17 @@ func slope_at(x: float, z: float) -> float:
 func build() -> void:
 	if map_id == "":
 		load_choice()
+	# remi 13 déc. (chargement trop long) : le relief ne dépend que du code des maps ; il est
+	# calculé une fois puis relu depuis user://cache (9 s de GDScript -> ~0,1 s)
+	if _pg:
+		_build_porz()
+		return
+	if _load_cache():
+		return
+	_generate()
+	_save_cache()
+
+func _generate() -> void:
 	_build_depth()
 	_build_map()
 	if _dk:
@@ -446,6 +572,179 @@ func build() -> void:
 	_build_mesh()
 	_build_cliffs()
 	_needle_cap = INF
+
+## Porz Gwenn : tout est précalculé (tools/porz_bake.gd). La scène de la map (relief, rochers,
+## bâti, décor) est instanciée telle quelle, sans son aperçu d'éditeur (ciel, soleil, eau).
+var porz_scene: Node3D
+
+func _build_porz() -> void:
+	var d := PG.data()
+	if d == null:
+		return
+	depth_img = d.get_meta("depth")
+	map_img = d.get_meta("map")
+	depth_tex = ImageTexture.create_from_image(depth_img)
+	map_tex = ImageTexture.create_from_image(map_img)
+	var ps: PackedScene = load(PG.SCENE)
+	porz_scene = ps.instantiate()
+	var pv := porz_scene.get_node_or_null("Apercu_editeur")
+	if pv != null:
+		porz_scene.remove_child(pv)
+		pv.free()
+	add_child(porz_scene)
+	_porz_veg()
+	var stream: Node = load("res://scripts/world/porz_stream.gd").new()
+	stream.name = "PorzStream"
+	add_child(stream)
+	stream.call("setup", porz_scene)
+	Settings.changed.connect(func(key: String) -> void:
+		if key in ["veg_trees", "veg_bush", "shore_blocks", "veg_mass", "veg_oyat", "veg_debris", "rocks_coast", "all"]:
+			_porz_veg())
+	# matériau partagé par tous les morceaux du relief (caustiques, soleil, deep_cut : main, ocean)
+	material = load("res://maps/porz_gwenn/porz_terrain.tres")
+	_porz_shore_fx()
+	Settings.changed.connect(func(key: String) -> void:
+		if key == "photo_fx" or key == "all":
+			_porz_shore_fx())
+
+## Port Gwen : laisse de mer et flaques de marée basse (porz_shore.gdshaderinc), coupées par photo_fx.
+func _porz_shore_fx() -> void:
+	var k := 1.0 if Settings.fx() else 0.0
+	for nm in ["porz_terrain", "porz_rock"]:
+		var m := load("res://maps/porz_gwenn/%s.tres" % nm) as ShaderMaterial
+		if m != null:
+			m.set_shader_parameter("shore_fx", k)
+
+## Porz Gwenn : chaque type de décor se coupe à part dans les réglages (Décor). Les noeuds cachés ne
+## coûtent plus rien au rendu ; les obstacles de la planche (rochers) restent, eux, toujours actifs.
+## veg_trees : pins et feuillus (chênes, cyprès, sapins) ; veg_mass : feuillus massifs ; veg_bush : ajoncs,
+## ronces, buissons ; veg_oyat : oyats ; veg_debris : branchages ; rocks_coast : rochers de la côte ;
+## shore_blocks : chaos de blocs au pied des îles.
+func _porz_veg() -> void:
+	if porz_scene == null or not is_instance_valid(porz_scene):
+		return
+	var map := {
+		"Pins": "veg_trees", "Feuillus": "veg_trees", "Masses": "veg_mass", "Ajoncs": "veg_bush",
+		"Oyats": "veg_oyat", "Branchages": "veg_debris", "Rochers": "rocks_coast", "Chaos": "shore_blocks",
+	}
+	for n: String in map:
+		var a := porz_scene.get_node_or_null(n)
+		if a is Node3D:
+			(a as Node3D).visible = bool(Settings.get_q(map[n]))
+
+# --- Cache disque du relief -------------------------------------------------------------
+
+## À monter à la main si un changement hors des scripts de relief modifie le résultat.
+const CACHE_VER := 2
+const CACHE_DIR := "user://cache"
+var far_mesh: MeshInstance3D
+
+## Clé du cache : map + texte des scripts qui calculent le relief (tout changement de code
+## dans terrain.gd, dakala.gd, hookoka.gd ou frenetrat.gd régénère le cache).
+func _cache_path() -> String:
+	var src := "%s|%d|%s" % [map_id, CACHE_VER, Engine.get_version_info().get("string", "")]
+	for sc: Script in [get_script(), DK, HK, FR]:
+		if sc != null:
+			src += "|" + str(sc.source_code.hash()) + ":" + str(sc.source_code.length())
+	# jeu exporté : pas de texte source, la date de l'exécutable sert de version
+	if (get_script() as Script).source_code == "":
+		src += "|exe" + str(FileAccess.get_modified_time(OS.get_executable_path()))
+	return CACHE_DIR.path_join("relief_%s_%s.res" % [map_id if map_id != "" else DEFAULT_MAP, src.md5_text().substr(0, 12)])
+
+func _load_cache() -> bool:
+	if OS.get_environment("WINDRUSH_NO_CACHE") != "":
+		return false
+	var path := _cache_path()
+	if not FileAccess.file_exists(path):
+		return false
+	var c: Resource = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	if c == null or int(c.get_meta("ver", 0)) != CACHE_VER or not c.has_meta("depth") or not c.has_meta("mesh"):
+		return false
+	depth_img = c.get_meta("depth")
+	map_img = c.get_meta("map")
+	if depth_img == null or map_img == null or depth_img.get_width() != DEPTH_W or depth_img.get_height() != DEPTH_H:
+		return false
+	depth_tex = ImageTexture.create_from_image(depth_img)
+	map_tex = ImageTexture.create_from_image(map_img)
+	if c.has_meta("lagoon"):
+		lagoon_img = c.get_meta("lagoon")
+		lagoon_tex = ImageTexture.create_from_image(lagoon_img)
+	if c.has_meta("reef"):
+		reef_tex = ImageTexture.create_from_image(c.get_meta("reef"))
+	var mesh: ArrayMesh = c.get_meta("mesh")
+	material = ShaderMaterial.new()
+	if _hk:
+		material.shader = load("res://shaders/terrain_hookoka.gdshader")
+	elif _dk:
+		material.shader = load("res://shaders/terrain_dakala.gdshader")
+	else:
+		material.shader = load("res://shaders/terrain.gdshader")
+	mesh.surface_set_material(0, material)
+	mesh_inst = MeshInstance3D.new()
+	mesh_inst.mesh = mesh
+	mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mesh_inst)
+	_load_textures()
+	if c.has_meta("cliffs"):
+		var cm: ArrayMesh = c.get_meta("cliffs")
+		cm.surface_set_material(0, material)
+		cliff_mesh = MeshInstance3D.new()
+		cliff_mesh.name = "Cliffs"
+		cliff_mesh.mesh = cm
+		cliff_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(cliff_mesh)
+		cliff_foot = c.get_meta("cliff_foot", PackedVector3Array())
+	if c.has_meta("far"):
+		var fm: ArrayMesh = c.get_meta("far")
+		fm.surface_set_material(0, _far_material())
+		far_mesh = MeshInstance3D.new()
+		far_mesh.mesh = fm
+		far_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		far_mesh.extra_cull_margin = 200.0
+		far_mesh.position = FAR_SHIFT
+		add_child(far_mesh)
+		_add_far_clouds(fm.surface_get_material(0), Transform3D(Basis(), FAR_SHIFT))
+		_add_far_twin(fm)
+		_far_shadow(fm)
+	return true
+
+## Sauve le relief calculé (images + maillages sans matériaux, qui portent des textures).
+func _save_cache() -> void:
+	if OS.get_environment("WINDRUSH_NO_CACHE") != "" or mesh_inst == null or not (mesh_inst.mesh is ArrayMesh):
+		return
+	DirAccess.make_dir_recursive_absolute(CACHE_DIR)
+	var path := _cache_path()
+	# anciens caches de cette map (code modifié depuis) : supprimés
+	for f in DirAccess.get_files_at(CACHE_DIR):
+		if f.begins_with("relief_%s_" % (map_id if map_id != "" else DEFAULT_MAP)) and CACHE_DIR.path_join(f) != path:
+			DirAccess.remove_absolute(CACHE_DIR.path_join(f))
+	var c := Resource.new()
+	c.set_meta("ver", CACHE_VER)
+	c.set_meta("depth", depth_img)
+	c.set_meta("map", map_img)
+	if lagoon_img != null:
+		c.set_meta("lagoon", lagoon_img)
+	if reef_tex != null:
+		c.set_meta("reef", reef_tex.get_image())
+	var meshes: Array = [[mesh_inst, "mesh"]]
+	if cliff_mesh != null:
+		meshes.append([cliff_mesh, "cliffs"])
+		c.set_meta("cliff_foot", cliff_foot)
+	if far_mesh != null:
+		meshes.append([far_mesh, "far"])
+	var mats: Array = []
+	for e: Array in meshes:
+		var m: ArrayMesh = (e[0] as MeshInstance3D).mesh
+		mats.append(m.surface_get_material(0))
+		m.surface_set_material(0, null)
+		c.set_meta(e[1], m)
+	var err := ResourceSaver.save(c, path + ".tmp.res", ResourceSaver.FLAG_COMPRESS)
+	for i in meshes.size():
+		((meshes[i][0] as MeshInstance3D).mesh as ArrayMesh).surface_set_material(0, mats[i])
+	if err == OK:
+		DirAccess.rename_absolute(path + ".tmp.res", path)
+	else:
+		push_warning("cache du relief non écrit (%d)" % err)
 
 func _build_depth() -> void:
 	# r = hauteur du fond, g = distance à la côte lissée, b = présence des vagues de bord,
@@ -783,7 +1082,7 @@ func _build_lagoon() -> void:
 
 ## Part de lagon au point (0 au large, 1 dans le lagon) ; toujours 0 sur Frénétrat.
 func lagoon_at(x: float, z: float) -> float:
-	if lagoon_img == null:
+	if lagoon_img == null or lagoon_img.get_height() != DEPTH_H:
 		return 0.0
 	var u := (x - X0) / (X1 - X0) * float(DEPTH_W - 1)
 	var v := (z - Z0) / (Z1 - Z0) * float(DEPTH_H - 1)
@@ -835,7 +1134,8 @@ func _map_col_hk(i: int, j: int, h: float) -> Color:
 ## Montagne lointaine de Hookoka : maillage grossier à part, sans brouillard de profondeur
 ## (sinon elle disparaîtrait dans la brume) ; le shader la bleuit lui-même avec la distance.
 func _build_far_hk() -> void:
-	var step := 80.0
+	# 40 m : les cannelures de HK.far_height font ~250 m entre deux crêtes
+	var step := 40.0
 	var x0 := HK.FAR_C.x - 4600.0
 	var x1 := HK.FAR_C.x + 3600.0
 	var z0 := HK.FAR_C.y - 4400.0
@@ -879,14 +1179,83 @@ func _build_far_hk() -> void:
 	arr[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/far_mountain.gdshader")
-	mesh.surface_set_material(0, mat)
+	mesh.surface_set_material(0, _far_material())
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 200.0
+	mi.position = FAR_SHIFT
 	add_child(mi)
+	far_mesh = mi
+	_add_far_clouds(mesh.surface_get_material(0), Transform3D(Basis(), FAR_SHIFT))
+	_add_far_twin(mesh)
+	_far_shadow(mesh)
+
+## Matériau de la montagne lointaine : shader far_mountain + texture peinte par Meshy
+## (retexture du maillage avec des UV vues de dessus), plaquée sur FAR_TEX_RECT (x, z, largeur, profondeur en m).
+const FAR_TEX := "res://assets/textures/hookoka_far_albedo.jpg"
+const FAR_TEX_RECT := Vector4(-8020.0, -5300.0, 7320.0, 4800.0)
+
+func _far_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/far_mountain.gdshader")
+	if ResourceLoader.exists(FAR_TEX):
+		mat.set_shader_parameter("paint_tex", load(FAR_TEX))
+		mat.set_shader_parameter("paint_rect", FAR_TEX_RECT)
+		mat.set_shader_parameter("paint_k", 1.0)
+	return mat
+
+## Nuages accrochés aux sommets de la montagne lointaine (scripts/world/far_clouds.gd).
+const FAR_CLOUDS := preload("res://scripts/world/far_clouds.gd")
+
+func _add_far_clouds(far_mat: Material, xf := Transform3D.IDENTITY) -> void:
+	# 19 déc. (remi) : bancs de nuages accrochés à la montagne lointaine retirés
+	return
+	var fc := FAR_CLOUDS.new()
+	fc.name = "FarClouds"
+	add_child(fc)
+	fc.setup(HK.FAR_C, far_mat as ShaderMaterial, xf)
+
+## 2e montagne derrière la côte : même maillage (rien de plus à calculer ni à mettre en cache),
+## tourné, retourné en miroir et étiré pour qu'on ne la reconnaisse pas. Sa base est cachée
+## par le plateau de la côte.
+const FAR2_C := Vector3(900.0, 0.0, 4700.0)
+## Montagne au large rapprochée (remi) sans toucher au maillage ni à la texture : décalage du
+## nœud. 450/450 m = côte la plus proche à ~2,15 km du départ, ~170 m hors de la zone du relief.
+const FAR_SHIFT := Vector3(450.0, 0.0, 450.0)
+
+## Ombres portées des crêtes : carte de hauteurs (1 texel par sommet de la grille de 40 m)
+## relue dans le maillage (aussi celui du cache) et marchée vers le soleil par far_mountain.gdshader.
+func _far_shadow(m: ArrayMesh) -> void:
+	var step := 40.0
+	var x0 := HK.FAR_C.x - 4600.0
+	var z0 := HK.FAR_C.y - 4400.0
+	var nx := int(8200.0 / step) + 1
+	var nz := int(8600.0 / step) + 1
+	var verts: PackedVector3Array = m.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	if verts.size() != nx * nz:
+		return
+	var hs := PackedFloat32Array()
+	hs.resize(nx * nz)
+	for k in nx * nz:
+		hs[k] = verts[k].y
+	var img := Image.create_from_data(nx, nz, false, Image.FORMAT_RF, hs.to_byte_array())
+	var mat := m.surface_get_material(0) as ShaderMaterial
+	mat.set_shader_parameter("height_tex", ImageTexture.create_from_image(img))
+	mat.set_shader_parameter("height_rect", Vector4(x0, z0, (nx - 1) * step, (nz - 1) * step))
+	mat.set_shader_parameter("shadow_k", 1.0)
+
+func _add_far_twin(m: Mesh) -> void:
+	var b := Basis(Vector3.UP, 2.4) * Basis.from_scale(Vector3(-1.15, 1.05, 0.9))
+	var xf := Transform3D(b, FAR2_C - b * Vector3(HK.FAR_C.x, 0.0, HK.FAR_C.y))
+	var mi := MeshInstance3D.new()
+	mi.name = "FarMountain2"
+	mi.mesh = m
+	mi.transform = xf
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 200.0
+	add_child(mi)
+	_add_far_clouds(m.surface_get_material(0), xf)
 
 ## Axe du maillage de Dakala : pas fin au centre (lagon, dune, mesas proches), large au loin.
 const DK_STEP := 6.0

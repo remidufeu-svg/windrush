@@ -1,5 +1,5 @@
 extends Node
-## Captures de la map Dakala : godot --path . res://tools/dakala_shots.tscn -- <dossier> [frenetrat]
+## Captures de la map Dakala : godot --path . res://tools/dakala_shots.tscn -- <dossier> [hookoka|porz]
 ## Lance le mode libre sur Dakala, masque le HUD et photographie lagon, dune, mesas et large.
 
 const VIEWS := [
@@ -39,6 +39,52 @@ const HK_VIEWS := [
 	["h7_vague", Vector3(300.0, 2.5, -150.0), Vector3(-80.0, 1.0, -40.0)],
 ]
 
+## Vues de Porz Gwenn (-- <dossier> porz)
+const PG_VIEWS := [
+	["p0_preview", Vector3(-53.3, 24.0, -506.7), Vector3(200.0, 4.0, -66.7)],
+	["p1_spawn", Vector3(-260.0, 2.2, -280.0), Vector3(100.0, 8.0, 200.0)],
+	["p2_saint_gildas", Vector3(53.3, 4.0, -586.7), Vector3(257.3, 6.0, -920.0)],
+	["p3_village", Vector3(200.0, 7.0, -113.3), Vector3(100.0, 18.0, 253.3)],
+	["p4_chateau", Vector3(-620.0, 5.0, -520.0), Vector3(-814.7, 10.0, -749.3)],
+	["p5_chaos", Vector3(-520.0, 4.0, -220.0), Vector3(-666.7, 5.0, -433.3)],
+	["p6_semaphore", Vector3(1133.3, 6.0, -146.7), Vector3(1333.3, 22.0, 280.0)],
+	["p7_falaise", Vector3(1253.3, 4.0, 26.7), Vector3(1256.7, 8.0, 173.3)],
+	["p8_aerienne", Vector3(-133.3, 900.0, -1533.3), Vector3(0.0, 0.0, -400.0)],
+	["p9_phare", Vector3(-200.0, 5.0, -1066.7), Vector3(-329.3, 12.0, -1248.0)],
+	["pa_vagues", Vector3(-1000.0, 5.0, -600.0), Vector3(-1133.3, 2.0, -933.3)],
+]
+
+const PG_VIEWS4 := [
+	["s0_phare_mer", Vector3(-266.7, 5.0, -1193.3), Vector3(-329.3, 18.0, -1248.0)],
+	["s1_semaphore_rond", Vector3(1360.0, 36.0, 346.7), Vector3(1396.7, 36.0, 389.3)],
+	["s2_semaphore_carre", Vector3(-1260.0, 24.0, 183.3), Vector3(-1288.0, 28.0, 216.0)],
+	["s3_phare_vert", Vector3(313.3, 24.0, 220.0), Vector3(344.0, 34.0, 266.7)],
+	["s4_chateau", Vector3(-746.7, 24.0, -806.7), Vector3(-814.7, 18.0, -749.3)],
+	["s5_phare_vert_mer", Vector3(280.0, 3.0, -100.0), Vector3(344.0, 30.0, 266.7)],
+]
+const PG_VIEWS3 := [
+	["r0_ile_chateau", Vector3(-680.0, 4.0, -676.0), Vector3(-806.0, 6.0, -676.0)],
+	["r1_milieu", Vector3(636.7, 4.0, -780.0), Vector3(823.3, 8.0, -780.0)],
+	["r2_iles_loin", Vector3(0.0, 2.0, -466.7), Vector3(600.0, 8.0, -1000.0)],
+	["r3_haut_chateau", Vector3(-666.7, 70.0, -800.0), Vector3(-806.0, 5.0, -676.0)],
+	["r4_femmes", Vector3(-1244.0, 4.0, -372.7), Vector3(-1057.3, 8.0, -372.7)],
+	["r5_haut_gildas", Vector3(100.0, 80.0, -753.3), Vector3(266.7, 5.0, -933.3)],
+	["r6_vege_gildas", Vector3(313.3, 28.0, -866.7), Vector3(373.3, 14.0, -933.3)],
+	["r7_vege_milieu", Vector3(766.7, 30.0, -726.7), Vector3(823.3, 12.0, -780.0)],
+]
+const PG_VIEWS2 := [
+	["q0_mouillage", Vector3(80.0, 6.0, -346.7), Vector3(173.3, 1.0, -200.0)],
+	["q1_cale_ponton", Vector3(313.3, 4.0, -153.3), Vector3(273.3, 4.0, 60.0)],
+	["q2_hotel_chapelle", Vector3(40.0, 14.0, -80.0), Vector3(153.3, 20.0, 200.0)],
+	["q3_huitres", Vector3(506.7, 10.0, 220.0), Vector3(626.7, 0.0, 333.3)],
+	["q4_pecheries", Vector3(-766.7, 9.0, 0.0), Vector3(-660.0, 1.0, 113.3)],
+	["q5_garde_sentier", Vector3(1333.3, 30.0, 100.0), Vector3(1473.3, 26.0, 266.7)],
+	["q6_saut_epave", Vector3(-40.0, 3.0, -466.7), Vector3(52.0, 1.0, -372.7)],
+	["q7_aerienne_est", Vector3(1200.0, 700.0, -1000.0), Vector3(600.0, 0.0, 0.0)],
+	["q8_aerienne_ouest", Vector3(-1533.3, 600.0, -1066.7), Vector3(-666.7, 0.0, -200.0)],
+	["q9_ras_eau_large", Vector3(-400.0, 1.6, -1733.3), Vector3(-200.0, 4.0, -600.0)],
+]
+
 var main: Node
 var cam: Camera3D
 var _t := 0.0
@@ -60,7 +106,21 @@ func _ready() -> void:
 		VIEWS_ = [VIEWS[11], VIEWS[18]]
 	if args.has("few"):
 		VIEWS_ = VIEWS.slice(0, 3) + [VIEWS[5], VIEWS[6], VIEWS[9], VIEWS[10], VIEWS[11]]
-	Terrain._set_id("frenetrat" if args.has("frenetrat") else ("hookoka" if args.has("hookoka") else "dakala"))
+	Terrain._set_id("hookoka" if args.has("hookoka") else ("porz_gwenn" if args.has("porz") else "dakala"))
+	if args.has("porz"):
+		VIEWS_ = PG_VIEWS.slice(0, 3) if args.has("few") else PG_VIEWS
+		if args.has("more"):
+			VIEWS_ = PG_VIEWS2
+		if args.has("lm"):
+			VIEWS_ = PG_VIEWS4
+		if args.has("isl"):
+			VIEWS_ = PG_VIEWS3
+		if args.has("one"):
+			VIEWS_ = [PG_VIEWS2[5], PG_VIEWS[7]]
+		if args.has("cl"):
+			VIEWS_ = [PG_VIEWS[7], PG_VIEWS[6], PG_VIEWS[3], PG_VIEWS2[5], PG_VIEWS3[0], PG_VIEWS3[5]]
+		if args.has("chk"):
+			VIEWS_ = [PG_VIEWS2[0], PG_VIEWS2[1], PG_VIEWS[2], PG_VIEWS[7]]
 	if args.has("hookoka"):
 		VIEWS_ = HK_VIEWS.slice(0, 2) if args.has("few") else HK_VIEWS
 		if args.has("hkr"):

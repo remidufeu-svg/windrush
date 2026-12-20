@@ -1,17 +1,33 @@
 extends Control
 ## Enregistrement vidéo en jeu : B lance, B arrête. On filme ce qui est à l'écran (vue choisie
-## avec C, HUD compris) dans un fichier .avi (MJPEG, sans son) rangé dans Vidéos/WINDRUSH.
+## avec C, HUD compris, sans le compteur FPS) dans un fichier .avi rangé dans Vidéos/WINDRUSH :
+## image MJPEG en 1080 px de haut (1920x1080 en 16/9) + son du jeu (PCM 16 bits stéréo).
 ##
-## Coût minimal pour le jeu : l'image est relue sur la carte graphique sans attendre
-## (texture_get_data_async), puis réduite et compressée en JPEG sur un fil à part ; le fil
-## principal ne fait que lancer la relecture. Si la machine ne suit pas, on saute des images et
-## on répète la précédente : la vidéo garde toujours la bonne durée (30 images/s nominales).
-## Inactif, il ne coûte rien (ni _process, ni dessin).
+## Coût minimal pour le jeu : l'écran est d'abord réduit à 1080 px sur la carte graphique (un
+## SubViewport qui affiche la texture de l'écran, créé seulement pendant la prise), relu sans
+## attendre (texture_get_data_async), puis compressé en JPEG sur plusieurs fils à part ; le fil
+## principal ne fait que lancer la relecture. Si la machine ne suit pas, on saute
+## des images et on répète la précédente : la vidéo garde toujours la bonne durée (30 images/s).
+## Le son est pris en sortie du bus Master (AudioEffectCapture posé seulement pendant la prise),
+## les trous éventuels du tampon sont comblés par du silence pour rester synchro.
+## Inactif, il ne coûte rien (ni _process, ni dessin, ni effet audio).
 
-const FPS := 30
-const MAX_W := 1280          # largeur maxi de la vidéo (au-delà : réduite)
-const JPG_Q := 0.82
-const MAX_QUEUE := 3         # images en attente d'encodage au-delà desquelles on saute
+var FPS := 30                # 30 par défaut ; le Ciné Studio peut demander 60
+const OUT_H := 1080          # hauteur de la vidéo (remi 13 déc. : 1080p)
+const JPG_Q := 0.92
+# Ciné Studio : prise recadrée (ex. 9:16 pour TikTok) sans HUD ni témoin REC dans l'image
+var crop_px := Rect2()            # zone de l'écran à filmer (pixels), vide = tout l'écran
+var out_size := Vector2i.ZERO     # taille de la vidéo, vide = 1080 px de haut
+var jpg_q := JPG_Q
+var quiet := false                # pas de carré rouge ni de « REC » (ils seraient filmés)
+const MAX_PENDING := 4       # relectures GPU en vol au-delà desquelles on saute
+# Prise verrouillée (Ciné Studio) : une image capturée par image rendue, jamais d'image sautée ni
+# répétée ; le Studio règle le temps du jeu (1/30 s par image) et attend quand can_take() est faux.
+# Pas de son (il serait ralenti avec le jeu). Remis à false à l'arrêt.
+var locked := false
+var hold := false                 # prise verrouillée : ne pas capturer cette image (fin de prise)
+var _take_frame := -1
+var _take_ok := true
 
 var recording := false
 var main: Node
@@ -27,12 +43,34 @@ var _movi_pos := 0
 var _last_off := -1                # dernière image JPEG écrite (pour la répéter)
 var _last_size := 0
 var _pending := 0                  # relectures GPU en cours
-# fil d'encodage
-var _thread: Thread
+var _gen := 0                      # numéro de prise (ignore les relectures d'une prise précédente)
+var _skip := 0
+var _sv: SubViewport               # réduction de l'écran à la taille de la vidéo (GPU)
+var _uniq := 0                     # images réellement encodées (le reste = répétitions)
+# fils d'encodage
+var _threads: Array = []
+var _max_queue := 4                # images en attente d'encodage au-delà desquelles on saute
 var _mutex := Mutex.new()
 var _sem := Semaphore.new()
-var _queue: Array = []             # [Image brute, nombre d'images vidéo à écrire]
+var _queue: Array = []             # [données, taille, nombre d'images vidéo, numéro d'ordre]
 var _quit := false
+var _seq_in := 0                   # numéro d'ordre donné à chaque image confiée aux fils
+var _seq_out := 0                  # prochaine image à écrire (les fils finissent dans le désordre)
+var _done := {}                    # numéro -> [jpeg, répétitions]
+var _wmutex := Mutex.new()         # écriture du fichier
+# son
+var _cap: AudioEffectCapture
+var _amutex := Mutex.new()
+var _audio_q: Array = []           # PackedVector2Array (échantillons) ou int (silence, en trames)
+var _a_disc := 0
+var _a_frames := 0                 # trames audio écrites
+var _a_rate := 48000
+var _a_total := 0                  # trames confiées à l'écriture (son + silences), fil principal
+var _a_drop := 0                   # trames à jeter (son en avance sur l'horloge)
+var _a_err := 0.0                  # retard moyen du son sur l'horloge (trames)
+var _a_delay := 0                  # retard donné au son pour coller à l'image (relue ~2 images après)
+var _vlen_pos := 0
+var _alen_pos := 0
 var _due := 0                      # images vidéo dues depuis le début (horloge réelle)
 var _queued := 0                   # images vidéo déjà confiées au fil
 var _msg := ""
@@ -63,9 +101,12 @@ func start() -> bool:
 	if recording:
 		return false
 	var vs := get_viewport().get_texture().get_size()
-	var k := minf(1.0, float(MAX_W) / maxf(vs.x, 1.0))
-	_w = int(vs.x * k) & ~1
-	_h = int(vs.y * k) & ~1
+	_h = OUT_H
+	_w = int(round(vs.x * float(OUT_H) / maxf(vs.y, 1.0))) & ~1
+	if out_size.x > 0 and out_size.y > 0:
+		_w = out_size.x & ~1
+		_h = out_size.y & ~1
+	_a_rate = int(AudioServer.get_mix_rate())
 	_path = _open_file()
 	if _path == "":
 		_toast("Impossible de créer la vidéo")
@@ -77,10 +118,34 @@ func start() -> bool:
 	_idx.clear()
 	_last_off = -1
 	_pending = 0
+	_gen += 1
+	_skip = 2   # les premières images relues datent d'avant la prise (FPS encore affichés)
+	_uniq = 0
+	_make_scaler()
 	_queue.clear()
+	_done.clear()
+	_seq_in = 0
+	_seq_out = 0
+	_audio_q.clear()
+	_a_frames = 0
+	_a_disc = 0
+	_a_total = 0
+	_a_drop = 0
+	# l'image écrite à l'instant t montre le jeu d'il y a ~2 images (mise à l'échelle + relecture) :
+	# on retarde le son d'autant
+	_a_delay = int(_a_rate * 2.0 / clampf(Engine.get_frames_per_second(), 30.0, 240.0))
+	_a_err = float(_a_delay)   # premier appel : ce retard est posé en silence
 	_quit = false
-	_thread = Thread.new()
-	_thread.start(_worker)
+	@warning_ignore("integer_division")
+	var nt := clampi(OS.get_processor_count() / 3, 2, 4)
+	_max_queue = nt * 2
+	_threads.clear()
+	for i in nt:
+		var th := Thread.new()
+		th.start(_worker)
+		_threads.append(th)
+	if not locked:
+		_audio_start()
 	_t0 = Time.get_ticks_usec()
 	recording = true
 	set_process(true)
@@ -90,23 +155,42 @@ func start() -> bool:
 func stop() -> void:
 	if not recording:
 		return
+	var was_locked := locked
+	locked = false
+	hold = false
+	_pull_audio()
 	recording = false
+	_audio_stop()
+	if _sv != null:
+		_sv.queue_free()
+		_sv = null
 	# on vide la file puis on ferme le fichier
 	_mutex.lock()
 	_quit = true
 	_mutex.unlock()
-	_sem.post()
-	_thread.wait_to_finish()
-	_thread = null
+	for th in _threads:
+		_sem.post()
+	for th in _threads:
+		th.wait_to_finish()
+	_threads.clear()
+	_wmutex.lock()
+	_flush_locked()
+	_wmutex.unlock()
 	# images dues jusqu'à l'arrêt mais pas encore écrites (relectures en vol, file sautée) :
 	# on répète la dernière pour garder la durée réelle
 	var due := int(float(Time.get_ticks_usec() - _t0) / 1e6 * FPS) + 1
-	if _last_off >= 0 and due > _frames:
+	if not was_locked and _last_off >= 0 and due > _frames:
 		_write_frame(PackedByteArray(), due - _frames)
 	_finish_file()
 	var secs := float(_frames) / FPS
-	_toast("Vidéo enregistrée (%d s) : %s" % [roundi(secs), _path])
-	print("VIDEO ", _path, " images=", _frames, " ", _w, "x", _h)
+	var lost := 0
+	if _frames > 0:
+		lost = roundi(100.0 * float(_frames - _uniq) / float(_frames))
+	if was_locked:
+		_toast("Vidéo enregistrée (%d s, prise verrouillée, sans son, %d %% d'images répétées) : %s" % [roundi(secs), lost, _path])
+	else:
+		_toast("Vidéo enregistrée (%d s, %d %% d'images répétées) : %s" % [roundi(secs), lost, _path])
+	print("VIDEO ", _path, " images=", _frames, " uniques=", _uniq, " ", _w, "x", _h, " son=", _a_frames)
 
 func _exit_tree() -> void:
 	stop()
@@ -121,30 +205,61 @@ func _process(delta: float) -> void:
 		if _msg_t <= 0.0:
 			set_process(false)
 		return
-	_due = int(float(Time.get_ticks_usec() - _t0) / 1e6 * FPS) + 1
-	if _due <= _queued:
+	_pull_audio()
+	if _skip > 0:
+		_skip -= 1
 		return
-	_mutex.lock()
-	var busy := _queue.size() + _pending >= MAX_QUEUE
-	_mutex.unlock()
-	if busy:
-		return   # le fil d'encodage est en retard : l'image suivante comblera le trou
-	var tex := get_viewport().get_texture()
+	var n := 1
+	if locked:
+		# une image rendue = une image de la vidéo ; si l'encodage est en retard on n'en prend pas
+		# (le Studio fige alors le temps du jeu, voir can_take)
+		if hold or not can_take():
+			return
+	else:
+		_due = int(float(Time.get_ticks_usec() - _t0) / 1e6 * FPS) + 1
+		if _due <= _queued:
+			return
+		_mutex.lock()
+		var busy := _queue.size() >= _max_queue or _pending >= MAX_PENDING
+		_mutex.unlock()
+		if busy:
+			return   # le fil d'encodage est en retard : l'image suivante comblera le trou
+		n = _due - _queued
+	var tex: Texture2D = _sv.get_texture() if _sv != null else get_viewport().get_texture()
 	var rd := RenderingServer.get_rendering_device()
-	var n := _due - _queued
-	_queued = _due
+	_queued += n
 	if rd != null:
 		var rid := RenderingServer.texture_get_rd_texture(tex.get_rid())
 		if rid.is_valid():
 			var fmt := rd.texture_get_format(rid)
 			var sz := Vector2i(fmt.width, fmt.height)
 			_pending += 1
-			rd.texture_get_data_async(rid, 0, _on_data.bind(sz, n))
+			rd.texture_get_data_async(rid, 0, _on_data.bind(sz, n, _gen))
 			return
 	# repli (rendu sans RenderingDevice) : relecture bloquante
 	_push(tex.get_image(), n)
 
-func _on_data(data: PackedByteArray, sz: Vector2i, n: int) -> void:
+## Prise verrouillée : peut-on capturer l'image de ce tour ? La réponse est figée pour l'image
+## en cours, pour que le Studio et la capture décident pareil.
+func can_take() -> bool:
+	var f := Engine.get_process_frames()
+	if f != _take_frame:
+		_take_frame = f
+		_mutex.lock()
+		_take_ok = _queue.size() < _max_queue and _pending < MAX_PENDING
+		_mutex.unlock()
+	return _take_ok
+
+## Plus aucune image en vol ni en attente d'encodage.
+func idle() -> bool:
+	_mutex.lock()
+	var q := _queue.is_empty()
+	_mutex.unlock()
+	return _pending == 0 and q
+
+func _on_data(data: PackedByteArray, sz: Vector2i, n: int, gen: int) -> void:
+	if gen != _gen:
+		return
 	_pending -= 1
 	if not recording or data.size() < sz.x * sz.y * 4:
 		return
@@ -152,7 +267,8 @@ func _on_data(data: PackedByteArray, sz: Vector2i, n: int) -> void:
 
 func _push_raw(data: PackedByteArray, sz: Vector2i, n: int) -> void:
 	_mutex.lock()
-	_queue.append([data, sz, n])
+	_queue.append([data, sz, n, _seq_in])
+	_seq_in += 1
 	_mutex.unlock()
 	_sem.post()
 
@@ -160,9 +276,95 @@ func _push(img: Image, n: int) -> void:
 	if img == null:
 		return
 	_mutex.lock()
-	_queue.append([img, Vector2i.ZERO, n])
+	_queue.append([img, Vector2i.ZERO, n, _seq_in])
+	_seq_in += 1
 	_mutex.unlock()
 	_sem.post()
+
+## Écran réduit sur la carte graphique : un SubViewport à la taille de la vidéo affiche la
+## texture de l'écran (image précédente) en filtrage linéaire. Évite de relire et de réduire
+## 2560x1600 sur le processeur (~30 ms par image).
+func _make_scaler() -> void:
+	_sv = SubViewport.new()
+	_sv.size = Vector2i(_w, _h)
+	_sv.disable_3d = true
+	_sv.transparent_bg = false
+	_sv.gui_disable_input = true
+	_sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var rect := TextureRect.new()
+	rect.texture = get_viewport().get_texture()
+	if crop_px.size.x > 8.0 and crop_px.size.y > 8.0:
+		var at := AtlasTexture.new()
+		at.atlas = get_viewport().get_texture()
+		at.region = crop_px
+		rect.texture = at
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_SCALE
+	rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	rect.position = Vector2.ZERO
+	rect.size = Vector2(_w, _h)
+	_sv.add_child(rect)
+	add_child(_sv)
+
+# --- Son (fil principal : on vide le tampon de capture à chaque image) ----------------
+
+func _audio_start() -> void:
+	_cap = AudioEffectCapture.new()
+	_cap.buffer_length = 1.0   # tient une grosse saccade sans perte
+	AudioServer.add_bus_effect(0, _cap)
+
+func _audio_stop() -> void:
+	if _cap == null:
+		return
+	for i in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, i) == _cap:
+			AudioServer.remove_bus_effect(0, i)
+			break
+	_cap = null
+
+## Le son suit l'horloge réelle, comme l'image : s'il prend du retard (tampon perdu, bus muet,
+## fréquence réelle différente) on comble par du silence, s'il prend de l'avance on jette des
+## trames. L'écart est moyenné sur ~1 s (le son arrive par paquets) et corrigé au-delà de
+## SYNC_TOL, pour ne pas hacher le son à chaque image.
+const SYNC_TOL := 0.03
+
+func _pull_audio() -> void:
+	if _cap == null:
+		return
+	var d := _cap.get_discarded_frames()
+	var n := _cap.get_frames_available()
+	var add: Array = []
+	if d > _a_disc:
+		add.append(d - _a_disc)   # trames perdues : silence de même durée
+		_a_total += d - _a_disc
+		_a_disc = d
+	if n > 0:
+		var buf := _cap.get_buffer(n)
+		if _a_drop > 0:
+			var k := mini(_a_drop, buf.size())
+			_a_drop -= k
+			buf = buf.slice(k)
+		if not buf.is_empty():
+			add.append(buf)
+			_a_total += buf.size()
+	var expect := int(float(Time.get_ticks_usec() - _t0) / 1e6 * _a_rate) + _a_delay
+	var err := float(expect - (_a_total - _a_drop))
+	_a_err = lerpf(_a_err, err, clampf(get_process_delta_time(), 0.0, 0.1))
+	var tol := SYNC_TOL * _a_rate
+	if _a_err > tol:
+		var k := int(_a_err)
+		add.append(k)   # son en retard : silence
+		_a_total += k
+		_a_err -= k
+	elif _a_err < -tol:
+		var k := int(-_a_err)
+		_a_drop += k    # son en avance : on jettera ces trames
+		_a_err += k
+	if add.is_empty():
+		return
+	_amutex.lock()
+	_audio_q.append_array(add)
+	_amutex.unlock()
 
 # --- Encodage (fil à part) ----------------------------------------------------------
 
@@ -171,15 +373,12 @@ func _worker() -> void:
 		_sem.wait()
 		_mutex.lock()
 		var item = _queue.pop_front() if not _queue.is_empty() else null
-		var done := _quit and _queue.is_empty()
+		var quit := _quit
 		_mutex.unlock()
 		if item != null:
 			_encode(item)
-		if done and item == null:
+		elif quit:
 			return
-		if done:
-			# derniers éléments traités : on sort au prochain tour
-			_sem.post()
 
 func _encode(item: Array) -> void:
 	var img: Image
@@ -192,8 +391,29 @@ func _encode(item: Array) -> void:
 		img.convert(Image.FORMAT_RGB8)
 	if img.get_width() != _w or img.get_height() != _h:
 		img.resize(_w, _h, Image.INTERPOLATE_BILINEAR)
-	var jpg := img.save_jpg_to_buffer(JPG_Q)
-	_write_frame(jpg, int(item[2]))
+	var jpg := img.save_jpg_to_buffer(jpg_q)
+	_wmutex.lock()
+	if not jpg.is_empty():
+		_uniq += 1
+	_done[int(item[3])] = [jpg, int(item[2])]
+	_flush_locked()
+	_wmutex.unlock()
+
+## Écrit dans l'ordre les images prêtes, puis le son reçu entre-temps (_wmutex tenu).
+func _flush_locked() -> void:
+	if _file == null:
+		return
+	while _done.has(_seq_out):
+		var e: Array = _done[_seq_out]
+		_done.erase(_seq_out)
+		_write_frame(e[0], e[1])
+		_seq_out += 1
+	_amutex.lock()
+	var aq := _audio_q
+	_audio_q = []
+	_amutex.unlock()
+	for a in aq:
+		_write_audio(a)
 
 # --- Fichier AVI (MJPEG) ---------------------------------------------------------------
 
@@ -220,16 +440,16 @@ func _tag(s: String) -> void:
 func _write_header() -> void:
 	var f := _file
 	_tag("RIFF"); f.store_32(0); _tag("AVI ")
-	_tag("LIST"); f.store_32(4 + 8 + 56 + 8 + 4 + 8 + 56 + 8 + 40); _tag("hdrl")
+	_tag("LIST"); f.store_32(4 + 8 + 56 + (8 + 4 + 8 + 56 + 8 + 40) + (8 + 4 + 8 + 56 + 8 + 18)); _tag("hdrl")
 	_tag("avih"); f.store_32(56)
 	@warning_ignore("integer_division")
 	f.store_32(1000000 / FPS)   # µs par image
 	f.store_32(0)               # débit maxi
 	f.store_32(0)
-	f.store_32(0x10)            # AVIF_HASINDEX
+	f.store_32(0x110)           # AVIF_HASINDEX | AVIF_ISINTERLEAVED
 	f.store_32(0)               # 32 : nombre d'images (rempli plus tard)
 	f.store_32(0)
-	f.store_32(1)               # flux
+	f.store_32(2)               # flux : image + son
 	f.store_32(0)
 	f.store_32(_w); f.store_32(_h)
 	for i in 4:
@@ -240,7 +460,8 @@ func _write_header() -> void:
 	f.store_32(0); f.store_16(0); f.store_16(0); f.store_32(0)
 	f.store_32(1); f.store_32(FPS)   # échelle / cadence
 	f.store_32(0)
-	f.store_32(0)                    # 140 : longueur (rempli plus tard)
+	_vlen_pos = f.get_position()
+	f.store_32(0)                    # longueur (rempli plus tard)
 	f.store_32(0); f.store_32(0xFFFFFFFF); f.store_32(0)
 	f.store_16(0); f.store_16(0); f.store_16(_w); f.store_16(_h)
 	_tag("strf"); f.store_32(40)
@@ -250,6 +471,21 @@ func _write_header() -> void:
 	f.store_32(_w * _h * 3)
 	for i in 4:
 		f.store_32(0)
+	# flux son : PCM 16 bits stéréo à la fréquence de mixage
+	_tag("LIST"); f.store_32(4 + 8 + 56 + 8 + 18); _tag("strl")
+	_tag("strh"); f.store_32(56)
+	_tag("auds"); f.store_32(0)
+	f.store_32(0); f.store_16(0); f.store_16(0); f.store_32(0)
+	f.store_32(1); f.store_32(_a_rate)   # échelle / cadence (trames par seconde)
+	f.store_32(0)
+	_alen_pos = f.get_position()
+	f.store_32(0)                        # longueur en trames (rempli plus tard)
+	f.store_32(_a_rate * 4); f.store_32(0xFFFFFFFF); f.store_32(4)
+	f.store_16(0); f.store_16(0); f.store_16(0); f.store_16(0)
+	_tag("strf"); f.store_32(18)
+	f.store_16(1); f.store_16(2)         # PCM, stéréo
+	f.store_32(_a_rate); f.store_32(_a_rate * 4)
+	f.store_16(4); f.store_16(16); f.store_16(0)
 	_tag("LIST"); f.store_32(0); _tag("movi")
 	_movi_pos = f.get_position() - 4
 
@@ -276,6 +512,36 @@ func _write_frame(jpg: PackedByteArray, repeat: int) -> void:
 		_idx.append_array(e)
 		_frames += 1
 
+## Morceau de son : échantillons flottants -> PCM 16 bits, ou silence (int = nombre de trames).
+func _write_audio(a) -> void:
+	var pcm := PackedByteArray()
+	if a is int:
+		pcm.resize(int(a) * 4)
+	else:
+		var buf: PackedVector2Array = a
+		pcm.resize(buf.size() * 4)
+		var i := 0
+		for v in buf:
+			pcm.encode_s16(i, int(clampf(v.x, -1.0, 1.0) * 32767.0))
+			pcm.encode_s16(i + 2, int(clampf(v.y, -1.0, 1.0) * 32767.0))
+			i += 4
+	if pcm.is_empty():
+		return
+	var f := _file
+	var off := f.get_position() - _movi_pos
+	_tag("01wb")
+	f.store_32(pcm.size())
+	f.store_buffer(pcm)
+	var e := PackedByteArray()
+	e.resize(16)
+	e.encode_u32(0, 0x62773130)   # "01wb"
+	e.encode_u32(4, 0x10)
+	e.encode_u32(8, off)
+	e.encode_u32(12, pcm.size())
+	_idx.append_array(e)
+	@warning_ignore("integer_division")
+	_a_frames += pcm.size() / 4
+
 func _finish_file() -> void:
 	var f := _file
 	if f == null:
@@ -287,7 +553,8 @@ func _finish_file() -> void:
 	var end := f.get_position()
 	f.seek(4); f.store_32(end - 8)
 	f.seek(48); f.store_32(_frames)
-	f.seek(140); f.store_32(_frames)
+	f.seek(_vlen_pos); f.store_32(_frames)
+	f.seek(_alen_pos); f.store_32(_a_frames)
 	f.seek(_movi_pos - 4); f.store_32(movi_end - _movi_pos)
 	f.close()
 	_file = null
@@ -295,6 +562,8 @@ func _finish_file() -> void:
 # --- Indicateur ------------------------------------------------------------------------
 
 func _toast(s: String) -> void:
+	if quiet and recording:
+		return
 	_msg = s
 	_msg_t = 3.0 if s != "REC" else 1.2
 	set_process(true)
@@ -303,7 +572,7 @@ func _draw() -> void:
 	var s := UITheme.ui_scale(self)
 	var fh := UITheme.font_hud()
 	var vs := get_viewport_rect().size
-	if recording:
+	if recording and not quiet:
 		# petit carré rouge discret en haut à droite (il apparaît dans la vidéo)
 		@warning_ignore("integer_division")
 		var a := 0.55 + 0.45 * float(int(Time.get_ticks_msec() / 500) % 2)
@@ -312,4 +581,4 @@ func _draw() -> void:
 	if _msg_t > 0.0 and _msg != "":
 		var a2 := clampf(_msg_t / 0.4, 0.0, 1.0)
 		var fs := roundi((30 if _msg == "REC" else 18) * s)
-		draw_string(fh, Vector2(0, 56.0 * s), _msg, HORIZONTAL_ALIGNMENT_CENTER, vs.x, fs, Color(1, 1, 1, a2))
+		draw_string(fh, Vector2(0, 56.0 * s), tr(_msg), HORIZONTAL_ALIGNMENT_CENTER, vs.x, fs, Color(1, 1, 1, a2))

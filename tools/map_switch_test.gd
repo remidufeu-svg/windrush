@@ -1,6 +1,7 @@
 extends Node
 ## Test du changement de map : godot --path . res://tools/map_switch_test.tscn
-## Frénétrat -> page des maps (capture) -> DAKALA -> rechargement -> page des modes (capture).
+## Port Gwen -> page des maps (capture, Hookoka/Dakala verrouillées) -> DAKALA forcée par
+## main.switch_map (outil de dev, le menu la refuse) -> rechargement -> page des modes (capture).
 static var phase := 0
 var main: Node
 var _t := 0.0
@@ -8,7 +9,7 @@ var _done := false
 
 func _ready() -> void:
 	if phase == 0:
-		Terrain._set_id("frenetrat")
+		Terrain._set_id(Terrain.DEFAULT_MAP)
 	main = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 

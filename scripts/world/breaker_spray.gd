@@ -141,14 +141,18 @@ func _process(delta: float) -> void:
 				fired += 1
 				if fired >= 3:
 					return
-	# rouleaux du bord : petits fonds proches
+	# vagues de bord : gerbe là où la lèvre retombe (ligne de déferlement, pas dans les
+	# rouleaux d'écume plus près du bord)
 	for k in 6:
 		var ang3 := _rng.randf() * TAU
 		var rr3 := _rng.randf_range(15.0, 260.0)
 		var x3 := c3.x + cos(ang3) * rr3
 		var z3 := c3.z + sin(ang3) * rr3
 		var d: float = waves.depth(x3, z3)
-		if d < 0.6 or d > 3.5:
+		if d < 0.6 or d > 9.0:
+			continue
+		var sr: float = waves.shore_break(x3, z3, t)
+		if sr < 0.9 or sr > 2.0:
 			continue
 		var ph3: Vector4 = waves.phase_of(2, x3, z3, t)
 		if ph3.z > 0.25 and ph3.x > 0.6 and ph3.y < 0.0:

@@ -10,6 +10,7 @@ extends RefCounted
 ## Tailles de voile existantes chez les IA (m²). Le joueur a 5,8 / 6,8 / 7,8 / 8,4.
 const SIZES := [3.3, 3.7, 4.0, 4.2, 4.5, 4.7, 5.0, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4, 9.0]  # petites voiles ajoutées (remi 20h57)
 const FINS := [36.0, 40.0, 44.0, 48.0]
+const SailDesign := preload("res://scripts/player/sail_design.gd")
 ## Teintes de voile et de pont (multipliées sur les textures : couleurs franches mais pas fluo).
 const SAIL_TINTS := [
 	Color(1, 1, 1), Color(1.0, 0.86, 0.55), Color(0.62, 0.86, 1.0), Color(1.0, 0.66, 0.62),
@@ -40,7 +41,7 @@ static func choose(rng: RandomNumberGenerator, wind_kts: float, style: String, s
 	# biais personnel : certains se surestiment (grande voile), d'autres se sous-estiment
 	var ego := rng.randfn(0.0, 0.12)
 	# les wave et freestyle prennent volontiers plus petit (maniabilité), les speed plus grand
-	var style_k := {"speed": 1.08, "race": 1.05, "free": 1.0, "jump": 0.9, "wave": 0.84}.get(style, 1.0) as float
+	var style_k := {"speed": 1.08, "race": 1.05, "foil": 0.86, "free": 1.0, "jump": 0.9, "wave": 0.84}.get(style, 1.0) as float
 	var seen_kts := wind_kts * exp(read_err)
 	var want := ideal_m2(kg, seen_kts) * style_k * (1.0 + ego)
 	# quiver personnel : 3 ou 4 voiles espacées autour de sa taille « habituelle » (pas
@@ -61,13 +62,28 @@ static func choose(rng: RandomNumberGenerator, wind_kts: float, style: String, s
 	for q in quiver:
 		if absf(float(q) - want) < absf(best - want):
 			best = float(q)
-	var board := "rocket" if (style == "speed" or style == "race") and rng.randf() < 0.75 else ("rocket" if rng.randf() < 0.2 else "slalom")
+	# planche selon le style (remi 13 déc.) : slalom pour la vitesse, freeride pour la balade,
+	# vague pour les sauts et les vagues ; volume autour de l'habituel, plus gros en petit vent
+	var rb := rng.randf()
+	var board := "rocket"
+	if style == "speed" or style == "race" or style == "foil":
+		board = "slalom" if rb < 0.75 else "rocket"
+	elif style == "wave" or style == "jump":
+		board = "wave" if rb < 0.7 else "rocket"
+	else:
+		board = "rocket" if rb < 0.6 else ("slalom" if rb < 0.85 else "wave")
+	var vols: Array = Gear.BOARD_VOLUMES[board]
+	var vi := vols.find(Gear.default_volume(board))
+	vi += rng.randi_range(-1, 1) + (1 if wind_kts < 16.0 else 0) - (1 if wind_kts > 26.0 else 0)
+	var board_l: float = float(vols[clampi(vi, 0, vols.size() - 1)])
 	var sail := "slalom"
 	var r := rng.randf()
-	if style == "speed" or style == "race":
+	if style == "speed" or style == "race" or style == "foil":
 		sail = "race" if r < 0.55 else ("rafale" if r < 0.85 else "slalom")
 	elif style == "free":
 		sail = "slalom" if r < 0.6 else ("race" if r < 0.85 else "rafale")
+	elif style == "wave":
+		sail = "wave" if r < 0.8 else "slalom"
 	else:
 		sail = "slalom" if r < 0.85 else "race"
 	# aileron proportionné à la voile (plus une part de goût)
@@ -90,15 +106,33 @@ static func choose(rng: RandomNumberGenerator, wind_kts: float, style: String, s
 		if _t % SAIL_TINTS.size() == SAIL_TINTS.size() - 1:
 			di = (di + 1) % DECK_TINTS.size()
 	var ideal := ideal_m2(kg, wind_kts) * style_k
+	# Foil Race (16 déc.) : windfoil BABOU SKYFISH pour tout le monde, aile avant selon le vent
+	# (grande dans le petit temps pour décoller, petite dans la brise pour rester contrôlable)
+	var foil_cm2 := 0.0
+	if style == "foil":
+		board = "foil"
+		board_l = 145.0 if wind_kts < 14.0 else 135.0
+		var fi := 0 if wind_kts > 25.0 else (1 if wind_kts > 19.0 else (2 if wind_kts > 14.0 else 3))
+		if skill < 0.4 and fi < 3 and rng.randf() < 0.5:
+			fi += 1      # les moins bons prennent plus grand (décollent plus tôt, moins vite)
+		foil_cm2 = float(Gear.FOIL_SIZES[fi])
+	# décor de voile procédural propre à chaque IA (tirage à part : la suite aléatoire des
+	# autres choix ne change pas)
+	var drng := RandomNumberGenerator.new()
+	drng.seed = hash("%s|%s|%.1f|%d|%d|%d" % [board, sail, best, si, di, used.size()])
+	var design := SailDesign.random_ai(drng)
 	return {
 		"sail_m2": best,
 		"outhaul": outhaul,
 		"fin_cm": fin,
 		"mast_foot": mast,
 		"board_model": board,
+		"board_l": board_l,
 		"sail_model": sail,
 		"rider_kg": kg,
+		"foil_cm2": foil_cm2 if foil_cm2 > 0.0 else Gear.FOIL_DEFAULT,
 		"sail_tint": SAIL_TINTS[si],
+		"sail_design": design,
 		"deck_tint": DECK_TINTS[di],
 		# > 0 : surtoilé, < 0 : sous-toilé (pour le comportement et les tests)
 		"over": (best - ideal) / ideal,

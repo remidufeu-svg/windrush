@@ -57,7 +57,7 @@ func start() -> void:
 	t_run = 0.0
 	runs = 0
 	_prev_u = -1e9
-	message.emit("VITESSE : 500 m chronométrés au largue. Passez la porte orange à fond", "info")
+	message.emit("VITESSE  ·  500 m au largue  ·  porte orange à fond", "info")
 
 func stop() -> void:
 	visible = false
@@ -128,20 +128,20 @@ func update(dt: float, player: Windsurfer) -> void:
 					if main.sfx != null:
 						main.sfx.play("beep")
 				else:
-					message.emit("Hors du couloir : passez entre les bouées orange", "warn")
+					message.emit("Hors du couloir", "warn")
 		"run":
 			t_run += dt
 			peak = maxf(peak, spd)
 			if player.state == Windsurfer.S.FALL or player.state == Windsurfer.S.WATER:
-				_abort("Chute : run annulé")
+				_abort("Chute")
 			elif not inside:
-				_abort("Sorti du couloir : run annulé")
+				_abort("Hors du couloir")
 			elif u >= LENGTH:
 				# interpolation : temps exact au passage de la ligne
 				var over := (u - LENGTH) / maxf(spd, 0.5)
 				_finish(maxf(t_run - over, 0.1))
 			elif u < -5.0:
-				_abort("Demi-tour : run annulé")
+				_abort("Demi-tour")
 		"done":
 			# arrivée : retour automatique au début du couloir
 			_tp_t -= dt
@@ -153,12 +153,12 @@ func update(dt: float, player: Windsurfer) -> void:
 			# on remonte au-dessus de la porte : nouveau run possible
 			if u < -40.0:
 				phase = "approach"
-				message.emit("Prêt pour un nouveau run", "info")
+				message.emit("Nouveau run", "info")
 	_prev_u = u
 
 func _abort(msg: String) -> void:
 	phase = "out"
-	message.emit(msg + "  ·  remontez au-dessus de la porte ou R", "warn")
+	message.emit(msg + "  ·  run annulé", "warn")
 
 func _finish(t: float) -> void:
 	phase = "done"
@@ -175,13 +175,18 @@ func _finish(t: float) -> void:
 	if rec_peak:
 		best_peak = last_peak
 		store.set_rec("speed_peak", best_peak)
-	var txt := "500 m en %.2f s  ·  moyenne %.2f nds  ·  pointe %.1f nds" % [t, last_avg, last_peak]
+	var txt := "%.2f s  ·  moy. %.2f nds  ·  pointe %.1f nds" % [t, last_avg, last_peak]
 	if rec_avg:
 		message.emit(txt + "  ·  RECORD !", "trick")
 	else:
 		message.emit(txt, "good")
 	if main.sfx != null:
 		main.sfx.play("horn")
+	# bilan des FINS de la manche (session_bilan.gd) : après le message de résultat
+	if main != null and main.get("bilan") != null:
+		main.get_tree().create_timer(1.8, true, false, true).timeout.connect(func() -> void:
+			if main != null and main.bilan != null and str(main.mode) != "menu":
+				main.bilan.show_bilan("Vitesse", false))
 
 func hud_data() -> Dictionary:
 	var p: Windsurfer = main.player
@@ -191,7 +196,7 @@ func hud_data() -> Dictionary:
 	match phase:
 		"approach":
 			d["big"] = "%d m" % maxi(0, int(-l.x)) if l.x < 0.0 else "porte"
-			lines.append("jusqu'à la porte de départ")
+			lines.append("jusqu'à la porte")
 			if runs > 0:
 				lines.append("moyenne sur 500 m  ·  %.2f s  ·  pointe %.1f nds" % [t_run, last_peak])
 		"run":

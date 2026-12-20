@@ -24,6 +24,7 @@ const LABELS := {
 	"shadows": "Ombres",
 	"ssao": "Occlusion ambiante (SSAO)",
 	"glow": "Halo lumineux",
+	"auto_exposure": "Exposition automatique",
 	"grading": "Étalonnage couleur",
 	"vignette": "Vignettage",
 	"grain": "Grain de film",
@@ -35,6 +36,13 @@ const LABELS := {
 	"rider": "Planchiste",
 	"props": "Éléments du décor",
 	"rocks_detail": "Rochers détaillés",
+	"veg_trees": "Pins et feuillus",
+	"veg_mass": "Feuillus massifs",
+	"veg_oyat": "Oyats des dunes",
+	"veg_debris": "Branchages sur la plage",
+	"rocks_coast": "Rochers de la côte",
+	"veg_bush": "Maquis et ajoncs",
+	"shore_blocks": "Blocs au pied des îles",
 	"msaa": "Anticrénelage MSAA",
 	"fxaa": "Anticrénelage FXAA",
 	"taa": "Anticrénelage TAA",
@@ -53,15 +61,16 @@ const LABELS := {
 	"dbg_post": "Post-traitement (tout)",
 	"dbg_hud": "Interface en jeu (HUD)",
 	"dbg_audio": "Son",
+	"photo_fx": "EFFETS PHOTORÉALISTES",
 	"dbg_sail": "Voile et gréement",
 	"dbg_board": "Planche",
 }
 
 const GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves", "breakers_3d", "ocean_ssr", "rig_reflect"]],
-	["Ciel et lumière", ["clouds", "clouds_hq", "fog", "volumetric_fog", "shadows", "ssao", "glow"]],
-	["Image", ["grading", "vignette", "grain", "chromatic", "msaa", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
-	["Effets et scène", ["speed_lines", "spray", "wake", "droplets", "camera_shake", "rider", "props", "rocks_detail", "weather_fx", "sun_rays"]],
+	["Ciel et lumière", ["clouds", "clouds_hq", "fog", "volumetric_fog", "shadows", "ssao", "glow", "auto_exposure"]],
+	["Image", ["photo_fx", "grading", "vignette", "grain", "chromatic", "msaa", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
+	["Effets et scène", ["speed_lines", "spray", "wake", "droplets", "camera_shake", "rider", "props", "rocks_detail", "veg_trees", "veg_mass", "veg_bush", "veg_oyat", "veg_debris", "rocks_coast", "shore_blocks", "weather_fx", "sun_rays"]],
 	["Blocs entiers (debug)", ["dbg_ocean", "dbg_terrain", "dbg_cliffs", "dbg_sky", "dbg_sun", "dbg_post", "dbg_hud", "dbg_audio", "dbg_sail", "dbg_board"]],
 ]
 

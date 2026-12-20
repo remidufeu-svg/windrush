@@ -34,6 +34,7 @@ const C_STEEL := Color(0.62, 0.64, 0.68)
 
 var _body: Node3D
 var _pelvis_mi: MeshInstance3D
+var _fwd_prev := Vector3.ZERO   # sens du buste à l'image précédente (anti-bascule)
 var _torso_mi: MeshInstance3D
 var _head_mi: MeshInstance3D
 var _thigh: Array[MeshInstance3D] = []
@@ -518,8 +519,13 @@ func _solve() -> void:
 	var lat_s := _lat(fh, bh, tup)
 	var hmid := (fh + bh) * 0.5
 	var fwd := tup.cross(lat_s).normalized()
-	if fwd.dot(hmid - sc) < 0.0:
+	# sens du buste : vers les mains. Quand les mains passent près du plan des épaules, le
+	# signe du produit scalaire bascule d'une image à l'autre et le buste pivotait de 180°
+	# (tremblement, remi 12 déc.) : dans cette zone on garde le sens de l'image précédente
+	var dd := fwd.dot((hmid - sc).normalized())
+	if dd < -0.15 or (dd < 0.15 and _fwd_prev != Vector3.ZERO and fwd.dot(_fwd_prev) < 0.0):
 		fwd = -fwd
+	_fwd_prev = fwd
 	if kind == "":
 		# buste et hanches tournés vers l'avant de la planche, pas seulement vers la voile
 		fwd = (fwd + Vector3(0.0, 0.0, -0.55)).normalized()

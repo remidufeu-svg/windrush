@@ -7,3 +7,10 @@ build/
 # captures et sons de test (mode « shot »)
 shots/
 perf_log.txt
+
+# sorties lourdes / temporaires (non versionnées)
+_bench/
+_tiktok_v2/
+captures_carte/
+*.tmp
+*.bak

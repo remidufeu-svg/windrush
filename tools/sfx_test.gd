@@ -12,6 +12,8 @@ class FakePlayer:
 	var app_wind := Vector3(6, 0, 0)
 	var true_wind := Vector3(5, 0, 0)
 	var gust := 1.0
+	var chatter := 0.0
+	var vh := Vector3.ZERO
 
 class FakeChallenge:
 	extends Node
@@ -69,7 +71,7 @@ func _ready() -> void:
 	for k in AudioServer.get_bus_effect_count(0):
 		fx.append(AudioServer.get_bus_effect(0, k).get_class())
 	print("master fx ", fx)
-	for n in ["sail_load", "rig_creak", "leech_loop"]:
+	for n in ["sail_load", "wind_loop", "wind_strong_loop", "planing_loop"]:
 		var vs: Array = sfx.variants.get(n, [sfx.streams.get(n)])
 		for k in vs.size():
 			if vs[k] is AudioStreamWAV:
@@ -100,6 +102,7 @@ func _process(dt: float) -> void:
 		pl.force_ratio = 0.9
 		pl.sheet = 0.5 + 0.35 * sin((t - 8.0) * 1.6)
 		pl.gust = 1.0 + 0.3 * sin((t - 8.0) * 1.1)
+		pl.chatter = 0.1 if fmod(t, 0.9) < 0.05 else 0.0
 		if t > 12.0 and _once("jibe"):
 			pl.state = Windsurfer.S.JIBE
 			pl.side = -1.0

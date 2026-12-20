@@ -7,12 +7,42 @@ const PONTON_X := -110.0
 const PONTON_Z0 := 14.0
 const PONTON_Z1 := -72.0
 const CLUB := Vector3(-165.0, 0.0, 72.0)
+const BeaconKit := preload("res://scripts/world/beacon_kit.gd")
+const OffshoreWind := preload("res://scripts/world/offshore_wind.gd")
+const BeaconRocks := preload("res://scripts/world/beacon_rocks.gd")
+const BoatFleet := preload("res://scripts/world/boat_fleet.gd")   # lot bateaux_c
 
 var terrain: Terrain
 var flag: MeshInstance3D
 var flag_mat: ShaderMaterial
 ## Obstacles pour la planche : segments (a, b, demi-largeur, hauteur du dessus)
 var obstacles: Array = []
+var farm: OffshoreWind            # parc éolien offshore (Port Gwen), voir offshore_wind.gd
+## Grille des obstacles (cases de OBS_CELL m), refaite quand la liste change de taille :
+## Port Gwen en compte des milliers (chaque bloc qui sort de l'eau).
+const OBS_CELL := 40.0
+const _NO_OBS: Array = []
+var _obs_grid := {}
+var _obs_n := -1
+
+## Obstacles dont l'emprise touche la case de (x, z) (marge de 3 m comprise).
+func obstacles_near(x: float, z: float) -> Array:
+	if _obs_n != obstacles.size():
+		_obs_grid.clear()
+		_obs_n = obstacles.size()
+		for o: Array in obstacles:
+			var a: Vector2 = o[0]
+			var b: Vector2 = o[1]
+			var r: float = float(o[2]) + 3.0
+			var c0 := Vector2i(floori((minf(a.x, b.x) - r) / OBS_CELL), floori((minf(a.y, b.y) - r) / OBS_CELL))
+			var c1 := Vector2i(floori((maxf(a.x, b.x) + r) / OBS_CELL), floori((maxf(a.y, b.y) + r) / OBS_CELL))
+			for cx in range(c0.x, c1.x + 1):
+				for cz in range(c0.y, c1.y + 1):
+					var key := Vector2i(cx, cz)
+					if not _obs_grid.has(key):
+						_obs_grid[key] = []
+					_obs_grid[key].append(o)
+	return _obs_grid.get(Vector2i(floori(x / OBS_CELL), floori(z / OBS_CELL)), _NO_OBS)
 
 func _mat(c: Color, rough := 0.85, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -70,6 +100,14 @@ func _cyl(top: float, bottom: float, h: float, pos: Vector3, mat: Material, segs
 
 func build(p_terrain: Terrain) -> void:
 	terrain = p_terrain
+	if Terrain.is_porz():
+		# Porz Gwenn : rochers, bâti, phare, sémaphore et décor sont dans la scène précalculée
+		# (Terrain._build_porz) ; ici les balises qui suivent la houle et les obstacles
+		_danger_buoys()
+		obstacles = Terrain.PG.obstacles()
+		_wind_farm()
+		_moored_boats()
+		return
 	if Terrain.is_hookoka():
 		# Hookoka : ni phare ni granit ; rochers de lave noire pointus, hautes herbes, balises des passes
 		_lava_rocks()
@@ -88,6 +126,51 @@ func build(p_terrain: Terrain) -> void:
 	_danger_buoys()
 	_swim_buoys()
 	# barges flottantes retirées (remi, 11 déc.) : _barges() n'est plus appelé
+
+# --- Bateaux au mouillage (lot bateaux_c, 19 déc.) -------------------------------------------------
+# Remplace les bateaux cuits dans la carte (noeud "Bateaux" du bake, masqué ici) : bateaux low poly du pack de remi
+# (boat_fleet.gd, GLB res://assets/boats) posés aux mêmes endroits (Porz.boat_shadows()), proue au vent,
+# pivotant autour de leur bouée.
+var _moored: Array = []
+var _moored_clock := 0.0
+
+func _moored_boats() -> void:
+	var list: Array = Terrain.PG.boat_shadows()
+	var names: Array = BoatFleet.plan(list, 4417)
+	var root := Node3D.new()
+	root.name = "Mouillages"
+	add_child(root)
+	var wf := Settings.wind_from_dir()
+	for i in list.size():
+		var a: Vector4 = list[i][0]
+		var e := BoatFleet.place(root, names[i], Vector2(a.x, a.y), 0.0, 700 + i)
+		BoatFleet.swing(e, wf, 0.0, 0.0, true)
+		_moored.append(e)
+	_hide_baked_boats.call_deferred()
+
+func _hide_baked_boats() -> void:
+	for _i in 4:
+		await get_tree().process_frame
+	var n := get_tree().root.find_child("Bateaux", true, false)
+	if n is Node3D:
+		(n as Node3D).visible = false
+
+func _update_moored(delta: float) -> void:
+	if _moored.is_empty() or not visible:
+		return
+	_moored_clock += delta
+	var wf := Settings.wind_from_dir()
+	for e in _moored:
+		BoatFleet.swing(e, wf, _moored_clock, delta)
+		BoatFleet.roll(e, _moored_clock)
+
+## Éoliennes offshore de Port Gwen (remi 17 déc.) : 4 machines au large, mât et fondation en obstacles.
+func _wind_farm() -> void:
+	farm = OffshoreWind.new()
+	farm.name = "ParcEolien"
+	add_child(farm)
+	farm.build(Settings.wind_from_dir())
+	obstacles.append_array(farm.obstacles())
 
 ## --- Hookoka ---------------------------------------------------------------
 
@@ -520,6 +603,14 @@ var _rock_root: Node3D
 ## détaillés se réactivent dans le menu debug (F3, « Rochers détaillés »).
 func _boulders() -> void:
 	_rock_list = _rock_layout()
+	# blocs posés dans l'eau qui en sortent : obstacles pour la planche (remi 14 déc. : « les
+	# rochers n'ont pas de collision »)
+	for e in _rock_list:
+		var tf: Transform3D = e[0]
+		var s := tf.basis.x.length()
+		var top := tf.origin.y + tf.basis.y.length()
+		if s >= 0.8 and top > 0.0 and terrain.height(tf.origin.x, tf.origin.z) < 0.6:
+			obstacles.append([Vector2(tf.origin.x, tf.origin.z), Vector2(tf.origin.x + 0.01, tf.origin.z), s * 0.8, top, "Dans les rochers !"])
 	_show_rocks()
 	Settings.changed.connect(func(key: String) -> void:
 		if key == "rocks_detail":
@@ -959,11 +1050,9 @@ const FL_PERIOD := 5.0     # Fl(2) 5 s : deux éclats de 0,35 s séparés de 0,6
 const FL_ON := 0.35
 
 func _danger_buoys() -> void:
-	var black := _paint(Color(0.05, 0.05, 0.055), 0.45, 0.8, 0.0)
-	var red := _paint(Color(0.72, 0.06, 0.05), 0.5, 1.0, 1.0)
-	var rubber := _paint(Color(0.07, 0.07, 0.07), 0.85, 0.6, 2.0)
-	var metal := _mat(Color(0.32, 0.33, 0.34), 0.45, 0.7)
-	var glass := _mat(Color(0.2, 0.2, 0.2), 0.2)
+	# Balisage : un seul maillage par balise (scripts/world/beacon_kit.gd), matériau partagé par
+	# type, feu par instance uniform. Entrées de Terrain.beacons() : Vector3(x, z, marque) pour les
+	# autres maps (petite bouée flottante), Vector4(x, z, marque, variante) pour Port Gwen.
 	var himg := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	for y in 64:
 		for x in 64:
@@ -973,109 +1062,33 @@ func _danger_buoys() -> void:
 	var halo_tex := ImageTexture.create_from_image(himg)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 91
+	var mats := {}
 	var i := 0
-	var yellow := _paint(Color(0.98, 0.78, 0.04), 0.45, 0.9, 5.0)
-	var green := _paint(Color(0.03, 0.42, 0.16), 0.5, 1.0, 6.0)
-	for bc: Vector3 in Terrain.beacons():
+	for bc in Terrain.beacons():
 		var p := Vector2(bc.x, bc.y)
-		var kind := int(bc.z)
-		# couleurs : [flotteur, bas de tour, bande du milieu, haut de tour]
-		var cols: Array
-		match kind:
-			1: cols = [yellow, yellow, yellow, black]     # nord : noir dessus, jaune dessous
-			2: cols = [black, black, yellow, black]       # est : noir / jaune / noir
-			3: cols = [black, black, black, yellow]       # sud : jaune dessus, noir dessous
-			4: cols = [yellow, yellow, black, yellow]     # ouest : jaune / noir / jaune
-			5: cols = [red, red, red, red]                # latérale bâbord (IALA A) : rouge
-			6: cols = [green, green, green, green]        # latérale tribord (IALA A) : verte
-			_: cols = [black, black, red, black]          # danger isolé : noir à bande rouge
-		var root := Node3D.new()
-		root.name = "DangerBuoy" if kind == 0 else ("LateralBuoy" if kind >= 5 else "CardinalBuoy")
+		var mark := int(bc.z)
+		var variant := int(bc.w) if bc is Vector4 else BeaconKit.Variant.PETITE
+		var depth := 4.0
+		if terrain != null:
+			depth = terrain.depth_at(p.x, p.y)
+		var bd: Dictionary = BeaconKit.build(variant, mark, depth, true)
+		var key := "%d/%d" % [variant, mark]
+		if not mats.has(key):
+			mats[key] = BeaconKit.material(variant, mark, float(mats.size()) * 1.7)
+		var flo := BeaconKit.floats(variant)
+		var root := MeshInstance3D.new()
+		root.name = "Balise_%s" % BeaconKit.tex_name(variant, mark)
+		root.mesh = bd.mesh
+		root.material_override = mats[key]
+		root.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.visibility_range_end = 2400.0 if variant >= BeaconKit.Variant.GROSSE else 1500.0
+		root.visibility_range_end_margin = 150.0
+		root.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		root.set_instance_shader_parameter("glow", 0.0)
 		add_child(root)
-		# Bouée charpente (IALA danger isolé) : flotteur large avec défense caoutchouc, tour
-		# conique noire à large bande rouge, réflecteur radar, plateforme à garde-corps,
-		# voyant de deux sphères noires, feu blanc Fl(2). Origine = ligne de flottaison.
-		_part(root, CylinderMesh, Vector3(0.0, -0.3, 0.0), 1.15, 1.0, 1.3, cols[0])
-		var fender := MeshInstance3D.new()
-		var tor := TorusMesh.new()
-		tor.inner_radius = 1.1
-		tor.outer_radius = 1.32
-		tor.rings = 24
-		tor.ring_segments = 8
-		fender.mesh = tor
-		fender.material_override = rubber
-		fender.position = Vector3(0.0, 0.18, 0.0)
-		fender.set_instance_shader_parameter("y_off", 0.18)
-		root.add_child(fender)
-		_part(root, CylinderMesh, Vector3(0.0, 0.41, 0.0), 1.18, 1.18, 0.12, cols[0])
-		# tour : bas, bande du milieu, haut (couleurs du type de balise)
-		_part(root, CylinderMesh, Vector3(0.0, 1.05, 0.0), 0.62, 0.72, 1.2, cols[1])
-		_part(root, CylinderMesh, Vector3(0.0, 2.3, 0.0), 0.5, 0.62, 1.3, cols[2])
-		_part(root, CylinderMesh, Vector3(0.0, 3.45, 0.0), 0.4, 0.5, 1.0, cols[3])
-		# échelle et anneaux de levage
-		for k in 7:
-			_part(root, CylinderMesh, Vector3(0.0, 0.7 + 0.42 * k, -0.75 + 0.06 * k), 0.018, 0.018, 0.02, metal)
-			var rung := MeshInstance3D.new()
-			var bx := BoxMesh.new()
-			bx.size = Vector3(0.36, 0.035, 0.035)
-			rung.mesh = bx
-			rung.material_override = metal
-			rung.position = Vector3(0.0, 0.7 + 0.42 * k, -0.74 + 0.055 * float(k))
-			root.add_child(rung)
-		# réflecteur radar (deux plaques croisées) et plateforme à garde-corps
-		for r2: float in [0.0, PI * 0.5]:
-			var pl := MeshInstance3D.new()
-			var pb := BoxMesh.new()
-			pb.size = Vector3(0.62, 0.62, 0.02)
-			pl.mesh = pb
-			pl.material_override = metal
-			pl.position = Vector3(0.0, 4.35, 0.0)
-			pl.rotation = Vector3(0.0, r2 + PI * 0.25, PI * 0.25)
-			root.add_child(pl)
-		_part(root, CylinderMesh, Vector3(0.0, 3.98, 0.0), 0.62, 0.62, 0.06, black)
-		var rail2 := MeshInstance3D.new()
-		var rt := TorusMesh.new()
-		rt.inner_radius = 0.57
-		rt.outer_radius = 0.61
-		rt.rings = 20
-		rt.ring_segments = 6
-		rail2.mesh = rt
-		rail2.material_override = metal
-		rail2.position = Vector3(0.0, 4.55, 0.0)
-		root.add_child(rail2)
-		for k in 6:
-			var a := TAU * float(k) / 6.0
-			_part(root, CylinderMesh, Vector3(cos(a) * 0.59, 4.28, sin(a) * 0.59), 0.015, 0.015, 0.55, metal)
-		_part(root, CylinderMesh, Vector3(0.0, 5.2, 0.0), 0.05, 0.06, 2.4, black)
-		# voyant : deux sphères (danger isolé) ou deux cônes noirs orientés selon la cardinale
-		# (nord : pointes en haut ; sud : en bas ; est : base contre base ; ouest : pointe contre pointe)
-		if kind == 5:
-			# bâbord : voyant cylindrique rouge
-			_part(root, CylinderMesh, Vector3(0.0, 5.75, 0.0), 0.38, 0.38, 0.8, red)
-		elif kind == 6:
-			# tribord : voyant conique vert, pointe en haut
-			_part(root, CylinderMesh, Vector3(0.0, 5.8, 0.0), 0.0, 0.45, 0.85, green)
-		elif kind == 0:
-			_part(root, SphereMesh, Vector3(0.0, 5.55, 0.0), 0.36, 0.36, 0.72, black)
-			_part(root, SphereMesh, Vector3(0.0, 6.35, 0.0), 0.36, 0.36, 0.72, black)
-		else:
-			var lower_up := kind == 1 or kind == 4
-			var upper_up := kind == 1 or kind == 2
-			_part(root, CylinderMesh, Vector3(0.0, 5.6, 0.0), 0.0 if lower_up else 0.4, 0.4 if lower_up else 0.0, 0.62, black)
-			_part(root, CylinderMesh, Vector3(0.0, 6.35, 0.0), 0.0 if upper_up else 0.4, 0.4 if upper_up else 0.0, 0.62, black)
-		_part(root, CylinderMesh, Vector3(0.0, 6.83, 0.0), 0.12, 0.14, 0.2, black)
-		var lamp := StandardMaterial3D.new()
-		lamp.albedo_color = Color(0.85, 0.85, 0.8)
-		lamp.emission_enabled = true
-		var tint := Color(1.0, 0.98, 0.9)
-		if kind == 5:
-			tint = Color(1.0, 0.12, 0.08)
-		elif kind == 6:
-			tint = Color(0.15, 1.0, 0.3)
-		lamp.emission = tint
-		lamp.emission_energy_multiplier = 0.0
-		_part(root, CylinderMesh, Vector3(0.0, 7.06, 0.0), 0.11, 0.11, 0.26, lamp)
-		_part(root, CylinderMesh, Vector3(0.0, 7.24, 0.0), 0.02, 0.13, 0.1, glass)
+		if variant == BeaconKit.Variant.ROCHER and mark < BeaconKit.Mark.EAUX_SAINES:
+			BeaconRocks.add_to(root)   # amas de rochers scannés sous la tourelle
+		var tint := BeaconKit.light_color(mark)
 		var halo_mat := StandardMaterial3D.new()
 		halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1084,18 +1097,21 @@ func _danger_buoys() -> void:
 		halo_mat.albedo_texture = halo_tex
 		halo_mat.albedo_color = Color(1, 1, 1, 0)
 		halo_mat.disable_fog = true
-		halo_mat.no_depth_test = false
 		var halo := MeshInstance3D.new()
 		var q := QuadMesh.new()
 		q.size = Vector2(3.2, 3.2)
 		halo.mesh = q
 		halo.material_override = halo_mat
 		halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		halo.position = Vector3(0.0, 7.06, 0.0)
+		halo.position = Vector3(0.0, BeaconKit.lamp_y(variant, mark), 0.0)
 		root.add_child(halo)
-		root.position = Vector3(p.x, 0.0, p.y)
+		var y0 := 0.0
+		if variant == BeaconKit.Variant.ROCHER and mark < BeaconKit.Mark.EAUX_SAINES:
+			y0 = -BeaconKit.ROCK_WL
+		root.position = Vector3(p.x, y0, p.y)
 		_danger.append({"node": root, "pos": p, "up": Vector3.UP, "spin": rng.randf() * TAU,
-			"lamp": lamp, "halo": halo_mat, "halo_node": halo, "phase": float(i) * 1.7, "kind": kind, "tint": tint})
+			"halo": halo_mat, "halo_node": halo, "phase": float(i) * 1.7, "kind": mark, "variant": variant,
+			"flo": flo, "tint": tint, "hit_r": BeaconKit.hit_radius(variant, mark), "hit_top": BeaconKit.hit_top(variant, mark)})
 		i += 1
 
 ## Peinture de bouée usée (shaders/buoy_paint.gdshader).
@@ -1255,19 +1271,21 @@ func _part(parent: Node3D, kind, pos: Vector3, r_top: float, r_bot: float, h: fl
 	parent.add_child(mi)
 
 func _process(delta: float) -> void:
+	_update_moored(delta)
 	if (_danger.is_empty() and _swim.is_empty() and _barge.is_empty()) or not visible:
 		return
 	_clock += delta
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	for b in _danger:
-		var bk := int(b.get("kind", 0))
-		var lv := flash_level(_clock + float(b.phase)) if (bk == 0 or bk >= 5) else cardinal_flash(_clock + float(b.phase), bk)
+		var lv := BeaconKit.flash(_clock + float(b.phase), int(b.kind))
 		# le halo garde une taille apparente minimale au loin (feu lisible à 500 m)
 		if cam != null:
 			var dist := cam.global_position.distance_to((b.halo_node as Node3D).global_position)
 			(b.halo_node as Node3D).scale = Vector3.ONE * clampf(dist / 120.0, 1.0, 6.0)
-		(b.lamp as StandardMaterial3D).emission_energy_multiplier = lv * 9.0
-		(b.halo as StandardMaterial3D).albedo_color = Color(b.get("tint", Color.WHITE), lv * 0.9)
+		if absf(lv - float(b.get("lv", -1.0))) > 0.01:
+			b["lv"] = lv
+			(b.node as GeometryInstance3D).set_instance_shader_parameter("glow", lv)
+			(b.halo as StandardMaterial3D).albedo_color = Color(b.get("tint", Color.WHITE), lv * 0.9)
 	var main := get_parent()
 	var waves = main.get("waves") if main != null else null
 	var t = main.get("time_s") if main != null else null
@@ -1290,6 +1308,8 @@ func _process(delta: float) -> void:
 		(b.node as Node3D).transform = Transform3D(bs2, Vector3(b.pos.x, s2.x, b.pos.y))
 	_update_barges(delta, waves, t, main)
 	for b in _danger:
+		if not b.flo:
+			continue
 		si += 1
 		var dt3 := _lod_dt(b, cam_p, si, delta)
 		if dt3 < 0.0:
@@ -1328,7 +1348,7 @@ func _collide_buoys(delta: float, main: Node) -> void:
 	for b in _danger:
 		if (b.pos as Vector2).distance_squared_to(Vector2(pp.x, pp.z)) > 900.0:
 			continue
-		if _hit.check(b.pos, 1.16, 0.0, false, (b.node as Node3D).position.y + 4.6, "Percuté une balise !") != Vector2.ZERO:
+		if _hit.check(b.pos, float(b.hit_r), 0.0, false, (b.node as Node3D).position.y + float(b.hit_top), "Percuté une balise !") != Vector2.ZERO:
 			return
 	for b in _swim:
 		if (b.pos as Vector2).distance_squared_to(Vector2(pp.x, pp.z)) > 900.0:

@@ -1,10 +1,17 @@
 class_name LoadingScreen
 extends Control
-## Écran de chargement : photo plein écran (assets/ui/loading_bg.jpg), logo et barre de
-## progression en bas à droite sur un léger dégradé sombre. Centre net, flou radial et aberration sur les bords (effet vitesse).
+## Écran de chargement : photos plein écran qui tournent en fondu (POOL), logo et barre de
+## progression en bas à droite. Image brute, sans effet (remi 13 déc.).
 ## Barre blanche épaisse découpée en crans en parallélogrammes penchés. Angles droits partout.
 
-const BG_PATH := "res://assets/ui/loading_bg.jpg"
+## remi 15 déc. : photos qui tournent en fondu pendant tous les chargements. Même liste au
+## lancement et en changeant de map (anciennes photos et vues des maps retirées, sauf le saut à Dakala). Pour en
+## ajouter une : la poser dans assets/ui et l'ajouter ici.
+## remi 20 déc. : une seule image de fond (WINDSURF WALLPAPER, 2560x1600, PNG sans perte), plus de diaporama.
+## Anciennes photos : loading_slalom.jpg, loading_foil_wave.jpg, loading_wave.jpg, loading_foil_rochers.jpg.
+const POOL := ["res://assets/ui/loading_bg.png"]
+const HOLD_S := 4.5       # durée mini d une photo (remi 18 déc. : défilait trop vite)
+const XFADE_S := 0.8      # fondu entre deux photos
 const LOGO_PATH := "res://assets/ui/logo_windrush.png"
 const SEGMENTS := 20
 const BLUE := Color(0.035, 0.2, 0.62)
@@ -15,72 +22,135 @@ var step_text := ""
 var _t := 0.0
 var _fade_out := -1.0
 var _bg: TextureRect
+var _bg2: TextureRect      # photo suivante, en fondu par-dessus
+var _imgs: Array[String] = []
+var _img_i := 0
+var _img_ms := 0           # heure d'affichage de la photo (ms)
 var _fx: ColorRect
 var _fg: Control
 var _logo: Texture2D
+# remi 13 déc. (chargement trop long) : la barre suit le vrai avancement au lieu de le
+# freiner (avant : 6 crans/s, au moins 3,3 s même quand tout était prêt) et finit vite.
+const SEG_RATE := 26.0    # crans par seconde pendant le chargement
+const END_RATE := 80.0    # crans par seconde une fois le chargement fini
+const FAKE_S := 7.0       # durée de la montée simulée jusqu'à 90 % (étapes longues)
+const FADE_S := 0.25      # fondu de sortie
+const CLICK_PATH := "res://assets/sounds/ui/ui_tick.ogg"   # cran du pack UI (même niveau que l'ancien clic)
+var _seg_n := 0
+var _click_t := -1.0
+var _click_p: AudioStreamPlayer
 
-const GRAIN_SHADER := """
-shader_type canvas_item;
-// Effet vitesse (remi 16h45) : centre net, flou radial qui grandit vers les bords, aberration
-// chromatique sur les bords ; léger dégradé sombre sous le logo et la barre (lisibilité).
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
-uniform float time = 0.0;
-void fragment() {
-	vec2 uv = SCREEN_UV;
-	vec2 c = uv - 0.5;
-	float r = length(c * vec2(1.4, 1.0));
-	float edge = smoothstep(0.22, 0.75, r);
-	vec2 dir = c * (0.055 * edge);
-	vec3 acc = vec3(0.0);
-	for (int i = 0; i < 12; i++) {
-		float t = float(i) / 11.0;
-		vec2 o = dir * t;
-		vec2 ca = c * 0.012 * edge;
-		acc.r += texture(screen_tex, uv - o + ca).r;
-		acc.g += texture(screen_tex, uv - o).g;
-		acc.b += texture(screen_tex, uv - o - ca).b;
-	}
-	vec3 col = acc / 12.0;
-	float br = smoothstep(0.55, 1.3, uv.x * 0.6 + uv.y * 0.8);
-	col *= 1.0 - br * 0.5;
-	col *= 1.0 - edge * 0.18;
-	COLOR = vec4(col, 1.0);
-}
-"""
+## Petit clic à chaque cran, un peu plus aigu à mesure que la barre se remplit.
+func _click(i: int) -> void:
+	if Settings.get("sound_on") == false:
+		return
+	if _click_p == null:
+		if not ResourceLoader.exists(CLICK_PATH):
+			return
+		_click_p = AudioStreamPlayer.new()
+		_click_p.stream = load(CLICK_PATH)
+		_click_p.max_polyphony = 3
+		add_child(_click_p)
+	_click_p.volume_db = -17.5 + linear_to_db(maxf(float(Settings.get("vol_sfx")), 0.0001))
+	_click_p.pitch_scale = 0.9 + 0.25 * float(i) / float(SEGMENTS)
+	_click_p.play()
+## Musique du chargement (remi 12 déc.) : la musique des menus démarre sur son premier beat
+## dès l'écran de chargement ; sfx.gd la reprend au même endroit (take_music) pour enchaîner
+## sans coupure sur l'accueil.
+const MUSIC_PATH := "res://assets/music/menu_music.ogg"
+const MUSIC_BEAT_S := 33.5
+static var _music: AudioStreamPlayer = null
+
+## Lecteur de la musique du chargement, rendu une seule fois (null s'il n'y en a pas).
+static func take_music() -> AudioStreamPlayer:
+	var p := _music
+	_music = null
+	if p != null and is_instance_valid(p) and p.playing:
+		return p
+	return null
+
+func _start_music() -> void:
+	if Settings.get("music_on") == false or not ResourceLoader.exists(MUSIC_PATH):
+		return
+	var st := load(MUSIC_PATH) as AudioStream
+	if st == null:
+		return
+	var p := AudioStreamPlayer.new()
+	p.stream = st
+	p.volume_db = -2.0 + linear_to_db(maxf(float(Settings.get("vol_music")), 0.0001))
+	p.process_mode = Node.PROCESS_MODE_ALWAYS
+	# hors de l'écran de chargement (qui disparaît) : rattaché à la racine
+	get_tree().root.add_child.call_deferred(p)
+	p.ready.connect(func() -> void: p.play(MUSIC_BEAT_S), CONNECT_ONE_SHOT)
+	_music = p
 
 func _ready() -> void:
 	# sous un CanvasLayer, les ancres seules laissaient une taille nulle : on cale sur la fenêtre
 	_fit()
+	if _music == null or not is_instance_valid(_music):
+		_start_music()
 	get_viewport().size_changed.connect(_fit)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	_bg = TextureRect.new()
-	_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if ResourceLoader.exists(BG_PATH):
-		_bg.texture = load(BG_PATH)
+	_bg = _photo()
+	_bg2 = _photo()
+	_bg2.modulate.a = 0.0
+	for p: String in POOL:
+		if not _imgs.has(p) and ResourceLoader.exists(p):
+			_imgs.append(p)
+	if not _imgs.is_empty():
+		_bg.texture = load(_imgs[0])
+		_preload_next()
+	_img_ms = Time.get_ticks_msec()
 	if ResourceLoader.exists(LOGO_PATH):
 		_logo = load(LOGO_PATH)
 	add_child(_bg)
-	_fx = ColorRect.new()
-	_fx.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sh := Shader.new()
-	sh.code = GRAIN_SHADER
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	_fx.material = mat
-	add_child(_fx)
+	add_child(_bg2)
+	# remi 13 déc. : image brute, plus aucun effet (flou, aberration, assombrissement) par-dessus
 	_fg = Control.new()
 	_fg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fg.draw.connect(_draw_fg)
 	add_child(_fg)
 	_fit()
 
+func _photo() -> TextureRect:
+	var r := TextureRect.new()
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	# remi 17 déc. : photo nette, filtre linéaire explicite (pas de mipmaps, rien d'hérité)
+	r.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return r
+
+## Photo suivante lue en arrière-plan : le fondu n'attend jamais le disque.
+func _preload_next() -> void:
+	if _imgs.size() > 1:
+		ResourceLoader.load_threaded_request(_imgs[(_img_i + 1) % _imgs.size()])
+
+func swap_due() -> bool:
+	return _imgs.size() > 1 and _fade_out < 0.0 and Time.get_ticks_msec() - _img_ms >= int(HOLD_S * 1000.0) \
+		and ResourceLoader.load_threaded_get_status(_imgs[(_img_i + 1) % _imgs.size()]) == ResourceLoader.THREAD_LOAD_LOADED
+
+## Fondu vers la photo suivante. Appelé par main.gd entre deux étapes : pendant une étape le jeu
+## ne dessine rien, un fondu lancé là sauterait d'un coup.
+func swap() -> void:
+	_img_i = (_img_i + 1) % _imgs.size()
+	_bg2.texture = ResourceLoader.load_threaded_get(_imgs[_img_i]) as Texture2D
+	var k := 0.0
+	while k < 1.0:
+		await get_tree().process_frame
+		# 1re image après une étape longue : le temps écoulé ne compte pas en entier
+		k = minf(k + minf(get_process_delta_time(), 0.05) / XFADE_S, 1.0)
+		_bg2.modulate.a = smoothstep(0.0, 1.0, k)
+	_bg.texture = _bg2.texture
+	_bg2.modulate.a = 0.0
+	_img_ms = Time.get_ticks_msec()
+	_preload_next()
+
 func _fit() -> void:
 	position = Vector2.ZERO
 	size = get_viewport_rect().size
-	for c in [_bg, _fx, _fg]:
+	for c in [_bg, _bg2, _fx, _fg]:
 		if c != null:
 			c.position = Vector2.ZERO
 			c.size = size
@@ -100,16 +170,41 @@ func finish() -> void:
 
 func _process(dt: float) -> void:
 	_t += dt
-	_shown = move_toward(_shown, progress, dt * 1.8)
-	if _fade_out >= 0.0:
+	# remi 12 déc. : progression régulière, cran par cran (un clic par cran), au lieu de
+	# 3 grands sauts. Le vrai avancement est borné par une montée simulée vers 90 %.
+	var fake := minf(0.9, _t / FAKE_S)
+	var target := maxf(progress, fake) if progress < 1.0 else 1.0
+	var rate := SEG_RATE if progress < 1.0 else END_RATE
+	_shown = move_toward(_shown, target, dt * rate / float(SEGMENTS))
+	var seg := int(floor(_shown * float(SEGMENTS) + 0.001))
+	if seg > _seg_n:
+		_seg_n = seg
+		# barre rapide : un clic au plus toutes les 40 ms (sinon crépitement)
+		if _t - _click_t > 0.04:
+			_click_t = _t
+			_click(seg)
+	if _fade_out >= 0.0 and _shown >= 0.999:
 		_fade_out += dt
-		modulate.a = clampf(1.0 - _fade_out / 0.6, 0.0, 1.0)
-		if _fade_out > 0.6:
+		modulate.a = clampf(1.0 - _fade_out / FADE_S, 0.0, 1.0)
+		if _fade_out > FADE_S:
+			_release_music()
 			queue_free()
-	if _fx != null:
-		(_fx.material as ShaderMaterial).set_shader_parameter("time", _t)
 	if _fg != null:
 		_fg.queue_redraw()
+
+## Si sfx.gd n'a pas repris la musique (son coupé, pas de menu), elle s'éteint en fondu.
+func _release_music() -> void:
+	var p := _music
+	if p == null or not is_instance_valid(p):
+		return
+	var tw := p.create_tween()
+	tw.tween_interval(1.5)
+	tw.tween_callback(func() -> void:
+		if _music == p:
+			_music = null
+			var t2 := p.create_tween()
+			t2.tween_property(p, "volume_db", -60.0, 1.2)
+			t2.tween_callback(p.queue_free))
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), BLUE)
@@ -136,7 +231,7 @@ func _draw_fg() -> void:
 		_fg.draw_colored_polygon(poly, Color(1, 1, 1, a * enter))
 	# logo aligné à droite au-dessus de la barre
 	if _logo != null:
-		var lh := 190.0 * s
+		var lh := 62.0 * s   # logo sur une ligne (remi 20 déc.)
 		var lw := lh * float(_logo.get_width()) / float(_logo.get_height())
-		_fg.draw_texture_rect(_logo, Rect2(Vector2(mx - lw, by - bh - 18.0 * s - lh), Vector2(lw, lh)), false, Color(1, 1, 1, enter))
+		_fg.draw_texture_rect(_logo, Rect2(Vector2(mx - lw, by - bh - 18.0 * s - lh), Vector2(lw, lh)), false, Color(1, 1, 1, 1))
 	# pourcentage discret à gauche de la barre

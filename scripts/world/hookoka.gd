@@ -21,7 +21,9 @@ const GAPS := [Vector2(-300.0, 45.0), Vector2(430.0, 50.0)]
 ## Montagne lointaine (de l'autre côté de la baie) : centre, rayon, hauteur.
 const FAR_C := Vector2(-4300.0, -2900.0)
 const FAR_R := 2600.0
-const FAR_H := 1150.0
+const FAR_H := 850.0
+## nombre de grandes cannelures (crêtes/ravines) sur le tour de la chaîne lointaine
+const FLUTES := 30.0
 
 static var _n1: FastNoiseLite
 static var _n2: FastNoiseLite
@@ -48,7 +50,7 @@ static func _noise() -> void:
 	_nr.seed = 644
 	_nr.frequency = 0.0011
 	_nr.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	_nr.fractal_octaves = 5
+	_nr.fractal_octaves = 3
 
 static func _g(x: float, c: float, w: float) -> float:
 	return exp(-pow((x - c) / w, 2.0))
@@ -180,13 +182,28 @@ static func far_height(x: float, z: float) -> float:
 	var across := u.y / 1700.0
 	var r := Vector2(along, across).length() + _n1.get_noise_2d(x * 0.08, z * 0.08) * 0.1
 	var body := maxf(0.0, 1.0 - r)
-	var shape := pow(body, 0.9)
+	var shape := pow(body, 0.5)
 	var peaks := 0.0
 	for pk: Vector3 in [Vector3(-0.45, 0.05, 1.0), Vector3(0.12, -0.08, 0.82), Vector3(0.55, 0.1, 0.62), Vector3(-0.8, 0.0, 0.45)]:
 		peaks = maxf(peaks, pk.z * exp(-(pow((along - pk.x) / 0.32, 2.0) + pow((across - pk.y) / 0.55, 2.0))))
 	var ridges := _nr.get_noise_2d(x, z) * 0.5 + 0.5
-	var h := FAR_H * (0.35 * shape + 0.75 * peaks * body) * (0.5 + 0.65 * ridges)
+	var h := FAR_H * (0.35 * shape + 0.75 * peaks * body) * (0.78 + 0.25 * ridges)
 	h += _n1.get_noise_2d(x * 0.3, z * 0.3) * 30.0 * body
-	# plaine côtière basse, puis plongée dans la mer
-	h += smoothstep(0.0, 0.12, body) * 20.0
-	return h - smoothstep(0.02, -0.12, 1.0 - r) * 60.0 - 8.0
+	# falaises de bord de mer (pali) : le pied monte d'un coup au lieu d'une plaine basse
+	h += smoothstep(0.0, 0.07, body) * (45.0 + 35.0 * _n1.get_noise_2d(x * 0.5 + 900.0, z * 0.5))
+	# cannelures façon Na Pali : crêtes en lame et ravines en V qui descendent la pente,
+	# à peu près rayonnantes autour de la chaîne, tordues par le bruit ; plus de 6 pas de maillage
+	# (40 m) entre deux crêtes, sinon elles se réduisent à des dents
+	var th := atan2(across, along)
+	# espacement irrégulier : bruit lent (cannelures serrées par endroits, larges ailleurs)
+	# + petit bruit qui fait serpenter les ravines
+	var warp := _n1.get_noise_2d(x * 0.1 + 300.0, z * 0.1) * 3.5 + _n1.get_noise_2d(x * 0.35, z * 0.35) * 0.35
+	var f1 := th * FLUTES / TAU + warp + r * 2.5
+	var t1 := absf(fposmod(f1, 1.0) - 0.5) * 2.0
+	# profondeur propre à chaque ravine (change au passage d'une crête, là où cut = 0)
+	var gk := 0.45 + 0.75 * (_n2.get_noise_1d(floorf(f1) * 13.7) * 0.5 + 0.5)
+	var cut := gk * pow(1.0 - t1, 0.7)
+	var fw := smoothstep(0.02, 0.2, body) * (1.0 - smoothstep(0.5, 0.75, body))
+	h -= cut * fw * clampf(h * 0.5, 0.0, 340.0)
+	# enfoncée dans l'eau : on ne voit que le haut des falaises, comme une île au large
+	return h - smoothstep(0.02, -0.12, 1.0 - r) * 90.0 - 38.0

@@ -7,16 +7,23 @@ extends Node3D
 ## porte du couloir, axe = vent ou couloir, côté du premier bord), donc le fantôme suit le
 ## parcours même si le vent a tourné ou si le parcours est en miroir.
 ## Points par échantillon : planche (centre, nez, dessus), voile (amure, tête, point d'écoute),
-## tête du planchiste. Le fantôme est dessiné en silhouette translucide (ImmediateMesh).
-## Désactivable dans Défis et records (progress.gd, ghost_on).
+## tête du planchiste. Le fantôme est une copie figée du vrai matériel du joueur (planche, gréement,
+## voile) et du perso (pose cuite une fois), en translucide, recalée sur ces points : aucune physique,
+## aucun calcul de voile ni d'IK, juste trois transformations par image.
+## Au choix au lancement d'une course (Course normale / Course fantôme : progress.gd, ghost_on).
 
 const DIR := "user://ghosts/"
 const STEP := 0.1               # s entre deux échantillons
-const NP := 7                   # points par échantillon
+const NP := 9                   # points par échantillon (enregistrement)
 const STRIDE := 1 + NP * 3      # t + points
+const NP_V1 := 7                # anciens fantômes : sans l'eau sous la planche
+## Points 7 et 8 (v2) : eau sous le centre de la planche et bout de la normale de l'eau. À la
+## lecture, la trace horizontale est gardée mais la hauteur et l'assiette suivent les vagues
+## actuelles (les vagues ne sont plus les mêmes qu'à l'enregistrement).
 const HOLD_S := 2.5             # le fantôme reste visible après son arrivée
-const COL := Color(0.78, 0.9, 1.0, 0.34)
-const COL_LINE := Color(0.85, 0.94, 1.0, 0.6)
+const COL := Color(0.72, 0.88, 1.0)
+const SIDE_HYST := 0.08         # m : changement de côté du rider (amure) avec hystérésis
+const LEAN_MAX := 0.6           # rad : inclinaison max du perso vers la tête enregistrée
 const MS_TO_KTS := 1.0 / 0.514444
 
 var main: Node
@@ -37,15 +44,26 @@ var _g := PackedFloat32Array()
 var _g_end := 0.0
 var _g_score := 0.0             # temps (course, plus petit = mieux) ou moyenne nds (vitesse)
 var _g_key := ""
+var _gnp := NP                  # points par échantillon du fantôme chargé
+var _gst := STRIDE
 var _clock := 0.0
 var _own_clock := false
 var _ptr := 0
 var _shown := false
 
-var _mi: MeshInstance3D
-var _im: ImmediateMesh
-var _body: MeshInstance3D
 var _label: Label3D
+var _mat: ShaderMaterial
+# copie figée du joueur : planche (+ perso) dans le repère de la planche, gréement dans le repère
+# de la voile (amure, tête, point d'écoute)
+var _board_root: Node3D
+var _rider_root: Node3D
+var _sail_root: Node3D
+var _snap_key := ""
+var _snap_planing := false      # copie refaite une fois au planing (pose du perso plus belle)
+var _h0_head := Vector3.ZERO    # tête du perso dans le repère de la planche, à la copie
+var _s0_side := 1.0             # côté du perso à la copie (+1 = x local positif)
+var _side := 1.0
+var _pivot := Vector3(0, 0.1, 0.2)
 
 # suivi des modes
 var _race_phase := ""
@@ -53,35 +71,33 @@ var _race_cd := 0.0
 var _sr_phase := ""
 var _sr_runs := 0
 
+const GHOST_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_prepass_alpha, shadows_disabled, fog_disabled;
+uniform vec3 col = vec3(0.72, 0.88, 1.0);
+uniform float fade = 1.0;
+void fragment() {
+	float fr = 1.0 - abs(dot(normalize(NORMAL), normalize(VIEW)));
+	fr = fr * fr;
+	ALBEDO = col * (0.55 + 0.45 * fr) + vec3(0.25) * fr;
+	ALPHA = (0.2 + 0.45 * fr) * fade;
+}
+"""
+
 func _ready() -> void:
-	_im = ImmediateMesh.new()
-	_mi = MeshInstance3D.new()
-	_mi.mesh = _im
-	_mi.top_level = true
-	_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.vertex_color_use_as_albedo = true
-	mat.albedo_color = Color.WHITE
-	_mi.material_override = mat
-	add_child(_mi)
-	_body = MeshInstance3D.new()
-	var cap := CapsuleMesh.new()
-	cap.radius = 0.16
-	cap.height = 1.0
-	cap.radial_segments = 10
-	cap.rings = 3
-	_body.mesh = cap
-	_body.top_level = true
-	_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var bm := StandardMaterial3D.new()
-	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	bm.albedo_color = COL
-	_body.material_override = bm
-	add_child(_body)
+	var sh := Shader.new()
+	sh.code = GHOST_SHADER
+	_mat = ShaderMaterial.new()
+	_mat.shader = sh
+	_mat.set_shader_parameter("col", Vector3(COL.r, COL.g, COL.b))
+	_board_root = Node3D.new()
+	_board_root.top_level = true
+	add_child(_board_root)
+	_rider_root = Node3D.new()
+	_board_root.add_child(_rider_root)
+	_sail_root = Node3D.new()
+	_sail_root.top_level = true
+	add_child(_sail_root)
 	_label = Label3D.new()
 	_label.top_level = true
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -98,8 +114,8 @@ func _ready() -> void:
 
 func _show(on: bool) -> void:
 	_shown = on
-	_mi.visible = on
-	_body.visible = on
+	_board_root.visible = on
+	_sail_root.visible = on
 	_label.visible = on
 
 # --- Boucle ----------------------------------------------------------------------
@@ -232,14 +248,16 @@ func _end(score: float, better: bool) -> void:
 	_rec_on = false
 	if better and _rec.size() >= STRIDE * 5:
 		_g = _rec
+		_gnp = NP
+		_gst = STRIDE
 		_g_end = _rec[_rec.size() - STRIDE]
 		_g_score = score
 		_g_key = _key
 		_save(_key)
 		if main.hud != null and _kind == "race":
-			main.hud.notify("Fantôme enregistré : votre meilleur temps", "info")
+			main.hud.notify("Fantôme enregistré", "info")
 		elif main.hud != null:
-			main.hud.notify("Fantôme enregistré : votre meilleur run", "info")
+			main.hud.notify("Fantôme enregistré", "info")
 	_rec = PackedFloat32Array()
 
 func _sample(t: float, force: bool = false) -> void:
@@ -258,6 +276,12 @@ func _sample(t: float, force: bool = false) -> void:
 	if p.rider != null and p.rider.has_method("head_global"):
 		head = p.rider.head_global()
 	pts.append(head)
+	# eau sous la planche et sa normale (au moment de l'enregistrement)
+	var ws = p.get("_last_ws")
+	var wv: Vector4 = ws if ws is Vector4 else main.waves.sample(hb.origin.x, hb.origin.z, main.time_s)
+	var wp := Vector3(hb.origin.x, wv.x, hb.origin.z)
+	pts.append(wp)
+	pts.append(wp + Vector3(-wv.y, 1.0, -wv.z).normalized())
 	_rec.append(t)
 	for q in pts:
 		var l := _to_local(q)
@@ -285,7 +309,7 @@ func _save(key: String) -> void:
 	var f := FileAccess.open(_path(key), FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_var({"v": 1, "score": _g_score, "stride": STRIDE, "data": _g,
+	f.store_var({"v": 2, "score": _g_score, "stride": _gst, "data": _g,
 		"date": Time.get_datetime_string_from_system()})
 	f.close()
 
@@ -302,13 +326,19 @@ func _load(key: String) -> void:
 		return
 	var d = f.get_var()
 	f.close()
-	if not (d is Dictionary) or int(d.get("stride", 0)) != STRIDE:
+	if not (d is Dictionary):
+		return
+	var st := int(d.get("stride", 0))
+	if st != STRIDE and st != 1 + NP_V1 * 3:
 		return
 	var data = d.get("data")
-	if not (data is PackedFloat32Array) or data.size() < STRIDE * 2:
+	if not (data is PackedFloat32Array) or data.size() < st * 2:
 		return
 	_g = data
-	_g_end = _g[_g.size() - STRIDE]
+	_gst = st
+	@warning_ignore("integer_division")
+	_gnp = (st - 1) / 3
+	_g_end = _g[_g.size() - st]
 	_g_score = float(d.get("score", 0.0))
 
 ## Meilleur fantôme enregistré pour une clé (menu) : {score, date} ou {}.
@@ -326,38 +356,38 @@ static func info(key: String) -> Dictionary:
 # --- Lecture et dessin ----------------------------------------------------------------
 
 func _pt(i: int, k: int) -> Vector3:
-	var b := i * STRIDE + 1 + k * 3
+	var b := i * _gst + 1 + k * 3
 	return Vector3(_g[b], _g[b + 1], _g[b + 2])
 
 func _frame_at(t: float) -> Array:
 	@warning_ignore("integer_division")
-	var n := _g.size() / STRIDE
+	var n := _g.size() / _gst
 	if n < 2:
 		return []
 	t = clampf(t, _g[0], _g_end)
 	_ptr = clampi(_ptr, 0, n - 2)
-	while _ptr > 0 and _g[_ptr * STRIDE] > t:
+	while _ptr > 0 and _g[_ptr * _gst] > t:
 		_ptr -= 1
-	while _ptr < n - 2 and _g[(_ptr + 1) * STRIDE] <= t:
+	while _ptr < n - 2 and _g[(_ptr + 1) * _gst] <= t:
 		_ptr += 1
-	var t0 := _g[_ptr * STRIDE]
-	var t1 := _g[(_ptr + 1) * STRIDE]
+	var t0 := _g[_ptr * _gst]
+	var t1 := _g[(_ptr + 1) * _gst]
 	var k := clampf((t - t0) / maxf(t1 - t0, 1e-4), 0.0, 1.0)
 	var out: Array = []
-	for j in NP:
+	for j in _gnp:
 		out.append(_to_world(_pt(_ptr, j).lerp(_pt(_ptr + 1, j), k)))
 	return out
 
 ## Temps du fantôme à une distance donnée le long du couloir (écart en vitesse).
 func _ghost_time_at_u(u: float) -> float:
 	@warning_ignore("integer_division")
-	var n := _g.size() / STRIDE
+	var n := _g.size() / _gst
 	for i in range(1, n):
-		var u1 := _g[i * STRIDE + 1]
+		var u1 := _g[i * _gst + 1]
 		if u1 >= u:
-			var u0 := _g[(i - 1) * STRIDE + 1]
+			var u0 := _g[(i - 1) * _gst + 1]
 			var k := clampf((u - u0) / maxf(u1 - u0, 1e-4), 0.0, 1.0)
-			return lerpf(_g[(i - 1) * STRIDE], _g[i * STRIDE], k)
+			return lerpf(_g[(i - 1) * _gst], _g[i * _gst], k)
 	return -1.0
 
 func _draw_ghost() -> void:
@@ -367,72 +397,162 @@ func _draw_ghost() -> void:
 		if _shown:
 			_show(false)
 		return
+	_ensure_snapshot()
+	if _snap_key == "":
+		return
 	var f := _frame_at(_clock)
 	if f.is_empty():
 		_show(false)
 		return
+	_fit_waves(f)
 	# fondu à la fin
 	var a := 1.0 - clampf((_clock - _g_end) / HOLD_S, 0.0, 1.0)
-	var c := Color(COL, COL.a * a)
-	var cl := Color(COL_LINE, COL_LINE.a * a)
-	var o: Vector3 = f[0]
-	var nose: Vector3 = f[1]
-	var upp: Vector3 = f[2]
-	var fw := (nose - o).normalized()
-	var up := (upp - o)
-	up = (up - fw * up.dot(fw)).normalized()
-	var rt := fw.cross(up).normalized()
-	var cam := get_viewport().get_camera_3d()
-	var cam_p: Vector3 = cam.global_position if cam else o + Vector3(0, 5, 5)
-	_im.clear_surfaces()
-	_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	# planche : contour à 8 points (nez pointu, arrière carré), dessus et dessous
-	var outline := [[1.25, 0.0], [0.85, 0.22], [0.2, 0.33], [-0.6, 0.3], [-1.05, 0.22],
-		[-1.05, -0.22], [-0.6, -0.3], [0.2, -0.33], [0.85, -0.22]]
-	var top: Array = []
-	var bot: Array = []
-	for q in outline:
-		var b := o + fw * float(q[0]) + rt * float(q[1])
-		top.append(b + up * 0.06)
-		bot.append(b - up * 0.04)
-	var ct := o + up * 0.06
-	var cb := o - up * 0.04
-	for i in top.size():
-		var j := (i + 1) % top.size()
-		_tri(ct, top[i], top[j], c)
-		_tri(cb, bot[j], bot[i], c)
-		_tri(top[i], bot[i], bot[j], c)
-		_tri(top[i], bot[j], top[j], c)
-	# voile : triangle amure / tête / point d'écoute, mât et wishbone en traits
-	var tack: Vector3 = f[3]
-	var head: Vector3 = f[4]
-	var clew: Vector3 = f[5]
-	_tri(tack, head, clew, c)
-	_bar(tack, head, 0.035, cl, cam_p)
-	var boom0 := tack.lerp(head, 0.3)
-	_bar(boom0, clew, 0.03, cl, cam_p)
-	_bar(tack, clew, 0.012, cl, cam_p)
-	_bar(head, clew, 0.012, cl, cam_p)
-	_im.surface_end()
-	# corps : capsule des pieds à la tête
-	var hd: Vector3 = f[6]
-	var feet := o + up * 0.1 - fw * 0.35
-	var axis := hd - feet
-	var ln := axis.length()
-	if ln > 0.3:
-		var yb := axis / ln
-		var xb := yb.cross(fw)
-		if xb.length() < 0.1:
-			xb = yb.cross(rt)
-		xb = xb.normalized()
-		var zb := xb.cross(yb).normalized()
-		_body.global_transform = Transform3D(Basis(xb, yb * (ln / 1.0), zb), feet + axis * 0.5)
-		(_body.material_override as StandardMaterial3D).albedo_color = c
+	_mat.set_shader_parameter("fade", a)
+	var bt := _board_frame(f[0], f[1], f[2])
+	# côté du perso (amure) : la tête enregistrée dit de quel côté de la planche il se tient
+	var hl: Vector3 = bt.affine_inverse() * (f[6] as Vector3)
+	if hl.x > SIDE_HYST:
+		_side = 1.0
+	elif hl.x < -SIDE_HYST:
+		_side = -1.0
+	var mirror := _side != _s0_side
+	if mirror:
+		bt.basis = bt.basis * Basis.from_scale(Vector3(-1, 1, 1))
+		hl.x = -hl.x
+	_board_root.global_transform = bt
+	# perso : pivote autour des pieds pour que sa tête suive la tête enregistrée
+	var v0 := _h0_head - _pivot
+	var v1 := hl - _pivot
+	var ax := v0.cross(v1)
+	if ax.length() > 1e-4 and v0.length() > 0.3 and v1.length() > 0.3:
+		var ang := minf(v0.angle_to(v1), LEAN_MAX)
+		var rb := Basis(ax.normalized(), ang)
+		_rider_root.transform = Transform3D(rb, _pivot - rb * _pivot)
+	else:
+		_rider_root.transform = Transform3D.IDENTITY
+	# gréement : repère amure / tête / point d'écoute (creux de l'autre côté si miroir)
+	var st := _sail_frame(f[3], f[4], f[5])
+	if mirror:
+		st.basis = st.basis * Basis.from_scale(Vector3(1, 1, -1))
+	_sail_root.global_transform = st
 	if not _shown:
 		_show(true)
-	_label.global_position = hd + Vector3(0, 0.7, 0)
+	_label.global_position = (f[6] as Vector3) + Vector3(0, 0.7, 0)
 	_label.modulate = Color(1, 1, 1, 0.85 * a)
 	_label.text = _label_text()
+
+## Recale le fantôme sur les vagues actuelles : même trace horizontale, hauteur au-dessus de
+## l'eau et assiette par rapport à l'eau conservées (un saut reste un saut). Une lecture de
+## WaveField par image.
+func _fit_waves(f: Array) -> void:
+	if main.get("waves") == null:
+		return
+	var c: Vector3 = f[0]
+	var w_rec: float
+	var n0: Vector3
+	if f.size() >= 9:
+		w_rec = (f[7] as Vector3).y
+		n0 = ((f[8] as Vector3) - (f[7] as Vector3)).normalized()
+	else:
+		# ancien fantôme : planche supposée posée sur l'eau, dessus de planche = normale
+		w_rec = c.y
+		n0 = ((f[2] as Vector3) - c).normalized()
+	var ws: Vector4 = main.waves.sample(c.x, c.z, float(main.time_s))
+	var n1 := Vector3(-ws.y, 1.0, -ws.z).normalized()
+	var dy := ws.x - w_rec
+	# en l'air, l'assiette ne suit plus l'eau
+	var k := 1.0 - smoothstep(0.4, 2.0, c.y - w_rec)
+	var q := Quaternion.IDENTITY
+	if n0.dot(n1) < 0.99999 and k > 0.0:
+		q = Quaternion.IDENTITY.slerp(Quaternion(n0, n1), k)
+	for i in f.size():
+		var pt: Vector3 = f[i]
+		f[i] = c + q * (pt - c) + Vector3(0.0, dy, 0.0)
+
+## Repère de la planche depuis centre / nez / dessus (= transform du hull du joueur).
+static func _board_frame(o: Vector3, nose: Vector3, upp: Vector3) -> Transform3D:
+	var fw := (nose - o).normalized()
+	var up := upp - o
+	up = (up - fw * up.dot(fw)).normalized()
+	var rt := fw.cross(up).normalized()
+	return Transform3D(Basis(rt, up, -fw), o)
+
+## Repère de la voile : y le long du mât, x vers le point d'écoute, origine à l'amure.
+static func _sail_frame(tack: Vector3, head: Vector3, clew: Vector3) -> Transform3D:
+	var y := (head - tack).normalized()
+	var x := clew - tack
+	x = (x - y * x.dot(y)).normalized()
+	return Transform3D(Basis(x, y, x.cross(y)), tack)
+
+## Copie figée du matériel et du perso du joueur (une fois par équipement, refaite une fois au
+## planing pour la pose). Maillages statiques partagés, voile et perso copiés (la voile du joueur
+## est reconstruite chaque image, le perso est cuit depuis son squelette).
+func _ensure_snapshot() -> void:
+	var p = main.player
+	if p == null or p.hull == null or p.rig == null:
+		return
+	var key := "%d_%d" % [p.board.get_instance_id() if p.board else 0, p.rig.get_instance_id()]
+	var planed: bool = float(p.planing) > 0.6 and bool(p.hooked)
+	if key == _snap_key and (_snap_planing or not planed):
+		return
+	if key != _snap_key:
+		_snap_planing = false
+	if planed:
+		_snap_planing = true
+	_snap_key = key
+	for r: Node3D in [_rider_root, _sail_root]:
+		for c in r.get_children():
+			c.queue_free()
+	for c in _board_root.get_children():
+		if c != _rider_root:
+			c.queue_free()
+	var hb: Transform3D = p.hull.global_transform
+	var b0 := _board_frame(hb.origin, hb * Vector3(0, 0, -1.25), hb * Vector3(0, 0.6, 0))
+	var b0i := b0.affine_inverse()
+	var tri: PackedVector3Array = p.rig.sail_tri()
+	var s0i := _sail_frame(tri[0], tri[1], tri[2]).affine_inverse()
+	var head: Vector3 = p.rider.head_global() if p.rider != null and p.rider.has_method("head_global") \
+		else hb * Vector3(0, 1.7, 0.3)
+	_h0_head = b0i * head
+	_s0_side = 1.0 if _h0_head.x >= 0.0 else -1.0
+	_side = _s0_side
+	_pivot = Vector3(_h0_head.x * 0.4, 0.1, _h0_head.z)
+	for n in p.hull.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null or not mi.is_visible_in_tree():
+			continue
+		var in_rig: bool = p.rig.is_ancestor_of(mi)
+		var in_rider: bool = p.rider != null and p.rider.is_ancestor_of(mi)
+		var mesh: Mesh = mi.mesh
+		if mi.skin != null or not mi.skeleton.is_empty():
+			mesh = mi.bake_mesh_from_current_skeleton_pose()
+		elif in_rig:
+			mesh = _copy_mesh(mi.mesh)
+		if mesh == null:
+			continue
+		var g := MeshInstance3D.new()
+		g.mesh = mesh
+		g.material_override = _mat
+		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		g.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		if in_rig:
+			_sail_root.add_child(g)
+			g.transform = s0i * mi.global_transform
+		elif in_rider:
+			_rider_root.add_child(g)
+			g.transform = b0i * mi.global_transform
+		else:
+			_board_root.add_child(g)
+			g.transform = b0i * mi.global_transform
+
+## Copie des surfaces d'un maillage reconstruit en continu (voile, espars).
+static func _copy_mesh(src: Mesh) -> Mesh:
+	if not (src is ArrayMesh):
+		return src
+	var out := ArrayMesh.new()
+	for i in src.get_surface_count():
+		out.add_surface_from_arrays(src.surface_get_primitive_type(i), src.surface_get_arrays(i))
+	return out
 
 func _label_text() -> String:
 	if _kind == "speed":
@@ -449,22 +569,4 @@ func _label_text() -> String:
 	return "FANTÔME  ·  " + ("%d:%04.1f" % [m, _g_score - m * 60.0]).replace(".", ",")
 
 func _loaded_ok() -> bool:
-	return _g.size() >= STRIDE * 2
-
-func _tri(a: Vector3, b: Vector3, c2: Vector3, col: Color) -> void:
-	_im.surface_set_color(col)
-	_im.surface_add_vertex(a)
-	_im.surface_set_color(col)
-	_im.surface_add_vertex(b)
-	_im.surface_set_color(col)
-	_im.surface_add_vertex(c2)
-
-## Trait épais (bande tournée vers la caméra).
-func _bar(a: Vector3, b: Vector3, w: float, col: Color, cam_p: Vector3) -> void:
-	var d := b - a
-	var s := d.cross(cam_p - (a + b) * 0.5)
-	if s.length() < 1e-5:
-		return
-	s = s.normalized() * w
-	_tri(a - s, a + s, b + s, col)
-	_tri(a - s, b + s, b - s, col)
+	return _g.size() >= _gst * 2

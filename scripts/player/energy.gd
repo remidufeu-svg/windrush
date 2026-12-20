@@ -1,7 +1,7 @@
 class_name Energy
 extends RefCounted
-## Énergie de court terme du planchiste (0..1), active en mode libre, VAGUE et FREESTYLE
-## (pas en course, VITESSE ni STORM CHALLENGE).
+## Énergie de court terme du planchiste (0..1), active dans TOUS les modes de jeu (remi 13 déc.) :
+## libre, course, VITESSE, VAGUE, FREESTYLE, STORM CHALLENGE, écran partagé.
 ## - Remonte toute seule en naviguant, plus lentement dans l'eau, pas en l'air.
 ## - Se gagne avec les trucs stylés (figures, boosts, records).
 ## - Se perd en chute, au R (retour au départ), en pompant, et pendant les figures :
@@ -10,16 +10,16 @@ extends RefCounted
 ##   plus de figure au sol tant qu'on n'a pas récupéré.
 ## - Haute : appel de saut un peu plus fort.
 
-const REGEN := 0.065          # /s en naviguant (vide -> plein ~15 s)
-const REGEN_WATER := 0.03     # /s dans l'eau
-const REGEN_DELAY := 1.4      # s sans recharge après une dépense
-const FALL_COST := 0.22
-const CATAPULT_COST := 0.3
-const RESTART_COST := 0.15
-const PUMP_COST := 0.045
-const AIR_TRICK_DRAIN := 0.2  # /s tant qu'on tient une figure en l'air
-const MOVE_COST := 0.2        # figure au sol (FREESTYLE)
-const MOVE_REPEAT := 0.1      # en plus si c'est la même que la précédente
+const REGEN := 0.05           # /s en naviguant (vide -> plein ~20 s)
+const REGEN_WATER := 0.02     # /s dans l'eau
+const REGEN_DELAY := 2.2      # s sans recharge après une dépense
+const FALL_COST := 0.3
+const CATAPULT_COST := 0.4
+const RESTART_COST := 0.2
+const PUMP_COST := 0.085
+const AIR_TRICK_DRAIN := 0.32 # /s tant qu'on tient une figure en l'air
+const MOVE_COST := 0.28       # figure au sol (FREESTYLE)
+const MOVE_REPEAT := 0.14     # en plus si c'est la même que la précédente
 const EXHAUST_OUT := 0.3      # à bout de souffle jusqu'à ce niveau
 const GASP_EVERY := 2.6       # s entre deux souffles forts
 
@@ -38,11 +38,18 @@ func _init(p: Node3D) -> void:
 ## Contexte de jeu : énergie active ou non ; remise à plein quand on change de mode.
 func _context() -> String:
 	var m: Node = _p.main
-	if m == null or str(m.get("mode")) != "free" or bool(m.get("storm")):
+	if m == null:
 		return ""
+	var md := str(m.get("mode"))
+	if md == "race":
+		return "race"
+	if md != "free":
+		return ""     # menu, matériel...
+	if bool(m.get("storm")):
+		return "storm"
 	var d: Node = m.get("disc")
 	if d != null and d.is_active():
-		return "" if d.id == "speed" else str(d.id)
+		return str(d.id)
 	return "free"
 
 func tick(dt: float) -> void:
@@ -105,9 +112,9 @@ func pumped() -> void:
 	pump_t = 0.0
 	spend(PUMP_COST)
 
-## Efficacité du pompage (1 plein, ~0,3 vide).
+## Efficacité du pompage (1 plein, quasi nulle presque vide ; à bout de souffle on ne pompe plus).
 func pump_k() -> float:
-	return lerpf(0.3, 1.0, smoothstep(0.0, 0.4, value)) if on else 1.0
+	return lerpf(0.05, 1.0, smoothstep(0.0, 0.5, value)) if on else 1.0
 
 ## Vitesse des rotations en l'air : plus lentes à énergie basse (figures plus risquées).
 func air_k() -> float:

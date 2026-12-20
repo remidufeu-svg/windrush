@@ -148,14 +148,14 @@ func open() -> void:
 		"mouse": Input.mouse_mode,
 		"hud": hud.visible if hud else false,
 		"dof_q": RenderingServer.DOF_BLUR_QUALITY_MEDIUM,
-		"contrast": post_mat.get_shader_parameter("contrast") if post_mat else 1.07,
-		"saturation": post_mat.get_shader_parameter("saturation") if post_mat else 1.04,
+		"contrast": post_mat.get_shader_parameter("contrast") if post_mat else 1.15,
+		"saturation": post_mat.get_shader_parameter("saturation") if post_mat else 0.98,
 		"vignette_on": post_mat.get_shader_parameter("vignette_on") if post_mat else 1.0,
 	}
 	if _saved["contrast"] == null:
-		_saved["contrast"] = 1.07
+		_saved["contrast"] = 1.15
 	if _saved["saturation"] == null:
-		_saved["saturation"] = 1.04
+		_saved["saturation"] = 0.98
 	if _saved["vignette_on"] == null:
 		_saved["vignette_on"] = 1.0
 	if hud:
@@ -809,6 +809,7 @@ func _draw_panel(vs: Vector2, s: float) -> void:
 		"Maj  rapide   Souris  regarder   Molette  focale",
 		"Flèches  choisir et régler   %s  planchiste   Clic droit  centre" % _key(KEY_F),
 		"Entrée ou clic  photo   %s  masquer   %s  quitter" % [_key(KEY_H), _key(KEY_P)],
+		"Ctrl+K  Studio Mode (vidéo)",
 	]
 	var hint_h := 24.0 * s
 	var h := pad + 44.0 * s + _rows.size() * row_h + 34.0 * s + hints.size() * hint_h + pad

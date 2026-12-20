@@ -17,12 +17,17 @@ const MS_TO_KTS := 1.0 / 0.514444
 const ENV := {
 	"speed": {"level": 5, "kts": 27.0, "gust": 12.0, "swell": 0.12, "shore": false, "sail": 0.0},
 	# remi 20h58 : avec autant de vent, la mer est forcément hachée : plein clapot par-dessus
-	"wave": {"level": 5, "kts": 24.0, "gust": 22.0, "swell": 2.1, "shore": true, "sail": 5.0,
-		"chop": 1.15, "surf": 2.4},
+	# remi 17 déc. : "de vraies vagues, plus d'écume, du vrai relief" -> houle 2,1 -> 2,8 m,
+	# vagues de bord x1,35, clapot un peu plus fort (réglage à valider en jeu)
+	# remi 19 déc. : "encore plus grosses, encore plus le bordel" -> houle 3,8 m, vagues de bord x1,4,
+	# clapot x1,5 (plus de chaos, rafales plus marquées)
+	"wave": {"level": 5, "kts": 24.0, "gust": 26.0, "swell": 3.8, "shore": true, "sail": 5.0,
+		"chop": 1.9, "surf": 4.5},
 	"freestyle": {"level": 4, "kts": 19.0, "gust": 10.0, "swell": 1.9, "shore": false, "sail": 0.0,
 		"chop": 1.1},
 }
-const TITLES := {"speed": "VITESSE", "wave": "VAGUE ET FREESTYLE", "freestyle": "FREESTYLE"}
+## remi 12 déc. : VITESSE renommée SPEED, la manche vague et figures WAVES
+const TITLES := {"speed": "SPEED", "wave": "WAVES", "freestyle": "FREESTYLE"}
 
 var main: Node
 var id := ""
@@ -171,7 +176,7 @@ func _apply_env(e: Dictionary) -> void:
 	if main.ocean:
 		main.ocean.update_waves()
 	var sail: float = e.sail
-	if sail > 0.0 and main.player:
+	if sail > 0.0 and main.player and not main.player.is_wing():
 		main.player.area = sail
 		main.player.rig.configure(sail, Settings.outhaul, Settings.sail_model)
 	elif main.player:

@@ -10,7 +10,7 @@ const CFG_PATH := "user://reglages.cfg"
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "moment", "board_model", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -25,13 +25,32 @@ var mast_foot := 0.5
 ## Modèles : planche "slalom" (de base) ou "rocket" (BABOU STARSHIPS, pro) ;
 ## voile "slalom" (de base) ou "race" (voile course, pro).
 var board_model := "slalom"
+## Volume de la planche (L) ; 0 = volume habituel du modèle (Gear.BOARD_VOLUMES / snap_volume).
+var board_l := 0.0
+## Aile avant du foil (cm²), planche "foil" seulement (Gear.FOIL_SIZES).
+var foil_cm2 := 1750.0
+## Wingfoil (MY RACK) : 0 = réglé seul selon le vent (WingMode.gear_for), sinon le choix du joueur.
+var wing_m2 := 0.0           # surface de la wing (m²)
+var wing_board_l := 0.0      # volume de la planche (L)
+var wing_foil_cm2 := 0.0     # aile avant du foil (cm²)
 var sail_model := "slalom"
-var rider_kg := 75.0          # poids du planchiste (kg), écran Matériel
+var rider_kg := 75.0          # poids du planchiste (kg) : saisi au premier lancement, puis Réglages > Jeu
+var rider_kg_set := false     # poids déjà saisi (sinon la page POIDS s'ouvre avant les modes)
+## Hauteur du wishbone : 0 = bas (contrôle, poids sur la planche), 1 = haut (puissance, déjauge tôt).
+var boom_h := 0.5
 ## Son : musique des menus et sons du jeu (ambiance, effets, interface), coupables dans Réglages.
 var music_on := true
 var sound_on := true
 ## Langue de l'interface : "fr" ou "en" (Réglages). Premier lancement : français si le système est en français.
 var lang := "fr" if OS.get_locale_language() == "fr" else "en"
+## Volumes (0..1) : général (bus Master), musique (bus Musique), effets et ambiance.
+var vol_master := 1.0
+var vol_music := 1.0
+var vol_sfx := 1.0
+## Jeu (Réglages > JEU) : vitesse maximum du planchiste en nœuds (0 = illimitée),
+## énergie illimitée (la jauge reste pleine).
+var max_speed_kts := 0.0
+var energy_inf := false
 var _lang_tr: Translation = null
 
 ## Vent moyen en nœuds.
@@ -75,7 +94,12 @@ var q := {
 	"shadows": true,
 	"ssao": false,
 	"glow": true,
+	"photo_fx": true,           # MASTER : effets photoréalistes (exposition auto, percées, étalonnage, rides FFT, nuages 3D, embruns, gouttes). Faux = jeu « sans effets » (avant/après)
+	"auto_exposure": true,      # exposition automatique (plage étroite, SkyEnv.AE_*)
 	"grading": true,            # étalonnage couleur
+	"img_brightness": 1.0,      # Réglages > Image : luminosité (Environment.adjustment_brightness), 0,7 à 1,4
+	"img_contrast": 1.0,        # contraste, multiplie l'étalonnage météo (SkyEnv._apply_light)
+	"img_saturation": 1.0,      # saturation, multiplie l'étalonnage météo
 	"vignette": true,
 	"grain": true,
 	"chromatic": true,
@@ -86,19 +110,34 @@ var q := {
 	"rider": true,
 	"props": true,
 	"rocks_detail": false,      # rochers en granit détaillés (sinon blocs low poly, plus léger)
+	"veg_trees": true,          # Porz Gwenn : pins et bosquets de petits arbres
+	"veg_bush": true,           # Porz Gwenn : maquis et ajoncs
+	"shore_blocks": true,       # Porz Gwenn : chaos de blocs au pied des îles
+	"veg_mass": true,          # Porz Gwenn : feuillus massifs (dômes sans tronc, le couvert boisé)
+	"veg_oyat": true,          # Porz Gwenn : oyats des dunes et du haut de plage
+	"veg_debris": true,        # Porz Gwenn : branchages secs et petits troncs échoués
+	"rocks_coast": true,       # Porz Gwenn : rochers de la côte (scans en 3 niveaux de détail)
 	"msaa": 0,                  # 0 off, 1 2x, 2 4x : lisse les arêtes (mât, wishbone, rails, bouts)
 	"fxaa": true,
 	"taa": false,
 	"render_scale": 0.8,
+	"render_auto": true,        # résolution dynamique : baisse l'échelle de rendu quand le GPU sature
+	"cloud_shadows": true,      # ombres des nuages sur la mer
+	"gfx_preset": 2,            # préréglage graphique : 0 bas, 1 moyen, 2 haut, 3 élevé, -1 personnalisé
 	"vsync": true,
 	"fullscreen": true,
 	"show_fps": true,
+	"hud_mode": 0,              # interface en jeu : 0 complète, 1 épurée, 2 masquée (touche I)
 	"weather_fx": true,        # pluie, embruns arrachés, gouttes sur l'objectif
 	"sun_rays": true,          # rayons de soleil
 	"droplets": true,          # gouttelettes autour de la planche
 	"ai_free": true,           # planchistes IA en balade libre (FREE)
+	"foil_keep": "",           # Foil Race : planche du joueur avant la course ("modèle|litres"), remise après
 	"ai_race": 2,              # adversaires IA en course : 0 aucun, 1 facile, 2 moyen, 3 difficile
 	"ai_n": 5,                 # nombre de planchistes IA par map (0 à 12) ; remplace l'ancienne clé ai_count (11)
+	"tt_deg": 60.0,            # table top en saut : angle de la planche par rapport à la voile (20 à 130°, 90+ = dessus vers le sol)
+	"wing_heel": 1.0,          # wingfoil : intensité de la gîte au vent de la planche (0 à 2)
+	"fin_whistle": false,      # sifflement de l'aileron au planing (le foil garde le sien)
 	# Debug (F3) : couper un bloc entier pour trouver ce qui rame. Jamais sauvegardés.
 	"dbg_ocean": true,
 	"dbg_terrain": true,
@@ -114,12 +153,30 @@ var q := {
 ## Valeurs par défaut (copie prise avant la lecture du fichier) : « Tout remettre ».
 var q_defaults := {}
 ## Clés que « Tout couper » ne touche pas.
-const CUT_KEEP := ["show_fps", "fullscreen", "render_scale", "fxaa"]
+const CUT_KEEP := ["hud_mode", "show_fps", "fullscreen", "render_scale", "fxaa", "photo_fx"]
+## Valeurs imposées par photo_fx = false (sans toucher aux réglages sauvegardés) : tout ce qui a été
+## ajouté pour le photoréalisme ou qui est purement cosmétique. Lues via get_q() / qv().
+const FX_OFF := {
+	"auto_exposure": false, "glow": false, "grading": false, "vignette": false, "grain": false,
+	"chromatic": false, "speed_lines": false, "sun_rays": false, "ocean_sss": false, "ocean_micro": false,
+	"ocean_caustics": false, "gust_patches": false, "cloud_shadows": false, "clouds_hq": false,
+	"rig_reflect": false, "embruns": false, "droplets": false, "spray": false, "ssao": false,
+	"volumetric_fog": false, "ocean_ssr": false,
+}
+## Vrai quand les effets photoréalistes sont actifs (réglage unique, Réglages > Graphismes).
+func fx() -> bool:
+	return bool(q.get("photo_fx", true))
+## Valeur d'une clé q avec le réglage maître appliqué.
+func qv(key: String, default = null):
+	if not fx() and FX_OFF.has(key):
+		return FX_OFF[key]
+	return q.get(key, default)
 
 func _ready() -> void:
 	q_defaults = q.duplicate()
 	load_cfg()
 	_apply_lang()
+	apply_audio()
 	_setup_inputs()
 
 func wind_ms() -> float:
@@ -143,8 +200,84 @@ func set_value(key: String, v) -> void:
 		_setup_inputs()
 	if key == "lang":
 		_apply_lang()
+	if key.begins_with("vol_"):
+		apply_audio()
+	# toucher un réglage graphique à la main : le préréglage devient « personnalisé »
+	if key != "gfx_preset" and _preset_keys().has(key) and int(q.get("gfx_preset", -1)) >= 0:
+		if GFX_PRESETS[int(q["gfx_preset"])].get(key) != v:
+			q["gfx_preset"] = -1
 	changed.emit(key)
 	save_cfg()
+
+# --- Préréglages graphiques ----------------------------------------------------
+## Du plus léger au plus beau. Les postes les plus chers sautent d'abord (mesures du fil perfs) :
+## nombre de pixels (échelle de rendu), ombres, détail de la mer, réfraction et caustiques,
+## rayons de soleil (calculés à la résolution de l'écran), reflets, SSAO, brouillard volumétrique.
+const PRESET_NAMES := ["Bas", "Moyen", "Haut", "Élevé"]
+const GFX_PRESETS := [
+	{ # BAS : tourne sur un petit portable
+		"render_scale": 0.6, "render_auto": true, "ocean_detail": 0, "shadows": false, "ssao": false,
+		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": false, "ocean_caustics": false,
+		"ocean_sss": false, "ocean_micro": false, "rig_reflect": false, "breakers_3d": false,
+		"clouds": true, "clouds_hq": false, "cloud_shadows": false, "sun_rays": false, "glow": false, "auto_exposure": false,
+		"rocks_detail": false, "msaa": 0, "taa": false, "fxaa": true, "grain": false, "chromatic": false,
+		"droplets": false, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": false, "shore_blocks": false,
+		"veg_mass": true, "veg_oyat": false, "veg_debris": false, "rocks_coast": true,
+	},
+	{ # MOYEN
+		"render_scale": 0.7, "render_auto": true, "ocean_detail": 1, "shadows": true, "ssao": false,
+		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": true, "ocean_caustics": false,
+		"ocean_sss": true, "ocean_micro": true, "rig_reflect": false, "breakers_3d": true,
+		"clouds": true, "clouds_hq": false, "cloud_shadows": true, "sun_rays": false, "glow": true, "auto_exposure": true,
+		"rocks_detail": false, "msaa": 0, "taa": false, "fxaa": true, "grain": true, "chromatic": true,
+		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
+		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,
+	},
+	{ # HAUT : réglages d'origine du jeu
+		"render_scale": 0.8, "render_auto": true, "ocean_detail": 1, "shadows": true, "ssao": false,
+		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": true, "ocean_caustics": true,
+		"ocean_sss": true, "ocean_micro": true, "rig_reflect": true, "breakers_3d": true,
+		"clouds": true, "clouds_hq": false, "cloud_shadows": true, "sun_rays": true, "glow": true, "auto_exposure": true,
+		"rocks_detail": false, "msaa": 0, "taa": false, "fxaa": true, "grain": true, "chromatic": true,
+		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
+		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,
+	},
+	{ # ÉLEVÉ : grosse carte graphique
+		"render_scale": 1.0, "render_auto": true, "ocean_detail": 2, "shadows": true, "ssao": true,
+		"volumetric_fog": false, "ocean_ssr": true, "ocean_refraction": true, "ocean_caustics": true,
+		"ocean_sss": true, "ocean_micro": true, "rig_reflect": true, "breakers_3d": true,
+		"clouds": true, "clouds_hq": true, "cloud_shadows": true, "sun_rays": true, "glow": true, "auto_exposure": true,
+		"rocks_detail": true, "msaa": 1, "taa": false, "fxaa": true, "grain": true, "chromatic": true,
+		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
+		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,
+	},
+]
+
+static func _preset_keys() -> Dictionary:
+	return GFX_PRESETS[2]
+
+## Applique un préréglage graphique (0 bas .. 3 élevé) d'un coup.
+func apply_preset(i: int) -> void:
+	i = clampi(i, 0, GFX_PRESETS.size() - 1)
+	for k in GFX_PRESETS[i]:
+		q[k] = GFX_PRESETS[i][k]
+	q["gfx_preset"] = i
+	changed.emit("all")
+	save_cfg()
+
+## Volumes des bus (créés par sfx.gd : on rappelle aussi après sa construction).
+func apply_audio() -> void:
+	var m := AudioServer.get_bus_index("Master")
+	if m != -1:
+		AudioServer.set_bus_volume_db(m, linear_to_db(maxf(vol_master, 0.0001)))
+	# musique : décalage par rapport au -2 dB posé par sfx.gd
+	var mu := AudioServer.get_bus_index("Musique")
+	if mu != -1:
+		AudioServer.set_bus_volume_db(mu, -2.0 + linear_to_db(maxf(vol_music, 0.0001)))
+	for b in ["Effets", "Vent", "Interface"]:
+		var i := AudioServer.get_bus_index(b)
+		if i != -1:
+			AudioServer.set_bus_volume_db(i, linear_to_db(maxf(vol_sfx, 0.0001)))
 
 ## Debug : coupe tout ce qui coûte (vsync aussi, pour voir les vrais fps).
 func cut_all() -> void:
@@ -169,7 +302,7 @@ func restore_all() -> void:
 	save_cfg()
 
 func get_q(key: String):
-	return q.get(key)
+	return qv(key)
 
 func save_cfg() -> void:
 	var c := ConfigFile.new()
@@ -185,6 +318,8 @@ func save_cfg() -> void:
 func load_cfg() -> void:
 	var c := ConfigFile.new()
 	if c.load(CFG_PATH) != OK:
+		# premier lancement : préréglage graphique choisi d'après la carte graphique
+		_first_launch_preset()
 		return
 	for k in GAME_KEYS:
 		if c.has_section_key("jeu", k):
@@ -197,6 +332,68 @@ func load_cfg() -> void:
 			q[k] = c.get_value("graphismes", k)
 	if old_q:
 		save_cfg.call_deferred()
+
+## Premier lancement (aucun fichier de réglages) : applique le préréglage adapté à la carte graphique.
+func _first_launch_preset() -> void:
+	var i := detect_gfx_preset()
+	for k in GFX_PRESETS[i]:
+		q[k] = GFX_PRESETS[i][k]
+	q["gfx_preset"] = i
+	print("[graphismes] carte : %s -> préréglage %s" % [RenderingServer.get_video_adapter_name(), PRESET_NAMES[i]])
+	save_cfg.call_deferred()
+
+## Estime le préréglage (0 Bas, 1 Moyen, 2 Haut, 3 Élevé) d'après le nom et le type de la carte
+## graphique. Prudent : la résolution dynamique rattrape les cas limites.
+static func detect_gfx_preset() -> int:
+	var nm := RenderingServer.get_video_adapter_name().to_lower()
+	if nm == "":
+		return 1
+	for bad in ["llvmpipe", "swiftshader", "software", "basic render", "microsoft", "offscreen"]:
+		if nm.contains(bad):
+			return 0
+	var n := 0
+	var rx := RegEx.new()
+	rx.compile("(\\d{3,4})")
+	var m := rx.search(nm)
+	if m != null:
+		n = int(m.get_string(1))
+	var t := n % 1000
+	if nm.contains("rtx"):
+		# 20xx/30xx/40xx/50xx : le dernier chiffre de série (50, 60, 70, 80, 90) donne le niveau
+		@warning_ignore("integer_division")
+		var gen := n / 1000
+		if t >= 80 or (t >= 70 and gen >= 4):
+			return 3
+		if t >= 60:
+			return 2
+		return 1
+	if nm.contains("gtx"):
+		if n >= 1070 and n < 1100:
+			return 2
+		if n in [1060, 1650, 1660]:
+			return 1
+		return 0
+	if nm.contains("radeon") or nm.contains("amd"):
+		if nm.contains(" rx ") or nm.contains("rx "):
+			if n >= 6800:
+				return 3
+			if n >= 5600:
+				return 2
+			return 1
+		if nm.contains("780m") or nm.contains("890m") or nm.contains("8060s") or nm.contains("8050s"):
+			return 1
+		return 0
+	if nm.contains("arc"):
+		if n >= 750:
+			return 2
+		return 1 if n >= 380 else 0
+	if nm.contains("intel") or nm.contains("uhd") or nm.contains("iris") or nm.contains("hd graphics"):
+		return 0
+	if nm.contains("apple") or nm.begins_with("m1") or nm.begins_with("m2") or nm.begins_with("m3") or nm.begins_with("m4"):
+		return 2
+	if nm.contains("adreno") or nm.contains("mali") or nm.contains("powervr"):
+		return 0
+	return 1 if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_DISCRETE_GPU else 0
 
 ## Langue : traduction anglaise (scripts/core/lang_en.gd) chargée une fois, locale fr ou en.
 ## Les Label/Button se retraduisent seuls ; les dessins (_draw) sont relancés.
@@ -217,6 +414,8 @@ func _apply_lang() -> void:
 const STEER_ACTIONS := ["abattre", "lofer", "border", "deborder", "gauche", "droite"]
 
 func _setup_inputs() -> void:
+	# un seul schéma (remi, 12 déc.) : flèches et ZQSD font la même chose, plus de choix « classique »
+	controls = "fleches"
 	for a in STEER_ACTIONS:
 		_ensure(a)
 		InputMap.action_erase_events(a)
@@ -241,6 +440,10 @@ func _setup_inputs() -> void:
 	if not InputMap.has_action("derriere"):
 		_phys("derriere", [KEY_V])
 		_joy_btn("derriere", JOY_BUTTON_RIGHT_STICK)
+	# interface en jeu : I (complète / épurée / masquée), clic du stick gauche
+	if not InputMap.has_action("interface"):
+		_phys("interface", [KEY_I])
+		_joy_btn("interface", JOY_BUTTON_LEFT_STICK)
 	if InputMap.has_action("saut") and not InputMap.action_get_events("saut").is_empty():
 		return
 	_phys("saut", [KEY_SPACE])

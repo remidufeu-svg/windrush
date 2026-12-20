@@ -61,7 +61,8 @@ func label() -> String:
 	return n
 
 func _lvl() -> int:
-	return clampi(level + _offset, mini(min_level, level), LEVELS.size() - 1)
+	# la dérive ne change plus de niveau (ciel, houle) : elle module le vent de ±8 % (_target)
+	return clampi(level, 0, LEVELS.size() - 1)
 
 ## Niveau choisi dans le menu : on y va tout de suite.
 func set_level(l: int) -> void:
@@ -75,6 +76,17 @@ func set_level(l: int) -> void:
 	for k in cur:
 		cur[k] = t[k]
 	_push(true)
+
+## Applique tout de suite le ciel et la météo cibles (réglage « ciel » ou niveau changé dans les
+## réglages, Ciné Studio) : sans ça, couverture / ciel sombre / pluie rejoignaient la cible avec
+## les constantes de temps du lissage (8 à 45 s), par à-coups.
+func snap() -> void:
+	var t := _target()
+	for k in cur:
+		cur[k] = t[k]
+	_push(true)
+	if main != null and main.sky != null:
+		main.sky.boost_radiance(2.0)
 
 ## Vent réglé à la main (prévisions) : on garde ces chiffres et on prend l'aspect du niveau le plus proche.
 func adopt_manual() -> void:
@@ -105,9 +117,12 @@ func _nearest(kts: float) -> int:
 
 func _target() -> Dictionary:
 	var L: Dictionary = LEVELS[_lvl()]
-	var base_kts: float = _custom.get("kts", L.kts) if _offset == 0 else L.kts
-	var base_gust: float = _custom.get("gust", L.gust) if _offset == 0 else L.gust
-	var base_swell: float = _custom.get("swell", L.swell) if _offset == 0 else L.swell
+	var base_kts: float = _custom.get("kts", L.kts)
+	var base_gust: float = _custom.get("gust", L.gust)
+	var base_swell: float = _custom.get("swell", L.swell)
+	# dérive lente : ±8 % autour du vent choisi (avant : un niveau de Beaufort entier, 18 -> 24 nds)
+	var off := _offset if (_offset > 0 or level > min_level) else 0
+	base_kts *= 1.0 + 0.08 * float(off)
 	var g := maxf(grain_k, storm)
 	var cover: float = lerpf(L.cover, 1.0, g)
 	var dark: float = lerpf(L.dark, maxf(L.dark, 0.72) + 0.12, g)
@@ -130,8 +145,8 @@ func _target() -> Dictionary:
 		dark = lerpf(0.0, 0.35, grain_k)
 		rn = 0.0
 	return {
-		"kts": base_kts * (1.0 + 0.35 * g),
-		"gust": minf(base_gust + 15.0 * g, 35.0),
+		"kts": base_kts * (1.0 + 0.15 * g),     # grain : +15 % (avant +35 %)
+		"gust": minf(base_gust + 6.0 * g, 35.0),
 		"swell": base_swell,
 		"cover": cover,
 		"dark": dark,
@@ -176,6 +191,8 @@ func tick(dt: float, cam: Camera3D) -> void:
 	if _push_t <= 0.0:
 		_push_t = 0.25
 		_push(false)
+	else:
+		_push_sky(false)
 	_follow(cam)
 
 ## Envoie les valeurs au vent, à la mer, au ciel et à la lumière.
@@ -192,9 +209,15 @@ func _push(force: bool) -> void:
 	if (force or moved) and main.waves:
 		main.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 		main.ocean.update_waves()
-	# le ciel recalcule ses reflets à chaque changement : on ne l'appelle que si ça bouge vraiment
-	var sky_moved: bool = absf(cur.cover - _sky_sent.x) > 0.02 or absf(cur.dark - _sky_sent.y) > 0.02 or absf(cur.rain - _sky_sent.z) > 0.02
-	if main.sky and (force or sky_moved):
+	_push_sky(force)
+
+## Ciel seulement. Appelé à chaque image pendant une transition (seuil fin) : avant, un pas
+## de 0,02 tous les 0,25 s faisait évoluer les nuages par à-coups.
+func _push_sky(force: bool) -> void:
+	if main == null or main.sky == null:
+		return
+	var sky_moved: bool = absf(cur.cover - _sky_sent.x) > 0.003 or absf(cur.dark - _sky_sent.y) > 0.003 or absf(cur.rain - _sky_sent.z) > 0.003
+	if force or sky_moved:
 		_sky_sent = Vector3(cur.cover, cur.dark, cur.rain)
 		main.sky.apply_weather(cur.cover, cur.dark, cur.rain)
 		if main.ocean:
