@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/tree_foliage.gdshader" id="1_dietu"]
+[ext_resource type="Texture2D" path="res://assets/trees/ivy_leaves.png" id="2_q7j47"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_dietu")
+shader_parameter/tex = ExtResource("2_q7j47")
+shader_parameter/cutoff = 0.42
+shader_parameter/wind_amp = 0.02
+shader_parameter/wind_speed = 1.5
+shader_parameter/wind_dir = Vector3(1, 0, 0.35)
+shader_parameter/tone = Vector3(0.8, 0.88, 0.8)
+shader_parameter/desat = 0.0
+shader_parameter/lift = 0.0
+shader_parameter/sss = 0.3

@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/tree_foliage.gdshader" id="1_1w4vn"]
+[ext_resource type="Texture2D" path="res://assets/trees/shrub_leaves.png" id="2_vpb3a"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_1w4vn")
+shader_parameter/tex = ExtResource("2_vpb3a")
+shader_parameter/cutoff = 0.42
+shader_parameter/wind_amp = 0.16
+shader_parameter/wind_speed = 1.5
+shader_parameter/wind_dir = Vector3(1, 0, 0.35)
+shader_parameter/tone = Vector3(0.624, 0.70199996, 0.585)
+shader_parameter/desat = 0.2559999999999999
+shader_parameter/lift = 0.0
+shader_parameter/sss = 0.3

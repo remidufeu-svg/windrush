@@ -1,0 +1,1918 @@
+extends Node3D
+## Point d'entrée : construit le monde, branche les modules (voir docs/CONTRAT.md) et fait
+## tourner la boucle de jeu (menu, mode libre, régate).
+
+var terrain: Terrain
+var weather: Weather
+var _wipe := 0.0
+var waves: WaveField
+var wind: Wind
+var time_s := 0.0
+var map_texture: ImageTexture
+var map_rect: Rect2
+var camera: CameraRig
+var player: Windsurfer
+var race: Race
+var sfx: Sfx
+var props: Props
+var reefs: Array = Terrain.reefs()   # Vector4(x, z, rayon, profondeur du plateau) ; vide sur Dakala
+var ocean: Ocean
+var sky: SkyEnv
+var hud: Hud
+var menu: GameMenu
+var forecast: ForecastPanel
+var debug_menu: DebugMenu
+var stage: SetupStage
+var setup_panel: SetupPanel
+var _setup_from := "menu"   # menu ou pause
+var _focus := ""
+var post: Control
+var post_mat: ShaderMaterial
+var photo: PhotoMode
+var _photo_from_pause := false
+const TuneModeScript := preload("res://scripts/player/tune_mode.gd")
+## Vagues qui percutent les rochers : gerbes + écume (14 déc.)
+const RockSurfScript := preload("res://scripts/world/rock_surf.gd")
+var rock_surf: Node3D
+var tune: Control   # mode réglage caméra / personnage (F4), scripts/player/tune_mode.gd
+var _tune_from_pause := false
+const VideoRecScript := preload("res://scripts/player/video_rec.gd")
+var rec: Control   # enregistrement vidéo (touche B), scripts/player/video_rec.gd
+const TutorialScript := preload("res://scripts/game/tutorial.gd")
+const RaceVictoryScript := preload("res://scripts/game/race_victory.gd")
+var victory: Control   # fin de course : écran de victoire + cinématique (scripts/game/race_victory.gd)
+var tuto: Control     # tutoriel guidé (scripts/game/tutorial.gd), carte dessinée dans le HUD
+const SplitScript := preload("res://scripts/game/split_screen.gd")
+var split: Node       # écran partagé 2 joueurs (scripts/game/split_screen.gd), FREE et RACE
+const TUTO_LEVEL := 4  # Brise, 18 nds : assez pour planer, pas trop pour débuter
+
+var mode := "menu"       # menu, free, race, setup
+var nazare := false      # mode libre avec houle géante (Nazaré)
+var _murk := 0.0          # image bouchée du STORM (post.gdshader murk), fondue à l'entrée
+var storm := false       # STORM CHALLENGE : tempête au bord de la côte, figures chronométrées
+var challenge: StormChallenge
+var disc: Disciplines     # VITESSE, VAGUE, FREESTYLE (scripts/game/disciplines.gd)
+var crowd: AiCrowd        # planchistes IA (mode libre et courses), scripts/ai/ai_crowd.gd
+var progress: Node        # défis du jour, records, statistiques, fantôme (scripts/game/progress.gd)
+const STORM_SAIL_M2 := 5.0
+var hour := 14.0         # horloge de la journée de navigation (9 h → 19 h, 1 h de jeu = 6 min réelles)
+var paused := false
+var built := false
+var _fade := 0.0
+var _respawn_t := -1.0
+var _r_hold := 0.0              # maintien de R (recommencer)
+var _r_lock := false            # R doit être relâché avant un nouveau maintien
+const R_HOLD := 0.9
+var _death := 0.0
+var _forecast_from_menu := false
+var _map_from_game := false
+
+func _ready() -> void:
+	# police du jeu (Barlow Condensed) partout, y compris pour tout texte sans thème explicite
+	ThemeDB.fallback_font = UITheme.font()
+	# transition commune des changements d'écran (calque du haut, inactive au repos)
+	add_child(ScreenTransition.new())
+	var load_layer := CanvasLayer.new()
+	load_layer.layer = 10
+	add_child(load_layer)
+	_loading = LoadingScreen.new()
+	load_layer.add_child(_loading)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await _build()
+	_loading.finish()
+	_loading.finished_free(load_layer)
+	# la barre finit de se remplir (au plus 0,35 s, remi 13 déc. : chargement trop long) avant de découvrir le menu
+	var wait_t := 0.0
+	while is_instance_valid(_loading) and _loading._shown < 0.999 and wait_t < 0.35 and not OS.get_cmdline_user_args().has("shot"):
+		await get_tree().process_frame
+		wait_t += get_process_delta_time()
+	built = true
+	if OS.get_cmdline_user_args().has("shot"):
+		menu.show_main()
+		if sfx:
+			sfx.release_ambience()
+	else:
+		# fin du chargement : l'écran de chargement est couvert puis le menu découvert
+		ScreenTransition.run(_loading_done)
+	if OS.get_cmdline_user_args().has("shot"):
+		_shot_mode = true
+		if OS.get_cmdline_user_args().has("nazare"):
+			start_nazare()
+		else:
+			start_free()
+		if OS.get_cmdline_user_args().has("surf"):
+			# test : dans les vagues de bord, devant la plage, cap le long du rivage
+			Settings.swell_m = 2.0
+			waves.shore_on = true
+			waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+			player.respawn({"pos": Vector3(60.0, 0.0, -70.0), "yaw": 0.35})
+			camera.reset()
+		if OS.get_cmdline_user_args().has("reef"):
+			# test : départ face au récif R2
+			player.respawn({"pos": Vector3(190.0, 0.0, -365.0), "yaw": 0.0})
+
+# --- Mode capture (tests) : godot --path . -- shot ---------------------------
+var _shot_mode := false
+var _shot_t := 0.0
+var _shot_i := 0
+var _fps_acc := 0.0
+var _fps_n := 0
+
+func _shot_tick(delta: float) -> void:
+	_shot_t += delta
+	if _shot_t > 2.0:
+		_fps_acc += Engine.get_frames_per_second()
+		_fps_n += 1
+	# pilote automatique simple : borde jusqu'à ~80 % de la capacité, crochète le harnais
+	var fr := player.force_ratio
+	Input.action_release("border")
+	Input.action_release("deborder")
+	if fr < 0.75:
+		Input.action_press("border", 0.7)
+	elif fr > 0.9:
+		Input.action_press("deborder", 0.7)
+	if not player.hooked and player.lean > 0.2:
+		player.hooked = true
+	if OS.get_cmdline_user_args().has("fast") and _shot_t > 2.5 and _shot_t - delta <= 2.5:
+		# test : lancé au planing pour voir le déjaugeage, le sillage et l'indicateur
+		var fw := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
+		player.vf = 12.5
+		player.vh = fw * 12.5
+		player.planing = 0.45
+	if OS.get_cmdline_user_args().has("jump") and _shot_t > 3.0 and _shot_t - delta <= 3.0:
+		player.vy = 4.0
+		player._take_off()
+	# chute forcée juste avant la 2e capture pour voir la gerbe
+	if _shot_t > 8.55 and _shot_t - delta <= 8.55:
+		player._fall("catapult", "Test de chute")
+	var times := [4.0, 9.0, 14.0]
+	if _shot_i < times.size() and _shot_t >= times[_shot_i]:
+		if _shot_i == 1:
+			camera.mode = 2
+		if _shot_i == 2:
+			camera.mode = 0
+			paused = false
+		var img := get_viewport().get_texture().get_image()
+		var dir := ProjectSettings.globalize_path("res://shots")
+		DirAccess.make_dir_recursive_absolute(dir)
+		img.save_png(dir.path_join("shot_%d.png" % _shot_i))
+		print("SHOT ", _shot_i, " speed_kts=", player.vh.length() * 1.9438, " state=", player.state_name(), " planing=", player.planing, " fps=", Engine.get_frames_per_second())
+		_shot_i += 1
+	if _shot_t > 15.0:
+		print("FPS moyen : ", _fps_acc / maxf(_fps_n, 1.0))
+		get_tree().quit()
+
+var _loading: LoadingScreen
+
+## Avance l'écran de chargement et laisse une image s'afficher.
+func _step(k: float, text: String) -> void:
+	if _loading:
+		_loading.set_step(k, text)
+	await get_tree().process_frame
+	# photos du chargement qui tournent : fondu joué ici, entre deux étapes (pas en mode capture)
+	if is_instance_valid(_loading) and _loading.swap_due() and not OS.get_cmdline_user_args().has("shot"):
+		await _loading.swap()
+
+func _build() -> void:
+	await _step(0.05, "Ciel de traîne et lumière")
+	sky = SkyEnv.new()
+	add_child(sky)
+	sky.build()
+
+	# remi 16 déc. : au lancement du jeu, l'accueil est à Port Gwen, la map par défaut
+	# (Hookoka et Dakala sont verrouillées, Frénétrat retirée) ; un changement de map
+	# recharge la scène
+	if Terrain.map_id == "":
+		Terrain._set_id(Terrain.DEFAULT_MAP)
+	Terrain.load_choice()
+	var relief_txt := "Relief de la côte, falaises et rochers"
+	if Terrain.is_dakala():
+		relief_txt = "Dunes, mesas et lagon"
+	elif Terrain.is_hookoka():
+		relief_txt = "Criques, récif et montagne"
+	elif Terrain.is_porz():
+		relief_txt = "Îles, granit et mouillages"
+	await _step(0.15, relief_txt)
+	terrain = Terrain.new()
+	add_child(terrain)
+	terrain.build()
+	map_texture = terrain.map_tex
+	map_rect = terrain.depth_rect()
+
+	await _step(0.45, "Vent et risées")
+	wind = Wind.new()
+	wind.terrain = terrain
+	waves = WaveField.new()
+	waves.terrain = terrain
+	waves.wind = wind
+	waves.shore_on = Settings.get_q("shore_waves")
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+
+	await _step(0.55, "Houle, clapot et écume")
+	ocean = Ocean.new()
+	add_child(ocean)
+	ocean.setup(waves, terrain, wind)
+
+	await _step(0.68, "Balises et bouées" if Terrain.is_dakala() or Terrain.is_porz() else ("Rochers de lave et hautes herbes" if Terrain.is_hookoka() else "Phare et blocs de granit"))
+	props = Props.new()
+	add_child(props)
+	props.build(terrain)
+	rock_surf = RockSurfScript.new()
+	add_child(rock_surf)
+	rock_surf.setup(self)
+
+	stage = SetupStage.new()
+	add_child(stage)
+	stage.setup(self)
+
+	await _step(0.8, "Planche, voile et planchiste")
+	player = Windsurfer.new()
+	add_child(player)
+	player.setup(self)
+	player.notify.connect(_on_player_notify)
+	player.sound.connect(_on_sound)
+	player.feel.connect(func(a: float) -> void: camera.impulse(a))
+	player.surge.connect(func(a: float) -> void: camera.surge(a))
+	player.died.connect(_on_died)
+
+	camera = CameraRig.new()
+	camera.player = player
+	camera.waves = waves
+	camera.main = self
+	add_child(camera)
+	camera.current = true
+	split = SplitScript.new()
+	split.name = "SplitScreen"
+	add_child(split)
+	split.setup(self)
+
+	weather = Weather.new()
+	add_child(weather)
+	weather.setup(self)
+	# test : -- shot meteo=7 force un niveau de météo, sans l'enregistrer
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("meteo="):
+			weather.set_level(int(a.substr(6)))
+			weather.splash_wet(0.8)
+		if a == "pro":
+			Settings.board_model = "rocket"
+			Settings.sail_model = "race"
+			player.apply_gear()
+
+	await _step(0.9, "Bouées de régate et sons")
+	race = Race.new()
+	add_child(race)
+	race.setup(self)
+	race.message.connect(_on_notify)
+	race.sound.connect(_on_sound)
+	challenge = StormChallenge.new()
+	challenge.terrain = terrain
+	add_child(challenge)
+	challenge.message.connect(_on_notify)
+	disc = Disciplines.new()
+	add_child(disc)
+	disc.setup(self)
+	disc.message.connect(_on_notify)
+
+	await _step(0.93, "Les autres planchistes")
+	crowd = AiCrowd.new()
+	add_child(crowd)
+	crowd.setup(self)
+	crowd.build(crowd.count_wanted())
+
+	sfx = Sfx.new()
+	add_child(sfx)
+	sfx.setup(self)
+
+	# post-traitement (entre la 3D et l'interface)
+	var post_layer := CanvasLayer.new()
+	post_layer.layer = 0
+	add_child(post_layer)
+	post = preload("res://scripts/ui/post_grid.gd").new()   # grille : rayons de soleil calculés aux sommets (perfs)
+	post.set_anchors_preset(Control.PRESET_FULL_RECT)
+	post.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	post_mat = ShaderMaterial.new()
+	post_mat.shader = load("res://shaders/post.gdshader")
+	post.material = post_mat
+	post_layer.add_child(post)
+
+	await _step(0.97, "Instruments")
+	var hud_layer := CanvasLayer.new()
+	hud_layer.layer = 1
+	add_child(hud_layer)
+	hud = Hud.new()
+	hud.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_layer.add_child(hud)
+	hud.set_map(map_texture, map_rect)
+	hud.visible = false
+	tuto = TutorialScript.new()
+	tuto.main = self
+	hud.add_child(tuto)
+
+	var ui_layer := CanvasLayer.new()
+	_ui_layer = ui_layer
+	ui_layer.layer = 2
+	add_child(ui_layer)
+	forecast = ForecastPanel.new()
+	forecast.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(forecast)
+	forecast.set_map(map_texture, map_rect)
+	forecast.set_wind_sampler(func(x: float, z: float) -> Vector2: return wind.at(x, z))
+	forecast.apply_conditions.connect(_on_apply_conditions)
+	forecast.closed.connect(_on_forecast_closed)
+	forecast.visible = false
+	menu = GameMenu.new()
+	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(menu)
+	menu.start_free.connect(start_free)
+	menu.start_race.connect(start_race)
+	menu.start_storm.connect(start_storm)
+	menu.start_wing.connect(start_wing)
+	menu.open_forecast.connect(_open_forecast)
+	menu.resume.connect(_resume)
+	menu.restart.connect(_restart)
+	menu.quit_to_menu.connect(to_menu)
+	menu.open_setup.connect(_open_setup)
+	setup_panel = SetupPanel.new()
+	setup_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(setup_panel)
+	setup_panel.set_estimator(_estimate_gear)
+	setup_panel.set_forecast_source(_forecast_rows)
+	setup_panel.focus_part.connect(func(p: String) -> void: _focus = p)
+	setup_panel.done.connect(_setup_done)
+	setup_panel.back.connect(_setup_back)
+	debug_menu = DebugMenu.new()
+	debug_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_layer.add_child(debug_menu)
+	debug_menu.visible = false
+	menu.open_photo.connect(_open_photo.bind(true))
+
+	# mode photo : calque à part, au-dessus de tout ; inactif il ne tourne pas
+	PhotoMode.ensure_action()
+	var photo_layer := CanvasLayer.new()
+	photo_layer.layer = 3
+	add_child(photo_layer)
+	photo = PhotoMode.new()
+	photo.main = self
+	photo.camera = camera
+	photo_layer.add_child(photo)
+	photo.closed.connect(_on_photo_closed)
+	# mode réglage (F4) : même calque que le mode photo, inactif il ne tourne pas
+	tune = TuneModeScript.new()
+	tune.main = self
+	tune.camera = camera
+	photo_layer.add_child(tune)
+	tune.closed.connect(_on_tune_closed)
+	# enregistrement vidéo : calque au-dessus de tout, inactif il ne tourne pas
+	VideoRecScript.ensure_action()
+	var rec_layer := CanvasLayer.new()
+	rec_layer.layer = 4
+	add_child(rec_layer)
+	rec = VideoRecScript.new()
+	rec.main = self
+	rec_layer.add_child(rec)
+	# fin de course : écran de victoire et cinématique (au-dessus du HUD, sous les menus)
+	var vic_layer := CanvasLayer.new()
+	vic_layer.layer = 1
+	add_child(vic_layer)
+	victory = RaceVictoryScript.new()
+	victory.main = self
+	victory.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vic_layer.add_child(victory)
+
+	add_child(preload("res://scripts/core/perf_log.gd").new())
+	# défis du jour, records, statistiques et fantôme (RACE, VITESSE) : observe le joueur
+	progress = preload("res://scripts/game/progress.gd").new()
+	add_child(progress)
+	progress.setup(self)
+	Settings.changed.connect(_on_setting_changed)
+	_apply_quality()
+	# volumes des Réglages (les bus de son viennent d'être créés par sfx.gd)
+	Settings.apply_audio()
+	player.respawn(free_spawn())
+	player.visible = false
+
+# --- Modes ------------------------------------------------------------------
+
+func free_spawn() -> Dictionary:
+	var d := Settings.wind_to_dir()
+	var p1 := Vector2(-d.y, d.x)
+	var p := p1 if p1.y < 0.0 else -p1
+	# un peu abattu pour partir au planing
+	p = (p + d * 0.35).normalized()
+	var spawn: Vector3 = Terrain.free_spawn_pos()
+	if disc != null and disc.is_active():
+		return disc.spawn()
+	if storm:
+		spawn = Terrain.storm_spawn(StormChallenge.SPAWN)
+	elif nazare:
+		# au large, par 30 m de fond : la houle géante creuse sans découvrir le sol
+		spawn = Vector3(-80.0, 0.0, -1080.0)
+	return {"pos": spawn, "yaw": atan2(-p.x, -p.y)}
+
+## Départ du mode FREE sur la plage (remi 17 déc.) : le joueur apparaît sur le sable, à 10 m de
+## l'eau, face à la mer ; il avance seul jusqu'à l'eau (BEACH_WALK m/s), puis la session continue
+## comme avant (cap de départ habituel, planche à l'eau). Port Gwen seulement (plage de sable
+## la plus proche du départ habituel) ; ailleurs, ou si rien de sûr n'est trouvé : départ en mer.
+const BEACH_DIST := 10.0     # distance spawn -> ligne d'eau (m)
+const BEACH_WALK := 1.9      # vitesse de marche vers l'eau (m/s)
+var _beach_walk := false
+var _beach_dir := Vector3(0, 0, -1)
+var _beach_yaw := 0.0
+var _beach_t := 0.0
+
+func _beach_spawn() -> Dictionary:
+	if not Terrain.is_porz():
+		return {}
+	var fs: Vector3 = Terrain.free_spawn_pos()
+	var best := {}
+	var best_d := 1.0e12
+	var shore_of := func(x: float) -> float: return Terrain.PG.shore_z(x)
+	for i in range(-45, 46):
+		var x := fs.x + float(i) * 12.0
+		if Terrain.PG.beach_k(x) < 0.6:
+			continue
+		var sz: float = shore_of.call(x)
+		# ligne d'eau : premier point émergé en venant du large (le large est vers -z)
+		var zw := NAN
+		var z := sz - 60.0
+		while z < sz + 60.0:
+			if terrain.height(x, z) > 0.0:
+				zw = z
+				break
+			z += 1.0
+		if is_nan(zw):
+			continue
+		var sp := Vector3(x, 0.0, zw + BEACH_DIST)
+		var h0: float = terrain.height(sp.x, sp.z)
+		if h0 < 0.3 or h0 > 3.0:
+			continue
+		if not Terrain.play_bounds().grow(-60.0).has_point(Vector2(sp.x, sp.z)):
+			continue
+		# chemin libre : le sol descend sans bosse (pas de rocher) jusqu'à 1 m de fond à 25 m de la ligne d'eau
+		var ok := true
+		var prev := h0
+		var zz := sp.z
+		while zz > zw - 25.0:
+			zz -= 1.0
+			var hh: float = terrain.height(x, zz)
+			if hh > prev + 0.35:
+				ok = false
+				break
+			prev = hh
+			if absf(terrain.height(x + 1.8, zz) - hh) > 0.9 or absf(terrain.height(x - 1.8, zz) - hh) > 0.9:
+				ok = false
+				break
+		if not ok or prev > -1.0:
+			continue
+		var d := absf(x - fs.x)
+		if d < best_d:
+			best_d = d
+			best = {"pos": Vector3(x, h0, sp.z), "yaw": 0.0}
+	return best
+
+## Remplace le départ en mer par le départ sur la plage (appelé après player.respawn dans FREE).
+func _beach_start() -> void:
+	_beach_walk = false
+	var bs := _beach_spawn()
+	if bs.is_empty():
+		return
+	var sea := free_spawn()
+	_beach_yaw = float(sea.get("yaw", 0.0))
+	player.respawn(bs)
+	player.pos.y = float(bs["pos"].y)
+	_beach_dir = Vector3(0, 0, -1)
+	_beach_walk = true
+	_beach_t = 0.0
+
+## Marche jusqu'à l'eau (avant player.tick) : avance vers la mer, évite l'« Échoué sur la plage »,
+## et rend la main au cap de départ habituel dès qu'il y a 70 cm d'eau sous la planche.
+func _beach_walk_step(dt: float) -> void:
+	if not _beach_walk:
+		return
+	if mode != "free":
+		_beach_walk = false
+		return
+	_beach_t += dt
+	player.beach_t = 0.0
+	var p: Vector3 = player.pos
+	var h: float = terrain.height(p.x, p.z)
+	if h < -0.7 or _beach_t > 30.0:
+		_beach_walk = false
+		player.yaw = _beach_yaw
+		player.vh = Vector3.ZERO
+		camera.reset()
+		return
+	player.vh = Vector3.ZERO
+	player.pos = Vector3(p.x + _beach_dir.x * BEACH_WALK * dt, maxf(h, 0.0) if h > 0.0 else p.y, p.z + _beach_dir.z * BEACH_WALK * dt)
+
+## Sport choisi dans le menu (remi 16 déc.) : "windsurf", "windfoil" ou "wingfoil".
+func _sport() -> String:
+	return str(GameMenu.sport)
+
+## Règle le matériel du sport avant de lancer une session : windfoil = planche de foil imposée,
+## wingfoil = wing à main (le gréement se règle seul dans start_wing), planche à voile = la sienne.
+func _apply_sport() -> void:
+	match _sport():
+		"windfoil":
+			_foil_take()
+		"wingfoil":
+			_foil_restore()
+			_wing_next = true
+		_:
+			_foil_restore()
+
+## FREE : balade libre sur la map choisie, météo tirée au hasard (de petit temps à grand frais).
+func start_free(level: int = -1) -> void:
+	if _sport() == "wingfoil":
+		start_wing(level)
+		return
+	_apply_sport()
+	_map_wind()
+	disc.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	race.stop()
+	mode = "free"
+	_enter_game()
+	weather.set_level(level if level >= 0 else (int(Settings.meteo) if Settings.meteo_custom else randi_range(4, 6)))
+	# remi 17h21 : FREE aléatoire, au moins 17 nds à chaque fois (niveau 4 = 18 nds, la dérive ne descend pas dessous)
+	if not Settings.meteo_custom:
+		weather.min_level = 4
+	player.respawn(free_spawn())
+	_beach_start()
+	crowd.start_free()
+	camera.reset()
+	split.on_mode_started()
+	hud.notify("Balade libre  ·  " + weather.label(), "info")
+
+## WINGFOIL (remi 14 déc.) : balade libre en wing à main sur la map en cours, matériel choisi
+## selon le vent (wing SHOTSAIL, BABOU SKYWING) ; les autres planchistes restent en windsurf.
+var _wing_next := false
+func start_wing(level: int = -1) -> void:
+	_foil_restore()
+	_map_wind()
+	disc.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	race.stop()
+	mode = "free"
+	_wing_next = true
+	_enter_game()
+	weather.set_level(level if level >= 0 else (int(Settings.meteo) if Settings.meteo_custom else randi_range(3, 6)))
+	if not Settings.meteo_custom:
+		weather.min_level = 3
+	player.set_wing(true)
+	player.respawn(free_spawn())
+	crowd.start_free()
+	camera.reset()
+	split.on_mode_started()
+	hud.notify("Wingfoil  ·  %s m²  ·  %s" % [str(player.area), weather.label()], "info")
+
+## TUTORIEL : Brise régulière (pas de dérive de la météo), voile conseillée imposée, pas
+## d'autres planchistes, départ à l'eau pour commencer par le waterstart.
+func start_tutorial() -> void:
+	_foil_restore()
+	split.stop()
+	_map_wind()
+	disc.stop()
+	crowd.stop()
+	race.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	mode = "free"
+	_enter_game(false)
+	weather.set_level(TUTO_LEVEL)
+	weather.min_level = TUTO_LEVEL
+	weather._next_drift = 1e9
+	var kts := float(Weather.LEVELS[TUTO_LEVEL].kts)
+	var want := AiGear.ideal_m2(70.0, kts)
+	var sail: float = AiGear.SIZES[0]
+	for sz in AiGear.SIZES:
+		if absf(float(sz) - want) < absf(sail - want):
+			sail = float(sz)
+	player.area = sail
+	player.rig.configure(sail, Settings.outhaul, Settings.sail_model)
+	player.respawn(free_spawn())
+	player._safe_hist.clear()
+	# à l'eau, voile à plat de son côté : comme après une chute
+	player.state = Windsurfer.S.FALL
+	player._fall_reset()
+	camera.reset()
+	tuto.start()
+
+## Mode Nazaré : mode libre sur une houle géante qui arrive en séries.
+func start_nazare() -> void:
+	split.stop()
+	disc.stop()
+	crowd.stop()
+	_set_storm(false)
+	race.stop()
+	mode = "free"
+	_enter_game()
+	_set_nazare(true)
+	player.respawn(free_spawn())
+	camera.reset()
+	hud.notify("Houle de tempête : une série toutes les 2 min", "info")
+
+func _set_nazare(on: bool) -> void:
+	nazare = on
+	waves.giga = 1.0 if on else 0.0
+	if weather:
+		if on:
+			weather.set_level(4)
+		# ciel de tempête : bas et sombre, pluie, vent qui forcit par rafales
+		weather.storm = 0.72 if on else 0.0
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if ocean:
+		ocean.update_waves()
+
+func start_race() -> void:
+	_map_wind()
+	if menu and "race_format" in menu:
+		race.format = menu.race_format
+	# windfoil et wingfoil : une seule course, le Foil Race (le wingfoil part contre des IA en windfoil)
+	if _sport() != "windsurf":
+		race.format = "foil"
+	if _sport() == "wingfoil":
+		_apply_sport()
+	elif race.format == "foil":
+		_foil_take()
+	else:
+		_foil_restore()
+	disc.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	weather.set_level(int(Settings.meteo))
+	mode = "race"
+	_enter_game()
+	race.start()
+	player.respawn(race.get_spawn())
+	crowd.start_race(int(Settings.q.get("ai_race", 2)))
+	camera.reset()
+	split.on_mode_started()
+
+## STORM CHALLENGE : coup de vent forcé en tempête, grosses vagues de bord, ciel noir et pluie ;
+## départ devant la plage et 3 minutes pour marquer un maximum de points en figures.
+func start_storm() -> void:
+	_foil_restore()
+	split.stop()
+	_map_wind()
+	disc.stop()
+	crowd.stop()
+	race.stop()
+	_set_nazare(false)
+	mode = "free"
+	_enter_game(false)
+	_set_storm(true)
+	player.respawn(free_spawn())
+	camera.reset()
+	challenge.start()
+	if not _shot_mode:
+		_storm_intro()
+
+## Intro du Storm : fond noir, logo, zoom plein écran puis fondu. Le jeu reste figé derrière.
+func _storm_intro() -> void:
+	paused = true
+	var it: CanvasLayer = preload("res://scripts/ui/storm_intro.gd").new()
+	it.finished.connect(func() -> void:
+		if mode == "free" and storm and not menu.is_open():
+			paused = false)
+	add_child(it)
+
+## Disciplines de compétition : "speed" (VITESSE), "wave" (VAGUE), "freestyle" (FREESTYLE).
+## Même map pour l'instant ; la discipline règle vent, mer et voile, et place le planchiste.
+func start_discipline(id: String) -> void:
+	_apply_sport()
+	split.stop()
+	_map_wind()
+	race.stop()
+	crowd.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	mode = "free"
+	_enter_game()
+	disc.start(id)
+	camera.reset()
+
+## Niveau de météo du Storm : Grand frais par défaut, ou celui choisi dans Réglages.
+func _storm_level() -> int:
+	return int(Settings.meteo) if Settings.meteo_custom else 6
+
+func _set_storm(on: bool) -> void:
+	if storm == on:
+		return
+	storm = on
+	if not on:
+		challenge.stop()
+	# remi 16h50 : plus de sticker du logo sur la voile (on le revoyait en petit après l'intro)
+	if player and player.rig:
+		player.rig.set_sticker(null)
+	waves.shore_on = true if on else Settings.get_q("shore_waves")
+	# remi 16h22 : vagues bien plus grosses, tempête plus forte, plus de brume
+	# remi 20h58 : le Storm était trop gentil -> houle et shorebreak bien plus gros, clapot fort
+	# remi 13 déc. soir : encore plus déchaîné -> la plus grosse houle, bien plus longue, plus de clapot
+	waves.swell_boost = 1.65 if on else 1.0
+	waves.swell_long = 1.35 if on else 1.0
+	waves.surf = 1.6 if on else 1.0
+	waves.chop = 1.4 if on else 1.0
+	if sky:
+		sky.set_mist(1.0 if on else 0.0)
+		# remi 13 déc. soir : encore plus dégradé (on voit moins loin, flou, sale)
+		sky.set_murk(1.0 if on else 0.0)
+	if weather:
+		# Grand frais (30 nds, 2,2 m de houle) poussé en forte tempête : ~40 nds, rafales, ciel noir, pluie
+		weather.storm = 0.85 if on else 0.0
+		weather.set_level(_storm_level() if on else int(Settings.meteo))
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if ocean:
+		ocean.update_waves()
+	# petite voile de vague imposée pendant le défi (sans toucher au matériel enregistré)
+	if player:
+		if on:
+			player.area = STORM_SAIL_M2
+			player.rig.configure(STORM_SAIL_M2, Settings.outhaul, Settings.sail_model)
+		else:
+			player.apply_gear()
+
+func _enter_game(intro: bool = true) -> void:
+	if victory != null:
+		victory.stop()
+	_tuto_stop()
+	# la mer plate de l'accueil est rendue avant que le mode règle la sienne
+	_menu_demo_stop()
+	paused = false
+	menu.hide_all()
+	forecast.visible = false
+	hud.visible = true
+	player.visible = true
+	player.score = 0
+	player.max_speed = 0.0
+	# mode WINGFOIL : seulement si on le lance (start_wing) ou qu'on y revient (pause)
+	player.set_wing(_wing_next)
+	_wing_next = false
+	if not _shot_mode and intro:
+		camera.play_intro(hud)
+
+## Arrêt sur image du tutoriel : particules figées et filtre « freeze » du post-traitement.
+var _tuto_hold := false
+func _tuto_hold_set(on: bool) -> void:
+	if on:
+		post_mat.set_shader_parameter("freeze", 1.0)
+	if on == _tuto_hold:
+		return
+	_tuto_hold = on
+	_freeze_particles(self, on)
+	post_mat.set_shader_parameter("freeze", 1.0 if on else 0.0)
+
+## Fin du tutoriel : on rend au joueur son matériel et la dérive normale de la météo.
+func _tuto_stop() -> void:
+	if tuto == null or not tuto.active:
+		return
+	tuto.stop()
+	weather._next_drift = 240.0
+	player.apply_gear()
+
+## Réglages > JEU : vitesse maximum (0 = illimitée) et énergie illimitée, appliquées au joueur
+## après sa physique (windsurfer.gd n'est pas touché).
+func _game_rules() -> void:
+	var cap := float(Settings.max_speed_kts)
+	if cap > 0.0 and player.vh.length() > cap * Settings.KTS:
+		player.vh = player.vh.normalized() * cap * Settings.KTS
+	if Settings.energy_inf and player.energy != null and player.energy.on:
+		player.energy.value = 1.0
+		player.energy.exhausted = false
+
+func to_menu() -> void:
+	ScreenTransition.run(_to_menu_now)
+
+## Page du menu où l'on revient en quittant une session (remi 12 déc.) : une course ou SPEED
+## ramène au choix des courses, FREE et WAVES au choix du mode, le tutoriel à l'accueil.
+func _quit_page() -> int:
+	if tuto != null and tuto.active:
+		return GameMenu.Page.MAIN
+	if mode == "race" or (disc != null and disc.is_active() and str(disc.id) == "speed"):
+		return GameMenu.Page.RACES
+	if mode == "free":
+		return GameMenu.Page.SPORT
+	return GameMenu.Page.MAIN
+
+func _loading_done() -> void:
+	if sfx:
+		sfx.release_ambience()
+	if is_instance_valid(_loading):
+		_loading.queue_free()
+	# retour d'un changement de map : on rouvre directement le choix du mode
+	var pend := Terrain.pending_page
+	Terrain.pending_page = ""
+	if pend == "modes":
+		menu._show_now(GameMenu.Page.MODES)
+		return
+	# FREE : map chargée -> choix de la météo
+	if pend == "free":
+		menu.launch_from = GameMenu.Page.FREE
+		menu._show_now(GameMenu.Page.FREE)
+		return
+	# RACE (map choisie ou shuffle), WAVES, STORM : la session part sur la nouvelle map
+	if pend.begins_with("launch:"):
+		var sig := pend.substr(7)
+		menu.launch_from = GameMenu.Page.RACES if (sig == "start_race" or sig == "disc:speed") else GameMenu.Page.SPORT
+		menu.race_format = GameMenu.race_fmt
+		menu._launch_now(self, sig)
+		return
+	menu.show_main()
+
+## Change de map : la scène est rechargée (relief, mer, carte, IA), puis le menu des modes revient.
+func switch_map(id: String, then: String = "modes") -> void:
+	if id == Terrain.map_id:
+		return
+	Terrain.set_map(id)
+	Terrain.pending_page = then
+	ScreenTransition.run(func() -> void: get_tree().call_deferred("reload_current_scene"))
+
+func _to_menu_now() -> void:
+	split.stop()
+	_foil_restore()
+	if victory != null:
+		victory.stop()
+	var page := _quit_page()
+	_tuto_stop()
+	race.stop()
+	crowd.stop()
+	disc.stop()
+	_set_storm(false)
+	mode = "menu"
+	paused = false
+	hud.visible = false
+	player.visible = false
+	menu._show_now(page)
+
+# --- Réglage du matériel ------------------------------------------------------
+
+var _setup_prev_mode := "menu"
+
+func _open_setup() -> void:
+	_setup_from = "pause" if (paused and mode != "menu") else "menu"
+	if _setup_from == "menu" and _launch == "":
+		_foil_restore()       # Matériel ouvert depuis l'accueil : la planche du joueur
+	_setup_prev_mode = mode
+	# changement de matériel en pleine session : on retient où l'on était (remi 14 déc.)
+	_setup_keep = {"pos": player.pos, "yaw": player.yaw} if _setup_from == "pause" else {}
+	mode = "setup"
+	menu.hide_all()
+	hud.visible = false
+	player.visible = false
+	_focus = ""
+	_setup_beach(_setup_from != "pause")
+	stage.rebuild()
+	stage.visible = true
+	if _setup_on_beach and home != null:
+		home.call("_tag_layers", stage)
+	camera.h_offset = 0.0
+	setup_panel.set_context("", 0.0, "foil" if ((_setup_prev_mode == "race" and race.format == "foil") or (_sport() == "windfoil" and _setup_prev_mode != "menu")) else "")
+	setup_panel.open()
+
+# --- Lancement d'une map : on passe d'abord par l'écran Matériel -----------------------
+
+var _launch := ""            # signal du menu : start_free, start_race, start_storm, disc:<id>
+var _launch_level := -1      # FREE : météo tirée au hasard, gardée jusqu'au départ
+var _launch_sail := 0.0      # voile imposée par le mode (Storm, Vague), 0 = matériel du joueur
+
+## Appelé par le menu quand on choisit une map : on règle déjà la météo du mode (pour que
+## les prévisions et les estimations soient justes), puis on ouvre Matériel.
+func open_launch(sig: String) -> void:
+	_tuto_stop()
+	_launch = sig
+	_launch_sail = 0.0
+	menu.hide_all()
+	# wingfoil : le matériel se règle seul (wing selon le vent), pas d'écran Matériel
+	if _sport() == "wingfoil":
+		_launch_level = -1
+		paused = false
+		_run_launch()
+		return
+	race.stop()
+	crowd.stop()
+	disc.stop()
+	_set_storm(false)
+	_set_nazare(false)
+	var title := "FREE"
+	match sig:
+		"start_free":
+			# météo choisie par le joueur dans Réglages, sinon tirée au hasard
+			_launch_level = int(Settings.meteo) if Settings.meteo_custom else randi_range(4, 6)
+			weather.set_level(_launch_level)
+			if not Settings.meteo_custom:
+				weather.min_level = 4
+		"start_race":
+			weather.set_level(int(Settings.meteo))
+			title = "RACE"
+		"start_storm":
+			weather.storm = 0.85
+			weather.set_level(_storm_level())
+			_launch_sail = STORM_SAIL_M2
+			title = "STORM CHALLENGE"
+		_:
+			if sig.begins_with("disc:"):
+				var id := sig.substr(5)
+				var e: Dictionary = Disciplines.ENV.get(id, {})
+				if not e.is_empty():
+					disc._apply_env(e)
+				_launch_sail = float(e.get("sail", 0.0))
+				title = str(Disciplines.TITLES.get(id, id.to_upper()))
+	var board_lock := ""
+	var foil_race := false
+	if sig == "start_race" and menu and "race_format" in menu:
+		for r in GameMenu.RACES:
+			if r[0] == menu.race_format:
+				title = "RACE  ·  " + str(r[1])
+		foil_race = menu.race_format == "foil"
+	# Foil Race et tout le windfoil : la planche BABOU SKYFISH est imposée
+	if foil_race or _sport() == "windfoil":
+		_foil_take()
+		board_lock = "foil"
+		if _sport() == "windfoil":
+			title = "WINDFOIL  ·  " + title
+	else:
+		_foil_restore()
+	paused = false
+	_open_setup()
+	_setup_from = "launch"
+	stage.sail_lock = _launch_sail
+	stage.rebuild()
+	if _setup_on_beach and home != null:
+		home.call("_tag_layers", stage)
+	setup_panel.set_context(title + "  ·  " + Terrain.map_name().to_upper(), _launch_sail, board_lock)
+
+func _run_launch() -> void:
+	var sig := _launch
+	_launch = ""
+	stage.sail_lock = 0.0
+	match sig:
+		"start_free":
+			start_free(_launch_level)
+		"start_race":
+			start_race()
+		"start_storm":
+			start_storm()
+		_:
+			if sig.begins_with("disc:"):
+				start_discipline(sig.substr(5))
+			else:
+				start_free()
+
+## Retour au menu sans lancer : on remet la mer et la météo du joueur.
+func _launch_cancel() -> void:
+	_launch = ""
+	_foil_restore()
+	stage.sail_lock = 0.0
+	weather.storm = 0.0
+	waves.shore_on = Settings.get_q("shore_waves")
+	waves.chop = 1.0
+	waves.swell_style = ""
+	waves.surf = 1.0
+	weather.set_level(int(Settings.meteo))
+	player.apply_gear()
+
+## Foil Race : le joueur passe en foil le temps de la course. Sa planche d'avant est gardée
+## dans Settings.q.foil_keep (sauvée sur disque : si le jeu est fermé en pleine course, elle
+## revient au prochain lancement) et remise en sortant de la course.
+func _foil_take() -> void:
+	if Settings.board_model == "foil":
+		return
+	if str(Settings.q.get("foil_keep", "")) == "":
+		Settings.q["foil_keep"] = "%s|%s" % [Settings.board_model, str(Settings.board_l)]
+	Settings.board_model = "foil"
+	Settings.board_l = 145.0 if Settings.rider_kg >= 85.0 else 135.0
+	Settings.save_cfg()
+	player.apply_gear()
+
+func _foil_restore() -> void:
+	var keep := str(Settings.q.get("foil_keep", ""))
+	if keep == "":
+		return
+	Settings.q["foil_keep"] = ""
+	var parts := keep.split("|")
+	if parts.size() == 2 and Settings.board_model == "foil":
+		Settings.board_model = parts[0]
+		Settings.board_l = float(parts[1])
+	Settings.save_cfg()
+	if player:
+		player.apply_gear()
+
+## Estimations de l'écran Matériel, avec la voile imposée par le mode s'il y en a une.
+func _estimate_gear() -> Dictionary:
+	if _launch != "" and _launch_sail > 0.0:
+		var keep := Settings.sail_m2
+		Settings.sail_m2 = _launch_sail
+		var e: Dictionary = player.estimate()
+		Settings.sail_m2 = keep
+		player.apply_gear()
+		return e
+	return player.estimate()
+
+## Prévisions heure par heure (mêmes données que la carte WindProphet).
+func _forecast_rows() -> Dictionary:
+	if forecast == null or not forecast.has_method("_generate"):
+		return {}
+	forecast._generate()
+	return {"rows": forecast._rows, "now": forecast._now_i}
+
+## Fond de l'accueil (remi 17h16) : plus de planchiste, seulement des plans aériens de la mer en
+## travelling, au ras de l'eau (1 à 5 m), qui s'enchaînent. Les trajets passent tous par un point
+## au large (free_spawn), loin des côtes.
+const MENU_SHOT_S := 7.0
+## Accueil (remi 12 déc., refait en Bretagne le 16) : crique de granit rose et planchiste qui
+## porte son matériel, scène construite par scripts/world/home_scene.gd + home_coast.gd (posée au
+## large, sur l'eau profonde, orientée vers l'horizon le plus riche de la map).
+const HomeSceneScript := preload("res://scripts/world/home_scene.gd")
+var home: Node3D
+var _menu_demo := false
+var _menu_cam_t := 0.0
+var _menu_shot := -1
+var _menu_anchor := Vector3.ZERO
+
+func _menu_scene(dt: float) -> void:
+	if not _menu_demo:
+		_menu_demo_start()
+	_menu_cam_t += dt
+	if home != null:
+		home.tick(dt)
+	_menu_camera(0, dt)
+
+## Mer plate pour la scène de l'accueil (remi 16h40) : houle presque nulle, léger clapot, pas de
+## vagues de bord. Les réglages de la mer sont rendus en quittant l'accueil.
+var _menu_sea_saved := {}
+func _menu_sea(on: bool) -> void:
+	if on:
+		_menu_sea_saved = {"boost": waves.swell_boost, "long": waves.swell_long, "chop": waves.chop, "shore": waves.shore_on}
+		waves.swell_boost = 0.35
+		waves.swell_long = 1.0
+		waves.chop = 0.5
+		waves.shore_on = true
+	elif not _menu_sea_saved.is_empty():
+		waves.swell_boost = _menu_sea_saved.boost
+		waves.swell_long = _menu_sea_saved.get("long", 1.0)
+		waves.chop = _menu_sea_saved.chop
+		waves.shore_on = _menu_sea_saved.shore
+		_menu_sea_saved = {}
+	else:
+		return
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if ocean:
+		ocean.update_waves()
+
+func _menu_demo_start() -> void:
+	_menu_demo = true
+	_menu_sea(true)
+	stage.visible = false
+	var sp := free_spawn()
+	player.respawn(sp)
+	player.vf = 0.0
+	player.vh = Vector3.ZERO
+	player.visible = false
+	var spot := _menu_cove(sp.get("pos", player.global_position))
+	_menu_anchor = spot[0]
+	if home == null:
+		home = HomeSceneScript.new()
+		add_child(home)
+		home.setup(self)
+	# dos à la mer, face à la terre : la mer et l'horizon sont en fond derrière lui
+	home.place(_menu_anchor, spot[1])
+	home.visible = true
+	if sky != null and sky.env != null:
+		_menu_sat = sky.env.adjustment_saturation
+		sky.env.adjustment_saturation = _menu_sat * home.MENU_SAT
+	_menu_dof(true)
+	# remi 17 déc. : soleil bas en contre-jour face à la caméra (un peu à droite du cadre), ciel bleu, mer bleue
+	var sea_d: Vector3 = home.global_transform.basis * Vector3(0.0, 0.0, -1.0)
+	if sky != null:
+		sky.set_menu_mood(true, rad_to_deg(atan2(sea_d.x, sea_d.z)) - home.SUN_SIDE_DEG, home.SUN_EL_DEG)
+	if ocean != null:
+		ocean.set_menu_tint(true)
+
+var _menu_sat := 1.0
+
+## Fond flou pendant l'accueil (remi 16 déc.) : le planchiste et le matériel (~5 m) sont nets,
+## rochers, côte et horizon passent dans le flou de profondeur de champ.
+func _menu_dof(on: bool) -> void:
+	if sky == null or sky.cam_attr == null:
+		return
+	if on and not home.MENU_DOF:
+		return
+	sky.cam_attr.dof_blur_far_enabled = on
+	if on:
+		sky.cam_attr.dof_blur_far_distance = home.DOF_FAR
+		sky.cam_attr.dof_blur_far_transition = home.DOF_TRANS
+		sky.cam_attr.dof_blur_amount = home.DOF_AMOUNT
+
+## Crique de l'accueil : [origine monde des pieds du planchiste, direction planchiste -> caméra].
+## Le décor (home_coast.gd, ~120 m de large) est posé sur de l'eau profonde, le plus près possible
+## du départ ; la caméra regarde vers le cap qui montre le plus de terre au loin (îles, côte)
+## sans rien de proche : horizon breton de la map, pas un plan d'eau vide.
+func _menu_cove(p0: Vector3) -> Array:
+	var spot := p0
+	var found := false
+	for r: float in [0.0, 150.0, 300.0, 500.0, 800.0]:
+		for k in 16:
+			var a := k * TAU / 16.0
+			var q: Vector3 = p0 + Vector3(sin(a), 0.0, cos(a)) * (r if r > 0.0 else 0.0)
+			if _menu_deep(q, 90.0):
+				spot = q
+				found = true
+				break
+		if found:
+			break
+	var best_a := 0.0
+	var best_s := -1.0e9
+	for k in 24:
+		var a := k * TAU / 24.0
+		var dv := Vector3(sin(a), 0.0, cos(a))   # sens du regard (vers la mer)
+		var sc := 0.0
+		var near := false
+		for d in range(120, 2700, 60):
+			var q := spot + dv * float(d)
+			if absf(q.x) > 2500.0 or q.z < -3400.0 or q.z > 1300.0:
+				break
+			var h: float = terrain.height(q.x, q.z)
+			if h > 0.4:
+				if d < 220:
+					near = true
+				sc += 1.0 + (3.0 if d > 300 and d < 1400 else 0.0)
+		if near:
+			sc -= 40.0
+		if sc > best_s:
+			best_s = sc
+			best_a = a
+	var sea_dir := Vector3(sin(best_a), 0.0, cos(best_a))
+	var origin: Vector3 = HomeSceneScript.origin_for_sea(spot.x, spot.z, 0.0)
+	# un peu de trois quarts, comme avant (0,3 rad) : la mer reste derrière lui
+	var face := (-sea_dir).rotated(Vector3.UP, 0.3)
+	return [origin, face]
+
+## Vrai si l'eau fait plus de 4 m de fond partout dans un rayon r autour de q.
+func _menu_deep(q: Vector3, r: float) -> bool:
+	if terrain.height(q.x, q.z) > -4.0:
+		return false
+	for k in 12:
+		var a := k * TAU / 12.0
+		var h: float = terrain.height(q.x + sin(a) * r, q.z + cos(a) * r)
+		if h > -4.0:
+			return false
+	return true
+
+func _menu_demo_stop() -> void:
+	if not _menu_demo:
+		return
+	_menu_demo = false
+	_menu_sea(false)
+	_menu_shot = -1
+	_menu_dof(false)
+	if home != null:
+		home.visible = false
+	if sky != null:
+		sky.set_menu_mood(false)
+	if ocean != null:
+		ocean.set_menu_tint(false)
+	if sky != null and sky.env != null:
+		sky.env.adjustment_saturation = _menu_sat
+	player.visible = true
+	camera.h_offset = 0.0
+
+## Caméra de l'accueil : plan fixe sur le planchiste, qui respire à peine (léger travelling
+## latéral et petite montée, très lents). Quand on quitte l'accueil (JOUER, réglages, défis...),
+## travelling qui tourne autour de lui vers un 2e point de vue, fond des menus suivants
+## (remi 13 déc.) ; retour inverse en revenant à l'accueil.
+var _menu_cam_p := 0.0   # avancement linéaire 0 (accueil) -> 1 (menus suivants)
+
+func _menu_camera(_shot: int, dt: float) -> void:
+	if home == null:
+		return
+	var want := 0.0 if (menu == null or menu._page == GameMenu.Page.MAIN or menu._page == GameMenu.Page.NONE) else 1.0
+	_menu_cam_p = move_toward(_menu_cam_p, want, dt / home.CAM_TRAVEL_S)
+	var k := _menu_cam_p * _menu_cam_p * (3.0 - 2.0 * _menu_cam_p)
+	var xf: Transform3D = home.cam_global_k(k)
+	var t := _menu_cam_t
+	var side := xf.basis.x * (0.18 * sin(t * 0.13)) + Vector3.UP * (0.05 * sin(t * 0.21 + 1.0))
+	xf.origin += side
+	var look: Vector3 = home.cam_look_k(k)
+	camera.global_transform = Transform3D(Basis.looking_at(look - xf.origin, Vector3.UP), xf.origin)
+	camera.fov = home.CAM_FOV
+	camera.h_offset = 0.0
+
+## Matériel sur la plage de l'accueil (remi 17 déc.) : la planche sur ses tréteaux est posée
+## sur le sable de la crique de l'accueil (même lieu, même ciel et même mer plate) ; le
+## planchiste et le matériel de l'accueil sont masqués. Depuis la pause, on garde l'ancien lieu.
+var _setup_on_beach := false
+const SETUP_BEACH_LOCAL := Vector2(0.9, 0.6)   # x, z dans le repère de l'accueil (planchiste à l'origine)
+
+func _setup_beach(on: bool) -> void:
+	if not on:
+		if _setup_on_beach:
+			_setup_on_beach = false
+			stage.restore_spot()
+			if home != null:
+				home.call("set_actors_visible", true)
+		return
+	if not _menu_demo:
+		_menu_demo_start()
+	if home == null:
+		return
+	_setup_on_beach = true
+	home.call("set_actors_visible", false)
+	var gh: float = home.coast.call("ground_h", SETUP_BEACH_LOCAL.x, SETUP_BEACH_LOCAL.y)
+	var wp: Vector3 = home.to_global(Vector3(SETUP_BEACH_LOCAL.x, gh, SETUP_BEACH_LOCAL.y))
+	stage.move_to(wp)
+	home.call("_tag_layers", stage)
+
+func _close_setup() -> void:
+	setup_panel.visible = false
+	stage.visible = false
+	_setup_beach(false)
+	camera.h_offset = 0.0
+	camera.orbit = Vector2.ZERO
+
+func _setup_done() -> void:
+	ScreenTransition.run(_setup_done_now)
+
+func _setup_done_now() -> void:
+	_close_setup()
+	if _setup_from == "launch":
+		_run_launch()
+	elif _setup_from == "pause":
+		mode = _setup_prev_mode
+		_wing_next = player.is_wing()
+		_enter_game()
+		# on repart là où l'on était, même cap (pas de retour au départ)
+		player.respawn(_kept_spawn())
+		camera.reset()
+	else:
+		start_free()
+
+## Position gardée au changement de matériel (Matériel depuis la pause) : même point et même
+## cap qu'avant, sauf si l'endroit n'est pas sûr (à terre, sur un rocher ou un récif qui affleure,
+## hors zone) : on prend alors le point d'eau libre le plus proche, sinon le départ habituel.
+var _setup_keep := {}
+const KEEP_DEPTH := 1.0   # profondeur d'eau minimum sous la planche (m) : ni l'aileron ni le foil ne touchent
+const KEEP_RING := 9.0    # rayon contrôlé autour du point (m) : planche, voile, aileron/foil
+
+func _kept_spawn() -> Dictionary:
+	var keep := _setup_keep
+	_setup_keep = {}
+	if keep.is_empty():
+		return race.get_spawn() if mode == "race" else free_spawn()
+	var p: Vector3 = keep.pos
+	var yaw: float = keep.yaw
+	if _safe_water(p.x, p.z):
+		return {"pos": Vector3(p.x, 0.0, p.z), "yaw": yaw}
+	# spirale autour du point, pas de 6 m, jusqu'à 400 m : premier point sûr trouvé
+	var r := 6.0
+	while r <= 400.0:
+		var n := maxi(8, int(TAU * r / 6.0))
+		for k in n:
+			var a := k * TAU / n
+			var q := Vector2(p.x + sin(a) * r, p.z + cos(a) * r)
+			if _safe_water(q.x, q.y):
+				return {"pos": Vector3(q.x, 0.0, q.y), "yaw": yaw}
+		r += 6.0
+	return race.get_spawn() if mode == "race" else free_spawn()
+
+func _safe_water(x: float, z: float) -> bool:
+	if not Terrain.play_bounds().grow(-40.0).has_point(Vector2(x, z)):
+		return false
+	if terrain.height(x, z) > -KEEP_DEPTH:
+		return false
+	for k in 8:
+		var a := k * TAU / 8.0
+		if terrain.height(x + sin(a) * KEEP_RING, z + cos(a) * KEEP_RING) > 0.0:
+			return false
+	return true
+
+func _setup_back() -> void:
+	ScreenTransition.run(_setup_back_now)
+
+func _setup_back_now() -> void:
+	_close_setup()
+	if _setup_from == "launch":
+		_launch_cancel()
+		mode = "menu"
+		# retour sur la page d'où l'on a lancé (choix des courses, météo FREE, modes)
+		menu._show_now(menu.launch_from)
+	elif _setup_from == "pause":
+		mode = _setup_prev_mode
+		player.visible = true
+		hud.visible = true
+		menu.show_pause()
+	else:
+		mode = "menu"
+		menu.show_main()
+
+func _resume() -> void:
+	ScreenTransition.run(_resume_now, {"light": true})
+
+func _resume_now() -> void:
+	paused = false
+	menu.hide_all()
+
+func _restart() -> void:
+	ScreenTransition.run(_restart_now)
+
+func _restart_now() -> void:
+	paused = false
+	menu.hide_all()
+	if tuto.active:
+		start_tutorial()
+	elif mode == "race":
+		start_race()
+	elif disc.is_active():
+		start_discipline(disc.id)
+	elif storm:
+		start_storm()
+	elif nazare:
+		start_nazare()
+	elif player.is_wing():
+		start_wing(weather.level)
+	else:
+		start_free(weather.level)
+
+# --- Mode photo -------------------------------------------------------------------
+
+func _open_photo(from_pause: bool) -> void:
+	if photo.active or _respawn_t >= 0.0 or not (mode == "free" or mode == "race") or split.active:
+		return
+	_photo_from_pause = from_pause
+	paused = true
+	ScreenTransition.run(_open_photo_now)
+
+func _open_photo_now() -> void:
+	menu.hide_all()
+	photo.open()
+
+# --- Mode réglage (caméra et personnage) ----------------------------------------------
+
+func open_tune(from_pause: bool) -> void:
+	if tune == null or tune.active or photo.active or _respawn_t >= 0.0 or mode == "menu" or mode == "setup":
+		return
+	_tune_from_pause = from_pause
+	paused = true
+	menu.hide_all()
+	tune.open()
+
+func _on_tune_closed() -> void:
+	if _tune_from_pause:
+		menu.show_pause()
+	else:
+		paused = false
+
+func _on_photo_closed() -> void:
+	ScreenTransition.run(_on_photo_closed_now, {"light": true})
+
+func _on_photo_closed_now() -> void:
+	if _photo_from_pause:
+		menu.show_pause()
+	else:
+		paused = false
+
+func _open_forecast() -> void:
+	_map_from_game = false
+	_forecast_from_menu = mode == "menu" or paused
+	menu.hide_all()
+	forecast.open()
+
+func _on_forecast_closed() -> void:
+	forecast.visible = false
+	if _map_from_game:
+		# carte ouverte en jeu (touche Carte) : on reprend la navigation directement
+		_map_from_game = false
+		paused = false
+		return
+	if mode == "menu":
+		menu.show_main()
+	elif paused:
+		menu.show_pause()
+
+## Dakala (remi 11 déc.) : le vent vient toujours de la mer, du nord-nord-est (30°, alizé
+## side-onshore), à quelques degrés près d'une session à l'autre. Port Gwen retrouve la
+## direction choisie par le joueur.
+static var _player_wind_deg := -1.0
+func _map_wind() -> void:
+	if Terrain.is_dakala() or Terrain.is_hookoka():
+		if _player_wind_deg < 0.0:
+			_player_wind_deg = Settings.wind_from_deg
+		# Dakala : de la mer à 30° ; Hookoka : alizé d'ENE, de côté-terre venant de la droite
+		var base := 30.0 if Terrain.is_dakala() else 65.0
+		Settings.set_value("wind_from_deg", fposmod(base + randf_range(-10.0, 10.0), 360.0))
+	elif _player_wind_deg >= 0.0:
+		Settings.set_value("wind_from_deg", _player_wind_deg)
+		_player_wind_deg = -1.0
+
+func _on_apply_conditions(kts: float, from_deg: float, gust_pct: float, swell: float) -> void:
+	Settings.set_value("wind_kts", kts)
+	Settings.set_value("wind_from_deg", from_deg)
+	Settings.set_value("gust_pct", gust_pct)
+	Settings.set_value("swell_m", swell)
+	hud.notify("Conditions : %d nds du %s" % [int(round(kts)), _compass(from_deg)], "info")
+
+func _compass(deg: float) -> String:
+	var names := ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSO", "SO", "OSO", "O", "ONO", "NO", "NNO"]
+	return names[int(round(fposmod(deg, 360.0) / 22.5)) % 16]
+
+# --- Événements ---------------------------------------------------------------
+
+## remi 14 déc. : trop de texte à l'écran. Les messages d'état du joueur (waterstart réussi,
+## jibe réussi, saut de x m, en vol...) ne s'affichent plus ; restent les alertes (warn),
+## les chutes (bad), les figures (trick), les rafales (gust, boost).
+func _on_player_notify(text: String, kind: String) -> void:
+	if kind == "info" or kind == "good":
+		return
+	_on_notify(text, kind)
+
+
+func _on_notify(text: String, kind: String) -> void:
+	if split != null and split.active:
+		split.notify(0, text, kind)
+		return
+	if hud:
+		hud.notify(text, kind)
+
+## Chute : fondu au noir court, le rider est replacé à couvert (change), puis on rouvre.
+var _fade_layer: CanvasLayer
+var _fade_rect: ColorRect
+func fall_fade(change: Callable) -> void:
+	# écran partagé : fondu sur la moitié du joueur qui est tombé
+	if split != null and split.fall_fade(change):
+		return
+	if _shot_mode:
+		change.call()
+		return
+	if _fade_layer == null:
+		_fade_layer = CanvasLayer.new()
+		_fade_layer.layer = 15
+		add_child(_fade_layer)
+		_fade_rect = ColorRect.new()
+		_fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_fade_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+		_fade_layer.add_child(_fade_rect)
+	var tw := create_tween()
+	tw.tween_property(_fade_rect, "color:a", 1.0, 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func():
+		change.call()
+		if camera:
+			camera.reset()
+	)
+	tw.tween_interval(0.3)
+	tw.tween_property(_fade_rect, "color:a", 0.0, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+func _on_sound(snd: String) -> void:
+	if sfx:
+		sfx.play(snd)
+	if snd == "land":
+		camera.impulse(0.7)
+		if weather and camera.mode >= 3:
+			weather.splash_wet(0.5)
+	elif snd == "catapult" or snd == "splash_big":
+		camera.impulse(1.0)
+		if weather:
+			weather.splash_wet(0.9)
+
+func _on_died(reason: String) -> void:
+	if split != null and split.active:
+		split.p1_died(reason)   # pas de ralenti global : l'autre joueur continue
+		return
+	if _respawn_t >= 0.0:
+		return
+	hud.notify(reason, "bad")
+	sfx.play("splash_big")
+	camera.impulse(1.2)
+	_respawn_t = 0.0
+	_death = 0.0
+
+func _on_setting_changed(key: String) -> void:
+	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "rider_kg", "boom_h", "foil_cm2"]:
+		player.apply_gear()
+		stage.rebuild()
+		if _setup_on_beach and home != null:
+			home.call("_tag_layers", stage)
+		return
+	if key == "ai_free" and mode == "free" and not storm and not nazare and not disc.is_active():
+		if bool(Settings.q.get("ai_free", true)):
+			crowd.start_free()
+		else:
+			crowd.stop()
+		return
+	if key in ["ai_race", "ai_n"]:
+		return
+	if key == "ciel":
+		hud.notify("Ciel : " + ["selon le vent", "beau temps", "temps moyen", "mauvais temps"][clampi(Settings.ciel, 0, 3)], "info")
+	if key == "moment":
+		sky.set_moment(int(Settings.moment))
+		hud.notify("Moment : " + str(SkyEnv.MOMENTS[clampi(int(Settings.moment), 0, SkyEnv.MOMENTS.size() - 1)].name).to_lower(), "info")
+	if key == "meteo":
+		weather.set_level(int(Settings.meteo))
+		hud.notify("Météo : " + weather.label(), "info")
+	if key in ["wind_kts", "gust_pct", "swell_m"]:
+		weather.adopt_manual()
+	if key in ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "shore_waves"]:
+		waves.shore_on = Settings.get_q("shore_waves")
+		waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+		ocean.update_waves()
+	_apply_quality()
+
+## Debug F3 : blocs entiers coupés (mer, terrain, ciel, soleil, post, son...).
+func _apply_debug_blocks() -> void:
+	var q: Dictionary = Settings.q
+	ocean.visible = q.get("dbg_ocean", true)
+	if terrain.mesh_inst:
+		terrain.mesh_inst.visible = q.get("dbg_terrain", true)
+	if terrain.cliff_mesh:
+		terrain.cliff_mesh.visible = q.get("dbg_cliffs", true)
+	sky.env.background_mode = Environment.BG_SKY if q.get("dbg_sky", true) else Environment.BG_COLOR
+	sky.env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY if q.get("dbg_sky", true) else Environment.AMBIENT_SOURCE_COLOR
+	sky.env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if q.get("dbg_sky", true) else Environment.REFLECTION_SOURCE_DISABLED
+	sky.sun.visible = q.get("dbg_sun", true)
+	post.visible = q.get("dbg_post", true)
+	AudioServer.set_bus_mute(0, not q.get("dbg_audio", true))
+
+## Pause (Échap, mode photo) : toute la simulation s'arrête, pas seulement le rider :
+## particules (embruns, gouttes, gerbes des déferlantes), drapeaux, météo, course.
+var _sim_frozen := false
+func _sync_pause() -> void:
+	# image figée : seulement pour le menu pause (le mode photo et la carte ont besoin de la 3D)
+	var img_want: bool = paused and mode != "menu" and mode != "setup" and not (photo != null and photo.active) \
+			and not (tune != null and tune.active) \
+			and not (forecast != null and forecast.visible) and not ScreenTransition.busy()
+	if img_want != _img_frozen:
+		_img_frozen = img_want
+		_freeze_frame(img_want)
+	var want := paused and mode != "menu" and mode != "setup"
+	if want == _sim_frozen:
+		return
+	_sim_frozen = want
+	var pm := Node.PROCESS_MODE_DISABLED if want else Node.PROCESS_MODE_INHERIT
+	for n: Node in [player, props, weather, race, ocean, challenge, disc, camera, crowd]:
+		if n != null:
+			n.process_mode = pm
+	# toutes les particules (traits de vent, pluie, embruns, gouttes) s'arrêtent net
+	_freeze_particles(self, want)
+	# HUD masqué pendant la pause (arrêt sur image)
+	hud.visible = not want and mode != "setup" and mode != "menu" and Settings.q.get("dbg_hud", true)
+	post_mat.set_shader_parameter("freeze", 1.0 if want else 0.0)
+
+## Pause : vraie image figée. On capture l'image (sans menu), on l'affiche en fond fixe et on
+## coupe le rendu 3D : plus rien ne bouge ni ne tremble (eau, IK, caméra, TAA, grain).
+var _ui_layer: CanvasLayer
+var _img_frozen := false
+var _freeze_layer: CanvasLayer
+var _freeze_rect: TextureRect
+func _freeze_frame(on: bool) -> void:
+	if _freeze_layer == null:
+		_freeze_layer = CanvasLayer.new()
+		_freeze_layer.layer = 1
+		add_child(_freeze_layer)
+		_freeze_rect = TextureRect.new()
+		_freeze_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_freeze_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_freeze_rect.stretch_mode = TextureRect.STRETCH_SCALE
+		_freeze_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_freeze_layer.add_child(_freeze_rect)
+		_freeze_layer.visible = false
+	if not on:
+		_freeze_layer.visible = false
+		get_viewport().disable_3d = false
+		return
+	# une image sans les menus, avec l'effet arrêt sur image déjà appliqué
+	if _ui_layer:
+		_ui_layer.visible = false
+	await RenderingServer.frame_post_draw
+	if _ui_layer:
+		_ui_layer.visible = true
+	if not _img_frozen:
+		return
+	var img := get_viewport().get_texture().get_image()
+	_freeze_rect.texture = ImageTexture.create_from_image(img)
+	_freeze_layer.visible = true
+	get_viewport().disable_3d = true
+
+var _p_speed := {}
+func _freeze_particles(n: Node, on: bool) -> void:
+	for c in n.get_children():
+		if c is GPUParticles3D or c is CPUParticles3D:
+			if on:
+				_p_speed[c.get_instance_id()] = c.speed_scale
+				c.speed_scale = 0.0
+			elif _p_speed.has(c.get_instance_id()):
+				c.speed_scale = _p_speed[c.get_instance_id()]
+		_freeze_particles(c, on)
+	if not on and n == self:
+		_p_speed.clear()
+
+## Ce que les changements de mode remettent visible : on le recoupe à chaque image.
+func _enforce_debug_blocks() -> void:
+	var q: Dictionary = Settings.q
+	if not q.get("dbg_hud", true):
+		hud.visible = false
+	if player != null:
+		if player.rig:
+			player.rig.visible = q.get("dbg_sail", true) and not player.is_wing()
+		if player.board:
+			player.board.visible = q.get("dbg_board", true)
+
+func _apply_quality() -> void:
+	ocean.apply_settings()
+	sky.apply_settings()
+	_apply_debug_blocks()
+	props.visible = Settings.get_q("props")
+	terrain.material.set_shader_parameter("caustics_on", 1.0 if Settings.get_q("ocean_caustics") else 0.0)
+	var keys := ["grading", "vignette", "grain", "chromatic", "speed_lines"]
+	var any := false
+	for k in keys:
+		any = any or Settings.get_q(k)
+	post.visible = Settings.q.get("dbg_post", true)
+	post_mat.set_shader_parameter("grading_on", 1.0 if Settings.get_q("grading") else 0.0)
+	post_mat.set_shader_parameter("vignette_on", 1.0 if Settings.get_q("vignette") else 0.0)
+	post_mat.set_shader_parameter("grain_on", 1.0 if Settings.get_q("grain") else 0.0)
+	post_mat.set_shader_parameter("ca_on", 1.0 if Settings.get_q("chromatic") else 0.0)
+	post_mat.set_shader_parameter("lines_on", 1.0 if Settings.get_q("speed_lines") else 0.0)
+	post_mat.set_shader_parameter("rays_on", 1.0 if Settings.get_q("sun_rays") else 0.0)
+	var vp := get_viewport()
+	var rs: float = Settings.get_q("render_scale")
+	vp.scaling_3d_scale = rs
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if Settings.get_q("fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
+	vp.use_taa = Settings.get_q("taa")
+	var ms := int(Settings.get_q("msaa"))
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][clampi(ms, 0, 2)]
+	# FXAA seul suffit quand le rendu est sous-échantillonné ; le MSAA y coûte sans rien apporter
+	if rs < 0.99:
+		vp.msaa_3d = Viewport.MSAA_DISABLED
+	var fs: bool = Settings.get_q("fullscreen")
+	var wm := DisplayServer.window_get_mode()
+	var is_fs := wm == DisplayServer.WINDOW_MODE_FULLSCREEN or wm == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+	if fs != is_fs and not _shot_mode and DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fs else DisplayServer.WINDOW_MODE_WINDOWED)
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if Settings.get_q("vsync") else DisplayServer.VSYNC_DISABLED)
+	if split != null:
+		split.apply_quality()
+
+# --- Boucle -----------------------------------------------------------------
+
+## F4 pris avant tout le reste (remi 13 déc. : « F4 marche pas ») : un nœud de l'interface
+## ne peut plus l'avaler, et si le mode réglage ne peut pas s'ouvrir on dit pourquoi.
+func _input(e: InputEvent) -> void:
+	if not built or not (e is InputEventKey):
+		return
+	var ke := e as InputEventKey
+	if not ke.pressed or ke.echo or not (ke.physical_keycode == KEY_F4 or ke.keycode == KEY_F4):
+		return
+	if tune == null or tune.active:
+		return   # le mode réglage se ferme lui-même (F4 / Échap)
+	var why := ""
+	if mode == "menu" or mode == "setup":
+		why = "lance d'abord une session"
+	elif photo != null and photo.active:
+		why = "quitte d'abord le mode photo"
+	elif _respawn_t >= 0.0:
+		why = "attends le retour à l'eau"
+	if why != "":
+		print("F4 : mode réglage indisponible (", why, ")")
+		if hud != null and mode != "menu" and mode != "setup":
+			hud.notify("Mode réglage : " + why, "warn")
+		get_viewport().set_input_as_handled()
+		return
+	if forecast != null and forecast.visible:
+		forecast.close()
+	open_tune(paused)
+	if not tune.active:
+		print("F4 : open_tune n'a pas ouvert le mode réglage (mode=", mode, ")")
+	get_viewport().set_input_as_handled()
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not built:
+		return
+	if e is InputEventKey and e.pressed and not e.echo and (e.physical_keycode == KEY_F11 or (e.physical_keycode == KEY_ENTER and e.alt_pressed)):
+		Settings.set_value("fullscreen", not Settings.get_q("fullscreen"))
+		return
+	# B : filmer / arrêter, en jeu comme en pause
+	if e.is_action_pressed("filmer") and mode != "menu" and mode != "setup" and rec != null:
+		rec.toggle()
+		get_viewport().set_input_as_handled()
+		return
+	if photo and photo.active:
+		return
+	if tune and tune.active:
+		return
+	# (17 déc. : plus de raccourci F8 pour les effets photoréalistes, l'interrupteur est dans
+	# Réglages > Graphismes > Image et dans le menu F3)
+	# F4 : mode réglage (caméra et personnage), en jeu comme en pause
+	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).physical_keycode == KEY_F4 \
+			and mode != "menu" and mode != "setup" and not forecast.visible:
+		open_tune(paused)
+		get_viewport().set_input_as_handled()
+		return
+	if mode == "setup":
+		if e.is_action_pressed("pause"):
+			_setup_back()
+		elif e.is_action_pressed("debug"):
+			debug_menu.toggle()
+		return
+	if e.is_action_pressed("debug"):
+		debug_menu.toggle()
+	elif e.is_action_pressed("pause") and mode != "menu":
+		if forecast.visible:
+			forecast.close()
+		elif paused:
+			_resume()
+		else:
+			paused = true
+			menu.show_pause()
+	elif mode != "menu" and not paused:
+		if e.is_action_pressed("carte"):
+			paused = true
+			_open_forecast()
+			_map_from_game = true
+		elif e.is_action_pressed("vue") and not split.active:
+			camera.cycle()
+		elif e.is_action_pressed("photo"):
+			_open_photo(false)
+
+func _process(delta: float) -> void:
+	if not built:
+		return
+	_enforce_debug_blocks()
+	_sync_pause()
+	if crowd != null:
+		crowd.visible = crowd.mode != "" and (mode == "free" or mode == "race")
+	var dt := minf(delta, 0.05)
+	if _shot_mode:
+		_shot_tick(delta)
+	# tutoriel : arrêt sur image (la simulation et la caméra s'arrêtent, l'explication s'affiche)
+	var tuto_hold: bool = tuto != null and tuto.active and tuto.holding() and mode != "menu" and mode != "setup"
+	_tuto_hold_set(tuto_hold)
+	if not paused and not tuto_hold:
+		time_s += dt
+		wind.t = time_s
+	_tick_restart_hold(delta)
+	if mode != "menu" and _menu_demo and not (mode == "setup" and _setup_on_beach):
+		_menu_demo_stop()
+	if mode == "menu":
+		_menu_scene(dt)
+	elif mode == "setup":
+		stage.tick(dt)
+		var f := stage.focus(_focus)
+		camera.focus_orbit(f, dt)
+		# la moitié droite est prise par le panneau : on décale la vue vers la gauche
+		camera.h_offset = lerpf(camera.h_offset, float(f.get("dist", 8.0)) * 0.42, 1.0 - exp(-3.0 * dt))
+	else:
+		if not paused and tuto_hold:
+			tuto.update(dt)
+		elif not paused:
+			if victory != null and victory.active:
+				victory.pre_tick(dt)
+			PerfLog.b()
+			split.pre_tick()
+			_beach_walk_step(dt)
+			player.tick(dt)
+			_game_rules()
+			PerfLog.e("player")
+			PerfLog.b()
+			crowd.tick(dt)
+			PerfLog.e("crowd")
+			if mode == "race":
+				race.update(dt, player.pos)
+				if race.phase == "finished":
+					crowd.race_finished_note()
+					if victory != null and not split.active:
+						victory.on_finished()
+			elif storm:
+				challenge.update(dt, player.score)
+			elif disc.is_active():
+				disc.update(dt)
+				disc.after_player(dt)
+			if tuto.active:
+				tuto.update(dt)
+		if victory != null and victory.cam_on and not photo.active and not (tune != null and tune.active):
+			victory.camera_tick(dt)
+		elif not tuto_hold and not photo.active and not (tune != null and tune.active and camera.tune_free):
+			PerfLog.b()
+			camera.follow(dt)
+			PerfLog.e("camera")
+	if _respawn_t >= 0.0:
+		# temps réel (le ralenti ne doit pas rallonger la transition)
+		var rd := delta / maxf(Engine.time_scale, 0.05)
+		_respawn_t += rd
+		# 0 - 1,0 s : ralenti et image qui se brouille ; 1,0 - 1,5 : fondu bleu nuit ;
+		# retour à l'eau ; 1,6 - 2,2 : l'image revient
+		_death = clampf(_respawn_t / 0.35, 0.0, 1.0) if _respawn_t < 1.5 else clampf(1.0 - (_respawn_t - 1.5) / 0.5, 0.0, 1.0)
+		Engine.time_scale = lerpf(1.0, 0.3, smoothstep(0.0, 0.25, _respawn_t)) if _respawn_t < 1.0 else 1.0
+		_fade = smoothstep(0.9, 1.45, _respawn_t) if _respawn_t < 1.55 else clampf(1.0 - (_respawn_t - 1.6) / 0.6, 0.0, 1.0)
+		if _respawn_t >= 1.55 and _respawn_t - rd < 1.55:
+			# fondu au noir puis retour en position de waterstart, pas au départ
+			player.recover()
+			camera.reset()
+		if _respawn_t > 2.2:
+			_respawn_t = -1.0
+			_fade = 0.0
+			_death = 0.0
+			Engine.time_scale = 1.0
+	var sun := sky.sun_dir()
+	PerfLog.b()
+	ocean.tick(camera.global_position, time_s, -sun)
+	ocean.update_rig_reflect(player, sky)
+	if rock_surf:
+		rock_surf.tick(camera.global_position, time_s, delta)
+	PerfLog.e("ocean")
+	terrain.material.set_shader_parameter("time_s", time_s)
+	terrain.material.set_shader_parameter("sun_dir", -sun)
+	props.update_flag(Settings.wind_to_dir(), Settings.wind_ms())
+	var s01 := clampf((player.vh.length() - 6.0) / 9.0, 0.0, 1.0) if (mode == "free" or mode == "race") else 0.0
+	post_mat.set_shader_parameter("speed01", s01 * player.planing)
+	post_mat.set_shader_parameter("flash", _fade)
+	post_mat.set_shader_parameter("death", _death)
+	post_mat.set_shader_parameter("gopro", 1.0 if (camera.mode == 3 and (mode == "free" or mode == "race")) else 0.0)
+	_murk = move_toward(_murk, 1.0 if storm and mode != "setup" else 0.0, dt * 0.5)
+	post_mat.set_shader_parameter("murk", _murk)
+	if not paused:
+		PerfLog.b()
+		weather.tick(dt, camera)
+		PerfLog.e("weather")
+		if mode == "free" or mode == "race":
+			hour += dt / 360.0
+			if hour >= 19.0:
+				hour = 9.0
+	var vps := get_viewport().get_visible_rect().size
+	post_mat.set_shader_parameter("aspect", vps.x / maxf(vps.y, 1.0))
+	_wipe += dt * player.vh.length() * 0.004
+	post_mat.set_shader_parameter("wipe", _wipe)
+	post_mat.set_shader_parameter("wet", weather.wet if Settings.get_q("weather_fx") and mode != "setup" else 0.0)
+	var sun_pos := camera.global_position - sun * 2000.0
+	var sv := 0.0
+	if not camera.is_position_behind(sun_pos):
+		var su := camera.unproject_position(sun_pos) / vps
+		post_mat.set_shader_parameter("sun_uv", su)
+		# visible si à l'écran ou juste en dehors, et si le ciel n'est pas bouché
+		var inside := 1.0 - smoothstep(0.0, 0.35, maxf(maxf(-su.x, su.x - 1.0), maxf(-su.y, su.y - 1.0)))
+		sv = inside * clampf(1.0 - sky.dark * 1.4, 0.0, 1.0)
+	post_mat.set_shader_parameter("sun_vis", sv)
+	if split.active:
+		# écran partagé : le post-traitement couvre les deux vues, sans effets liés à la caméra 1
+		post_mat.set_shader_parameter("sun_vis", 0.0)
+		post_mat.set_shader_parameter("speed01", 0.0)
+		post_mat.set_shader_parameter("gopro", 0.0)
+	if (mode == "free" or mode == "race") and not split.active:
+		PerfLog.b()
+		var d := player.hud_data()
+		PerfLog.e("hud_build0")
+		d["race"] = race.hud_data() if mode == "race" else {}
+		if mode == "race" and crowd.mode == "race":
+			d["race"].merge(crowd.player_rank(), true)
+		d["marks"] = race.mark_positions() if mode == "race" else []
+		d["storm"] = challenge.hud_data() if storm else {}
+		d["disc"] = disc.hud_data() if disc.is_active() else {}
+		d["fps"] = Engine.get_frames_per_second()
+		d["meteo"] = weather.label()
+		d["meteo_level"] = weather._lvl()
+		PerfLog.b()
+		hud.update_data(d)
+		PerfLog.e("hud_data")
+	var sd := player.sfx_data()
+	sd["cam_pos"] = camera.global_position
+	if mode == "menu" or mode == "setup" or paused:
+		sd["speed_ms"] = 0.0
+		sd["flutter"] = 0.0
+		sd["on_water"] = false
+	PerfLog.b()
+	sfx.update(sd)
+	PerfLog.e("sfx")
+
+
+## Recommencer : il faut maintenir R, la bulle de maintien du HUD se remplit.
+func _tick_restart_hold(delta: float) -> void:
+	var held := player._in_held("recommencer")   # écran partagé : seulement les appareils du joueur 1
+	var can: bool = mode != "menu" and mode != "setup" and not paused and not photo.active and _respawn_t < 0.0 \
+			and not (victory != null and victory.cam_on)
+	if not held:
+		_r_lock = false
+	if held and can and not _r_lock:
+		_r_hold += delta / maxf(Engine.time_scale, 0.05)
+	else:
+		_r_hold = 0.0
+	if hud:
+		hud.hold_override = {"id": "restart", "action": "recommencer", "text": "Retour au départ",
+				"fill": clampf(_r_hold / R_HOLD, 0.0, 1.0), "urgent": false} if _r_hold > 0.08 else {}
+	if _r_hold >= R_HOLD:
+		_r_hold = 0.0
+		_r_lock = true
+		if hud:
+			hud.hold_override = {}
+		# retour au départ : coûte un peu d'énergie (scripts/player/energy.gd)
+		player.energy.spend(Energy.RESTART_COST)
+		if storm and challenge.done:
+			start_storm()
+		elif disc.is_active():
+			disc.on_restart()
+		else:
+			player.respawn(race.get_spawn() if mode == "race" else free_spawn())
+			camera.reset()

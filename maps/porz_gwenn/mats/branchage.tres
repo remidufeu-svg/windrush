@@ -1,0 +1,14 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/trees/bark_oak_c.jpg" id="1_3ywrp"]
+[ext_resource type="Texture2D" path="res://assets/trees/bark_oak_n.jpg" id="2_w0xg0"]
+[ext_resource type="Texture2D" path="res://assets/trees/bark_oak_r.jpg" id="3_50esh"]
+
+[resource]
+albedo_color = Color(0.62, 0.56, 0.5, 1)
+albedo_texture = ExtResource("1_3ywrp")
+roughness_texture = ExtResource("3_50esh")
+normal_enabled = true
+normal_scale = 1.4
+normal_texture = ExtResource("2_w0xg0")
+uv1_scale = Vector3(2, 1.5, 1)

@@ -1,0 +1,26 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/rock_scan.gdshader" id="1_ppp1o"]
+[ext_resource type="Texture2D" path="res://assets/textures/algae/Moss001_Color.jpg" id="2_aqv1j"]
+[ext_resource type="Texture2D" path="res://assets/textures/algae/Moss001_NormalGL.jpg" id="3_iojn4"]
+[ext_resource type="Texture2D" path="res://rocks/namaqualand_boulder_06/diff.jpg" id="4_oknsf"]
+[ext_resource type="Texture2D" path="res://rocks/namaqualand_boulder_06/arm.jpg" id="5_iy7ap"]
+[ext_resource type="Texture2D" path="res://rocks/namaqualand_boulder_06/nor.jpg" id="6_l34vh"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_ppp1o")
+shader_parameter/tex_albedo = ExtResource("4_oknsf")
+shader_parameter/tex_normal = ExtResource("6_l34vh")
+shader_parameter/tex_arm = ExtResource("5_iy7ap")
+shader_parameter/alg_albedo = ExtResource("2_aqv1j")
+shader_parameter/alg_normal = ExtResource("3_iojn4")
+shader_parameter/use_alg = true
+shader_parameter/alg_scale = 1.1
+shader_parameter/alg_cover = 1.0
+shader_parameter/sea_level = 0.0
+shader_parameter/granite_tint = Color(1.08, 0.95, 0.93, 1)
+shader_parameter/sat = 0.62
+shader_parameter/gain = 0.95
+shader_parameter/rough_min = 0.78
+shader_parameter/shell_far = 40.0

@@ -1,0 +1,26 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/rock_scan.gdshader" id="1_1lhvn"]
+[ext_resource type="Texture2D" path="res://assets/textures/algae/Moss001_Color.jpg" id="2_kw45u"]
+[ext_resource type="Texture2D" path="res://assets/textures/algae/Moss001_NormalGL.jpg" id="3_xnq34"]
+[ext_resource type="Texture2D" path="res://rocks/stone_01/diff.jpg" id="4_f2qlf"]
+[ext_resource type="Texture2D" path="res://rocks/stone_01/arm.jpg" id="5_g5imv"]
+[ext_resource type="Texture2D" path="res://rocks/stone_01/nor.jpg" id="6_rl1qs"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_1lhvn")
+shader_parameter/tex_albedo = ExtResource("4_f2qlf")
+shader_parameter/tex_normal = ExtResource("6_rl1qs")
+shader_parameter/tex_arm = ExtResource("5_g5imv")
+shader_parameter/alg_albedo = ExtResource("2_kw45u")
+shader_parameter/alg_normal = ExtResource("3_xnq34")
+shader_parameter/use_alg = true
+shader_parameter/alg_scale = 1.1
+shader_parameter/alg_cover = 1.0
+shader_parameter/sea_level = 0.0
+shader_parameter/granite_tint = Color(1, 1, 1, 1)
+shader_parameter/sat = 0.8
+shader_parameter/gain = 0.9
+shader_parameter/rough_min = 0.78
+shader_parameter/shell_far = 40.0

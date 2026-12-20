@@ -1,0 +1,17 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/trees/bark_cypress_c.jpg" id="1_xpxpj"]
+[ext_resource type="Texture2D" path="res://assets/trees/bark_cypress_ao.jpg" id="2_56bkt"]
+[ext_resource type="Texture2D" path="res://assets/trees/bark_cypress_n.jpg" id="3_mxxjo"]
+[ext_resource type="Texture2D" path="res://assets/trees/bark_cypress_r.jpg" id="4_hwfbf"]
+
+[resource]
+vertex_color_use_as_albedo = true
+albedo_color = Color(1.0243073, 0.83614725, 0.7286272, 1.12)
+albedo_texture = ExtResource("1_xpxpj")
+roughness_texture = ExtResource("4_hwfbf")
+normal_enabled = true
+normal_scale = 1.4
+normal_texture = ExtResource("3_mxxjo")
+ao_enabled = true
+ao_texture = ExtResource("2_56bkt")

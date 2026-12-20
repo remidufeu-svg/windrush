@@ -1,0 +1,67 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/terrain_porz.gdshader" id="1_05p65"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/soil_normal.res" id="2_wysh8"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/rock_normal.res" id="3_kl4xp"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/sand_normal.res" id="4_q50le"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/splat.res" id="5_i60a0"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/soil_albedo.res" id="6_s57fj"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/rock_albedo.res" id="7_ordli"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/sand_albedo.res" id="8_gytpa"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/wet_albedo.res" id="9_coglx"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_05p65")
+shader_parameter/granite_col = Color(0.56, 0.47, 0.43, 1)
+shader_parameter/granite_dark = Color(0.29, 0.27, 0.27, 1)
+shader_parameter/lichen_col = Color(0.64, 0.63, 0.53, 1)
+shader_parameter/lichen_or = Color(0.58, 0.47, 0.32, 1)
+shader_parameter/wet_rock = Color(0.16, 0.15, 0.135, 1)
+shader_parameter/wrack_col = Color(0.13, 0.11, 0.06, 1)
+shader_parameter/grade = 0.72
+shader_parameter/use_granite = true
+shader_parameter/tex_granite = ExtResource("7_ordli")
+shader_parameter/nrm_granite = ExtResource("3_kl4xp")
+shader_parameter/granite_uv = 0.11
+shader_parameter/granite_nk = 2.1
+shader_parameter/granite_tex_k = 1.0
+shader_parameter/tex_near = 70.0
+shader_parameter/tex_far = 240.0
+shader_parameter/shore_fx = 1.0
+shader_parameter/kelp_dark = Color(0.045, 0.036, 0.022, 1)
+shader_parameter/kelp_dry = Color(0.26, 0.2, 0.11, 1)
+shader_parameter/drift_col = Color(0.62, 0.57, 0.49, 1)
+shader_parameter/pool_deep = Color(0.02, 0.03, 0.024, 1)
+shader_parameter/splat_tex = ExtResource("5_i60a0")
+shader_parameter/splat_rect = Vector4(-1738, -2298, 3476, 3636)
+shader_parameter/sand_col = Color(0.7, 0.65, 0.54, 1)
+shader_parameter/wet_col = Color(0.4, 0.37, 0.31, 1)
+shader_parameter/floor_col = Color(0.6, 0.58, 0.49, 1)
+shader_parameter/gal_col = Color(0.52, 0.5, 0.47, 1)
+shader_parameter/lande_col = Color(0.33, 0.36, 0.22, 1)
+shader_parameter/heather_col = Color(0.36, 0.3, 0.29, 1)
+shader_parameter/gorse_col = Color(0.19, 0.24, 0.13, 1)
+shader_parameter/bloom_col = Color(0.64, 0.57, 0.27, 1)
+shader_parameter/field_a = Color(0.42, 0.46, 0.27, 1)
+shader_parameter/field_b = Color(0.52, 0.5, 0.33, 1)
+shader_parameter/hedge_col = Color(0.16, 0.2, 0.11, 1)
+shader_parameter/algae_a = Color(0.1, 0.085, 0.04, 1)
+shader_parameter/algae_b = Color(0.05, 0.07, 0.045, 1)
+shader_parameter/soil_col = Color(0.36, 0.31, 0.25, 1)
+shader_parameter/use_sand = true
+shader_parameter/use_gal = true
+shader_parameter/use_wet = true
+shader_parameter/tex_sand = ExtResource("8_gytpa")
+shader_parameter/nrm_sand = ExtResource("4_q50le")
+shader_parameter/tex_gal = ExtResource("6_s57fj")
+shader_parameter/nrm_gal = ExtResource("2_wysh8")
+shader_parameter/tex_wet = ExtResource("9_coglx")
+shader_parameter/time_s = 0.0
+shader_parameter/caustics_on = 1.0
+shader_parameter/sun_dir = Vector3(0.4, 0.7, 0.5)
+shader_parameter/deep_cut = -1000.0
+shader_parameter/sand_nk = 1.35
+shader_parameter/gal_nk = 1.5
+shader_parameter/lande_nk = 0.55
+shader_parameter/ripple_k = 0.1

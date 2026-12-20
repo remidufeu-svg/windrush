@@ -1,0 +1,26 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/porz_build.gdshader" id="1_gsjlf"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/rock_normal.res" id="2_2fmy7"]
+[ext_resource type="Texture2D" path="res://maps/porz_gwenn/tex/rock_albedo.res" id="3_tqjtv"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_gsjlf")
+shader_parameter/granite_col = Color(0.56, 0.47, 0.43, 1)
+shader_parameter/granite_dark = Color(0.29, 0.27, 0.27, 1)
+shader_parameter/lichen_col = Color(0.64, 0.63, 0.53, 1)
+shader_parameter/lichen_or = Color(0.58, 0.47, 0.32, 1)
+shader_parameter/wet_rock = Color(0.16, 0.15, 0.135, 1)
+shader_parameter/wrack_col = Color(0.13, 0.11, 0.06, 1)
+shader_parameter/grade = 0.72
+shader_parameter/use_granite = true
+shader_parameter/tex_granite = ExtResource("3_tqjtv")
+shader_parameter/nrm_granite = ExtResource("2_2fmy7")
+shader_parameter/granite_uv = 0.11
+shader_parameter/granite_nk = 2.1
+shader_parameter/granite_tex_k = 1.0
+shader_parameter/tex_near = 70.0
+shader_parameter/tex_far = 240.0
+shader_parameter/slate_col = Color(0.24, 0.26, 0.29, 1)
+shader_parameter/boat_roll = 0.07

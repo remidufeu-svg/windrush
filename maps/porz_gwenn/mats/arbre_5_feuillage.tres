@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/tree_foliage.gdshader" id="1_ti7f6"]
+[ext_resource type="Texture2D" path="res://assets/trees/bramble.png" id="2_yk2cd"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_ti7f6")
+shader_parameter/tex = ExtResource("2_yk2cd")
+shader_parameter/cutoff = 0.42
+shader_parameter/wind_amp = 0.16
+shader_parameter/wind_speed = 1.5
+shader_parameter/wind_dir = Vector3(1, 0, 0.35)
+shader_parameter/tone = Vector3(0.663, 0.74099994, 0.624)
+shader_parameter/desat = 0.20950000000000002
+shader_parameter/lift = 0.0
+shader_parameter/sss = 0.3

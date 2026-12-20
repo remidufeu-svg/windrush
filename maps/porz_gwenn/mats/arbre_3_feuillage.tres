@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://shaders/tree_foliage.gdshader" id="1_ogafp"]
+[ext_resource type="Texture2D" path="res://assets/trees/pine_needles.png" id="2_iiwxf"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_ogafp")
+shader_parameter/tex = ExtResource("2_iiwxf")
+shader_parameter/cutoff = 0.42
+shader_parameter/wind_amp = 0.16
+shader_parameter/wind_speed = 1.5
+shader_parameter/wind_dir = Vector3(1, 0, 0.35)
+shader_parameter/tone = Vector3(0.55799997, 0.703, 0.703)
+shader_parameter/desat = 0.11650000000000005
+shader_parameter/lift = 0.0
+shader_parameter/sss = 0.3
