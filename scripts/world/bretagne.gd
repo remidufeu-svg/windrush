@@ -1,0 +1,201 @@
+extends RefCounted
+## Bretagne : 5e map (plan v5 validé par remi le 23 déc.), 4,5 x 2,7 km, précalculée dans maps/bretagne
+## (tools/bretagne_bake.gd). Même interface que porz.gd : Terrain.PG pointe sur l'un ou l'autre selon la
+## map. Nord = -Z (le large), continent au sud. Sans class_name.
+
+const DATA := "res://maps/bretagne/bretagne_data.res"
+const OffshoreWind := preload("res://scripts/world/offshore_wind.gd")
+const MATS := ["bretagne_terrain", "bretagne_falaises", "bretagne_rock"]   # laisse de mer, flaques, caustiques
+const DIR := "res://maps/bretagne/"
+const SCENE := "res://maps/bretagne/bretagne.tscn"
+
+static var _data: Resource
+static var hgt := PackedFloat32Array()
+static var gx0 := 0.0
+static var gz0 := 0.0
+static var step := 4.0
+static var gw := 0
+static var gh := 0
+static var shore := PackedFloat32Array()     # par colonne : z du rivage du continent, part de plage
+static var obj := {}
+
+static func data() -> Resource:
+	if _data != null:
+		return _data
+	_data = load(DATA)
+	if _data == null:
+		push_error("Bretagne : données absentes (%s)" % DATA)
+		return null
+	var himg: Image = _data.get_meta("hgt")
+	gw = himg.get_width()
+	gh = himg.get_height()
+	hgt = himg.get_data().to_float32_array()
+	shore = _data.get_meta("shore")
+	obj = _data.get_meta("obj")
+	var g: Dictionary = obj["grid"]
+	gx0 = g["x0"]
+	gz0 = g["z0"]
+	step = g["step"]
+	return _data
+
+## Hauteur du sol (pas de 4 m, interpolée). Au nord du plan : le large, 30 m de fond.
+static func height(x: float, z: float) -> float:
+	if gw == 0 and data() == null:
+		return -30.0
+	if z < gz0:
+		return -30.0
+	var u := clampf((x - gx0) / step, 0.0, gw - 1.001)
+	var v := clampf((z - gz0) / step, 0.0, gh - 1.001)
+	var i := int(u)
+	var j := int(v)
+	var fu := u - i
+	var fv := v - j
+	var k := j * gw + i
+	return lerpf(lerpf(hgt[k], hgt[k + 1], fu), lerpf(hgt[k + gw], hgt[k + gw + 1], fu), fv)
+
+static func _shore_col(x: float) -> int:
+	if gw == 0:
+		data()
+	return clampi(roundi((x - gx0) / step), 0, maxi(gw - 1, 0))
+
+## Rivage du continent (z) à l'abscisse x (les îles n'en font pas partie).
+static func shore_z(x: float) -> float:
+	if shore.is_empty():
+		return 300.0
+	return shore[_shore_col(x) * 2]
+
+## Part de plage (sable, galets) du rivage à l'abscisse x : 0 granit, 1 plage.
+static func beach_k(x: float) -> float:
+	if shore.is_empty():
+		return 0.0
+	return shore[_shore_col(x) * 2 + 1]
+
+static func _v2(a) -> Vector2:
+	return Vector2(float(a[0]), float(a[1]))
+
+static func plan() -> Dictionary:
+	return obj["plan"] if data() != null else {}
+
+const MARKS := {"danger_isole": 0, "cardinale_nord": 1, "cardinale_est": 2, "cardinale_sud": 3, "cardinale_ouest": 4,
+	"babord_rouge": 5, "tribord_vert": 6, "eaux_saines": 7, "speciale": 8}
+## Tête de roche émergée la plus proche : une balise du plan tombée à moins de 14 m d'un caillou est poussée au large.
+const DEPLACE := {Vector2(-109.2, -121.1): Vector2(-150.0, -128.0), Vector2(-680.0, -304.0): Vector2(-694.0, -330.0),
+	Vector2(-888.0, 104.0): Vector2(-878.0, 130.0)}
+
+## Balisage IALA A : Vector4(x, z, marque, variante), comme porz.gd. Variante selon la profondeur :
+## perche sous 4,5 m, petite bouée jusqu'à 11 m, grosse bouée au-delà.
+static func beacons() -> Array:
+	var out: Array = []
+	for b in plan().get("balises", []):
+		var p := _v2(b["pos"])
+		for k: Vector2 in DEPLACE:
+			if p.distance_to(k) < 1.0:
+				p = DEPLACE[k]
+		var m := int(MARKS[b["type"]])
+		var d := -height(p.x, p.y)
+		var v := 2 if d >= 11.0 else (1 if d >= 4.5 else 0)
+		if m == 7:
+			v = 1
+		elif m == 8:
+			v = mini(v, 1)
+		out.append(Vector4(p.x, p.y, m, v))
+	# parc éolien : quatre bouées spéciales autour des six machines
+	for q: Vector2 in [Vector2(1050.0, -1210.0), Vector2(1800.0, -1210.0), Vector2(1940.0, -850.0), Vector2(1190.0, -850.0)]:
+		out.append(Vector4(q.x, q.y, 8, 2))
+	return out
+
+## Éoliennes du plan : [position, phase des pales].
+static func turbines() -> Array:
+	var out: Array = []
+	for p in plan().get("reperes", {}).get("eoliennes", []):
+		out.append([_v2(p), fmod(float(out.size()) * 1.9, TAU)])
+	return out
+
+static func lighthouse() -> Vector2:
+	return Vector2(2016.0, -704.0)
+
+## Phares et repères dessinés sur la carte : [nom, position].
+const REPERES := [["Phare à damier", Vector2(128, -800)], ["Phare de pierre", Vector2(-1160, -962)], ["Phare carré", Vector2(-2000, -640)],
+	["Phare rouge", Vector2(2016, -704)], ["Phare vert", Vector2(1684, 360)]]
+const SEMAPHORE := Vector2(-8.0, -160.0)
+const EPAVE := Vector3(-1600.0, -1024.0, -30.0)      # x, z, cap (deg)
+const PORT := Vector2(-400.0, 1000.0)                 # origine de digue_ports.gd
+
+## Rochers qui affleurent (écume des vagues qui percutent) : Vector4(x, z, rayon, sommet).
+static func rocks() -> Array:
+	return _data.get_meta("rocks4") if data() != null else []
+
+static func boat_shadows() -> Array:
+	return []
+
+static func obstacles() -> Array:
+	return (_data.get_meta("obstacles") as Array).duplicate() if data() != null else []
+
+static func places() -> Array:
+	return [["le port", Vector2(-400, 1010)], ["île du port", Vector2(1880, 440)], ["la grande plage", Vector2(1240, 960)],
+		["le parc à huîtres", Vector2(330, 1040)], ["les bancs de sable", Vector2(1150, 500)], ["les bouchots", Vector2(2060, 800)],
+		["la mer intérieure", Vector2(-1420, 860)], ["le château", Vector2(-716, -160)], ["le sémaphore", SEMAPHORE + Vector2(0, 60)],
+		["île aux menhirs", Vector2(-985, 90)], ["la grotte", Vector2(1945, -190)], ["les arches", Vector2(1610, -330)],
+		["le fort", Vector2(672, -1060)], ["l'épave", Vector2(-1600, -970)], ["la réserve", Vector2(-2032, -30)],
+		["basse du large", Vector2(-800, -1150)], ["parc éolien", Vector2(1500, -1030)], ["la chapelle", Vector2(-2140, 420)],
+		["au large", Vector2(-150, -1700)]]
+
+## Page matériel (setup_stage) : sur la grande plage, au sec.
+static func stage_spot() -> Vector2:
+	return Vector2(1240.0, 1085.0)
+
+## Départs du mode libre, choisis dans la page des conditions : [id, nom, position].
+const DEPARTS := [["grande_plage", "Grande plage", Vector2(960.0, 940.0)], ["port", "Port", Vector2(-192.0, 792.0)], ["ile_du_port", "Île du Port", Vector2(1552.0, 764.0)]]
+static var depart := "grande_plage"
+
+static func free_spawn() -> Vector3:
+	for d in DEPARTS:
+		if d[0] == depart:
+			return Vector3(d[2].x, 0.0, d[2].y)
+	return Vector3(960.0, 0.0, 940.0)
+
+## Course Storm : au large de l'île ouest, dans les séries qui lèvent sur la basse du large.
+static func storm_spawn() -> Vector3:
+	return Vector3(-1040.0, 0.0, -1080.0)
+
+## Départ des manches WAVES (spot vague, à l'ouest) et FREESTYLE (rade, eau profonde).
+const WAVE_SPAWN := Vector3(-1840.0, 0.0, 190.0)
+const FREESTYLE_SPAWN := Vector3(130.0, 0.0, 310.0)
+
+static func ai_box() -> Rect2:
+	return Rect2(-2150.0, -1350.0, 4250.0, 2280.0)
+
+## Zone navigable : au-delà, « Trop au large » (1 200 m de plus au nord, 500 m à l'ouest et à l'est).
+static func play_bounds() -> Rect2:
+	var a: Array = obj["bounds"] if data() != null else [-2740, -2560, 5480, 3960]
+	return Rect2(a[0], a[1], a[2], a[3])
+
+## Parcours de course : la rade centrale, entre le sémaphore, le port et les bancs de sable.
+static func race_area() -> Array:
+	return [Vector2(140.0, 330.0), Vector2(-420.0, -40.0), Vector2(800.0, 700.0)]
+
+## Couloir de vitesse : eau plate de la mer intérieure, à l'abri de la dune.
+static func speed_area() -> Array:
+	return [Vector2(-1440.0, 850.0), Vector2(-1760.0, 660.0), Vector2(-960.0, 1080.0)]
+
+## Houle régulière au large (centre x, z, demi-longueur, demi-largeur) : elle nourrit la basse du large.
+static func swell_zone() -> Vector4:
+	return Vector4(-560.0, -1420.0, 340.0, 760.0)
+
+## Tremplin de l'épave vu comme une surface d'eau (WaveField.sample) : garde la plus haute des deux.
+static func ramp(x: float, z: float, ws: Vector4) -> Vector4:
+	var q := Vector2(x - EPAVE.x, z - EPAVE.y)
+	if absf(q.x) > 20.0 or absf(q.y) > 20.0:
+		return ws
+	const A := Vector2(-1.0, 16.0)     # hauteur, z local : entrée
+	const B := Vector2(2.35, 2.5)      # lèvre
+	var a := deg_to_rad(EPAVE.z)
+	var l := Vector2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a))   # monde -> local
+	if absf(l.x) > 3.7 or l.y > A.y or l.y < B.y:
+		return ws
+	var t := (A.y - l.y) / (A.y - B.y)
+	var y := lerpf(A.x, B.x, 0.62 * t + 0.38 * t * t)
+	if y <= ws.x:
+		return ws
+	var s := -(B.x - A.x) * (0.62 + 0.76 * t) / (A.y - B.y)   # dy/dz local
+	return Vector4(y, s * sin(a), s * cos(a), 0.0)

@@ -1,0 +1,40 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://maps/bretagne/relief.scn" id="1_eflr6"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/falaises.scn" id="2_wuc7l"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/falaises2.scn" id="3_t0cyt"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/falaises3.scn" id="4_wlmp2"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/lieux.scn" id="5_8jqyv"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/rochers.scn" id="6_lq4cx"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/pins.scn" id="7_yven4"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/feuillus.scn" id="8_oa7f8"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/masses.scn" id="9_lhrjp"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/ajoncs.scn" id="10_dcehd"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/oyats.scn" id="11_2xsdr"]
+[ext_resource type="PackedScene" path="res://maps/bretagne/branchages.scn" id="12_ebe5u"]
+
+[node name="Bretagne" type="Node3D" unique_id=1268474010]
+
+[node name="Relief" parent="." unique_id=1325105096 instance=ExtResource("1_eflr6")]
+
+[node name="Falaises" parent="." unique_id=287212680 instance=ExtResource("2_wuc7l")]
+
+[node name="Falaises2" parent="." unique_id=2052974940 instance=ExtResource("3_t0cyt")]
+
+[node name="Falaises3" parent="." unique_id=889621737 instance=ExtResource("4_wlmp2")]
+
+[node name="Lieux" parent="." unique_id=1648676353 instance=ExtResource("5_8jqyv")]
+
+[node name="Rochers" parent="." unique_id=1018860471 instance=ExtResource("6_lq4cx")]
+
+[node name="Pins" parent="." unique_id=527608759 instance=ExtResource("7_yven4")]
+
+[node name="Feuillus" parent="." unique_id=933958588 instance=ExtResource("8_oa7f8")]
+
+[node name="Masses" parent="." unique_id=1570874945 instance=ExtResource("9_lhrjp")]
+
+[node name="Ajoncs" parent="." unique_id=1844305961 instance=ExtResource("10_dcehd")]
+
+[node name="Oyats" parent="." unique_id=1983268112 instance=ExtResource("11_2xsdr")]
+
+[node name="Branchages" parent="." unique_id=1369177106 instance=ExtResource("12_ebe5u")]
