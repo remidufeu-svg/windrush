@@ -9,7 +9,8 @@ extends Control
 ## ajouter une : la poser dans assets/ui et l'ajouter ici.
 ## remi 20 déc. : une seule image de fond (WINDSURF WALLPAPER, 2560x1600, PNG sans perte), plus de diaporama.
 ## Anciennes photos : loading_slalom.jpg, loading_foil_wave.jpg, loading_wave.jpg, loading_foil_rochers.jpg.
-const POOL := ["res://assets/ui/loading_bg.png"]
+## remi 23 déc. : plus aucune capture au chargement, fond bleu uni (POOL vide, rien n est chargé en mémoire).
+const POOL: Array[String] = []
 const HOLD_S := 4.5       # durée mini d une photo (remi 18 déc. : défilait trop vite)
 const XFADE_S := 0.8      # fondu entre deux photos
 const LOGO_PATH := "res://assets/ui/logo_windrush.png"
@@ -101,11 +102,18 @@ func _ready() -> void:
 	if not _imgs.is_empty():
 		_bg.texture = load(_imgs[0])
 		_preload_next()
+	else:
+		# fond uni : pas de TextureRect du tout
+		_bg.queue_free()
+		_bg2.queue_free()
+		_bg = null
+		_bg2 = null
 	_img_ms = Time.get_ticks_msec()
 	if ResourceLoader.exists(LOGO_PATH):
 		_logo = load(LOGO_PATH)
-	add_child(_bg)
-	add_child(_bg2)
+	if _bg != null:
+		add_child(_bg)
+		add_child(_bg2)
 	# remi 13 déc. : image brute, plus aucun effet (flou, aberration, assombrissement) par-dessus
 	_fg = Control.new()
 	_fg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -155,9 +163,11 @@ func _fit() -> void:
 			c.position = Vector2.ZERO
 			c.size = size
 
+var _step_t := 0.0
 func set_step(k: float, text: String) -> void:
-	progress = clampf(k, 0.0, 1.0)
+	progress = maxf(progress, clampf(k, 0.0, 1.0))   # ne recule jamais
 	step_text = text
+	_step_t = _t
 
 ## Fondu de sortie, puis suppression du calque qui le porte.
 func finished_free(layer: Node) -> void:
@@ -172,8 +182,11 @@ func _process(dt: float) -> void:
 	_t += dt
 	# remi 12 déc. : progression régulière, cran par cran (un clic par cran), au lieu de
 	# 3 grands sauts. Le vrai avancement est borné par une montée simulée vers 90 %.
-	var fake := minf(0.9, _t / FAKE_S)
-	var target := maxf(progress, fake) if progress < 1.0 else 1.0
+	# remi 22 déc. : plus de fausse montée à 90 % en 7 s (la barre s'arrêtait à 90 % pendant tout le
+	# reste du chargement, qui paraissait bloqué) : la barre suit l'avancement réel, avec une
+	# avance de 2 % qui ne grandit que doucement pendant une étape
+	var creep := minf(0.02, (_t - _step_t) * 0.01)
+	var target := minf(progress + creep, 0.995) if progress < 1.0 else 1.0
 	var rate := SEG_RATE if progress < 1.0 else END_RATE
 	_shown = move_toward(_shown, target, dt * rate / float(SEGMENTS))
 	var seg := int(floor(_shown * float(SEGMENTS) + 0.001))

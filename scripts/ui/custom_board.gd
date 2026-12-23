@@ -7,6 +7,7 @@ extends VBoxContainer
 
 const Custom := preload("res://scripts/core/custom.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+const Shop := preload("res://scripts/core/shop.gd")
 const PAGE_PATH := "res://scripts/ui/custom_page.gd"
 const WB_PATH := "res://scripts/player/wave_board.gd"
 
@@ -88,7 +89,11 @@ func build(s: float) -> void:
 	var presets: Array = _wb.get("PRESETS")
 	for i in presets.size():
 		var k := i
-		_small(pr, str(presets[i][0]), func() -> void: _apply_preset(k))
+		var pb := _small(pr, str(presets[i][0]), func() -> void: _apply_preset(k))
+		var pdict := {}
+		for key: String in _wb.get("COLOR_KEYS"):
+			pdict[key] = "#" + str((presets[i][1] as Dictionary).get(key, (_wb.get("DEFAULTS") as Dictionary)[key]))
+		Shop.lock_style_button(pb, pdict)
 	_small(pr, "Aléatoire", _random)
 	_small(pr, "Réinitialiser", func() -> void:
 		var d := {}
@@ -198,10 +203,9 @@ func _apply_preset(i: int) -> void:
 ## Couleurs au hasard : pont et carène contrastés, accent lisible sur le pont.
 func _random() -> void:
 	var SD: Script = load("res://scripts/player/sail_design.gd")
-	var pal: Array = SD.get("PALETTE")
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	var pick := func() -> String: return "#" + str(pal[rng.randi_range(0, pal.size() - 1)][1])
+	var pick := func() -> String: return "#" + Shop.random_hex(rng)   # seulement les coloris débloqués
 	var deck: String = pick.call()
 	var lum := Color.html(deck).get_luminance()
 	var d := {
@@ -209,7 +213,7 @@ func _random() -> void:
 		"wave_accent": pick.call(),
 		"wave_ink": "#141619" if lum > 0.45 else "#f2f4f5",
 		"wave_name": pick.call(),
-		"wave_bottom": ["#141619", "#3a3f45", "#13204a", deck][rng.randi_range(0, 3)],
+		"wave_bottom": ["#141619", "#3a3f45", deck][rng.randi_range(0, 2)],
 		"wave_bottom_acc": deck,
 		"wave_bottom_name": "#b9c0c5",
 		"wave_pad": ["#141619", "#3a3f45", "#f2f4f5"][rng.randi_range(0, 2)],

@@ -37,8 +37,10 @@ func _draw() -> void:
 		return
 	_s = UITheme.ui_scale(self)
 	var vp := get_viewport_rect().size
-	if disc.id == "freestyle" or (disc.id == "wave" and disc.freestyle.embedded):
+	if disc.id == "freestyle" or ((disc.id == "wave" or disc.id == "tidebull") and disc.freestyle.embedded):
 		_draw_gauge(vp, disc.freestyle.gauge())
+	if disc.id == "tidebull":
+		_draw_zone(vp)
 	elif disc.id == "speed":
 		_draw_target(vp)
 		_draw_speed_board(vp)
@@ -74,6 +76,23 @@ func _draw_gauge(vp: Vector2, g: Dictionary) -> void:
 	var key := UITheme.key_label(FreestyleContest.ACTION)
 	UITheme.text(self, UITheme.font_caps(2), Vector2(vp.x * 0.5, y + h + _p(24)),
 		("rappuyez " + (key if key != "" else "G") + " dans la zone blanche").to_upper(), int(_p(13)), Color(1, 1, 1, 0.7), 0)
+
+## TIDE BULL : hors de la zone, chevron qui montre où elle est et la distance jusqu'à son bord.
+func _draw_zone(vp: Vector2) -> void:
+	var tb: TideBullChallenge = disc.tidebull
+	if tb.done:
+		return
+	var p: Windsurfer = disc.main.player
+	var edge := tb.zone_dist(p) - (230.0 if Terrain.is_bretagne() else TideBullChallenge.TideBuoy.ZONE_R)
+	if edge < 0.0:
+		return
+	var to := (Vector2(816.0, -562.0) if Terrain.is_bretagne() else TideBullChallenge.TideBuoy.ZONE_C) - Vector2(p.pos.x, p.pos.z)
+	var fwd := Vector2(-sin(p.yaw), -cos(p.yaw))
+	var right := Vector2(cos(p.yaw), -sin(p.yaw))
+	var rel := atan2(to.dot(right), to.dot(fwd))
+	var c := Vector2(vp.x * 0.5, _p(118))
+	UITheme.arrow(self, c, Vector2(sin(rel), -cos(rel)), _p(34), _p(14), Color(1, 1, 1, 0.9))
+	UITheme.text(self, UITheme.font_caps(2), c + Vector2(0, _p(40)), ("zone tide bull  ·  %d m" % int(edge)).to_upper(), int(_p(13)), Color(1, 1, 1, 0.8), 0)
 
 ## Repère de porte : chevron qui indique de combien tourner, distance dessous.
 func _draw_target(vp: Vector2) -> void:

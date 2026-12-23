@@ -30,11 +30,11 @@ const LOOPS := ["wind_loop", "wind_strong_loop", "water_slow_loop", "planing_loo
 	"sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop", "swim_loop",
 	"sea_mid_loop", "surf_zone_loop", "sea_wind_strong_loop", "storm_loop", "shore_near_loop",
 	"coast_wind_loop", "reef_loop", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop",
-	"leech_loop"]
+	"leech_loop", "rig_howl_loop", "sea_rumble_loop"]
 const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gulls", "horn",
 	"beep", "land", "catapult", "flip", "planing_on", "takeoff", "waterstart", "pump",
 	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short", "success",
-	"hull_slap", "land_soft", "land_mid", "land_hard"]
+	"hull_slap", "land_soft", "land_mid", "land_hard", "gust_whoosh"]
 ## Sons sans générateur : seulement si le fichier existe.
 const FILE_ONLY := ["sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "sea_mid_loop",
@@ -105,6 +105,18 @@ const WIND_LP_MIN := 350.0     # Hz, vent nul
 const WIND_LP_OCT := 3.5       # octaves d'ouverture au plus (-> ~4 kHz)
 ## Voile dans les rafales : la toile se recharge (« wumpf ») quand une risée arrive bordé.
 var _gust_sail_cd := 0.0
+## ECHELLE DE TEMPETE (remi 23 dec.) : gale 0..1 = smoothstep(15 noeuds, 35 noeuds) du vent REEL,
+## lissee (~1,2 s). 0 = brise (15 nds), 1 = tempete (35 nds). Lisible ailleurs : Sfx.gale. Tout ce
+## qui s'entend en tempete (vent, voile, planche, mer, rafales, etouffement) est pilote par elle.
+const GALE_KN_LO := 15.0
+const GALE_KN_HI := 35.0
+const GALE_LP_HZ := 3200.0     # Ambiance (vent compris) a gale = 1 : son ferme, sans air
+const GALE_FX_LP_HZ := 5200.0  # Effets a gale = 1
+var gale := 0.0
+var _gust_wh_cd := 0.0
+var _flap_storm_cd := 0.0
+var _gale_lp: Array = []       # [Ambiance, Effets] AudioEffectLowPassFilter
+var _gale_cut := 1.0
 var _slap_n := 0
 var _slap_ch := 0.0
 var _slap_cd := 0.0
@@ -122,7 +134,8 @@ var _amb_base := {"wind_loop": -3.0, "wind_lee": -10.0, "wind_strong_loop": -7.0
 	"sea_mid_loop": -15.0, "surf_zone_loop": -12.0, "coast_wind_loop": -14.0, "storm_loop": -5.0,
 	"storm_surge_loop": -12.0, "gurgle_loop": -27.0, "water_slow_loop": -22.0,
 	"planing_loop": -10.0, "planing_hiss_loop": -19.0, "sail_flutter_loop": -4.0,
-	"board_whistle_loop": 4.0, "swim_loop": -16.0, "leech_loop": -21.0}
+	"board_whistle_loop": 4.0, "swim_loop": -16.0, "leech_loop": -21.0,
+		"rig_howl_loop": -22.0, "sea_rumble_loop": -13.0}
 var _pool: Array = []
 var _pool_i := 0
 var _pool3d: Array = []
@@ -161,7 +174,7 @@ var _success_cd := 0.0
 var variants := {}
 const VARIANTS := {"splash_big": 3, "catapult": 3, "rig_creak": 5, "sail_load": 3}
 const PITCH_VAR := {"splash_big": 0.08, "catapult": 0.08, "wave_break": 0.1, "sail_flap": 0.1,
-	"pump": 0.08, "hull_slap": 0.07, "land_soft": 0.06, "land_mid": 0.06, "land_hard": 0.05, "ratchet": 0.0, "sail_load": 0.08, "rig_creak": 0.12, "horn": 0.0, "horn_long": 0.0, "beep": 0.0}
+	"pump": 0.08, "gust_whoosh": 0.1, "hull_slap": 0.07, "land_soft": 0.06, "land_mid": 0.06, "land_hard": 0.05, "ratchet": 0.0, "sail_load": 0.08, "rig_creak": 0.12, "horn": 0.0, "horn_long": 0.0, "beep": 0.0}
 
 
 # --- API --------------------------------------------------------------------
@@ -212,6 +225,8 @@ func update(d: Dictionary) -> void:
 	var st: int = pl.state if pl != null else 0
 	var swimming := st == Windsurfer.S.WATER or st == Windsurfer.S.FALL
 	var active := on_water or in_air   # faux dans le menu, l'écran Matériel et la pause
+	gale = lerpf(gale, smoothstep(GALE_KN_LO, GALE_KN_HI, tw * 1.94384), clampf(dt * 0.8, 0.0, 1.0))
+	var gl := gale
 
 	# --- vent : deux couches, placées du côté d'où vient le vent apparent ---------
 	var wet := on_water and not in_air
@@ -233,21 +248,21 @@ func update(d: Dictionary) -> void:
 			_buffet_tgt = randf_range(0.6, 1.0)   # coup de vent franc de temps en temps
 	var bspeed := 7.0 if _buffet_tgt > _buffet else 3.0
 	_buffet = lerpf(_buffet, _buffet_tgt, clampf(dt * bspeed, 0.0, 1.0))
-	var bamp := 0.12 + 0.3 * smoothstep(2.0, 12.0, app)
+	var bamp := 0.12 + 0.3 * smoothstep(2.0, 12.0, app) + 0.22 * gl
 	var bmul := 1.0 + bamp * _buffet
-	var gmul := (1.0 + 0.5 * maxf(gk, 0.0) - 0.3 * maxf(-gk, 0.0)) * (1.0 + 0.6 * _gust_push) * bmul
+	var gmul := (1.0 + 0.5 * maxf(gk, 0.0) - 0.3 * maxf(-gk, 0.0)) * (1.0 + (0.6 + 0.7 * gl) * _gust_push) * bmul * (1.0 + 0.5 * gl)
 	# hauteur bornée : le vent reste grave, il grossit au lieu de monter en sifflement
-	var gpt := 0.04 * gk + 0.03 * _gust_push + 0.03 * _buffet
+	var gpt := 0.04 * gk + 0.03 * _gust_push + 0.03 * _buffet - 0.07 * gl
 	_amb_set("wind_loop", clampf(0.12 + app / 10.0, 0.12, 1.7) * gmul,
-		clampf(0.88 + app * 0.012 + rush * 0.06 + gpt, 0.85, 1.22), dt, 1.6, 6.0)
+		clampf(0.88 + app * 0.012 + rush * 0.06 + gpt, 0.78, 1.22), dt, 1.6, 6.0)
 	_amb_set("wind_lee", clampf(0.1 + app / 13.0, 0.1, 1.4) * gmul,
-		clampf(0.92 + app * 0.01 + rush * 0.05 + gpt, 0.88, 1.18), dt, 1.6, 6.0)
-	_amb_set("wind_strong_loop", smoothstep(5.0, 13.0, app) * (1.0 + 0.5 * rush) * gmul,
-		clampf(0.9 + app * 0.01 + rush * 0.08 + gpt, 0.88, 1.25), dt, 1.2, 5.0)
+		clampf(0.92 + app * 0.01 + rush * 0.05 + gpt, 0.8, 1.18), dt, 1.6, 6.0)
+	_amb_set("wind_strong_loop", smoothstep(5.0, 13.0, app) * (1.0 + 0.5 * rush) * gmul * (1.0 + 0.7 * gl),
+		clampf(0.9 + app * 0.01 + rush * 0.08 + gpt, 0.8, 1.25), dt, 1.2, 5.0)
 	if _wind_lp != null:
 		# 350 Hz au calme -> ~4 kHz au plus (jamais 16 kHz : c'était le sifflement) ; les
 		# bouffées ouvrent un peu la coupure, ce qui donne le « pfff » irrégulier dans les oreilles
-		var oct := clampf((app - 2.0) / 4.5 + 0.45 * gk + 0.6 * _gust_push + 0.35 * _buffet, 0.0, WIND_LP_OCT)
+		var oct := clampf((app - 2.0) / 4.5 + 0.45 * gk + 0.6 * _gust_push + 0.35 * _buffet, 0.0, WIND_LP_OCT - 0.6 * gl)
 		var fc := WIND_LP_MIN * pow(2.0, oct)
 		_wind_lp.cutoff_hz = lerpf(_wind_lp.cutoff_hz, fc, clampf(dt * 8.0, 0.0, 1.0))
 	_place_wind(pl, dt)
@@ -264,7 +279,7 @@ func update(d: Dictionary) -> void:
 	if terrain != null and terrain.has_method("coast_at"):
 		co = terrain.coast_at(spos.x, spos.z)
 	var offshore := smoothstep(60.0, 550.0, -co.x)
-	var seaf := clampf(0.45 + tw / 12.0, 0.45, 1.25)
+	var seaf := clampf(0.45 + tw / 12.0, 0.45, 1.25) * (1.0 + 0.5 * gl)
 	_amb_set("sea_open_loop", (0.3 + 0.7 * offshore) * seaf, 1.0, dt, 1.0)
 	var mid := smoothstep(25.0, 140.0, -co.x) * (1.0 - smoothstep(300.0, 750.0, -co.x))
 	_amb_set("sea_mid_loop", mid * seaf, 1.0, dt, 1.0)
@@ -279,9 +294,11 @@ func update(d: Dictionary) -> void:
 	_amb_set("sea_wind_loop", breeze * (0.25 + 0.75 * offshore), 1.0, dt, 1.0)
 	_amb_set("coast_wind_loop", breeze * (1.0 - offshore), 1.0, dt, 1.0)
 	var weather = main.get("weather") if main != null else null
-	var storm := smoothstep(14.0, 21.0, tw)
+	var storm := maxf(smoothstep(14.0, 21.0, tw), gl)
 	if weather != null:
 		storm = maxf(storm, maxf(float(weather.storm), float(weather.grain_k) * 0.6))
+	# grondement grave de la mer (houle qui pousse) : monte avec l'echelle de tempete
+	_amb_set("sea_rumble_loop", pow(gl, 1.2) * (0.6 + 0.4 * offshore), 1.0, dt, 0.6, 0.5)
 	_amb_set("storm_loop", storm, 1.0, dt, 0.5)
 	_amb_set("storm_surge_loop", storm, 1.0, dt, 0.5)
 	_amb_set("sea_wind_strong_loop", strong * (0.6 + 0.4 * offshore), 1.0, dt, 1.0)
@@ -299,9 +316,9 @@ func update(d: Dictionary) -> void:
 	# chuintement de l'eau sous la planche : monte avec la vitesse, reste mat (hauteur bornée,
 	# la prise enregistrée très aiguë est reculée : remi 16 déc.)
 	var plane := planing * clampf(speed / 11.0, 0.35, 1.3) * (1.0 - foil_k)
-	_amb_set("planing_loop", plane if wet else 0.0,
+	_amb_set("planing_loop", plane * (1.0 + 0.3 * gl) if wet else 0.0,
 		clampf(0.85 + speed * 0.015, 0.85, 1.12), dt, 25.0 if in_air else 5.0)
-	_amb_set("planing_hiss_loop", plane * smoothstep(6.0, 14.0, speed) if wet else 0.0,
+	_amb_set("planing_hiss_loop", plane * smoothstep(6.0, 14.0, speed) * (1.0 + 0.8 * gl) if wet else 0.0,
 		clampf(0.8 + speed * 0.01, 0.8, 0.98), dt, 25.0 if in_air else 5.0)
 	_amb_set("swim_loop", 0.8 if swimming and active else 0.0, 1.0, dt, 1.5)
 	# gargouillis sous la coque : planche lente ou arrêtée, et quand on est à l'eau
@@ -328,8 +345,15 @@ func update(d: Dictionary) -> void:
 	_amb_set("leech_loop", leech if LEECH_ON and active and st == Windsurfer.S.SAILING else 0.0,
 		clampf(0.85 + 0.2 * fr + app * 0.008, 0.85, 1.35), dt, 1.5, 2.0)
 	# faseyement continu (prise de remi) : plus on choque ou plus on est dévent, plus il bat
-	_amb_set("sail_flutter_loop", pow(flutter, 0.8) * clampf(app / 8.0, 0.25, 1.3) if active else 0.0,
-		clampf(0.9 + app * 0.012, 0.9, 1.2), dt, 4.0, 5.0)
+	# en tempete la toile vibre meme bordee (vibration de la chute), de plus en plus fort
+	var vibe := 0.6 * gl * smoothstep(8.0, 16.0, app) * (1.0 if st == Windsurfer.S.SAILING else 0.0)
+	_amb_set("sail_flutter_loop", maxf(pow(flutter, 0.8) * clampf(app / 8.0, 0.25, 1.3), vibe) if active else 0.0,
+		clampf(0.9 + app * 0.012 + 0.08 * gl, 0.9, 1.3), dt, 4.0, 5.0)
+	# sifflement dans le greement et les haubans : seulement en tempete, bouffees et rafales
+	var howl := smoothstep(0.3, 1.0, gl) * smoothstep(8.0, 20.0, app) \
+		* clampf(0.4 + 0.35 * (0.5 + 0.5 * _buffet) + 0.6 * _gust_push, 0.0, 1.3)
+	_amb_set("rig_howl_loop", howl if active and not swimming else 0.0,
+		clampf(0.88 + 0.12 * gl + 0.16 * _gust_push + 0.05 * _buffet, 0.85, 1.3), dt, 1.5, 1.8)
 
 	# Carène qui claque sur le clapot au planing : cadence et force suivent la vitesse
 	# (remplace les petites éclaboussures, jugées comme des « gouttes » en fond).
@@ -346,7 +370,7 @@ func update(d: Dictionary) -> void:
 			_hull_slap(clampf(0.75 + (ch - _slap_ch) * 5.0, 0.75, 1.3) * maxf(sk, 0.5), ppos)
 			_slap_t = maxf(_slap_t, 0.08)
 		elif _slap_t <= 0.0:
-			var rate := lerpf(2.2, 7.5, sk) * (0.75 + 0.3 * chop_k)
+			var rate := lerpf(2.2, 7.5, sk) * (0.75 + 0.3 * chop_k) * (1.0 + 0.25 * gl)
 			_slap_t = randf_range(0.7, 1.35) / rate
 			_slap_n += 1
 			# de temps en temps la planche survole une vague : un trou dans le rythme
@@ -358,30 +382,44 @@ func update(d: Dictionary) -> void:
 	# Claquement franc quand la voile se met brusquement à faseyer.
 	_flap_cd -= dt
 	if flutter > 0.6 and _flutter_prev <= 0.6 and _flap_cd <= 0.0:
-		play("sail_flap", -4.0 + 4.0 * clampf(app / 10.0, 0.0, 1.0))
+		play("sail_flap", -4.0 + 4.0 * clampf(app / 10.0, 0.0, 1.0) + 3.0 * gl)
 		_flap_cd = 1.5
 	_flutter_prev = flutter
 	# Rafale qui arrive voile bordée : la toile se recharge d'un coup (« wumpf » grave), et un
 	# claquement de monofilm si la voile faseyait un peu.
 	_gust_sail_cd -= dt
-	if active and wet and pl != null and st == Windsurfer.S.SAILING and _gust_push > 0.55 and _gust_sail_cd <= 0.0:
+	if active and wet and pl != null and st == Windsurfer.S.SAILING and _gust_push > 0.55 - 0.2 * gl and _gust_sail_cd <= 0.0:
 		var frg: float = clampf(float(pl.force_ratio), 0.0, 1.5)
 		if frg > 0.3:
 			play_at("sail_load", _rig_pos(pl), -13.0 + 7.0 * clampf(frg, 0.0, 1.2))
-			if flutter > 0.2:
-				play_at("sail_flap", _rig_pos(pl), -10.0 + 4.0 * clampf(app / 10.0, 0.0, 1.0))
-			_gust_sail_cd = randf_range(2.5, 4.5)
+			if flutter > 0.2 or gl > 0.35:
+				play_at("sail_flap", _rig_pos(pl), -10.0 + 4.0 * clampf(app / 10.0, 0.0, 1.0) + 4.0 * gl)
+			_gust_sail_cd = randf_range(2.5, 4.5) / (1.0 + gl)
+	# tempete : la voile claque d'elle-meme de temps en temps, de plus en plus souvent
+	_flap_storm_cd -= dt
+	if active and pl != null and st == Windsurfer.S.SAILING and gl > 0.25 and _flap_storm_cd <= 0.0:
+		_flap_storm_cd = randf_range(0.9, 2.6) / (0.4 + gl)
+		play_at("sail_flap", _rig_pos(pl), -16.0 + 10.0 * gl + 3.0 * _gust_push)
+	# rafale audible : coup de vent qui passe (balayage grave -> medium -> grave)
+	_gust_wh_cd -= dt
+	if active and _gust_push > 0.6 and gl > 0.2 and _gust_wh_cd <= 0.0:
+		play("gust_whoosh", -18.0 + 9.0 * gl)
+		_gust_wh_cd = randf_range(2.5, 5.0)
 
 	if pl != null and active:
 		_watch_player(pl, speed, app)
 	_watch_round_end()
 	_music_update(dt)
+	_gale_lp_update(gl if active else 0.0, dt)
 
 	# Goélands : cris de temps en temps, seulement si la caméra n'est pas trop loin.
 	for g in _gulls:
 		g.next -= dt
 		if g.next <= 0.0:
 			g.next = randf_range(5.0, 16.0)
+			# tempete : les oiseaux se taisent (plus aucun cri vers 28 nds)
+			if randf() < smoothstep(0.05, 0.6, gl):
+				continue
 			var gp: AudioStreamPlayer3D = g.player
 			if g.follow:
 				if not active or _shore.size() < 2:
@@ -392,7 +430,7 @@ func update(d: Dictionary) -> void:
 				gp.stream = gs
 			if gp.is_inside_tree() and gp.position.distance_to(_cam) < 700.0:
 				gp.pitch_scale = randf_range(0.85, 1.2)
-				gp.volume_db = randf_range(-6.0, 0.0)
+				gp.volume_db = randf_range(-6.0, 0.0) - 8.0 * gl
 				gp.play()
 
 
@@ -400,6 +438,7 @@ func update(d: Dictionary) -> void:
 ## et la caméra encaisse le même choc.
 func _hull_slap(k: float, ppos: Vector3) -> void:
 	_slap_cd = 0.07
+	k *= 1.0 + 0.45 * gale   # clapot de tempete : la planche tape plus fort
 	var pl = main.get("player") if main != null else null
 	var at := ppos + Vector3(randf_range(-0.3, 0.3), 0.05, randf_range(-0.6, 0.3))
 	if pl != null:
@@ -411,7 +450,7 @@ func _hull_slap(k: float, ppos: Vector3) -> void:
 		_pool3d_i = (_pool3d_i + 1) % _pool3d.size()
 		p.stream = st
 		p.position = at
-		p.volume_db = SLAP_DB + linear_to_db(clampf(k, 0.05, 1.3))
+		p.volume_db = SLAP_DB + linear_to_db(clampf(k, 0.05, 1.7))
 		p.pitch_scale = randf_range(0.93, 1.07) * clampf(0.92 + spd * 0.01, 0.92, 1.12)
 		p.play()
 	var cam = main.get("camera") if main != null else null
@@ -738,6 +777,33 @@ func _game_lp_update(on: bool, rdt: float) -> void:
 					AudioServer.set_bus_effect_enabled(bi, k, enabled)
 
 
+## Son plus ferme en tempete : passe-bas sur Ambiance (vent compris) et Effets, d'autant plus
+## bas que gale monte (20 kHz -> 3,2 kHz / 5,2 kHz). Indépendant du passe-bas de fin de course.
+func _gale_lp_update(k: float, dt: float) -> void:
+	_gale_cut = lerpf(_gale_cut, k, clampf(dt * 1.5, 0.0, 1.0))
+	if _gale_lp.is_empty():
+		if _gale_cut < 0.02:
+			return
+		for bn in ["Ambiance", "Effets"]:
+			var bi := AudioServer.get_bus_index(bn)
+			if bi == -1:
+				continue
+			var lp := AudioEffectLowPassFilter.new()
+			lp.cutoff_hz = 20000.0
+			lp.resonance = 0.5
+			AudioServer.add_bus_effect(bi, lp)
+			_gale_lp.append(lp)
+	var on := _gale_cut > 0.01
+	for i in _gale_lp.size():
+		var lp: AudioEffectLowPassFilter = _gale_lp[i]
+		var lo := GALE_LP_HZ if i == 0 else GALE_FX_LP_HZ
+		lp.cutoff_hz = exp(lerpf(log(20000.0), log(lo), clampf(_gale_cut, 0.0, 1.0)))
+		var bi := AudioServer.get_bus_index("Ambiance" if i == 0 else "Effets")
+		for e in AudioServer.get_bus_effect_count(bi):
+			if AudioServer.get_bus_effect(bi, e) == lp and AudioServer.is_bus_effect_enabled(bi, e) != on:
+				AudioServer.set_bus_effect_enabled(bi, e, on)
+
+
 ## Musique des menus : démarre sur le premier beat, passe-bas selon l'écran (ouverte sur
 ## l'accueil, étouffée dans les sous-menus, Matériel et la carte) ; coupée en jeu et en pause.
 func _music_update(dt: float) -> void:
@@ -934,7 +1000,7 @@ func _place_shore(terrain, ppos: Vector3, dt: float) -> void:
 			z = terrain.shore_z(x)
 		var p: AudioStreamPlayer3D = _shore[i]
 		p.position = Vector3(x, 0.6, z)
-		p.volume_db = SHORE_DB + HOME_SHORE_DB * _home_k + linear_to_db(maxf(surf, 0.0001))
+		p.volume_db = SHORE_DB + HOME_SHORE_DB * _home_k + 4.0 * gale + linear_to_db(maxf(surf, 0.0001))
 
 
 ## Mer sur les rochers : une source 3D sur le rocher ou la tête de récif la plus proche,
@@ -950,9 +1016,11 @@ func _place_rocks(terrain, ppos: Vector3, dt: float) -> void:
 	if _rocks != null:
 		var q := _nearest(_rock_pts, p2)
 		_rocks.position = Vector3(q.x, 1.0, q.y)
+		_rocks.volume_db = ROCK_DB + 5.0 * gale
 	if _cliff != null:
 		var q := _nearest(_cliff_pts, p2)
 		_cliff.position = Vector3(q.x, 2.0, q.y)
+		_cliff.volume_db = ROCK_DB + 5.0 * gale
 
 
 func _nearest(pts: PackedVector2Array, p2: Vector2) -> Vector2:
@@ -991,7 +1059,7 @@ func _surf_breaks(_terrain, ppos: Vector3, co: Vector3, dt: float) -> void:
 		if not waves.shore_on:
 			return
 		surf = clampf(float(waves.surf), 0.3, 2.5)
-	_surf_next -= dt * band * surf
+	_surf_next -= dt * band * surf * (1.0 + 0.6 * gale)
 	if band < 0.12 or _surf_next > 0.0:
 		return
 	_surf_next = randf_range(2.5, 6.5)
@@ -1000,7 +1068,7 @@ func _surf_breaks(_terrain, ppos: Vector3, co: Vector3, dt: float) -> void:
 	var lat := to_land.cross(Vector3.UP)
 	var at := ppos + to_land * randf_range(-15.0, 70.0) + lat * randf_range(-70.0, 70.0)
 	at.y = 0.5
-	play_at("wave_break", at, -3.0 + 4.0 * clampf(band, 0.0, 1.0))
+	play_at("wave_break", at, -3.0 + 4.0 * clampf(band, 0.0, 1.0) + 3.5 * gale)
 
 
 ## Accueil : une vague déferle de temps en temps à 10-45 m devant la plage (côté mer, -Z),
@@ -1086,7 +1154,7 @@ func _amb2d(n: String, src: String) -> void:
 
 ## Couches qui sortent de la planche : suivent sa position, s'éloignent avec la caméra.
 const BOARD_LOOPS := ["gurgle_loop", "planing_loop", "planing_hiss_loop",
-	"sail_flutter_loop", "board_whistle_loop", "swim_loop", "leech_loop"]
+	"sail_flutter_loop", "board_whistle_loop", "swim_loop", "leech_loop", "rig_howl_loop"]
 
 func _amb_board(n: String) -> void:
 	if not streams.has(n):
@@ -1126,7 +1194,7 @@ func _build_players() -> void:
 	_amb3d("wind_lee", "wind_loop")
 	_amb3d("wind_strong_loop", "wind_strong_loop")
 	for n in ["sea_wind_loop", "sea_wind_strong_loop", "coast_wind_loop", "storm_loop",
-			"storm_surge_loop", "sea_open_loop", "sea_mid_loop", "surf_zone_loop"]:
+			"storm_surge_loop", "sea_open_loop", "sea_mid_loop", "surf_zone_loop", "sea_rumble_loop"]:
 		_amb2d(n, n)
 	# remi 20 déc. : tout ce qui vient de la planche est localisé sur elle (distance + panoramique)
 	for n in BOARD_LOOPS:
@@ -1337,6 +1405,20 @@ func _gen_task(i: int) -> void:
 		"sail_load": st = _gen_sail_load(r)
 		"rig_creak": st = _gen_creak(r)
 		"leech_loop": st = _gen_leech(r)
+		"rig_howl_loop": st = _gen_rig_howl(r)
+		"sea_rumble_loop": st = _gen_sea_rumble(r)
+		"gust_whoosh":
+			var b := _alloc(2.4)
+			_add_whoosh(b, r, 0.0, 2.4, 160.0, 800.0, 240.0, 1.0)
+			_add_whoosh(b, r, 0.15, 2.2, 320.0, 1300.0, 420.0, 0.5)
+			var wa := _lpa(1800.0)
+			var w1 := 0.0
+			var w2 := 0.0
+			for k in b.size():
+				w1 += wa * (b[k] - w1)
+				w2 += wa * (w1 - w2)
+				b[k] = w2
+			st = _finish(b, 0, 0.8)
 		"land":
 			var b := _alloc(0.45)
 			_add_splash(b, r, 0.0, 0.45, 0.09, 58.0, 1.6, 8, 1.0)
@@ -1600,6 +1682,85 @@ func _gen_wind_strong(r: RandomNumberGenerator) -> AudioStreamWAV:
 		rum += a_rum * (x - rum)
 		# infra-grondement (rum) qui tremble dans les bouffées, corps 140-650 Hz, un peu de 0,6-1,6 kHz
 		b[i] = (rum * 3.0 * env + l1 * 1.6 + (l2 - l1) * 1.1 * env + (l3b - l2) * 0.22 * env * env) * (0.5 + 0.5 * env)
+	return _finish(b, xf, 0.8)
+
+
+## Hurlement du vent dans le greement (tempete) : bruit passe dans trois bandes larges
+## (520, 780, 1180 Hz, Q ~3 : pas de note pure, c'est un « fffouuu » rauque), dont les centres
+## ondulent lentement (periodes entieres de la boucle) et dont chaque voix a sa propre enveloppe
+## aleatoire. Boucle de 7 s. Remplace par rig_howl_loop.ogg si remi fournit une vraie prise.
+func _gen_rig_howl(r: RandomNumberGenerator) -> AudioStreamWAV:
+	var dur := 7.0
+	var xf := int(0.6 * RATE)
+	var b := _alloc(dur)
+	b.resize(b.size() + xf)
+	var n := b.size()
+	var base := [520.0, 780.0, 1180.0]
+	var gain := [1.0, 0.7, 0.4]
+	var per := [1.0, 2.0, 3.0]
+	var ph := [r.randf() * TAU, r.randf() * TAU, r.randf() * TAU]
+	var low := [0.0, 0.0, 0.0]
+	var band := [0.0, 0.0, 0.0]
+	var env := [0.5, 0.5, 0.5]
+	var tgt := [0.5, 0.5, 0.5]
+	var next := [0, 0, 0]
+	var a_env := _lpa(3.0)
+	var q := 0.33
+	var f := [0.1, 0.1, 0.1]
+	var a_lp := _lpa(1500.0)
+	var y1 := 0.0
+	var y2 := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		var x := r.randf() * 2.0 - 1.0
+		var s := 0.0
+		for v in 3:
+			if (i & 15) == 0:
+				var fc: float = base[v] * (1.0 + 0.16 * sin(TAU * t / dur * per[v] + ph[v]) + 0.07 * sin(TAU * t / dur * per[v] * 3.0 + ph[v] * 2.0))
+				f[v] = 2.0 * sin(PI * fc / RATE)
+			if i >= next[v]:
+				next[v] = i + int(RATE * r.randf_range(0.4, 1.4))
+				tgt[v] = r.randf_range(0.1, 1.0)
+			env[v] += a_env * (tgt[v] - env[v])
+			low[v] += f[v] * band[v]
+			var high: float = x - low[v] - q * band[v]
+			band[v] += f[v] * high
+			s += band[v] * gain[v] * env[v]
+		# deux poles a 1,5 kHz : un hurlement rauque, pas de souffle clair
+		y1 += a_lp * (s - y1)
+		y2 += a_lp * (y1 - y2)
+		b[i] = y2
+	return _finish(b, xf, 0.75)
+
+
+## Grondement grave de la mer (houle qui pousse, 40-250 Hz) : bruit tres filtre, gonfle
+## par une houle lente (periodes entieres), un peu de medium-grave pour passer sur de petits
+## haut-parleurs. Boucle de 9 s.
+func _gen_sea_rumble(r: RandomNumberGenerator) -> AudioStreamWAV:
+	var dur := 9.0
+	var xf := int(1.0 * RATE)
+	var b := _alloc(dur)
+	b.resize(b.size() + xf)
+	var n := b.size()
+	var a1 := _lpa(80.0)
+	var a2 := _lpa(80.0)
+	var a3 := _lpa(240.0)
+	var ahp := _lpa(25.0)
+	var l1 := 0.0
+	var l2 := 0.0
+	var l3 := 0.0
+	var hp := 0.0
+	var p1 := r.randf() * TAU
+	var p2 := r.randf() * TAU
+	for i in n:
+		var t := float(i) / RATE
+		var x := r.randf() * 2.0 - 1.0
+		l1 += a1 * (x - l1)
+		l2 += a1 * (l1 - l2)
+		l3 += a3 * (x - l3)
+		hp += ahp * (l2 - hp)
+		var swell := 0.55 + 0.3 * sin(TAU * t / dur + p1) + 0.15 * sin(TAU * t / dur * 3.0 + p2)
+		b[i] = ((l2 - hp) * 5.0 + (l3 - l1) * 0.5) * swell
 	return _finish(b, xf, 0.8)
 
 

@@ -8,6 +8,7 @@ extends VBoxContainer
 const CustomPage := preload("res://scripts/ui/custom_page.gd")
 const Custom := preload("res://scripts/core/custom.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+const Shop := preload("res://scripts/core/shop.gd")
 
 const ROWS := [["TOILE", "toile"], ["IMPRIMÉ (demi-tons, logo)", "secondaire"], ["BOUDINS", "boudins"],
 	["ACCENT (jonc, marquages)", "accent"], ["POIGNÉES", "poignees"]]
@@ -63,7 +64,8 @@ func build(s: float) -> void:
 	add_child(pr)
 	for i in PRESETS.size():
 		var k := i
-		_small(pr, str(PRESETS[i][0]), func() -> void: _set_preset(k))
+		var pb := _small(pr, str(PRESETS[i][0]), func() -> void: _set_preset(k))
+		Shop.lock_style_button(pb, _preset_dict(k))
 	_small(pr, "Réinitialiser", func() -> void: _set_preset(0))
 	refresh()
 	SetupPanel.upper_buttons(self)

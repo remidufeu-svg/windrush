@@ -25,7 +25,7 @@ const IMAGES := {
 	"sail_race": "sail_race", "sail_foil": "sail_foil", "sail_wave": "sail_wave",
 		"wboard_skywing": "board_skywing_105", "foil_babou": "foil_1750", "foil_speed": "foil_1250",
 		"wfoil_skywing": "wfoil_1900", "wfoil_speed": "wfoil_1100", "wing_shotsail": "wing_5", "wing_pro": "wing_7",
-		"acc_helmet": "acc_helmet", "acc_vest": "acc_vest",
+		"acc_helmet": "acc_helmet", "acc_vest": "acc_vest", "acc_cap": "acc_cap", "acc_glasses": "acc_glasses",
 }
 ## Onglets de catégories : clé, texte. Les catégories sans objet affichent BIENTÔT.
 const TABS := [["all", "Tout"], ["board", "Planches"], ["sail", "Voiles"], ["foil", "Foils"], ["wing", "Wings"],
@@ -39,6 +39,9 @@ const MARGIN := 100.0
 const K := 0.88
 const VIS := DH / K              # hauteur visible en pixels de conception
 const HEAD_H := 190.0
+## Flèche RETOUR à gauche du titre (remi 21 déc.)
+const BACK_R := Rect2(80.0, 44.0, 84.0, 76.0)
+const TITLE_X := 190.0
 const FEAT_TOP := 225.0
 const FEAT_ART := 330.0
 const FEAT_PLATE := 76.0
@@ -73,6 +76,7 @@ var _empty_cat := false
 var _tex: Dictionary = {}
 var _fins: Control
 var _pop: Control
+var _back_hot := false
 var _idle_t := 0.0
 var _warm_n := 0
 var _warm_done := false
@@ -160,6 +164,7 @@ func _featured() -> Array:
 	if not open.is_empty():
 		var r := day % open.size()
 		open = open.slice(r) + open.slice(0, r)
+	open = _flagship_first(open)
 	var out: Array = []
 	for id in open:
 		if out.size() < 3:
@@ -167,7 +172,27 @@ func _featured() -> Array:
 	for id in mine:
 		if out.size() < 3:
 			out.append(id)
-	return out
+	# remi 22 déc. : jamais un accessoire (lunettes...) en première carte : le matériel phare d'abord
+	var big: Array = []
+	var small: Array = []
+	for id in out:
+		if str(Shop.item(id).cat) in ["acc", "sticker"]:
+			small.append(id)
+		else:
+			big.append(id)
+	return big + small
+
+
+## Matériel phare (planche, voile, foil, wing) avant les accessoires et stickers, ordre du jour conservé.
+func _flagship_first(ids: Array) -> Array:
+	var big: Array = []
+	var small: Array = []
+	for id in ids:
+		if str(Shop.item(id).cat) in ["acc", "sticker"]:
+			small.append(id)
+		else:
+			big.append(id)
+	return big + small
 
 
 func _layout() -> void:
@@ -230,6 +255,30 @@ func _layout() -> void:
 	_focus = clampi(_focus, 0, maxi(_cards.size() - 1, 0))
 
 
+## Tag de sport d'une carte : WINDSURF, WINDFOIL, WINGFOIL (accessoires : TOUS SPORTS).
+func _sport_tag(id: String) -> String:
+	if id.begins_with("wfoil_") or id.begins_with("wing_") or id.begins_with("wboard_"):
+		return "WINGFOIL"
+	if id.begins_with("foil_") or id == "board_foil" or id == "sail_foil":
+		return "WINDFOIL"
+	if id.begins_with("acc_"):
+		return "TOUS SPORTS"
+	return "WINDSURF"
+
+
+## Pictos de sport d'une carte (dessins de remi) : un seul, ou les trois pour les accessoires.
+func _sport_icons(id: String) -> Array:
+	var t := _sport_tag(id)
+	var out: Array = []
+	for n in (["WINDSURF", "WINDFOIL", "WINGFOIL"] if t == "TOUS SPORTS" else [t]):
+		var path: String = "res://assets/ui/sports/" + str(n).to_lower() + ".png"
+		if not _tex.has(path):
+			_tex[path] = load(path) as Texture2D if ResourceLoader.exists(path) else null
+		if _tex[path] != null:
+			out.append(_tex[path])
+	return out
+
+
 func _rank(id: String) -> int:
 	match Shop.status(id):
 		"owned":
@@ -282,6 +331,10 @@ func _process(dt: float) -> void:
 func _gui_input(e: InputEvent) -> void:
 	_idle_t = 0.0
 	if e is InputEventMouseMotion:
+		var hb := _pr(BACK_R).has_point((e as InputEventMouseMotion).position)
+		if hb != _back_hot:
+			_back_hot = hb
+			queue_redraw()
 		var h := _card_at((e as InputEventMouseMotion).position)
 		if h != _hover:
 			_hover = h
@@ -297,6 +350,10 @@ func _gui_input(e: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_XBUTTON1 or mb.button_index == MOUSE_BUTTON_RIGHT:
 			back.emit()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if _pr(BACK_R).has_point(mb.position):
+				UI_SFX.play("back")
+				back.emit()
+				return
 			var tab := _tab_at(mb.position)
 			if tab >= 0:
 				UI_SFX.play("click")
@@ -450,9 +507,43 @@ func _tex_of(id: String, locked: bool) -> Texture2D:
 	return t
 
 
+## Fond de la page (remi 22 déc. : illustration shop.png, planches vues de dessus) : assets/ui/shop_bg.*,
+## plein cadre en "cover", assombri et bleuté pour que les cartes restent lisibles. Sans l'image : rien.
+const SHOP_BG_BASE := "res://assets/ui/shop_bg"
+var _bg_tex: Texture2D = null
+var _bg_tried := false
+
+func _draw_bg() -> void:
+	if not _bg_tried:
+		_bg_tried = true
+		for e in ["png", "jpg", "jpeg", "webp"]:
+			var path := "%s.%s" % [SHOP_BG_BASE, e]
+			if ResourceLoader.exists(path):
+				var t = load(path)
+				if t is Texture2D:
+					_bg_tex = t
+					break
+		if _bg_tex == null:
+			for e in ["png", "jpg", "jpeg", "webp"]:
+				var gp := ProjectSettings.globalize_path("%s.%s" % [SHOP_BG_BASE, e])
+				if FileAccess.file_exists(gp):
+					var img := Image.load_from_file(gp)
+					if img != null and not img.is_empty():
+						_bg_tex = ImageTexture.create_from_image(img)
+						break
+	if _bg_tex == null:
+		return
+	var ts := _bg_tex.get_size()
+	var cs := maxf(size.x / ts.x, size.y / ts.y)
+	var rs := ts * cs
+	draw_texture_rect(_bg_tex, Rect2((size - rs) * 0.5, rs), false, Color(0.55, 0.62, 0.78, 0.5))
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.05, 0.12, 0.42))
+
+
 func _draw() -> void:
 	if size.y < 50.0:
 		return
+	_draw_bg()
 	_sc = size.y / DH * K
 	_off = Vector2((size.x - DW * _sc) * 0.5, size.y * (1.0 - K) * 0.5)
 	_place_fins()
@@ -469,25 +560,32 @@ func _draw() -> void:
 		_txt(UITheme.font_num(), Vector2(MARGIN, _tabs[0].r.end.y + CAT_GAP + 120.0), "BIENTÔT", 56.0, Color(1, 1, 1, 0.35))
 	# en-tête fixe : fondu sombre sous le titre, le contenu passe dessous
 	_yo = 0.0
-	# voile sombre derrière le titre et le bloc FINS : opaque jusqu'au bas du titre, puis fondu doux (en douceur,
-	# sans bord net) vers la scène floutée ; le contenu qui défile passe dessous
-	var hy0 := 128.0 * _sc + _off.y
-	var hy1 := (HEAD_H + 100.0) * _sc + _off.y
-	draw_rect(Rect2(0, 0, size.x, hy0), Color(0.02, 0.035, 0.07, 0.94))
-	var nst := 12
+	# voile bleu foncé derrière le titre et le bloc FINS : opaque jusqu'au bas du titre, puis fondu très progressif
+	# (courbe douce, 28 bandes) vers la scène floutée ; le contenu qui défile passe dessous
+	var vc := Color(0.03, 0.07, 0.17)
+	var hy0 := 96.0 * _sc + _off.y
+	var hy1 := (HEAD_H + 190.0) * _sc + _off.y
+	draw_rect(Rect2(0, 0, size.x, hy0), Color(vc.r, vc.g, vc.b, 0.92))
+	var nst := 28
 	for i in nst:
 		var ta := float(i) / float(nst)
 		var tb := float(i + 1) / float(nst)
-		var aa := 0.94 * (1.0 - smoothstep(0.0, 1.0, ta))
-		var ab := 0.94 * (1.0 - smoothstep(0.0, 1.0, tb))
+		var aa := 0.92 * pow(1.0 - smoothstep(0.0, 1.0, ta), 1.35)
+		var ab := 0.92 * pow(1.0 - smoothstep(0.0, 1.0, tb), 1.35)
 		var ya := lerpf(hy0, hy1, ta)
 		var yb := lerpf(hy0, hy1, tb)
-		var ca := Color(0.02, 0.035, 0.07, aa)
-		var cb := Color(0.02, 0.035, 0.07, ab)
+		var ca := Color(vc.r, vc.g, vc.b, aa)
+		var cb := Color(vc.r, vc.g, vc.b, ab)
 		draw_polygon(PackedVector2Array([Vector2(0, ya), Vector2(size.x, ya), Vector2(size.x, yb), Vector2(0, yb)]),
 			PackedColorArray([ca, ca, cb, cb]))
-	UITheme.text(self, UITheme.font_title(1), _pt(Vector2(MARGIN, 108.0)), "SURF SHOP", int(84.0 * _sc), Color.WHITE)
-	ShopStyle.draw_slant(self, _pr(Rect2(MARGIN + 4.0, 124.0, 150.0, 8.0)), Color.WHITE)
+	UITheme.text(self, UITheme.font_title(1), _pt(Vector2(TITLE_X, 108.0)), "SURF SHOP", int(84.0 * _sc), Color.WHITE)
+	ShopStyle.draw_slant(self, _pr(Rect2(TITLE_X + 4.0, 124.0, 150.0, 8.0)), Color.WHITE)
+	# flèche retour : tige et pointe épaisses, légèrement penchées comme le reste de l'interface
+	var ac := BACK_R.get_center() + Vector2(2.0, 0.0)
+	var acol := Color.WHITE if _back_hot else Color(1, 1, 1, 0.78)
+	var aw := maxf(6.0, 11.0 * _sc)
+	draw_polyline(PackedVector2Array([_pt(ac + Vector2(-2.0, -26.0)), _pt(ac + Vector2(-30.0, 0.0)), _pt(ac + Vector2(-2.0, 26.0))]), acol, aw, true)
+	draw_line(_pt(ac + Vector2(-28.0, 0.0)), _pt(ac + Vector2(32.0, 0.0)), acol, aw, true)
 	# barre de défilement
 	if _max_scroll > 1.0:
 		var tr_y := 230.0
@@ -602,6 +700,22 @@ func _draw_card(i: int) -> void:
 		var ac := Vector2(r.position.x + r.size.x * (0.72 if (feat and bool(c.first)) else 0.68), r.position.y + (r.size.y * 0.46 if feat else art * 0.5 + 6.0))
 		ShopArt.draw(self, it, ac, ah, Transform2D(0.0, Vector2(_sc, _sc), 0.0, _off + Vector2(0.0, -_yo * _sc)), locked)
 	ShopStyle.draw_card_fade(self, pr, k * _sc, 0.42 if feat else 0.34)
+	# pictos du sport : carré opaque en haut à droite de la carte (lisible par-dessus l'objet)
+	var icos := _sport_icons(id)
+	if not icos.is_empty():
+		# accessoires de la grille : colonne de petits pictos, pour ne pas cacher l'objet
+		var col := icos.size() > 1 and not feat
+		var qs := 78.0 if feat else (50.0 if col else 66.0)
+		var stp := Vector2(0.0, qs) if col else Vector2(qs, 0.0)
+		var qsz := Vector2(qs, qs) + stp * float(icos.size() - 1)
+		var qr := Rect2(Vector2(r.end.x - 18.0 - qsz.x, r.position.y + 16.0), qsz)
+		# remi 22 déc. : pas de fond noir derrière les pictos, une ombre portée légère à la place
+		for n in icos.size():
+			var ip := qs * 0.07
+			draw_texture_rect(icos[n], _pr(Rect2(qr.position + stp * float(n) + Vector2(ip, ip) + Vector2(2.5, 3.0), Vector2(qs - ip * 2.0, qs - ip * 2.0))), false,
+				Color(0.0, 0.02, 0.06, 0.55))
+			draw_texture_rect(icos[n], _pr(Rect2(qr.position + stp * float(n) + Vector2(ip, ip), Vector2(qs - ip * 2.0, qs - ip * 2.0))), false,
+				ShopStyle.TEXT_LOCKED if locked else Color.WHITE)
 	# stats à gauche
 	var stats: Array = it.stats
 	var labels := ["VIT", "PLAN", "VIR", "SAUT"]

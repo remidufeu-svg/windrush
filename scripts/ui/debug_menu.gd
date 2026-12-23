@@ -265,6 +265,10 @@ func _add_dev(list: VBoxContainer) -> void:
 		["TP départ régate", func() -> void: _tp("race")],
 		["TP large (houle)", func() -> void: _tp("off")],
 		["TP 150 m devant", func() -> void: _tp("ahead")],
+		["Zodiac devant", func() -> void: _zodiac("ahead")],
+		["Retirer les zodiacs", func() -> void: _zodiac("clear")],
+		["Lancer les dauphins", func() -> void: _dolphins(true)],
+		["Arrêter les dauphins", func() -> void: _dolphins(false)],
 	]
 	for a2 in acts:
 		var b := Button.new()
@@ -280,6 +284,25 @@ func _player_call(fn: String) -> void:
 	if m == null or m.get("player") == null:
 		return
 	m.player.call(fn)
+
+## Événement dauphins : lancé à la main (eau de 3 m minimum), ou arrêté.
+func _dolphins(on: bool) -> void:
+	var m := _main()
+	if m == null or m.get("dolphins") == null:
+		return
+	if on:
+		m.dolphins.start(true)
+	else:
+		m.dolphins.stop()
+
+func _zodiac(what: String) -> void:
+	var m := _main()
+	if m == null or m.get("zodiacs") == null:
+		return
+	if what == "ahead":
+		m.zodiacs.spawn_ahead()
+	else:
+		m.zodiacs.clear_all()
 
 func _tp(where: String) -> void:
 	var m := _main()

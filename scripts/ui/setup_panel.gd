@@ -29,7 +29,7 @@ const BOARD_HINTS := {
 	"bernard": "Bernard : slalom de course, la plus rapide de toutes. Encore plus nerveuse et large en virage que la slalom.",
 	"rocket": "Freeride : colle à l'eau, déjauge tôt, stable et tolérante. Moins rapide qu'une slalom.",
 	"wave": "Vague : courte et vive, tourne serré, saute haut et file sur la face des vagues. Lente en ligne droite.",
-	"foil": "Foil : vole au-dessus de l'eau dès 8 à 10 nœuds de vitesse, très rapide et silencieuse. Technique : Espace cabre, il faut doser la hauteur.",
+	"foil": "Foil : vole au-dessus de l'eau dès 8 à 10 nœuds de vitesse, très rapide et silencieuse. Technique : {saut} cabre, il faut doser la hauteur.",
 }
 const SAIL_LABELS := {"slalom": "SHOTSAIL FREERIDE", "race": "SHOTSAIL RACE CAM", "rafale": "SHOTSAIL SLALOM CAM", "foil": "SHOTSAIL FOIL RACE", "wave": "SHOT WAVE"}
 
@@ -67,6 +67,7 @@ var _fins: Control
 var _shop_btns: Array = []
 var _show_shop := true
 var _rack := false              # MY RACK (accueil) : atelier + CUSTOMISER ; sinon MY SETUP : tailles et réglages
+const SetupBgScript := preload("res://scripts/ui/setup_bg.gd")
 var _workshop: Control        # atelier 3D (rack_workshop.gd), null en wingfoil
 var _slots: Array = []        # [_SlotRow]
 # setup_maquette_e : sous-titre par défaut de MY SETUP (contexte vide = depuis l'accueil)
@@ -197,7 +198,7 @@ func _segmented(v: VBoxContainer, values: Array, fmt: Callable, part: String, pe
 		b.button_group = grp
 		b.text = fmt.call(x)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, _p(42))
+		b.custom_minimum_size = Vector2(0, _p(34))
 		b.pressed.connect(_on_choice.bind(part, float(x)))
 		b.set_meta("v", float(x))
 		h.add_child(b)
@@ -228,6 +229,7 @@ func set_rack(on: bool) -> void:
 	if on == _rack:
 		return
 	_rack = on
+	queue_redraw()
 	if is_inside_tree() and _built_h > 0.0:
 		_build()
 		_sync()
@@ -276,7 +278,7 @@ func _build() -> void:
 	theme = UITheme.make(_s)
 	_whiten(theme, _s)
 	queue_redraw()
-	if not uses_stage():
+	if not uses_stage() and not (_rack and GameMenu.ALL_BLUE):
 		add_child(_make_blur())
 
 	# remi 18 déc. : écran MY RACK refait. Liste des emplacements à gauche (planche, voile,
@@ -298,8 +300,8 @@ func _build() -> void:
 	lc.offset_top = _p(48)
 	lc.offset_bottom = -_p(40)
 	if not rack_on:   # setup_maquette_e : colonne de la maquette 06 (x 110, 560 px), RETOUR en bas à gauche
-		lc.offset_left = _p(110)
-		lc.offset_right = _p(110) + _p(560)
+		lc.offset_left = _p(80)
+		lc.offset_right = _p(80) + _p(430)   # rack_centre_a : colonne plus étroite, on voit plus la planche
 		lc.offset_top = _p(58)
 		lc.offset_bottom = -_p(64) - _p(54) - _p(28)
 	lc.add_theme_constant_override("separation", roundi(_p(7)))
@@ -320,7 +322,7 @@ func _build() -> void:
 		_ctx_label.add_theme_font_size_override("font_size", roundi(_p(20)))
 		_ctx_label.add_theme_color_override("font_color", UITheme.TURQ)
 		ttl.add_theme_font_override("font", UITheme.font_title(roundi(_p(1))))
-		ttl.add_theme_font_size_override("font_size", roundi(_p(44)))
+		ttl.add_theme_font_size_override("font_size", roundi(_p(38)))
 		sub.visible = false
 	_wind_label = _label("", "DimLabel")
 	_wind_label.visible = false
@@ -360,7 +362,7 @@ func _build() -> void:
 		sr.title = str(defs[i][0])
 		sr.part = str(defs[i][1])
 		sr.set_meta("kind", str(defs[i][2]))
-		sr.custom_minimum_size = Vector2(0, _p(66 if rack_on else 88))
+		sr.custom_minimum_size = Vector2(0, _p(66 if rack_on else 58))
 		sr.thumb_on = not rack_on   # setup_maquette_e
 		sr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sr.pressed.connect(_select_slot.bind(i))
@@ -600,7 +602,7 @@ func _add_shop_chip(v: VBoxContainer) -> void:
 	var b := Button.new()
 	b.text = "+ SURF SHOP"
 	b.theme_type_variation = "BigButton"
-	b.custom_minimum_size = Vector2(0, _p(42))
+	b.custom_minimum_size = Vector2(0, _p(34))
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	b.pressed.connect(func() -> void: shop.emit())
 	_shop_btns.append(b)
@@ -813,6 +815,20 @@ static func switch_icon(on: bool, s: float) -> ImageTexture:
 func _draw() -> void:
 	var w := size.x
 	var h := size.y
+	if _rack and GameMenu.ALL_BLUE:   # home_blue_a : MY RACK = fond bleu dégradé + texture carte (l'atelier est dans sa SubViewport)
+		draw_texture_rect(SetupBgScript.blue_tex(), Rect2(Vector2.ZERO, size), false)
+		if ResourceLoader.exists("res://assets/ui/chart_tex.png"):
+			var ct: Texture2D = load("res://assets/ui/chart_tex.png")
+			var cc := maxf(w / ct.get_size().x, h / ct.get_size().y)
+			var cr := ct.get_size() * cc
+			draw_texture_rect(ct, Rect2((size - cr) * 0.5, cr), false, Color(1, 1, 1, 0.10))
+	elif _rack and SetupBgScript.ON:   # setup_bg_a : MY RACK = fond du SURF SHOP (l'atelier est dans sa propre SubViewport)
+		var bt: Texture2D = SetupBgScript.texture()
+		if bt != null:
+			var cs := maxf(w / bt.get_size().x, h / bt.get_size().y)
+			var rs := bt.get_size() * cs
+			draw_texture_rect(bt, Rect2((size - rs) * 0.5, rs), false, SetupBgScript.TINT)
+			draw_rect(Rect2(Vector2.ZERO, size), SetupBgScript.VEIL)
 	var c0 := Color(0.0, 0.02, 0.05, 0.0)
 	var c1 := Color(0.0, 0.02, 0.05, 0.72)
 	var xl := w * 0.34
@@ -840,7 +856,7 @@ func _model_picker(v: VBoxContainer, key: String, models: Array, labels: Diction
 		b.button_group = grp
 		b.text = str(labels.get(mdl, str(mdl).capitalize()))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, _p(42))
+		b.custom_minimum_size = Vector2(0, _p(34))
 		b.pressed.connect(func() -> void:
 			focus_part.emit(part)
 			if str(UITheme.sget(key, "")) != str(mdl):
@@ -879,7 +895,7 @@ func _vol_row(v: VBoxContainer) -> Array:
 		b.toggle_mode = true
 		b.button_group = grp
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, _p(42))
+		b.custom_minimum_size = Vector2(0, _p(34))
 		b.pressed.connect(func() -> void:
 			var vols := _volumes(str(UITheme.sget("board_model", "slalom")))
 			if i < vols.size():
@@ -1056,7 +1072,7 @@ func _update_texts() -> void:
 	if bs is Dictionary and not bs.is_empty():
 		var bl := float(bs.get("volume_l", 0.0))
 		_set_value("board_model", str(bs.get("family", "")).to_upper())
-		_set_hint("board_model", tr(str(BOARD_HINTS.get(bm, ""))))
+		_set_hint("board_model", preload("res://scripts/core/keybinds.gd").subst(tr(str(BOARD_HINTS.get(bm, "")))))
 		_set_value("board_l", "%d L  ·  %d × %d cm" % [roundi(bl), int(bs.get("length_cm", 0)), int(bs.get("width_cm", 0))])
 		var dv := float(UITheme.static_call("Gear", "default_volume", [bm], bl))
 		if bl + 0.5 < kg + 10.0:

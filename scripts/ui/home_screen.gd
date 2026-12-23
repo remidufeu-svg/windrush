@@ -29,11 +29,24 @@ var _sport_cards: Array = []   # [id, ModeCard]
 ## multi se choisissent dans le parcours JOUER. true = ancien accueil (cartes sport, Multiplayer).
 const HOME_V1 := false
 
+## home_mosaic_a (22 déc., remi) : accueil en mosaïque penchée d'un bloc (SURF SHOP en grande tuile,
+## MY RACK, CUSTOM, RÉGLAGES, JOUER). false = accueil précédent (menu de gauche + JOUER).
+const HOME_MOSAIC := true
+## home_hero_a : rider + planche wave à gauche de la mosaïque (home_hero.gd). false = pas de rider.
+const HOME_HERO := true
+## home_blue_a (remi 22 déc.) : accueil = fond bleu à texture (comme les autres pages), pas de personnage ni de scène 3D,
+## juste le logo en gros sur deux lignes à gauche de la mosaïque. false = accueil précédent (rider + petit logo).
+const HOME_BLUE := true
+const HomeHero := preload("res://scripts/ui/home_hero.gd")
+
 func build(p_menu: Control, s: float) -> Control:
 	menu = p_menu
 	_s = s
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if HOME_MOSAIC:
+		_build_mosaic(s)
+		return self
 	# remi 18 déc. : accueil refait. FINS en haut à droite, menu texte sans fond à gauche
 	# (BOUTIQUE, MATÉRIEL, CUSTOM, RÉGLAGES), le rider au centre, en bas à droite les trois sports
 	# en cartes penchées puis JOUER dessous.
@@ -266,11 +279,15 @@ func _p(v: float) -> float:
 	return v * _s
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and HOME_BLUE:
+		_layout_left()
 	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
 		if _fins != null:
 			_fins.call("refresh")
 		_refresh_sport_cards()
 		_layout_play()
+		if HOME_MOSAIC:
+			_mosaic_refresh()
 
 ## Bandes sombres légères en haut et en bas (lisibilité du logo et des boutons), la scène
 ## reste libre au centre.
@@ -284,12 +301,374 @@ func _draw() -> void:
 	draw_polygon(PackedVector2Array([Vector2(0, vp.y - bot), Vector2(vp.x, vp.y - bot), vp, Vector2(0, vp.y)]), PackedColorArray([c1, c1, Color(INK, 0.45), Color(INK, 0.45)]))
 	# voile sombre à gauche derrière les défis, la tuile et les boutons (remi 16 déc. : "illisible") :
 	# dégradé doux sans bord net, qui s'éteint avant le planchiste
+	if HOME_MOSAIC:
+		return
 	var lw := _p(780)
 	var m := lw * 0.4
 	var a0 := Color(INK, 0.66)
 	var a1 := Color(INK, 0.34)
 	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(m, 0), Vector2(m, vp.y), Vector2(0, vp.y)]), PackedColorArray([a0, a1, a1, a0]))
 	draw_polygon(PackedVector2Array([Vector2(m, 0), Vector2(lw, 0), Vector2(lw, vp.y), Vector2(m, vp.y)]), PackedColorArray([a1, c1, c1, a1]))
+
+
+# ----------------------------------------------------------------------------------------
+# Accueil mosaïque (home_mosaic_a, 22 déc.)
+# ----------------------------------------------------------------------------------------
+
+const MOS_W := 930.0          # largeur de la grille (px à 1080 de haut)
+const MOS_H := 680.0
+const MOS_GAP := 26.0
+const MOS_SKEW := 0.1051      # tan(6 degrés) : la mosaïque entière est penchée d'un bloc, les séparations se prolongent
+const MOS_RIGHT := 150.0      # bord droit de la grille non penchée, depuis le bord droit de l'écran
+
+var _cont_link: Control
+
+## Grille 6 colonnes x 4 rangées : SURF SHOP (4 x 3), MY RACK / CUSTOM / RÉGLAGES (2 x 1 chacun
+## à droite), JOUER (6 x 1). Rider à gauche (home_hero, phase suivante).
+func _build_mosaic(s: float) -> void:
+	# home_hero_a : le rider du CUSTOM debout à gauche, une main sur sa planche wave, idle animé
+	if HOME_BLUE:
+		_build_big_logo(s)
+	elif HOME_HERO and ResourceLoader.exists(HomeHero.RL.SCENE):
+		var hero := HomeHero.new()
+		hero.anchor_top = 0.5
+		hero.anchor_bottom = 0.5
+		hero.offset_left = _p(40)
+		hero.offset_right = _p(40) + _p(740)
+		hero.offset_top = -_p(450)
+		hero.offset_bottom = _p(430)
+		hero.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(hero)
+	var cw := (MOS_W - MOS_GAP * 5.0) / 6.0
+	var fr := [1.1, 1.1, 1.0, 0.8]
+	var avail := MOS_H - MOS_GAP * 3.0
+	var tot := 0.0
+	for f in fr:
+		tot += f
+	var rh: Array = []
+	var ry: Array = []
+	var yy := 0.0
+	for f in fr:
+		var hh: float = avail * float(f) / tot
+		rh.append(hh)
+		ry.append(yy)
+		yy += hh + MOS_GAP
+	var pad := MOS_H * 0.5 * MOS_SKEW
+	var defs := [
+		# [kind, titre, sous-titre, c0, c1, r0, r1, image]
+		["play", "Jouer", "", 0, 5, 3, 3, ""],
+		["art", "Surf Shop", "Voiles, planches, foils, accessoires", 0, 3, 0, 2, "home_tile_shop"],
+		["art", "My Rack", "", 4, 5, 0, 0, "home_tile_rack"],
+		["art", "Custom", "", 4, 5, 1, 1, "home_tile_custom"],
+		["settings", "Réglages", "", 4, 5, 2, 2, ""],
+	]
+	var calls := {"Jouer": "_open_modes", "Surf Shop": "_open_shop", "My Rack": "_open_home_setup", "Custom": "_open_custom", "Réglages": "_open_settings"}
+	for d in defs:
+		var c0: int = d[3]
+		var c1: int = d[4]
+		var r0: int = d[5]
+		var r1: int = d[6]
+		var x := float(c0) * (cw + MOS_GAP)
+		var w := float(c1 - c0 + 1) * cw + float(c1 - c0) * MOS_GAP
+		var y: float = ry[r0]
+		var h: float = float(ry[r1]) + float(rh[r1]) - y
+		var t := _MosaicTile.new()
+		t.sc = s
+		t.kind = str(d[0])
+		t.label = str(d[1])
+		t.kicker = str(d[2])
+		t.badge = "Nouveautés" if str(d[1]) == "Surf Shop" else ""
+		t.body = Vector2(_p(w), _p(h))
+		t.pad = _p(pad)
+		t.k = MOS_SKEW
+		t.cy = _p(MOS_H * 0.5 - y)
+		if str(d[7]) != "":
+			if str(d[1]) == "Surf Shop":
+				t.tex = _MosaicTile.load_tex("res://assets/ui/shop_bg")   # image de remi (22 déc.)
+			if t.tex == null:
+				t.tex = _MosaicTile.load_tex("res://assets/ui/" + str(d[7]))
+		t.anchor_left = 1.0
+		t.anchor_right = 1.0
+		t.anchor_top = 0.5
+		t.anchor_bottom = 0.5
+		t.offset_left = -_p(MOS_RIGHT) - _p(MOS_W - x) - t.pad
+		t.offset_right = t.offset_left + _p(w) + 2.0 * t.pad
+		t.offset_top = _p(y - MOS_H * 0.5)
+		t.offset_bottom = t.offset_top + _p(h)
+		t.pressed.connect(Callable(menu, str(calls[str(d[1])])))
+		add_child(t)   # JOUER en premier : il prend le focus à l'ouverture
+		if str(d[0]) == "play":
+			play = t
+	# FINS en haut à droite
+	_fins = _FinsChip.new()
+	_fins.sc = s
+	_fins.anchor_left = 1.0
+	_fins.anchor_right = 1.0
+	_fins.offset_right = -_p(64)
+	_fins.offset_left = _fins.offset_right - _p(640)
+	_fins.offset_top = _p(50)
+	_fins.offset_bottom = _p(50) + _p(70)
+	add_child(_fins)
+	if not HOME_BLUE:
+		# logo WINDRUSH en haut à gauche
+		var logo := TextureRect.new()
+		var ltex: Texture2D = load("res://assets/ui/logo_windrush.png")
+		logo.texture = ltex
+		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+		var lh := _p(56)
+		var lw := lh * float(ltex.get_width()) / float(ltex.get_height())
+		logo.position = Vector2(_p(64), _p(66))   # même haut que le chiffre des FINS (remi 22 déc.)
+		logo.size = Vector2(lw, lh)
+		logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(logo)
+	# petits boutons en bas à gauche : continuer (si une session existe), défis et records, tutoriel, quitter
+	var row := HBoxContainer.new()
+	row.anchor_top = 1.0
+	row.anchor_bottom = 1.0
+	row.offset_left = _p(64)
+	row.offset_right = _p(64) + _p(800)
+	row.offset_bottom = -_p(70)
+	row.offset_top = row.offset_bottom - _p(44)
+	row.add_theme_constant_override("separation", roundi(_p(34)))
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for d in [["Continuer", "_continue_last"], ["Défis", "_open_records"], ["Tutoriel", "_start_tuto"], ["Quitter", "_quit"]]:
+		var b := _TextButton.new()
+		b.sc = s
+		b.label = d[0]
+		b.pressed.connect(Callable(menu, d[1]))
+		row.add_child(b)
+		if d[0] == "Continuer":
+			_cont_link = b
+	add_child(row)
+	_links_row = row if HOME_BLUE else null
+	if HOME_BLUE:
+		_layout_left()
+	_mosaic_refresh()
+
+## Logo WINDRUSH sur deux lignes (WIND / RUSH), grand, à gauche de la mosaïque. Les nœuds sont créés ici, la
+## géométrie est calculée dans _layout_left() (dépend de la largeur réelle : 16:9, 16:10, ...).
+const LOGO_MARGIN := 80.0      # marge gauche commune au logo et aux liens du bas (px de conception)
+const LOGO_H := 190.0          # hauteur d'une ligne du logo en 16:9
+const LOGO_CLEAR := 70.0       # espace net entre le logo et le bord (penché) de la mosaïque
+const LINKS_GAP := 64.0        # espace entre le logo et les liens
+var _lg1: TextureRect
+var _lg2: TextureRect
+var _lg_box: Control
+var _links_row: Control
+
+func _build_big_logo(_s2: float) -> void:
+	var t1: Texture2D = load("res://assets/ui/logo_windrush_l1.png")
+	var t2: Texture2D = load("res://assets/ui/logo_windrush_l2.png")
+	if t1 == null or t2 == null:
+		return
+	_lg_box = Control.new()
+	_lg_box.anchor_top = 0.5
+	_lg_box.anchor_bottom = 0.5
+	_lg_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_lg_box)
+	var out: Array = []
+	for t in [t1, t2]:
+		var tr_ := TextureRect.new()
+		tr_.texture = t
+		tr_.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr_.stretch_mode = TextureRect.STRETCH_SCALE
+		tr_.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_lg_box.add_child(tr_)
+		out.append(tr_)
+	_lg1 = out[0]
+	_lg2 = out[1]
+	_layout_left()
+
+
+## Logo + liens du bas sur une grille commune : même marge gauche, logo centré en hauteur avec le bloc
+## tuiles + JOUER, liens juste sous le logo, logo jamais sous la mosaïque quelle que soit la largeur d'écran.
+func _layout_left() -> void:
+	if _lg_box == null or _lg1 == null or size.x <= 0.0 or _s <= 0.0:
+		return
+	var t1: Texture2D = _lg1.texture
+	var t2: Texture2D = _lg2.texture
+	var m := _p(LOGO_MARGIN)
+	var leftmost := size.x - _p(MOS_RIGHT + MOS_W) - _p(MOS_H * 0.5 * MOS_SKEW) - _p(LOGO_CLEAR)
+	var aw := maxf(leftmost - m, _p(200.0))
+	var k := minf(_p(LOGO_H) / float(t2.get_height()), aw / float(t2.get_width()))
+	var w1 := float(t1.get_width()) * k
+	var h1 := float(t1.get_height()) * k
+	var w2 := float(t2.get_width()) * k
+	var h2 := float(t2.get_height()) * k
+	var gap := _p(20.0) * (k * float(t2.get_height()) / _p(LOGO_H))
+	var tot := h1 + gap + h2
+	_lg_box.offset_left = m
+	_lg_box.offset_right = m + maxf(w1, w2)
+	_lg_box.offset_top = -tot * 0.5
+	_lg_box.offset_bottom = tot * 0.5
+	_lg1.position = Vector2.ZERO
+	_lg1.size = Vector2(w1, h1)
+	_lg2.position = Vector2(0.0, h1 + gap)
+	_lg2.size = Vector2(w2, h2)
+	if _links_row != null:
+		_links_row.anchor_top = 0.5
+		_links_row.anchor_bottom = 0.5
+		_links_row.offset_left = m
+		_links_row.offset_right = m + _p(760.0)
+		_links_row.offset_top = tot * 0.5 + _p(LINKS_GAP)
+		_links_row.offset_bottom = _links_row.offset_top + _p(44.0)
+
+
+func _mosaic_refresh() -> void:
+	if _cont_link != null:
+		_cont_link.visible = not GameMenu.last_session().is_empty()
+
+
+## Tuile de la mosaïque : parallélogramme dont la pente est partagée par toute la grille (le
+## conteneur virtuel est penché d'un bloc : bord gauche en x = pad + (cy - y) * k). Le texte reste
+## droit. Genres : "art" (image plein cadre + titre), "settings" (aplat bleu + roue crantée),
+## "play" (aplat bleu JOUER + chevron). Survol / focus : l'image s'éclaircit, un reflet traverse JOUER.
+class _MosaicTile extends Button:
+	const PREVIEW_EXTS := ["png", "jpg", "jpeg", "webp"]
+	var sc := 1.0
+	var kind := "art"
+	var label := ""
+	var kicker := ""
+	var badge := ""
+	var tex: Texture2D = null
+	var body := Vector2(100, 100)   # largeur / hauteur de la tuile (sans le débord de la pente)
+	var pad := 0.0
+	var k := 0.1051
+	var cy := 0.0
+	var _hot := 0.0
+	var _sweep := 0.0
+
+	func _ready() -> void:
+		flat = true
+		text = ""
+		focus_mode = Control.FOCUS_ALL
+		if kind == "play":
+			set_meta("ui_sfx_kind", "play")
+		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(st, StyleBoxEmpty.new())
+		mouse_entered.connect(func() -> void:
+			if not has_focus():
+				grab_focus())
+		focus_entered.connect(queue_redraw)
+		focus_exited.connect(queue_redraw)
+
+	## Image posée par remi ou par nous : ressource importée, sinon fichier brut du dossier du projet.
+	static func load_tex(base: String) -> Texture2D:
+		for e in PREVIEW_EXTS:
+			var path := "%s.%s" % [base, e]
+			if ResourceLoader.exists(path):
+				var t = load(path)
+				if t is Texture2D:
+					return t
+		for e in PREVIEW_EXTS:
+			var gp := ProjectSettings.globalize_path("%s.%s" % [base, e])
+			if FileAccess.file_exists(gp):
+				var img := Image.load_from_file(gp)
+				if img != null and not img.is_empty():
+					return ImageTexture.create_from_image(img)
+		return null
+
+	func _edge(y: float) -> float:
+		return pad + (cy - y) * k
+
+	func _poly() -> PackedVector2Array:
+		var h := body.y
+		var w := body.x
+		return PackedVector2Array([Vector2(_edge(0.0), 0.0), Vector2(_edge(0.0) + w, 0.0), Vector2(_edge(h) + w, h), Vector2(_edge(h), h)])
+
+	func _has_point(pos: Vector2) -> bool:
+		return Geometry2D.is_point_in_polygon(pos, _poly())
+
+	func _process(dt: float) -> void:
+		var on := is_hovered() or has_focus()
+		var nv := move_toward(_hot, 1.0 if on else 0.0, dt * 6.0)
+		if on and kind == "play" and _sweep < 1.0:
+			_sweep = minf(1.0, _sweep + dt * 1.6)
+			queue_redraw()
+		elif not on:
+			_sweep = 0.0
+		if nv != _hot:
+			_hot = nv
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := body.x
+		var h := body.y
+		var pts := _poly()
+		if kind == "play":
+			var c0 := BLUE.lightened(0.06 + 0.08 * _hot)
+			var c1 := BLUE.darkened(0.12 - 0.06 * _hot)
+			draw_polygon(pts, PackedColorArray([c0, c0, c1, c1]))
+			if _hot > 0.01:
+				var band := 70.0 * sc
+				var x0 := lerpf(-band, w + 2.0 * pad, _sweep)
+				var sh := PackedVector2Array([Vector2(x0 + band * 0.5, 0), Vector2(x0 + band * 1.5, 0), Vector2(x0 + band, h), Vector2(x0, h)])
+				for poly in Geometry2D.intersect_polygons(sh, pts):
+					draw_colored_polygon(poly, Color(1, 1, 1, 0.16 * _hot))
+			var fs := int(h * 0.55)
+			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 40.0 * sc, h * 0.5), tr(label).to_upper(), fs, Color.WHITE)
+			var ax := _edge(h * 0.5) + w - 52.0 * sc + 8.0 * sc * _hot
+			var ay := h * 0.5
+			var a := 14.0 * sc
+			draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), Color.WHITE, 4.0 * sc, true)
+			return
+		if kind == "settings":
+			var s0 := Color(0.10, 0.24, 0.41).lightened(0.10 * _hot)
+			var s1 := Color(0.05, 0.14, 0.26).lightened(0.06 * _hot)
+			draw_polygon(pts, PackedColorArray([s0, s0, s1, s1]))
+			var gc := Vector2(_edge(h * 0.5) + 52.0 * sc, h * 0.5)
+			var gr := minf(h * 0.2, 20.0 * sc)
+			for i in 8:
+				var ang := TAU * float(i) / 8.0
+				var dv := Vector2(cos(ang), sin(ang))
+				draw_line(gc + dv * gr * 0.82, gc + dv * gr * 1.18, Color.WHITE, 3.2 * sc, true)
+			draw_arc(gc, gr, 0.0, TAU, 28, Color.WHITE, 2.4 * sc, true)
+			draw_arc(gc, gr * 0.5, 0.0, TAU, 20, Color.WHITE, 2.4 * sc, true)
+			UITheme.text_mid(self, UITheme.font_title(2), Vector2(gc.x + gr + 22.0 * sc, h * 0.5), tr(label).to_upper(), int(minf(h * 0.38, 34.0 * sc)), Color.WHITE)
+			return
+		# genre "art" : image plein cadre (couvre le parallélogramme), voile sombre en bas, titre
+		if tex != null:
+			var bx0 := minf(_edge(0.0), _edge(h))
+			var bx1 := maxf(_edge(0.0), _edge(h)) + w
+			var bw := bx1 - bx0
+			var ts := tex.get_size()
+			var cs := maxf(bw / ts.x, h / ts.y) * (1.0 + 0.04 * _hot)
+			var ctr := Vector2((bx0 + bx1) * 0.5, h * 0.5)
+			var uvs := PackedVector2Array()
+			for p in pts:
+				uvs.append(((p - ctr) / cs + ts * 0.5) / ts)
+			var b := 0.88 + 0.12 * _hot
+			var col := Color(b, b, b, 1.0)
+			draw_polygon(pts, PackedColorArray([col, col, col, col]), uvs, tex)
+		else:
+			var f0 := Color(0.20, 0.34, 0.52)
+			var f1 := Color(0.08, 0.16, 0.28)
+			draw_polygon(pts, PackedColorArray([f0, f0, f1, f1]))
+		var y0 := h * 0.5
+		var sh0 := Color(0.02, 0.06, 0.12, 0.0)
+		var sh1 := Color(0.02, 0.06, 0.12, 0.78)
+		draw_polygon(PackedVector2Array([Vector2(_edge(y0), y0), Vector2(_edge(y0) + w, y0), Vector2(_edge(h) + w, h), Vector2(_edge(h), h)]), PackedColorArray([sh0, sh0, sh1, sh1]))
+		var big := h > body.x * 0.6
+		var fs2 := int(64.0 * sc) if big else int(minf(h * 0.2, 32.0 * sc))
+		var base_y := h - 16.0 * sc
+		var tx := _edge(base_y) + (44.0 if big else 30.0) * sc
+		if kicker != "":
+			UITheme.text(self, UITheme.font_caps(2), Vector2(tx, base_y - float(fs2) - 10.0 * sc), tr(kicker).to_upper(), int(17.0 * sc), Color(0.61, 0.77, 1.0))
+		UITheme.text(self, UITheme.font_title(2), Vector2(tx, base_y), tr(label).to_upper(), fs2, Color.WHITE)
+		if badge != "":
+			# pastille orange penchée en haut à droite
+			var bf := UITheme.font_title(2)
+			var bs := int(22.0 * sc)
+			var bt := tr(badge).to_upper()
+			var btw := bf.get_string_size(bt, HORIZONTAL_ALIGNMENT_LEFT, -1, bs).x
+			var bh := 34.0 * sc
+			var by := 22.0 * sc
+			var br := _edge(by + bh * 0.5) + w - 40.0 * sc
+			var bl := br - btw - 32.0 * sc
+			var sk := bh * 0.12
+			draw_colored_polygon(PackedVector2Array([Vector2(bl + sk, by), Vector2(br + sk, by), Vector2(br - sk, by + bh), Vector2(bl - sk, by + bh)]), Color(1.0, 0.54, 0.12))
+			UITheme.text_mid(self, bf, Vector2(bl + 16.0 * sc, by + bh * 0.5), bt, bs, Color(0.04, 0.1, 0.19))
 
 
 ## Bouton JOUER (remi 13 déc. : plus sobre) : aplat bleu penché sans liseré, texte blanc,

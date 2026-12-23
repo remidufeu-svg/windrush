@@ -204,34 +204,8 @@ static func controls_scheme() -> String:
 ## Nom de la première touche clavier d'une action, hors flèches, selon la disposition réelle
 ## (Z/Q en AZERTY pour les touches physiques W/A). Vide si l'action n'a pas de touche.
 static func key_label(action: String) -> String:
-	if not InputMap.has_action(action):
-		return ""
-	for e in InputMap.action_get_events(action):
-		if not (e is InputEventKey):
-			continue
-		var k := e as InputEventKey
-		var code: int = k.keycode
-		if k.physical_keycode != 0:
-			if k.physical_keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
-				continue
-			code = 0
-			if DisplayServer.get_name() != "headless":
-				code = DisplayServer.keyboard_get_label_from_physical(k.physical_keycode)
-			if code == 0:
-				code = k.physical_keycode
-		elif code in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
-			continue
-		match code:
-			KEY_SPACE:
-				return "Espace"
-			KEY_SHIFT:
-				return "Maj"
-			KEY_ESCAPE:
-				return "Échap"
-			KEY_TAB:
-				return "Tab"
-		return OS.get_keycode_string(code).to_upper()
-	return ""
+	# (remappage) : la touche vient de l'InputMap, nom selon la disposition réelle du clavier
+	return preload("res://scripts/core/keybinds.gd").first_name(action)
 
 ## Touches de plusieurs actions jointes par « / » (ex. « Z/S »).
 static func keys_label(actions: Array) -> String:

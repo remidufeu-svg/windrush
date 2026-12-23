@@ -5,6 +5,7 @@ extends Node
 signal changed(key: String)
 
 const KTS := 0.514444
+const Keybinds := preload("res://scripts/core/keybinds.gd")
 const CFG_PATH := "user://reglages.cfg"
 ## Version des réglages graphiques : quand elle monte, les clés de PERF_KEYS reprennent
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
@@ -100,10 +101,17 @@ var q := {
 	"img_brightness": 1.0,      # Réglages > Image : luminosité (Environment.adjustment_brightness), 0,7 à 1,4
 	"img_contrast": 1.0,        # contraste, multiplie l'étalonnage météo (SkyEnv._apply_light)
 	"img_saturation": 1.0,      # saturation, multiplie l'étalonnage météo
+	"look": 0,                  # Réglages > Image : style d'image (Looks : 0 Origine, 1 Naturel, 2 Cinéma, 3 Magazine, 4 Atlantique)
 	"vignette": true,
 	"grain": true,
 	"chromatic": true,
 	"speed_lines": true,
+	"speed_feel": true,        # 22 déc. : sensation de vitesse sans flou (vues rapprochée et POV) : FOV, vibrations, rapprochement, traits de vent
+	"speed_fov": 1.0,         # force de chaque effet, 0 = coupé, 1 = normal, 2 = double
+	"speed_shake": 1.0,
+	"speed_zoom": 1.0,
+	"speed_wind": 1.0,
+	"motion_blur": false,       # 22 déc. : flou de mouvement de vitesse (filé radial des bords), éteint par défaut ; nouvelle clé donc éteint aussi chez ceux qui ont déjà un fichier de réglages
 	"spray": false,             # gerbes en particules de la planche (coupées : l'écume est dans la mer)
 	"wake": true,
 	"camera_shake": true,
@@ -127,8 +135,12 @@ var q := {
 	"vsync": true,
 	"fullscreen": true,
 	"show_fps": true,
+	"rec_lock": true,           # touche B : prise lisse 30 FPS fixes (le jeu ralentit si besoin, sans son)
+	"rec_monitor": true,        # fenêtre de contrôle (REC, FPS) hors de la vidéo pendant la prise
 	"hud_mode": 0,              # interface en jeu : 0 complète, 1 épurée, 2 masquée (touche I)
 	"weather_fx": true,        # pluie, embruns arrachés, gouttes sur l'objectif
+	"lens_size": 0.6,           # taille des gouttes d'objectif (0.2..1.5)
+	"lens_density": 1.3,        # quantité de gouttes d'objectif (0..2)
 	"sun_rays": true,          # rayons de soleil
 	"droplets": true,          # gouttelettes autour de la planche
 	"ai_free": true,           # planchistes IA en balade libre (FREE)
@@ -178,9 +190,25 @@ func _ready() -> void:
 	_apply_lang()
 	apply_audio()
 	_setup_inputs()
+	Keybinds.init()
 
 func wind_ms() -> float:
 	return wind_kts * KTS
+
+## Intensité de gros temps CONTINUE (23 déc.) : 0 sous 15 nds, 1 à 35 nds. Pilote ciel, mer, caméra,
+## voile, planche : pas d'interrupteur, on sent la différence entre 15 et 35. Réglage q "storm_feel".
+func storm_k() -> float:
+	if not bool(q.get("storm_feel", true)):
+		return 0.0
+	return smoothstep(15.0, 35.0, wind_kts)
+## Idem sans les effets quand le mode « sans effets » (F8) est actif (image et ressenti caméra).
+func storm_fx() -> float:
+	return storm_k() if fx() else 0.0
+## Look de tempête (ciel, brume, eau grise) : pas sous les tropiques (Hookoka, Dakala restent ensoleillées).
+func storm_look() -> float:
+	if Terrain.is_hookoka() or Terrain.is_dakala():
+		return 0.0
+	return storm_fx()
 
 ## Direction (x, z) VERS laquelle souffle le vent. Nord = -Z, Est = +X.
 func wind_to_dir() -> Vector2:
@@ -198,6 +226,7 @@ func set_value(key: String, v) -> void:
 		set(key, v)
 	if key == "controls":
 		_setup_inputs()
+		Keybinds.load_and_apply()
 	if key == "lang":
 		_apply_lang()
 	if key.begins_with("vol_"):

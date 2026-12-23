@@ -305,6 +305,20 @@ const BODY_G_PARAMS := [
 	["__", "Harnais", 0, 0, 0, ""],
 	["harness_len", "Longueur des bouts de harnais (X)", 0.3, 1.2, 0.01, "m"],
 	["harness_k", "Le harnais place le corps (0 non, 1 oui)", 0.0, 1.0, 0.01, ""],
+	["line_pos", "Départ des bouts sur le wishbone : vers l'arrière (+) / vers le mât (-)", -30.0, 60.0, 0.5, " cm"],
+	["line_gap", "Écartement des deux attaches : plus large (+) / plus serré (-)", -10.0, 40.0, 0.5, " cm"],
+	["free_body", "CORPS DÉTACHÉ (1 = ni mains, ni harnais, ni bras ne le déplacent)", 0.0, 1.0, 1.0, ""],
+	["__", "Nouveau calcul (assis dans le harnais)", 0, 0, 0, ""],
+	["pose_v2", "NOUVEAU CALCUL (1 = corps, puis bras, puis jambes ; 0 = ancien)", 0.0, 1.0, 1.0, ""],
+	["seat_len", "Distance crochet - wishbone (X) : plus grand = plus penché en arrière", 0.2, 1.0, 0.01, "m"],
+	["body_line", "Buste dans la ligne des jambes (0 = vertical, 1 = aligné)", 0.0, 1.0, 0.01, ""],
+	["seat_aft", "Corps basculé vers l'arrière de la planche (planing)", -10.0, 35.0, 0.5, "°"],
+	["seat_torso", "Buste par rapport aux jambes (- = redressé, + = encore plus penché)", -45.0, 30.0, 0.5, "°"],
+	["seat_arms", "Accroché : le buste se penche jusqu'à avoir les bras à « Bras tendus » (0 = non)", 0.0, 1.0, 0.05, ""],
+	["seat_reach", "Buste qui se penche pour garder les mains sur le wishbone (0 = jamais)", 0.0, 1.0, 0.05, ""],
+	["v2_man", "Manœuvres sur le nouveau calcul (1 = oui, 0 = ancien)", 0.0, 1.0, 1.0, ""],
+	["limb_arms", "BRAS (1 = actifs, 0 = désactivés)", 0.0, 1.0, 1.0, ""],
+	["limb_legs", "JAMBES (1 = actives, 0 = désactivées)", 0.0, 1.0, 1.0, ""],
 	["__", "Waterstart", 0, 0, 0, ""],
 	["ws_out", "Corps au vent de la planche", 0.0, 1.5, 0.01, "m"],
 	["ws_depth", "Bassin sous le pont", 0.0, 1.0, 0.01, "m"],
@@ -315,9 +329,28 @@ const BODY_G_PARAMS := [
 	["head_glance", "Regarde un planchiste frôlé (durée, 0 = jamais)", 0.0, 4.0, 0.1, "s"],
 	["head_glance_dist", "Distance du coup d'œil", 2.0, 20.0, 0.5, "m"],
 	["head_speed", "Vitesse de la tête (douceur)", 0.5, 3.5, 0.05, "/s"],
+	["__", "Mains sur le wishbone (prise)", 0, 0, 0, ""],
+	["hg_rate", "Collage des mains au tube (haut = collé sans retard)", 6.0, 120.0, 1.0, "/s"],
+	["hg_follow", "La main suit l'avant-bras (0 = fixe sur le tube)", 0.0, 1.0, 0.01, ""],
+	["hg_smooth", "Lissage de l'orientation des mains (bas = stable)", 0.5, 20.0, 0.1, "/s"],
+	["hg_supple", "Souplesse du bassin et du buste (0 = rigide)", 0.0, 1.5, 0.05, "x"],
+	["hg_tilt", "Talon de la main relevé (les deux)", -10.0, 25.0, 0.5, "°"],
+	["hg_roll_av", "Main AVANT : rotation autour du tube", -90.0, 90.0, 1.0, "°"],
+	["hg_yaw_av", "Main AVANT : rotation à plat (doigts vers l'avant)", -45.0, 45.0, 1.0, "°"],
+	["hg_lift_av", "Main AVANT : paume au-dessus du tube", -15.0, 15.0, 0.5, "mm"],
+	["hg_slide_av", "Main AVANT : doigts plus loin / plus près du tube", -25.0, 25.0, 0.5, "mm"],
+	["hg_roll_ar", "Main ARRIÈRE : rotation autour du tube", -90.0, 90.0, 1.0, "°"],
+	["hg_yaw_ar", "Main ARRIÈRE : rotation à plat (doigts vers l'avant)", -45.0, 45.0, 1.0, "°"],
+	["hg_lift_ar", "Main ARRIÈRE : paume au-dessus du tube", -15.0, 15.0, 0.5, "mm"],
+	["hg_slide_ar", "Main ARRIÈRE : doigts plus loin / plus près du tube", -25.0, 25.0, 0.5, "mm"],
 ]
-const BODY_G_DEFAULTS := {"harness_len": 0.5, "harness_k": 1.0, "ws_out": 0.75, "ws_depth": 0.45, "ws_lean": 62.0,
-	"head_turn": 1.0, "head_var": 7.0, "head_glance": 1.6, "head_glance_dist": 9.0, "head_speed": 2.4}
+const BODY_G_DEFAULTS := {"line_pos": 0.0, "line_gap": 0.0, "harness_len": 0.5, "harness_k": 1.0, "free_body": 0.0,
+	"pose_v2": 1.0, "seat_len": 0.36, "body_line": 1.0, "seat_torso": -12.0, "seat_aft": 12, "limb_arms": 1.0, "limb_legs": 1.0, "seat_arms": 1.0, "v2_man": 1, "seat_reach": 1.0,
+	"ws_out": 0.75, "ws_depth": 0.45, "ws_lean": 62.0,
+	"head_turn": 1.0, "head_var": 7.0, "head_glance": 1.6, "head_glance_dist": 9.0, "head_speed": 2.4,
+	"hg_rate": 90.0, "hg_follow": 0.35, "hg_smooth": 4.0, "hg_supple": 0.7, "hg_tilt": 2.9,
+	"hg_roll_av": 0.0, "hg_yaw_av": 0.0, "hg_lift_av": 0.0, "hg_slide_av": 0.0,
+	"hg_roll_ar": 0.0, "hg_yaw_ar": 0.0, "hg_lift_ar": 0.0, "hg_slide_ar": 0.0}
 static var body := {}     # "lent" / "planing" -> {clé: valeur}
 static var body_g := {}   # clé -> valeur
 ## Ancien fichier (version 1) : les décalages du corps visaient l'ancienne pose et sont ignorés.
@@ -328,11 +361,76 @@ const T_LIMIT := 0.8                    # décalage par point : ±80 cm par axe 
 ## remi 13 déc. : poses par étape des manœuvres, AJOUTÉES à la pose normale pendant la
 ## manœuvre (0 partout = rien ne change). Phase de chaque étape répartie sur la manœuvre :
 ## 2 étapes = début / fin, 3 étapes = début / milieu / fin ; fondu entre les étapes.
+## remi 22 déc. : keyframes. Chaque étape est une keyframe réglée par quelques curseurs
+## (KF_PARAMS) ; entre deux keyframes tout est calculé (fondu), puis le calcul de pose fait le reste.
 const MAN_STEPS := {
-	"ws": [["ws_1", "WATERSTART 1 : DANS L'EAU"], ["ws_2", "WATERSTART 2 : SORTIE"]],
-	"tack": [["tack_1", "VIREMENT 1 : ENTRÉE"], ["tack_2", "VIREMENT 2 : TOUR DU MÂT"], ["tack_3", "VIREMENT 3 : SORTIE"]],
-	"jibe": [["jibe_1", "JIBE 1 : ENTRÉE (CARVE)"], ["jibe_2", "JIBE 2 : LA VOILE PASSE"], ["jibe_3", "JIBE 3 : SORTIE"]],
+	"ws": [["ws_1", "WATERSTART 1 : DANS L'EAU"], ["ws_2", "WATERSTART 2 : TRACTION"], ["ws_3", "WATERSTART 3 : SORTIE"]],
+	"tack": [["tack_1", "VIREMENT 1 : ENTRÉE"], ["tack_2", "VIREMENT 2 : DEVANT LE MÂT"], ["tack_3", "VIREMENT 3 : NOUVEAU BORD"], ["tack_4", "VIREMENT 4 : SORTIE"]],
+	"jibe": [["jibe_1", "JIBE 1 : ENTRÉE (CARVE)"], ["jibe_2", "JIBE 2 : VENT ARRIÈRE"], ["jibe_3", "JIBE 3 : LA VOILE PASSE"], ["jibe_4", "JIBE 4 : SORTIE"]],
+	"jibe_r": [["jr_1", "RACING JIBE 1 : ENTRÉE (CARVE)"], ["jr_2", "RACING JIBE 2 : VENT ARRIÈRE"], ["jr_3", "RACING JIBE 3 : LA VOILE PASSE"], ["jr_4", "RACING JIBE 4 : SORTIE"]],
+	"jump": [["jump_1", "SAUT 1 : DÉCOLLAGE"], ["jump_2", "SAUT 2 : EN L'AIR"], ["jump_3", "SAUT 3 : RÉCEPTION"]],
 }
+const MAN_NAMES := {"ws": "Waterstart", "tack": "Virement", "jibe": "Jibe", "jibe_r": "Racing jibe", "jump": "Saut"}
+## Curseurs d'une keyframe : écarts AJOUTÉS aux règles du corps pendant la manœuvre (0 = rien).
+## [clé, libellé, mini, maxi, pas, unité]
+const KF_PARAMS := [
+	["leg_ext", "Jambes : pliées (-) / tendues (+)", -0.4, 0.4, 0.01, ""],
+	["hip_back", "Bassin : vers l'avant (-) / vers l'arrière (+)", -0.8, 0.8, 0.01, ""],
+	["hip_out", "Bassin : sous le vent (-) / au vent (+)", -0.6, 0.6, 0.01, "m"],
+	["hip_open", "Hanches : tournées vers le nez (+)", -70.0, 70.0, 1.0, "°"],
+	["torso_lean", "Buste : penché au vent (+) / sous le vent (-)", -45.0, 45.0, 0.5, "°"],
+	["torso_fwd", "Buste : penché vers le nez (+) / vers l'arrière (-)", -45.0, 45.0, 0.5, "°"],
+	["arm_ext", "Bras : pliés (-) / tendus (+)", -0.35, 0.35, 0.01, ""],
+]
+static var kf := {}       # keyframe -> {clé: écart}
+
+static func _kf_zero() -> Dictionary:
+	var out := {}
+	for m in MAN_STEPS:
+		for e in MAN_STEPS[m]:
+			var d := {}
+			for p in KF_PARAMS:
+				d[p[0]] = 0.0
+			out[e[0]] = d
+	return out
+
+static func get_kf(step: String, key: String) -> float:
+	ensure()
+	return float(kf.get(step, {}).get(key, 0.0))
+
+static func set_kf(step: String, key: String, v: float) -> void:
+	ensure()
+	if kf.has(step) and kf[step].has(key):
+		kf[step][key] = v
+		revision += 1
+
+static func reset_kf(step: String) -> void:
+	ensure()
+	if kf.has(step):
+		for k in kf[step]:
+			kf[step][k] = 0.0
+		revision += 1
+
+static func kf_is_zero(step: String) -> bool:
+	ensure()
+	for k in kf.get(step, {}):
+		if float(kf[step][k]) != 0.0:
+			return false
+	return true
+
+## Écarts des keyframes mélangés par leurs poids (weights : keyframe -> 0..1). Vide = rien.
+static func kf_blend(weights: Dictionary) -> Dictionary:
+	ensure()
+	var out := {}
+	for st in weights:
+		var w := float(weights[st])
+		if w <= 0.001 or not kf.has(st):
+			continue
+		for k in kf[st]:
+			var v := float(kf[st][k])
+			if v != 0.0:
+				out[k] = float(out.get(k, 0.0)) + v * w
+	return out
 ## Étape où le jeu se fige tout seul (mode réglage ouvert dessus), "" = jamais.
 static var freeze_step := ""
 
@@ -344,7 +442,7 @@ static func all_profiles() -> Array:
 	return a
 
 static func is_step(profile: String) -> bool:
-	return profile.begins_with("ws_") or profile.begins_with("tack_") or profile.begins_with("jibe_")
+	return profile.begins_with("ws_") or profile.begins_with("tack_") or profile.begins_with("jibe_") or profile.begins_with("jr_") or profile.begins_with("jump_")
 
 ## Manœuvre et phase (0..1) d'une étape.
 static func step_info(profile: String) -> Array:
@@ -441,8 +539,11 @@ static func ensure() -> void:
 	# version 3 (remi 14 déc.) : pose de planing refaite (le harnais ne repousse plus le corps).
 	# Les règles du corps et les retouches réglées sur l'ancienne pose sont laissées de côté.
 	var ver := int(d.get("version", 1))
-	var dco = d.get("corps", {}) if ver >= 3 else {}
-	if ver < 3 and (d.has("corps") or d.has("pose")):
+	# version 4 (remi 22 déc.) : calcul de pose v2 (assis dans le harnais). Les règles du corps
+	# et les retouches par point réglées contre l'ancien calcul (curseurs en butée) sont laissées
+	# de côté ; l'ancien fichier est gardé dans data/reglages_avant_pose_v4.json.
+	var dco = d.get("corps", {}) if ver >= 4 else {}
+	if ver < 4 and (d.has("corps") or d.has("pose")):
 		legacy_pose_dropped = true
 	var deq = d.get("equipement", {})
 	if deq is Dictionary:
@@ -455,8 +556,26 @@ static func ensure() -> void:
 	# version 1 = décalages faits sur l'ancien corps (buggé) : ils n'ont plus de sens sur le
 	# nouveau, on repart de zéro (caméra et voile gardées)
 	broken_offsets_reset = 0
-	var dp = d.get("pose", {}) if ver >= 3 else {}
+	var dp = d.get("pose", {}) if ver >= 4 else {}
 	_load_bank(dc0, dco, dp, cam, body, body_g, pose)
+	# mains_v 1 (22 déc.) : les rotations F4 des mains (anneaux) et les axes Y / Z des doigts et
+	# du pouce sont enfin appliqués. Les valeurs réglées quand ils ne faisaient rien sont remises
+	# à zéro, sinon la main se tordrait d'un coup.
+	if int(d.get("mains_v", 0)) < 1:
+		for pr in pose:
+			for pt in pose[pr]:
+				var rv: Vector3 = pose[pr][pt]["r"]
+				if pt.begins_with("main_"):
+					pose[pr][pt]["r"] = Vector3.ZERO
+				elif pt.begins_with("doigts_") or pt.begins_with("pouce_"):
+					pose[pr][pt]["r"] = Vector3(rv.x, 0.0, 0.0)
+	var dkf = d.get("keyframes", {})
+	if dkf is Dictionary:
+		for st in dkf:
+			if kf.has(st) and dkf[st] is Dictionary:
+				for k in dkf[st]:
+					if kf[st].has(k):
+						kf[st][k] = float(dkf[st][k])
 	# wingfoil : son propre bloc. Fichier d'avant la séparation : la caméra et les règles du corps
 	# partent de celles du windsurf (rien ne change à l'écran) ; les retouches par point partent de
 	# zéro, elles n'ont jamais été appliquées en wingfoil.
@@ -528,6 +647,7 @@ static func reset_all(bump := true) -> void:
 	w_body = BODY_DEFAULTS.duplicate(true)
 	w_body_g = BODY_G_DEFAULTS.duplicate()
 	gear = _gear_zero()
+	kf = _kf_zero()
 	pose = {}
 	for pr in all_profiles():
 		var d := {}
@@ -738,7 +858,8 @@ static func _r_from(pt: String, w: int = 0) -> Vector3:
 # --- Équipement (remi 14 déc.) : casque, harnais, gilet replacés en jeu ---------------------
 ## t = position (m), r = rotation (degrés), s = échelle par axe (1 = taille d'origine).
 ## Repère du perso au repos : X = sa gauche, Y = haut, Z = devant.
-const GEAR_ITEMS := [["helmet", "CASQUE"], ["harness", "HARNAIS"], ["vest", "GILET"]]
+const GEAR_ITEMS := [["helmet", "CASQUE"], ["harness", "HARNAIS"], ["vest", "GILET"],
+		["glasses", "LUNETTES"], ["cap", "CASQUETTE"]]
 static var gear := {}
 
 static func _gear_zero() -> Dictionary:
@@ -908,8 +1029,44 @@ static func to_dict() -> Dictionary:
 		deq[it] = {"t": [snappedf(t.x, 0.0001), snappedf(t.y, 0.0001), snappedf(t.z, 0.0001)],
 			"r": [snappedf(r.x, 0.01), snappedf(r.y, 0.01), snappedf(r.z, 0.01)],
 			"s": [snappedf(sv.x, 0.001), snappedf(sv.y, 0.001), snappedf(sv.z, 0.001)]}
-	return {"version": 3, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 2, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
+	var dkf := {}
+	for st in kf:
+		var e := {}
+		for k in kf[st]:
+			e[k] = snappedf(float(kf[st][k]), 0.0001)
+		dkf[st] = e
+	return {"version": 4, "mains_v": 1, "keyframes": dkf, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 2, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
 		"wingfoil": _bank_dict(w_cam, w_body, w_body_g, w_pose)}
+
+
+## remi 22 déc. 22h30 : retour en arrière dans F4. Copie complète des réglages en mémoire.
+static func _state() -> Array:
+	return [cam, sail, wing, sail_pose, body, body_g, pose, kf, gear, w_cam, w_body, w_body_g, w_pose]
+
+
+static func snapshot() -> Array:
+	ensure()
+	var out := []
+	for d in _state():
+		out.append((d as Dictionary).duplicate(true))
+	return out
+
+
+## Remet les réglages d'une copie (les dictionnaires gardent leur identité : ceux qui les lisent
+## voient le changement, `revision` avance).
+static func restore(snap: Array) -> void:
+	var st := _state()
+	if snap.size() != st.size():
+		return
+	for i in st.size():
+		var d: Dictionary = st[i]
+		d.clear()
+		d.merge((snap[i] as Dictionary).duplicate(true))
+	revision += 1
+
+
+static func snap_key(snap: Array) -> int:
+	return var_to_str(snap).hash()
 
 
 ## Enregistre dans le projet (si on lance depuis l'éditeur) et dans user://.

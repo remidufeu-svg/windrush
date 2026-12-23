@@ -10,6 +10,7 @@ extends RefCounted
 
 const RiderLevel := preload("res://scripts/core/rider_level.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
+const SailDesignS := preload("res://scripts/player/sail_design.gd")
 
 const SAVE_PATH := "user://inventory.cfg"
 
@@ -73,13 +74,21 @@ const ITEMS := [
 		"desc": "Casque d'impact : réduit d'un quart la perte de FINS après une catapulte.", "custom": ["rider", "helmet"], "set": {}, "stats": [0, 0, 0, 0]},
 	{"id": "acc_vest", "cat": "acc", "name": "GILET IMPACT", "family": "Protection", "level": 8, "price": 2500, "kind": "vest",
 		"desc": "Gilet d'impact : réduit d'un quart la perte de FINS après une catapulte, et flotte.", "custom": ["rider", "vest"], "set": {}, "stats": [0, 0, 0, 0]},
+	{"id": "acc_cap", "cat": "acc", "name": "CASQUETTE WINDRUSH LOVERS", "family": "Collector", "level": 3, "price": 800, "kind": "cap",
+		"desc": "Casquette trucker collector, écusson brodé WINDRUSH lovers. Purement pour le style.", "custom": ["rider", "cap"], "set": {}, "stats": [0, 0, 0, 0]},
+	{"id": "acc_glasses", "cat": "acc", "name": "LUNETTES PAOLO", "family": "Style", "level": 4, "price": 1200, "kind": "glasses",
+		"desc": "Lunettes de soleil PAOLO : monture acétate, verres miroir. Cinq montures, cinq verres.", "custom": ["rider", "glasses"], "set": {}, "stats": [0, 0, 0, 0]},
 ]
 
 
-## Motifs de voile (index de SailDesign.PATTERN) : niveau requis, sans FINS. Absent = libre.
-const PATTERN_LEVEL := {3: 3, 4: 5, 5: 7, 6: 10, 7: 13, 8: 17, 9: 22}
-## Couleurs de la palette (index de SailDesign.PALETTE) : les 12 premières sont libres.
-const COLOR_LEVEL := {12: 2, 13: 3, 14: 4, 15: 6, 16: 8, 17: 10, 18: 12, 19: 15, 20: 18, 21: 21, 22: 24, 23: 27, 24: 30}
+## Rareté (remi 21 déc.) : base gratuite = 4 coloris unis (blanc, gris perle, anthracite, noir), uni et classique ;
+## le reste se gagne par niveau. Les mêmes verrous valent pour les styles, l'aléatoire et les préréglages.
+## Motifs de voile (index de SailDesign.PATTERN) : niveau requis, sans FINS. Absent = libre (0 Classique, 7 Uni).
+const PATTERN_LEVEL := {1: 4, 2: 7, 3: 10, 4: 13, 5: 17, 6: 21, 8: 25, 9: 28}
+## Couleurs de la palette (index de SailDesign.PALETTE) : les 4 premières sont libres.
+const COLOR_LEVEL := {4: 2, 5: 3, 6: 4, 7: 5, 8: 7, 9: 8, 10: 9, 11: 11, 12: 12, 13: 13, 14: 14, 15: 16, 16: 17, 17: 18, 18: 20, 19: 21, 20: 22, 21: 23, 22: 25, 23: 26, 24: 27}
+## Réglages de détail verrouillés : clé -> {valeur: niveau}.
+const SEG_LEVEL := {"film": {1: 8, 2: 12, 3: 16}, "film_tint": {1: 14, 2: 20}, "finish": {2: 10}}
 
 static var _cf: ConfigFile = null
 static var _bus: Bus = null
@@ -267,7 +276,7 @@ static func fix_selection() -> void:
 					break
 	# casque et gilet non possédés : désactivés
 	const CustomS := preload("res://scripts/core/custom.gd")
-	for acc in ["helmet", "vest"]:
+	for acc in ["helmet", "vest", "cap", "glasses"]:
 		if bool(CustomS.get_v("rider", acc, false)) and not owned("acc_" + acc):
 			CustomS.set_v("rider", acc, false)
 
@@ -304,6 +313,75 @@ static func pattern_unlocked(i: int) -> bool:
 
 static func color_unlocked(i: int) -> bool:
 	return dev_unlock() or RiderLevel.get_level() >= int(COLOR_LEVEL.get(i, 1))
+
+
+## Niveau demandé par une couleur "#rrggbb" / "rrggbb" de la palette (1 = libre ou hors palette).
+static func hex_level(h: String) -> int:
+	var t := h.trim_prefix("#").to_lower()
+	if t.length() != 6 or not t.is_valid_hex_number():
+		return 1
+	var pal: Array = SailDesignS.PALETTE
+	for i in pal.size():
+		if str(pal[i][1]) == t:
+			return int(COLOR_LEVEL.get(i, 1))
+	return 1
+
+
+## Niveau demandé par un design complet (couleurs, motif, détails) : le plus haut de ses éléments.
+static func design_level(d: Dictionary) -> int:
+	var lv := 1
+	for k in d:
+		var v: Variant = d[k]
+		if str(k) == "pattern":
+			lv = maxi(lv, int(PATTERN_LEVEL.get(int(v), 1)))
+		elif SEG_LEVEL.has(str(k)):
+			lv = maxi(lv, int((SEG_LEVEL[str(k)] as Dictionary).get(int(v), 1)))
+		elif v is String:
+			lv = maxi(lv, hex_level(str(v)))
+	return lv
+
+
+static func design_ok(d: Dictionary) -> bool:
+	return dev_unlock() or RiderLevel.get_level() >= design_level(d)
+
+
+## Bouton de style : si le design demande un niveau qu'on n'a pas, il est grisé avec "NIV. n".
+static func lock_style_button(b: Button, d: Dictionary) -> void:
+	if design_ok(d):
+		return
+	b.text = "%s  NIV. %d" % [b.text, design_level(d)]
+	b.disabled = true
+
+
+static func seg_unlocked(key: String, i: int) -> bool:
+	return dev_unlock() or RiderLevel.get_level() >= int((SEG_LEVEL.get(key, {}) as Dictionary).get(i, 1))
+
+
+## Couleur au hasard parmi celles qu'on a débloquées ("rrggbb").
+static func random_hex(rng: RandomNumberGenerator) -> String:
+	var pal: Array = SailDesignS.PALETTE
+	var ok: Array = []
+	for i in pal.size():
+		if color_unlocked(i):
+			ok.append(str(pal[i][1]))
+	return str(ok[rng.randi_range(0, ok.size() - 1)])
+
+
+## Remplace dans un design tout ce qui est verrouillé : couleurs par une couleur libre au hasard, motif et détails par 0.
+static func sanitize(d: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var out := d.duplicate()
+	for k in out:
+		var v: Variant = out[k]
+		if str(k) == "pattern":
+			var p := int(v)
+			if not pattern_unlocked(p):
+				out[k] = 0
+		elif SEG_LEVEL.has(str(k)):
+			if not seg_unlocked(str(k), int(v)):
+				out[k] = 0
+		elif v is String and hex_level(str(v)) > (99 if dev_unlock() else RiderLevel.get_level()):
+			out[k] = ("#" if str(v).begins_with("#") else "") + random_hex(rng)
+	return out
 
 
 ## Nombre avec espaces fines : 12 500 -> "12 500".

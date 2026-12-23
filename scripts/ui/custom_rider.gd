@@ -114,10 +114,51 @@ func _build_ui() -> void:
 		_title("CASQUE IMPACT", 1.0)
 		_toggle_row("helmet", 1.0)
 		_swatch_row("helmet_col", RiderLook.GEAR, Color.WHITE, 1.0)
+		# casque procédural (21 déc.) : finition, motif, oreillettes, sangles, logo
+		_caps("FINITION DU CASQUE")
+		var fins := []
+		for f in RiderLook.ImpactHelmet.FINISHES:
+			fins.append([f.label, f.id])
+		_choice_row("helmet_finish", fins, 1.0)
+		_caps("MOTIF DU CASQUE")
+		_pattern_row("helmet_pat", RiderLook.ImpactHelmet.PATTERNS)
+		_swatch_row("helmet_col2", RiderLook.GEAR, Color.WHITE, 1.0)
+		_caps("OREILLETTES")
+		_choice_row("helmet_ears", [["SANS", false], ["AVEC", true]], 1.0)
+		_caps("SANGLES DU CASQUE")
+		_swatch_row("helmet_strap", RiderLook.ImpactHelmet.STRAPS, Color.WHITE, 1.0)
+		_caps("LOGO DU CASQUE")
+		_choice_row("helmet_logo", [["SANS", false], ["AVEC", true]], 1.0)
 	if RiderLook.has_part("Vest"):
 		_title("GILET IMPACT", 0.0)
 		_toggle_row("vest", 0.0)
 		_swatch_row("vest_col", RiderLook.GEAR, Color.WHITE, 0.0)
+		_caps("MOTIF DU GILET")
+		_pattern_row("vest_pat", RiderLook.ImpactVest.PATTERNS)
+		_swatch_row("vest_col2", RiderLook.GEAR, Color.WHITE, 0.0)
+		_caps("SANGLES DU GILET")
+		_choice_row("vest_straps", [["SANS", false], ["AVEC", true]], 0.0)
+		_caps("LOGO DU GILET")
+		_choice_row("vest_logo", [["SANS", false], ["AVEC", true]], 0.0)
+	# casquette collector et lunettes PAOLO (21 déc., rider_acc.gd)
+	_title("CASQUETTE WINDRUSH LOVERS", 1.0)
+	_toggle_row("cap", 1.0)
+	_caps("COULEUR DE LA CASQUETTE")
+	_swatch_row("cap_col", RiderLook.RiderAcc.CAP_COLS, Color.WHITE, 1.0)
+	_caps("COULEUR DU FILET")
+	_swatch_row("cap_mesh", RiderLook.RiderAcc.CAP_MESH, Color.WHITE, 1.0)
+	_title("LUNETTES PAOLO", 1.0)
+	_toggle_row("glasses", 1.0)
+	_caps("MONTURE")
+	var frs := []
+	for f in RiderLook.RiderAcc.FRAMES:
+		frs.append([f.label, f.id])
+	_choice_row("glasses_frame", frs, 1.0)
+	_caps("VERRES")
+	var lns := []
+	for l in RiderLook.RiderAcc.LENSES:
+		lns.append([l.label, l.id])
+	_choice_row("glasses_lens", lns, 1.0)
 	_adv_from(n0)
 	var gap := Control.new()
 	gap.custom_minimum_size.y = _px(14)
@@ -223,7 +264,7 @@ func _toggle_row(key: String, focus: float) -> void:
 		b.pressed.connect(func() -> void:
 			_save(key, it[1]))
 		# BOUTIQUE : casque et gilet d'impact à acheter dans la SURF SHOP
-		if bool(it[1]) and key in ["helmet", "vest"] and not preload("res://scripts/core/shop.gd").owned("acc_" + key):
+		if bool(it[1]) and key in ["helmet", "vest", "cap", "glasses"] and not preload("res://scripts/core/shop.gd").owned("acc_" + key):
 			b.disabled = true
 			b.text = "SURF SHOP"
 		h.add_child(b)
@@ -274,9 +315,15 @@ func _refresh() -> void:
 				n.selected = on
 				n.queue_redraw()
 	# couleurs du casque / gilet grisées s'ils sont désactivés
-	for k in [["helmet", "helmet_col"], ["vest", "vest_col"]]:
+	for k in [["helmet", "helmet_col"], ["vest", "vest_col"], ["helmet", "helmet_finish"], ["helmet", "helmet_pat"],
+			["helmet", "helmet_ears"], ["helmet", "helmet_strap"], ["helmet", "helmet_logo"],
+			["vest", "vest_pat"], ["vest", "vest_straps"], ["vest", "vest_logo"],
+			["cap", "cap_col"], ["cap", "cap_mesh"], ["glasses", "glasses_frame"], ["glasses", "glasses_lens"]]:
 		for n in _rows.get(k[1], []):
 			n.modulate.a = 1.0 if bool(_look.get(k[0], false)) else 0.35
+	for k in [["helmet", "helmet_pat", "helmet_col2"], ["vest", "vest_pat", "vest_col2"]]:
+		for n in _rows.get(k[2], []):
+			n.modulate.a = 1.0 if bool(_look.get(k[0], false)) and int(_look.get(k[1], 0)) > 0 else 0.35
 	for k in [["top_pat", "top_pat_col"], ["leg_pat", "leg_pat_col"]]:
 		for n in _rows.get(k[1], []):
 			n.modulate.a = 1.0 if int(_look.get(k[0], 0)) > 0 else 0.35
@@ -335,6 +382,8 @@ class _RiderPreview extends SubViewportContainer:
 	var _drag := false
 	var _idle := 0.0
 	var _look := {}
+	const HeroRig := preload("res://scripts/ui/hero_rig.gd")
+	var _hero = null
 
 	func _ready() -> void:
 		stretch = true
@@ -368,7 +417,12 @@ class _RiderPreview extends SubViewportContainer:
 		if ResourceLoader.exists(RL.SCENE):
 			_char = (load(RL.SCENE) as PackedScene).instantiate()
 			_pivot.add_child(_char)
-			_arms_down()
+			if HeroRig.ON:   # home_hero_a : une main posée sur la planche wave dressée, idle
+				_hero = HeroRig.new()
+				_hero.attach(_pivot, _char)
+				_yaw = 1.1
+			else:
+				_arms_down()
 		_cam = Camera3D.new()
 		_cam.fov = 30.0
 		_vp.add_child(_cam)
@@ -394,8 +448,9 @@ class _RiderPreview extends SubViewportContainer:
 
 	func _place_cam() -> void:
 		var k := smoothstep(0.0, 1.0, _zoom)
-		var look := Vector3(0, lerpf(0.98, 1.6, k), 0)
-		var dist := lerpf(4.6, 1.15, k)
+		var hero := HeroRig.ON and _hero != null
+		var look := Vector3(lerpf(0.25, 0.0, k) if hero else 0.0, lerpf(1.08 if hero else 0.98, 1.6, k), 0)
+		var dist := lerpf(6.0 if hero else 4.6, 1.15, k)
 		_cam.look_at_from_position(look + Vector3(0, lerpf(0.12, 0.03, k), dist), look)
 
 	func _process(dt: float) -> void:
@@ -405,6 +460,8 @@ class _RiderPreview extends SubViewportContainer:
 		if not _drag and _idle > 2.0:
 			_yaw += dt * 0.22
 		_pivot.rotation.y = _yaw
+		if _hero != null:
+			_hero.tick(dt)
 		_zoom = lerpf(_zoom, _zoom_t, 1.0 - exp(-dt * 8.0))
 		_place_cam()
 

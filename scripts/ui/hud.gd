@@ -243,7 +243,7 @@ func _const_array(nm: String) -> Array:
 func _input(e: InputEvent) -> void:
 	if not is_visible_in_tree():
 		return
-	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_H:
+	if e.is_action_pressed("aide") and not e.is_echo():
 		var was_on := _hint_on and _hint_t < HINT_SHOW
 		_hint_reset()
 		_hint_on = not was_on
@@ -556,7 +556,8 @@ func _draw_power(vp: Vector2) -> void:
 	# 19 déc. (remi : HUD trop chargé) : la jauge s'efface presque quand le toilage est bon ;
 	# elle (et son libellé) ne ressortent qu'en approchant des extrémités ou si la voile est choquée
 	var smax0 := clampf(_f("sheet_max", 1.0), 0.0, 1.0)
-	var pa := 1.0 if smax0 < 0.97 else lerpf(0.28, 1.0, smoothstep(0.3, 0.65, absf(bal)))
+	# 22 déc. (remi : barre invisible) : plancher relevé 0,28 -> 0,8, la jauge reste lisible sur mer claire
+	var pa := 1.0 if smax0 < 0.97 else lerpf(0.8, 1.0, smoothstep(0.3, 0.65, absf(bal)))
 	# 20 déc. (remi) : plus de libellé OVERPOWERED / UNDERPOWERED sous « choquez »
 	# même style que la jauge d'énergie : segments en parallélogrammes, bords penchés ;
 	# les segments des extrémités (sous-toilé / surtoilé) teintés corail
@@ -568,7 +569,7 @@ func _draw_power(vp: Vector2) -> void:
 		var sx0 := x0 + (sw + gap) * i
 		var k := (float(i) + 0.5) / float(n)
 		var edge := k < 0.15 or k > 0.85
-		var col := Color(UITheme.CORAL, 0.3 * pa) if edge else Color(1, 1, 1, 0.2 * pa)
+		var col := Color(UITheme.CORAL, 0.5 * pa) if edge else Color(1, 1, 1, 0.38 * pa)
 		draw_colored_polygon(PackedVector2Array([Vector2(sx0 + sk, y - th), Vector2(sx0 + sw + sk, y - th),
 				Vector2(sx0 + sw - sk, y), Vector2(sx0 - sk, y)]), col)
 	# curseur : barre penchée plus haute que la piste, avec ombre
@@ -797,6 +798,7 @@ func _draw_wind(vp: Vector2) -> void:
 	var wfrom := _wind_from()
 	var gust := _f("gust", 1.0)
 	var spd := maxf(0.0, _f("speed_kts"))
+	var tw0 := _f("true_wind_kts", float(UITheme.sget("wind_kts", 18.0)))
 	# repère planche : étrave en haut ; un cap absolu b est dessiné à l'angle (b - cap)
 	var scr := func(bearing_deg: float) -> Vector2:
 		var a := deg_to_rad(bearing_deg - heading)
@@ -882,11 +884,33 @@ func _draw_wind(vp: Vector2) -> void:
 		var p0 := c + wd * R * 0.9 + off + into * R * 1.8 * ph
 		var a := sin(ph * PI) * 0.4
 		draw_line(p0, p0 + into * _p(16), Color(1, 1, 1, a), maxf(1.0, _p(1.4)), true)
-	# vent apparent : fin trait discret
+	# vent apparent (vent relatif : réel moins vitesse de la planche) : petite flèche fine
+	# turquoise, radiale, pointant exactement vers le centre depuis l'angle de l'arc bleu de la
+	# piste (même angle awa_deg, repère planche, positif à tribord). Pas de texte ; la longueur
+	# croît un peu avec la force. Le vent réel reste la grosse flèche blanche.
+	var aws := _f("apparent_wind_kts", tw0)
+	var awr := deg_to_rad(_f("awa_deg"))
+	var ad := Vector2(sin(awr), -cos(awr))
+	var ain := -ad
+	var anr := Vector2(-ain.y, ain.x)
+	var alen := _p(26.0 + 16.0 * clampf(aws / 35.0, 0.0, 1.0))
+	var ahw := _p(3.6)
+	var atip := c + ad * (R + _p(2))
+	var atail := atip + ad * alen
+	var aneck := atip + ad * _p(10)
+	var ashape := PackedVector2Array([atail + anr * ahw * 0.45, aneck + anr * ahw * 0.5, aneck + anr * ahw * 1.6, atip,
+			aneck - anr * ahw * 1.6, aneck - anr * ahw * 0.5, atail - anr * ahw * 0.45])
+	var ash := PackedVector2Array()
+	for q2 in ashape:
+		ash.append(q2 + Vector2(_p(1.5), _p(2)))
+	draw_colored_polygon(ash, Color(SHADE, 0.7))
+	draw_colored_polygon(ashape, UITheme.TURQ)
+	var aout := ashape.duplicate()
+	aout.append(ashape[0])
+	draw_polyline(aout, Color(SHADE, 0.55), maxf(1.0, _p(1.2)), true)
 
 	# force du vent dans la rose, en bas (pas de colonne à côté : symétrie avec le compteur)
-	var tw := _f("true_wind_kts", float(UITheme.sget("wind_kts", 18.0)))
-	_t(c + Vector2(0, R * 0.62 + _p(6)), "%d nds" % roundi(tw), 13, WHITE_DIM, 0, 2)
+	_t(c + Vector2(0, R * 0.62 + _p(6)), "%d nds" % roundi(tw0), 13, WHITE_DIM, 0, 2)
 	_wind_bottom = c.y - R - _p(56)
 
 ## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « OCS ».
@@ -1091,6 +1115,17 @@ func _draw_jibe_race(c: Vector2, g: Dictionary, a: float) -> void:
 		var o: PackedVector2Array = bar.call(0.0, 1.0, yc)
 		o.append(o[0])
 		draw_polyline(o, Color(1, 1, 1, 0.5 * a), maxf(1.0, _p(1.4)), true)
+	# zone qui blanchit progressivement vers le moment idéal (plus c'est blanc, plus c'est parfait)
+	var grad := func(prof: PackedFloat32Array, qn: float, yc: float) -> void:
+		var n := prof.size() - 1
+		for i in n:
+			var qa := (prof[i] + prof[i + 1]) * 0.5
+			if qa < 0.02:
+				continue
+			var al := (0.06 + 0.84 * qa * qa) * a
+			if qn >= 0.8 and qa >= 0.8:
+				al = minf(1.0, al + 0.1 * absf(sin(_time * 16.0)))
+			draw_colored_polygon(bar.call(float(i) / n, float(i + 1) / n, yc), Color(1, 1, 1, al))
 	# --- carre
 	var y1 := c.y
 	var press := float(g.get("press", 0.0))
@@ -1098,7 +1133,11 @@ func _draw_jibe_race(c: Vector2, g: Dictionary, a: float) -> void:
 	var hi := float(g.get("hi", 0.8))
 	rail.call(y1)
 	var inb := press >= lo and press <= hi
-	draw_colored_polygon(bar.call(lo, hi, y1), Color(1, 1, 1, (0.5 + (0.3 + 0.15 * sin(_time * 12.0) if inb else 0.0)) * a))
+	var pprof: PackedFloat32Array = g.get("pprof", PackedFloat32Array())
+	if pprof.size() > 1:
+		grad.call(pprof, float(g.get("p_now", 0.0)), y1)
+	else:
+		draw_colored_polygon(bar.call(lo, hi, y1), Color(1, 1, 1, (0.5 + (0.3 + 0.15 * sin(_time * 12.0) if inb else 0.0)) * a))
 	cursor.call(press, y1, UITheme.CORAL if press > hi else WHITE)
 	_t(Vector2(x0 - _p(12), y1 + _p(5)), "CARRE", 12, Color(WHITE, 0.75 * a), 1, 0)
 	_t(Vector2(x0 + w + _p(10), y1 + _p(5)), "trop" if press > hi else "", 12, Color(WHITE, 0.75 * a), -1, 0)
@@ -1111,16 +1150,7 @@ func _draw_jibe_race(c: Vector2, g: Dictionary, a: float) -> void:
 	var prof: PackedFloat32Array = g.get("prof", PackedFloat32Array())
 	var qn := float(g.get("q_now", 0.0))
 	if prof.size() > 1:
-		# zone qui blanchit progressivement vers le moment idéal (plus c'est blanc, plus le flip est parfait)
-		var n := prof.size() - 1
-		for i in n:
-			var qa := (prof[i] + prof[i + 1]) * 0.5
-			if qa < 0.02:
-				continue
-			var al := (0.06 + 0.84 * qa * qa) * a
-			if qn >= 0.8 and qa >= 0.8:
-				al = minf(1.0, al + 0.1 * absf(sin(_time * 16.0)))
-			draw_colored_polygon(bar.call(float(i) / n, float(i + 1) / n, y2), Color(1, 1, 1, al))
+		grad.call(prof, qn, y2)
 	cursor.call(fu, y2, WHITE)
 	_t(Vector2(x0 - _p(12), y2 + _p(5)), "FLIP", 12, Color(WHITE, 0.75 * a), 1, 0)
 	_t(Vector2(x0 + w + _p(10), y2 + _p(5)), "auto", 12, Color(WHITE, 0.6 * a), -1, 0)
@@ -1239,6 +1269,9 @@ func _draw_disc(pos: Vector2, st: Dictionary) -> float:
 		col = WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * absf(sin(_time * 6.0)))
 	_t(Vector2(x, y + _p(30)), str(st.get("big", "")), 30, col, -1, 1)
 	y += _p(30)
+	if st.has("sub"):
+		_t(Vector2(x, y + _p(20)), str(st.sub), 13, WHITE_DIM if not bool(st.get("warn", false)) else col, -1, 2)
+		y += _p(22)
 	if st.has("bar"):
 		var bw := _p(220)
 		var by := y + _p(8)
@@ -1466,10 +1499,12 @@ func _build_hints() -> void:
 			label = arrows if keys == "" else (arrows + "  " + keys)
 		if label != "":
 			_hints.append([label, h[2]])
-	_hints.append(["H", "Aide"])
+	var hk := UITheme.key_label("aide")
+	if hk != "":
+		_hints.append([hk, "Aide"])
 
 func _on_setting_changed(key: String) -> void:
-	if key == "controls":
+	if key == "controls" or key == "keys":
 		_hints.clear()
 		_hint_reset()
 		queue_redraw()

@@ -39,33 +39,15 @@ const TutorialScript := preload("res://scripts/game/tutorial.gd")
 
 ## Liste des commandes affichée à droite, selon le schéma choisi et la disposition du clavier.
 func _controls_list() -> Array:
-	var k := func(a: String, fallback: String) -> String:
-		var l := UITheme.key_label(a)
-		return l if l != "" else fallback
+	# aide des touches de la pause : toutes les actions remappables (touches 1 et 2), selon l'InputMap
+	var KB = preload("res://scripts/core/keybinds.gd")
 	var out: Array = []
-	if UITheme.controls_scheme() == "classique":
-		out.append([k.call("abattre", "Z") + " / ↑", "Abattre"])
-		out.append([k.call("lofer", "S") + " / ↓", "Lofer"])
-		out.append([k.call("border", "D") + " / →", "Border"])
-		out.append([k.call("deborder", "Q") + " / ←", "Choquer"])
-	else:
-		out.append([k.call("border", "Z") + " / ↑", "Border"])
-		out.append([k.call("deborder", "S") + " / ↓", "Choquer"])
-		out.append([k.call("gauche", "Q") + " / ←", "Tourner à gauche"])
-		out.append([k.call("droite", "D") + " / →", "Tourner à droite"])
-	out.append([k.call("saut", "Espace"), "Saut (maintenir)"])
-	out.append([k.call("manoeuvre", "E"), "Virement / jibe"])
-	out.append([k.call("pomper", "A"), "Pomper"])
-	out.append([k.call("harnais", "F"), "Harnais"])
-	out.append([k.call("figure", "G"), "Figure freestyle"])
-	out.append([k.call("vue", "C"), "Vue"])
-	out.append([k.call("interface", "I"), "Interface (complète / épurée / masquée)"])
-	out.append([k.call("filmer", "B"), "Filmer (B lance, B arrête)"])
-	out.append([k.call("derriere", "V"), "Regarder derrière"])
-	out.append([k.call("carte", "M"), "Carte"])
-	out.append([k.call("recommencer", "R"), "Recommencer"])
-	out.append([k.call("debug", "F3"), "Menu debug"])
-	out.append([k.call("pause", "Échap"), "Pause"])
+	for a in KB.ACTIONS:
+		if str(a[0]).begins_with("bordure"):
+			continue   # réglage du wishbone PRO : seulement dans Réglages > Commandes
+		var t: String = KB.keys_text(a[0])
+		if t != "":
+			out.append([t, a[1]])
 	return out
 
 const SCHEMES := [
@@ -109,6 +91,20 @@ var _pause_blur: ColorRect     # jeu flouté derrière la pause
 ## remi 20 déc. : texture légère (lignes de la carte marine en blanc) en fond des menus
 const CHART_TEX := "res://assets/ui/chart_tex.png"
 const CHART_ALPHA := 0.06
+## setup_bg_a : fond du SURF SHOP (shop_bg) derrière les pages de setup. false = ancien fond (carte + flou).
+const SETUP_BG_ON := false
+## home_mosaic_a : la page CUSTOM montre la mer de l'accueil nette (ni flou ni carte), avec un léger voile. false = flou de la pause.
+const CUSTOM_SEA := false
+## home_blue_a : la page CUSTOM prend le fond bleu dégradé + texture carte comme l'accueil (rider et planche devant). false = flou de la pause.
+const CUSTOM_BLUE := true
+## home_blue_a : TOUTES les pages (menus, setup, pause, MY RACK) = fond bleu dégradé + texture carte, plus de scène 3D floue.
+## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a). Le SURF SHOP garde son illustration par-dessus.
+const ALL_BLUE := true
+const SetupBg := preload("res://scripts/ui/setup_bg.gd")
+## Pages qui prennent ce fond (SHOP le dessine lui-même, CUSTOM attend l'image de remi).
+const SETUP_BG_PAGES := [Page.SETTINGS, Page.MODES, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS, Page.WEIGHT, Page.SPORT, Page.NET, Page.PARTY]
+var _setup_bg: Control
+var _home_blue: TextureRect
 var _chart_bg: TextureRect
 var _shop_back: Button         # RETOUR fixe en bas à gauche du SURF SHOP
 var _pause_fins: Control
@@ -143,7 +139,14 @@ func _ready() -> void:
 	var st := UITheme.settings()
 	if st != null and st.has_signal("changed"):
 		st.connect("changed", _on_setting_changed)
-	_build()
+	# remi 22 déc. : au lancement main.gd construit le menu par étapes (await _build(step)) pour que
+	# l'écran de chargement avance au lieu de rester figé 1 s+ ; sinon construction immédiate
+	if not defer_build:
+		_build()
+
+## true : _ready ne construit pas, l'appelant attend _build(step) (voir main._build).
+var defer_build := false
+var _building := false
 
 # --- API (contrat) -------------------------------------------------------
 
@@ -196,17 +199,24 @@ func is_open() -> bool:
 ## L'échelle suit la taille réelle de la fenêtre (plein écran <-> fenêtre, ratio quelconque) :
 ## on reconstruit dès que le facteur calculé sur le viewport ne correspond plus à celui de la mise en page.
 func _on_viewport_changed() -> void:
+	if _building:
+		return
 	if is_inside_tree() and absf(UITheme.ui_scale(self) - _s) > 0.01:
 		_build.call_deferred()
 		_apply_page.call_deferred()
 
 
 func _on_resized() -> void:
+	if _building:
+		return
 	if (absf(size.y - _built_h) > 1.0 or absf(UITheme.ui_scale(self) - _s) > 0.01) and is_inside_tree():
 		_build()
 		_apply_page()
 
-func _build() -> void:
+## step : Callable(progress, texte) coroutine optionnel, attendu entre les groupes de pages (chargement).
+func _build(step: Callable = Callable()) -> void:
+	_building = true
+	_custom_built = false
 	for c in get_children():
 		c.queue_free()
 	_sliders.clear()
@@ -219,13 +229,21 @@ func _build() -> void:
 	SetupPanel.style_sliders(theme, _s)
 
 	_main_box = _make_main()
+	if step.is_valid():
+		await step.call(0.915, "Menus")
 	_pause_box = _make_pause()
 	_settings_box = _make_settings()
+	if step.is_valid():
+		await step.call(0.93, "Réglages")
 	_controls_box = _make_controls()
 	_modes_box = _make_modes()
 	_sport_box = _make_sport()
+	if step.is_valid():
+		await step.call(0.94, "Sports et courses")
 	_party_box = _make_party()
 	_races_box = _make_races()
+	if step.is_valid():
+		await step.call(0.95, "Sports et courses")
 	_free_box = _make_free()
 	_maps_box = _make_maps()
 	_tuto_box = _make_tuto()
@@ -242,6 +260,30 @@ func _build() -> void:
 	_pause_blur = make_blur()
 	add_child(_pause_blur)
 	_pause_blur.visible = false
+	# setup_bg_a : même fond que le SURF SHOP sur les pages de setup (CUSTOM garde son fond actuel)
+	if SETUP_BG_ON:
+		_setup_bg = SetupBg.new()
+		_setup_bg.visible = false
+		add_child(_setup_bg)
+	# home_blue_a : fond bleu dégradé de l'accueil (sans scène 3D), sous la texture carte
+	_home_blue = TextureRect.new()
+	_home_blue.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_home_blue.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_home_blue.stretch_mode = TextureRect.STRETCH_SCALE
+	_home_blue.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gr := Gradient.new()
+	gr.colors = PackedColorArray([Color(0.2, 0.34, 0.54), Color(0.07, 0.16, 0.32), Color(0.03, 0.08, 0.19)])
+	gr.offsets = PackedFloat32Array([0.0, 0.6, 1.0])
+	var gt := GradientTexture2D.new()
+	gt.gradient = gr
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.4, 0.5)
+	gt.fill_to = Vector2(1.0, 1.0)
+	gt.width = 512
+	gt.height = 288
+	_home_blue.texture = gt
+	_home_blue.visible = false
+	add_child(_home_blue)
 	_chart_bg = TextureRect.new()
 	_chart_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_chart_bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -257,14 +299,27 @@ func _build() -> void:
 		b.visible = false
 	_records_box.build(_s)
 	_net_box.build(self, _s)
-	_custom_box.call("build", _s)
+	# la page CUSTOM (aperçus 3D, ~0,5 s au conteneur, ~2 s sur le PC) se construit à la 1re ouverture
+	# (_ensure_custom), sous la transition de page, et non au chargement
 	_shop_box.call("build", _s)
 	# les pages construites après add_child gardent une taille nulle si on ne recale pas les marges
 	_shop_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_custom_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# tous les boutons en MAJUSCULES, gras
 	SetupPanel.upper_buttons(self)
 	queue_redraw()
+	_building = false
+	if _page == Page.CUSTOM:
+		_ensure_custom()
+
+var _custom_built := false
+
+func _ensure_custom() -> void:
+	if _custom_built or _custom_box == null:
+		return
+	_custom_built = true
+	_custom_box.call("build", _s)
+	_custom_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	SetupPanel.upper_buttons(_custom_box)
 
 func _p(v: float) -> float:
 	return v * _s
@@ -334,22 +389,24 @@ const MODE_TEXT := {
 	"races": "Des bouées, un chrono et des adversaires : visez le podium et les FINS.",
 	"free": "Aucune bouée, aucun chrono : une météo à choisir et la mer pour vous.",
 	"disc:wave": "Cinq minutes dans les vagues : sauts, figures et meilleure vague notés.",
+	"disc:tidebull": "Tempête et grosses bouées : sauts et figures dans la zone, médailles à la clé.",
 }
 const SPORT_MODES := {
 	"windsurf": [
-		["races", "RACE", "Downwind Slalom, Figure 8 Slalom ou Speed en ligne droite, contre les autres planchistes.", "res://assets/ui/preview_race.jpg", "Map au choix ou shuffle"],
-		["free", "FREE", "Balade libre, sans chrono ni bouées. Choisissez la map et la météo.", "res://assets/ui/preview_free.jpg", "Map au choix"],
-		["disc:wave", "WAVES", "Manche de 5 min dans les vagues : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave.jpg", "Port Gwen"],
+		["races", "RACE", "Downwind Slalom, Figure 8 Slalom ou Speed en ligne droite, contre les autres planchistes.", "res://assets/ui/preview_race.jpg", "Bretagne"],
+		["free", "FREE", "Balade libre, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_free.jpg", "Bretagne"],
+		["disc:wave", "WAVES", "Manche de 5 min dans les vagues : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave.jpg", "Bretagne"],
+		["disc:tidebull", "TIDE BULL", "TIDE BULL CHALLENGE : 4 min de tempête dans la zone des bouées géantes, sauts, figures et BULL PASS.", "res://assets/ui/preview_tidebull.jpg", "Bretagne"],
 	],
 	"windfoil": [
-		["races", "RACE", "Foil Race : longs bords au travers, plus serrés au vent, un jibe en vol à chaque bouée.", "res://assets/ui/preview_race_foil.jpg", "Map au choix ou shuffle"],
-		["free", "FREE", "Balade libre en windfoil, sans chrono ni bouées. Choisissez la map et la météo.", "res://assets/ui/preview_free_foil.jpg", "Map au choix"],
-		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en foil : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave_foil.jpg", "Port Gwen"],
+		["races", "RACE", "Foil Race : longs bords au travers, plus serrés au vent, un jibe en vol à chaque bouée.", "res://assets/ui/preview_race_foil.jpg", "Bretagne"],
+		["free", "FREE", "Balade libre en windfoil, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_free_foil.jpg", "Bretagne"],
+		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en foil : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave_foil.jpg", "Bretagne"],
 	],
 	"wingfoil": [
-		["races", "RACE", "Foil Race en wing, contre les planchistes en windfoil : longs bords et un jibe en vol à chaque bouée.", "res://assets/ui/preview_vide.jpg", "Map au choix ou shuffle"],
-		["free", "FREE", "Balade libre en wing, sans chrono ni bouées. Choisissez la map et la météo.", "res://assets/ui/preview_wing.jpg", "Map au choix"],
-		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en wing : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave_wing.jpg", "Port Gwen"],
+		["races", "RACE", "Foil Race en wing, contre les planchistes en windfoil : longs bords et un jibe en vol à chaque bouée.", "res://assets/ui/preview_vide.jpg", "Bretagne"],
+		["free", "FREE", "Balade libre en wing, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_wing.jpg", "Bretagne"],
+		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en wing : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave_wing.jpg", "Bretagne"],
 	],
 }
 ## Map imposée des modes sans choix de map.
@@ -689,6 +746,16 @@ func _make_free() -> Control:
 				UITheme.sset("meteo_custom", true)
 				UITheme.sset("meteo", lv))
 		grid.add_child(t)
+	if Terrain.is_bretagne():
+		var dep := HBoxContainer.new()
+		dep.custom_minimum_size.x = _p(760)
+		dep.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		v.add_child(_spacer(14))
+		v.add_child(dep)
+		var dopts: Array = []
+		for d in Terrain.PG_BRETAGNE.DEPARTS:
+			dopts.append([d[0], d[1], ""])
+		_tile_group(dep, "Départ", "depart", dopts, Terrain.PG_BRETAGNE.depart, func(x) -> void: Terrain.PG_BRETAGNE.depart = str(x), 1.0, _p(70))
 	v.add_child(_spacer(28))   # etapes_b : joueurs choisis dans TYPE DE PARTIE
 	var acts := HBoxContainer.new()
 	acts.add_theme_constant_override("separation", roundi(_p(10)))
@@ -719,7 +786,10 @@ static func last_session() -> Dictionary:
 	var sig := str(cf.get_value("last", "sig", ""))
 	if sig == "":
 		return {}
-	return {"sig": sig, "map": str(cf.get_value("last", "map", Terrain.DEFAULT_MAP)),
+	var lm := str(cf.get_value("last", "map", Terrain.DEFAULT_MAP))
+	if not Terrain.is_playable(lm):   # dernière session sur une map retirée
+		lm = Terrain.DEFAULT_MAP
+	return {"sig": sig, "map": lm,
 		"sport": str(cf.get_value("last", "sport", "windsurf")), "fmt": str(cf.get_value("last", "fmt", "downwind"))}
 
 func _remember(sig: String, map_id: String) -> void:
@@ -763,6 +833,8 @@ func _open_forecast_home() -> void:
 ## Lance une session sur une map : tout de suite si c'est la map chargée, sinon la map est
 ## rechargée puis la session part (Terrain.pending_page = "launch:<signal>").
 func _launch_on(sig: String, map_id: String) -> void:
+	if not Terrain.is_playable(map_id):
+		map_id = Terrain.DEFAULT_MAP
 	_remember(sig, map_id)
 	launch_from = Page.RACES if (sig == "start_race" or sig == "disc:speed") else Page.SPORT
 	var m := _main()
@@ -884,8 +956,9 @@ func _sport_refresh() -> void:
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(440), vp.y * 0.4)
 	var modes: Array = SPORT_MODES.get(sport, SPORT_MODES["windsurf"])
-	# remi 17 déc. : trois vignettes de la même largeur que la page des sports
-	var cw := minf(ch * 1.05, (vp.x - _p(220) - _p(CARD_GAP) * float(SPORTS.size() - 1)) / float(SPORTS.size()))
+	# remi 17 déc. : trois vignettes de la même largeur que la page des sports (quatre avec TIDE BULL)
+	var ncards := maxi(SPORTS.size(), modes.size())
+	var cw := minf(ch * 1.05, (vp.x - _p(220) - _p(CARD_GAP) * float(ncards - 1)) / float(ncards))
 	_map_sport_cards.clear()
 	for m in modes:
 		var c := ModeCard.new()
@@ -901,9 +974,10 @@ func _sport_refresh() -> void:
 			"races":
 				c.chosen.connect(func() -> void: _show(Page.RACES))
 			"free":
-				c.chosen.connect(func() -> void: _show(Page.MAPS))   # 19 déc. : choix de map (Dakala) visible en FREE
+				# 23 déc. (remi) : une seule map, on passe directement à la météo
+				c.chosen.connect(_pick_map.bind(Terrain.DEFAULT_MAP))
 			_:
-				c.chosen.connect(_launch_on.bind(str(m[0]), FIXED_MAP))
+				c.chosen.connect(_launch_on.bind(str(m[0]), "bretagne" if str(m[0]) == "disc:tidebull" else FIXED_MAP))
 		_sport_row.add_child(c)
 		_map_sport_cards.append(c)
 
@@ -1060,9 +1134,7 @@ func _open_modes() -> void:
 ## remi 16 déc. : Frénétrat (côte normande) retirée du jeu ; Hookoka et Dakala affichées mais
 ## verrouillées avec un cadenas (Terrain.LOCKED_MAPS, futures extensions) ; Port Gwen en premier.
 const MAPS := [
-	["porz_gwenn", "PORT GWEN", "Côte de granit bretonne : îles et chaos de rochers, mouillages, seize sauts, zone de vagues et le large à perte de vue.", "res://assets/ui/preview_porz.png"],
-	["hookoka", "HOOKOKA", "Spot tropical, niveau difficile : grosse houle qui casse sur le récif, criques de lave noire, montagne au loin.", "res://assets/ui/preview_hookoka.jpg"],
-	["dakala", "DAKALA", "Désert et lagon turquoise : eau plate à clapot court dans la baie, mer formée au large, dune et mesas.", "res://assets/ui/preview_dakala.jpg"],
+	["bretagne", "BRETAGNE", "Quatre kilomètres et demi de côte : falaises et arches, fort en mer, cinq phares, épave, parc à huîtres, bancs de sable et parcours TIDE BULL.", "res://assets/ui/preview_bretagne.jpg"],
 ]
 
 func _open_maps() -> void:
@@ -1265,7 +1337,7 @@ class _PauseItem extends Button:
 
 ## Jeu flouté derrière la pause : lecture de l'écran en mip flou, assombrie vers un bleu nuit.
 const BLUR_LOD := 2.4     # flou commun (pause, réglages, SURF SHOP, CUSTOM, MY RACK) : plus petit = plus net
-const BLUR_TINT := 0.5
+const BLUR_TINT := 0.55
 const BLUR_ON := true    # remi 20 déc. 16h27 : le jeu tourne flouté derrière toutes les interfaces
 static func make_blur() -> ColorRect:
 	var r := ColorRect.new()
@@ -1279,7 +1351,7 @@ static func make_blur() -> ColorRect:
 uniform sampler2D scr : hint_screen_texture, repeat_disable, filter_linear_mipmap;
 void fragment() {
 	vec3 c = textureLod(scr, SCREEN_UV, %s).rgb;
-	vec3 tint = vec3(0.02, 0.035, 0.07);
+	vec3 tint = vec3(0.03, 0.07, 0.17);
 	COLOR = vec4(mix(c, tint, %s), 1.0);
 }
 """ % [str(BLUR_LOD), str(BLUR_TINT)]
@@ -1339,12 +1411,14 @@ var _tune_btn: Button
 var _preset_lbl: Label
 
 ## Libellés des réglages graphiques qui n'ont pas d'entrée dans le menu debug.
-const GFX_EXTRA := {"render_auto": "Résolution dynamique", "cloud_shadows": "Ombres des nuages", "photo_fx": "Effets photoréalistes",
+const GFX_EXTRA := {"render_auto": "Résolution dynamique", "cloud_shadows": "Ombres des nuages", "photo_fx": "Effets photoréalistes", "look": "Style d'image", "motion_blur": "Flou de mouvement",
+	"speed_feel": "Sensation de vitesse", "speed_fov": "Champ de vision", "speed_shake": "Vibrations", "speed_zoom": "Rapprochement", "speed_wind": "Traits de vent",
 	"img_brightness": "Luminosité", "img_contrast": "Contraste", "img_saturation": "Saturation"}
 const GFX_GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "breakers_3d", "ocean_ssr", "rig_reflect"]],
 	["Ciel et lumière", ["shadows", "ssao", "glow", "auto_exposure", "sun_rays", "clouds", "clouds_hq", "cloud_shadows", "fog", "volumetric_fog"]],
-	["Image", ["photo_fx", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "msaa", "fxaa", "taa", "grading", "vignette", "grain", "chromatic", "vsync", "fullscreen"]],
+	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "msaa", "fxaa", "taa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
+	["Vitesse", ["speed_feel", "speed_fov", "speed_shake", "speed_zoom", "speed_wind"]],
 	["Décor", ["props", "rocks_detail", "veg_trees", "veg_mass", "veg_bush", "veg_oyat", "veg_debris", "rocks_coast", "shore_blocks"]],
 ]
 
@@ -1579,6 +1653,8 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_note(c, "Épurée : vitesse et infos de manche seulement. Masquée : aucun élément à l'écran. La touche I change de mode en jeu.")
 	_sec(c, "Affichage")
 	_check(c, "Afficher les FPS", "show_fps")
+	_check(c, "Filmer en 30 FPS fixes (le jeu ralentit si besoin, sans son)", "rec_lock")
+	_check(c, "Fenêtre de contrôle pendant la prise (FPS hors vidéo)", "rec_monitor")
 	_check(c, "Lignes de vitesse", "speed_lines")
 	_check(c, "Tremblement de caméra", "camera_shake")
 	_sec(c, "Effets autour du planchiste")
@@ -1673,20 +1749,14 @@ func _cond_fmt(v: float, key: String) -> String:
 
 func _tab_commandes(c: VBoxContainer) -> void:
 	_sec(c, "Clavier et manette")
-	_note(c, "Flèches ou ZQSD : les deux marchent en même temps.")
+	_note(c, "Touches physiques : elles gardent leur place sur ton clavier, le nom affiché suit sa disposition (Z en AZERTY, W en QWERTY).")
 	c.add_child(_spacer(6))
 	_slider(c, "Sensibilité de la souris", "mouse_sens", 0.05, 1.0, 0.01, func(x: float) -> String: return UITheme.fr(x, 2))
 	_sec(c, "Touches")
-	var g := GridContainer.new()
-	g.columns = 2
-	g.add_theme_constant_override("h_separation", roundi(_p(24)))
-	g.add_theme_constant_override("v_separation", roundi(_p(4)))
-	for row in _controls_list():
-		var k := _label(str(row[0]), "ValueLabel")
-		k.custom_minimum_size = Vector2(_p(170), 0)
-		g.add_child(k)
-		g.add_child(_label(str(row[1]), "DimLabel"))
-	c.add_child(g)
+	var cp = preload("res://scripts/ui/controls_page.gd").new()
+	cp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c.add_child(cp)
+	cp.build(self)
 
 func _tab_graphismes(c: VBoxContainer) -> void:
 	_sec(c, "Qualité")
@@ -1713,6 +1783,15 @@ func _tab_graphismes(c: VBoxContainer) -> void:
 					_choice(c, lbl, k, ["Non", "2x", "4x"], [0, 1, 2])
 				"render_scale":
 					_slider(c, lbl, k, 0.5, 1.0, 0.05, _pct)
+				"look":
+					_choice(c, lbl, k, Looks.NAMES, [0, 1, 2, 3, 4])
+					var dl := _label("", "DimLabel")
+					dl.modulate = Color(1, 1, 1, 0.7)
+					dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					c.add_child(dl)
+					_syncers.append(func() -> void:
+						if is_instance_valid(dl):
+							dl.text = tr(Looks.DESCS[clampi(int(_getv("look", 0)), 0, Looks.DESCS.size() - 1)]))
 				"img_brightness":
 					_slider(c, lbl, k, 0.7, 1.4, 0.05, _pct)
 				"img_contrast":
@@ -1721,6 +1800,8 @@ func _tab_graphismes(c: VBoxContainer) -> void:
 					_slider(c, lbl, k, 0.0, 1.5, 0.05, _pct)
 				"img_reset":
 					_img_reset_row(c)
+				"speed_fov", "speed_shake", "speed_zoom", "speed_wind":
+					_slider(c, lbl, k, 0.0, 2.0, 0.1, _pct)
 				_:
 					_check(c, lbl, k)
 
@@ -1983,6 +2064,12 @@ class _KeyHints extends Control:
 			y += row
 
 func _on_setting_changed(key: String) -> void:
+	# remappage : l'aide des touches de la pause se redessine, sans reconstruire le menu
+	if key == "keys":
+		if _controls_box != null and _controls_box.get("rows") != null:
+			_controls_box.set("rows", _controls_list())
+			_controls_box.queue_redraw()
+		return
 	# Le schéma de commandes change les touches affichées : on reconstruit.
 	if key == "controls" and is_inside_tree():
 		_build()
@@ -2014,6 +2101,7 @@ func _show_now(p: int) -> void:
 	if p == Page.NET:
 		_net_box.open()
 	if p == Page.CUSTOM:
+		_ensure_custom()
 		_custom_box.call("refresh")
 	if p == Page.SHOP:
 		_shop_box.call("refresh")
@@ -2052,12 +2140,20 @@ func _apply_page() -> void:
 		_controls_box.set("duo", duo_keys)
 		_controls_box.queue_redraw()
 	# SURF SHOP et CUSTOM : la scène d'accueil floutée et assombrie derrière, comme la pause
-	_pause_blur.visible = _page != Page.NONE and _page != Page.MAIN   # fond_flou_a : jeu flouté derrière chaque interface
+	_pause_blur.visible = _page != Page.NONE and _page != Page.MAIN and not (CUSTOM_SEA and _page == Page.CUSTOM) and not (CUSTOM_BLUE and _page == Page.CUSTOM) and not ALL_BLUE   # fond_flou_a : jeu flouté derrière chaque interface
 	_records_box.visible = _page == Page.RECORDS
 	_net_box.visible = _page == Page.NET
 	_pause_daily.visible = _page == Page.PAUSE
-	_chart_bg.visible = _page != Page.NONE and _page != Page.MAIN and _page != Page.PAUSE
-	_shop_back_show(_page == Page.SHOP)
+	# home_mosaic_a : la texture carte marine aussi sur l'accueil en mosaïque (un peu plus marquée sur la 3D)
+	var mos_home := _page == Page.MAIN and HomeScreen.HOME_MOSAIC
+	var custom_blue := (CUSTOM_BLUE and _page == Page.CUSTOM) or (ALL_BLUE and _page != Page.NONE and _page != Page.MAIN)
+	_chart_bg.visible = (_page != Page.NONE and _page != Page.MAIN and _page != Page.PAUSE and not (CUSTOM_SEA and _page == Page.CUSTOM)) or mos_home or (ALL_BLUE and _page == Page.PAUSE)
+	if _setup_bg != null:
+		_setup_bg.visible = _page in SETUP_BG_PAGES
+	_chart_bg.modulate = Color(1, 1, 1, 0.10 if (mos_home or custom_blue) else CHART_ALPHA)
+	if _home_blue != null:
+		_home_blue.visible = (mos_home and HomeScreen.HOME_BLUE) or custom_blue
+	_shop_back_show(false)   # RETOUR du SURF SHOP = flèche à gauche du titre (surf_shop.gd), remi 21 déc.
 	queue_redraw()
 	var first: Control = null
 	match _page:
@@ -2117,6 +2213,7 @@ func _open_settings() -> void:
 ## Page CUSTOM (bouton de l'accueil) : voile et planchiste du joueur.
 func _open_custom() -> void:
 	_rack_return = false
+	_ensure_custom()
 	_custom_box.call("set_space", -1)
 	_show(Page.CUSTOM)
 
@@ -2125,6 +2222,7 @@ var _rack_return := false
 
 func _open_custom_space(tab: int, title: String) -> void:
 	_rack_return = true
+	_ensure_custom()
 	_custom_box.call("set_space", tab, title)
 	_show(Page.CUSTOM)
 
@@ -2319,6 +2417,8 @@ func _draw() -> void:
 		var c1 := Color(0.0, 0.02, 0.05, 0.2 if BLUR_ON else 0.0)
 		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(vp.x, 0), vp, Vector2(0, vp.y)]),
 			PackedColorArray([c0, c1, c1, c0]))
+	elif _page == Page.CUSTOM and CUSTOM_SEA:
+		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.0, 0.02, 0.05, 0.22))   # léger voile : la mer reste nette
 	elif _page == Page.MAIN or _page == Page.CUSTOM or _page == Page.SHOP:
 		pass   # MAIN : dégradés de home_screen.gd ; CUSTOM et SHOP : flou de la pause (_pause_blur)
 	elif _page == Page.PAUSE:

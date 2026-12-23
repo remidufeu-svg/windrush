@@ -8,6 +8,7 @@ extends VBoxContainer
 const FoilDesign := preload("res://scripts/player/foil_design.gd")
 const CustomPage := preload("res://scripts/ui/custom_page.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+const Shop := preload("res://scripts/core/shop.gd")
 
 ## [titre, clé, carbone permis]
 const ROWS := {
@@ -65,7 +66,8 @@ func build(s: float) -> void:
 	add_child(pr)
 	for i in FoilDesign.PRESETS.size():
 		var k := i
-		_small(pr, str(FoilDesign.PRESETS[i][0]), func() -> void: _set_all(FoilDesign.preset(_sec, k)))
+		var pb := _small(pr, str(FoilDesign.PRESETS[i][0]), func() -> void: _set_all(FoilDesign.preset(_sec, k)))
+		Shop.lock_style_button(pb, FoilDesign.preset(_sec, k))
 	_small(pr, "Réinitialiser", func() -> void: _set_all(FoilDesign.defaults(_sec)))
 	_set_section(_sec)
 

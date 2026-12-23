@@ -904,7 +904,8 @@ func _paint_marks(ci: CanvasItem) -> void:
 
 ## Carte marine x3 (3 px/m) découpée en carrés de 512 m : seuls ceux qui sont à l'écran sont chargés
 ## (threads), la vue d'ensemble (1 px/m) reste dessinée dessous pendant le chargement.
-const CHUNK_DIR := "res://assets/ui/porz_marine_chunks/c_%d_%d.jpg"
+static var CHUNK_DIR: String:
+	get: return "res://assets/ui/bretagne_marine_chunks/c_%d_%d.jpg" if Terrain.is_bretagne() else "res://assets/ui/porz_marine_chunks/c_%d_%d.jpg"
 const CHUNK_M := 512.0
 const CHUNK_Z_MIN := 0.8
 var _chunk_tex: Dictionary = {}
@@ -1561,8 +1562,10 @@ func _mq_dir(wp: Vector2, d: Vector2) -> Vector2:
 
 # --- Port Gwen : carte vue du ciel, pictos, sauts ----------------------------------------
 
-const PORZ_RECT := Rect2(-1736.0, -2296.0, 3472.0, 3632.0)
-const PORZ_MAP := "res://assets/ui/porz_marine.jpg"
+static var PORZ_RECT: Rect2:
+	get: return Rect2(-2332.0, -1452.0, 4664.0, 2904.0) if Terrain.is_bretagne() else Rect2(-1736.0, -2296.0, 3472.0, 3632.0)
+static var PORZ_MAP: String:
+	get: return "res://assets/ui/bretagne_marine.jpg" if Terrain.is_bretagne() else "res://assets/ui/porz_marine.jpg"
 const PORZ_ICONS := "res://assets/ui/porz_icons/b%d.png"
 var _porz_tex: Texture2D = null
 var _porz_icons: Dictionary = {}
@@ -1634,7 +1637,9 @@ func _paint_arrows_porz(ci: CanvasItem) -> void:
 
 ## Parc éolien du large (4 machines en file N-S, voir offshore_wind.gd) : petit dessin d'éolienne,
 ## mât blanc cerclé de sombre, trois pales fixes (non animées).
-const WIND_FARM := [Vector2(0.0, -1855.0), Vector2(0.0, -1725.0), Vector2(0.0, -1595.0), Vector2(0.0, -1465.0)]
+static var WIND_FARM: Array:
+	get: return OffshoreWindC.spots().map(func(s): return s[0])
+const OffshoreWindC := preload("res://scripts/world/offshore_wind.gd")
 
 func _paint_wind_farm(ci: CanvasItem, z: float) -> void:
 	var ik := clampf(0.6 + z * 0.9, 0.55, 1.25) * 0.62
@@ -1663,9 +1668,61 @@ func _paint_wind_farm(ci: CanvasItem, z: float) -> void:
 		ci.draw_circle(hub, 2.6 * k, dark, true, -1.0, true)
 		ci.draw_circle(hub, 1.5 * k, Color(1.0, 1.0, 1.0), true, -1.0, true)
 
+## Zone TIDE BULL (23 déc.) : anneau de tirets jaune et rouge, bouées géantes en carrés blancs, nom au centre.
+func _paint_tide_zone(ci: CanvasItem, z: float) -> void:
+	var TB := preload("res://scripts/world/tide_buoy.gd")
+	var cen: Vector2 = TB.ZONE_C
+	var c := _to_px(cen)
+	if not Rect2(Vector2(-400, -400), size + Vector2(800, 800)).has_point(c):
+		return
+	var yel := Color(1.0, 0.82, 0.12, 0.95).lerp(Color(0.80, 0.72, 0.50), 0.55 if _chart_on() else 0.0)
+	var red := Color(0.95, 0.22, 0.18, 0.95).lerp(Color(0.62, 0.52, 0.42), 0.55 if _chart_on() else 0.0)
+	var n := 48
+	for i in n:
+		var a0 := TAU * float(i) / n
+		var a1 := TAU * (float(i) + 0.62) / n
+		var q0 := _to_px(cen + Vector2.from_angle(a0) * TB.ZONE_R)
+		var q1 := _to_px(cen + Vector2.from_angle(a1) * TB.ZONE_R)
+		ci.draw_line(q0, q1, red if i % 2 == 0 else yel, maxf(1.5, 2.4 * _s), true)
+	var k := clampf(0.7 + z * 1.0, 0.8, 1.6) * _s
+	for sp in TB.zone_spots():
+		var q := _to_px(Vector2(sp.x, sp.y))
+		ci.draw_rect(Rect2(q - Vector2(4, 4) * k, Vector2(8, 8) * k), Color(0.05, 0.05, 0.06))
+		ci.draw_rect(Rect2(q - Vector2(2.8, 2.8) * k, Vector2(5.6, 5.6) * k), Color(1, 1, 1))
+	_caps_text(ci, c + Vector2(0.0, -4.0 * _s), "TIDE BULL", 15.0, yel, 0)
+	_caps_text(ci, c + Vector2(0.0, 14.0 * _s), "CHALLENGE", 11.0, Color(1, 1, 1, 0.85), 0)
+
 ## Bouées (pictos de carte marine penchés, ancrés sur leur position), bouée météo, bouées de
 ## baignade, phares et sémaphores, sauts numérotés avec leur nom.
+## Bretagne : balises, éoliennes, bouées TIDE BULL, spots, phares et sémaphore.
+func _paint_marks_bretagne(ci: CanvasItem) -> void:
+	var z := _view_z()
+	var isz := clampf(0.6 + z * 0.9, 0.55, 1.25) * 64.0 * _s * 0.62
+	for b: Vector4 in Terrain.beacons():
+		var tx := _porz_icon(int(b.z))
+		if tx != null:
+			ci.draw_texture_rect(tx, Rect2(_to_px(Vector2(b.x, b.y)) - Vector2(32.0, 54.0) / 64.0 * isz, Vector2(isz, isz)), false, Color(0.78, 0.82, 0.88))
+	_paint_wind_farm(ci, z)
+	var k := clampf(0.7 + z, 0.8, 1.6) * _s
+	for sp in preload("res://scripts/world/tide_buoy.gd").spots_override:
+		ci.draw_rect(Rect2(_to_px(Vector2(sp.x, sp.y)) - Vector2(3, 3) * k, Vector2(6, 6) * k), Color(1, 1, 1))
+	_caps_text(ci, _to_px(Vector2(816.0, -562.0)), "TIDE BULL", 15.0, Color(0.80, 0.72, 0.50), 0)
+	for sp in preload("res://scripts/ai/ai_spots.gd").SPOTS:
+		if sp.nom != "":
+			_caps_text(ci, _to_px(sp.c), str(sp.nom).to_upper(), 15.0, Color(0.62, 0.80, 0.95), 0)
+	k = 1.4 * _s
+	for r in Terrain.PG_BRETAGNE.REPERES:
+		var c := _to_px_h(r[1])
+		ci.draw_colored_polygon(PackedVector2Array([c, c + Vector2(10, -22) * k, c + Vector2(3, -26) * k, c + Vector2(-2, -20) * k]), Color(0.80, 0.55, 0.50))
+		ci.draw_circle(c, 4.0 * k, Color(0.05, 0.05, 0.06), true, -1.0, true)
+	var s := _to_px_h(Terrain.PG_BRETAGNE.SEMAPHORE)
+	ci.draw_rect(Rect2(s - Vector2(4, 4) * k, Vector2(8, 8) * k), Color(0.05, 0.05, 0.06))
+	ci.draw_rect(Rect2(s - Vector2(2.6, 2.6) * k, Vector2(5.2, 5.2) * k), Color(1, 1, 1))
+
 func _paint_marks_porz(ci: CanvasItem) -> void:
+	if Terrain.is_bretagne():
+		_paint_marks_bretagne(ci)
+		return
 	var obj: Dictionary = Terrain.PG.obj if Terrain.PG.data() != null else {}
 	if obj.is_empty():
 		return
@@ -1687,6 +1744,7 @@ func _paint_marks_porz(ci: CanvasItem) -> void:
 		for sw in obj.get("swim", []):
 			put.call(Vector2(sw[0], sw[1]), 8)
 	_paint_wind_farm(ci, z)
+	_paint_tide_zone(ci, z)
 	# feux : phares (goutte magenta), sémaphores (carré blanc à mât)
 	var lights: Array = [Vector2(obj["lighthouse"][0], obj["lighthouse"][1]), Vector2(516.0, 400.0)]
 	for lp in lights:

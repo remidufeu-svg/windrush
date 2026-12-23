@@ -173,11 +173,12 @@ func build(s: float) -> void:
 	_sail_root.add_child(pr)
 	for i in SailDesign.PRESETS.size():
 		var k := i
-		_small(pr, str(SailDesign.PRESETS[i][0]), func() -> void: _set_all(SailDesign.preset(k)))
+		var pb := _small(pr, str(SailDesign.PRESETS[i][0]), func() -> void: _set_all(SailDesign.preset(k)))
+		Shop.lock_style_button(pb, SailDesign.preset(k))
 	_small(pr, "Aléatoire", func() -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.randomize()
-		var r := SailDesign.random(rng)
+		var r := Shop.sanitize(SailDesign.random(rng), rng)   # seulement ce qui est débloqué
 		# on garde le numéro du joueur
 		for key in ["num_on", "country", "number"]:
 			r[key] = _d.get(key, SailDesign.DEFAULT[key])
@@ -384,6 +385,8 @@ func _make_rig() -> Control:
 	_swatch_row(v, "FOURREAU", "sleeve", false)
 	_seg_row(v, "MODÈLE DE WISHBONE", "boom_model", SailDesign.BOOM_MODELS)
 	_swatch_row(v, "WISHBONE", "boom", true)
+	_swatch_row(v, "POIGNÉES DU WISHBONE", "boom_grip", false)
+	_swatch_row(v, "MARQUAGES DU WISHBONE", "boom_print", false)
 	_swatch_row(v, "MÂT", "mast", true)
 	return v
 
@@ -446,8 +449,13 @@ func _seg_row(v: VBoxContainer, title: String, key: String, values: Array) -> vo
 	var list: Array[Button] = []
 	for i in values.size():
 		var k := i
-		var b := _toggle(h, str(values[i]), func() -> void: _set_key(key, k))
+		var b := _toggle(h, str(values[i]), func() -> void:
+			if Shop.seg_unlocked(key, k):
+				_set_key(key, k))
 		b.custom_minimum_size.x = _p(118)
+		if not Shop.seg_unlocked(key, i):
+			b.text = "NIV. %d" % int((Shop.SEG_LEVEL[key] as Dictionary).get(i, 1))
+			b.modulate.a = 0.55
 		list.append(b)
 	_segs[key] = list
 
