@@ -245,6 +245,57 @@ func tick(dt: float) -> void:
 	var camber := lerpf(0.1, 0.03, Settings.outhaul)
 	rig.set_state(1.0, 0.02 + absf(swing) * 0.5, camber, 0.6, _flap, dt)
 
+## rack_centre_a (remi 23 déc.) : éclairage studio de MY SETUP sur fond bleu. Une clé chaude de trois quarts
+## (côté caméra, avec ombres), un remplissage froid côté opposé, un contre-jour pour détacher la planche
+## et la voile du fond, une lumière de dessus pour le haut de la voile. Enfants de la scène : ils tournent
+## avec elle (la caméra de zoom est à _yaw + 0,75) et ne sont actifs que sur le fond bleu.
+var _studio: Node3D = null
+
+func set_studio(on: bool) -> void:
+	if on and _studio == null:
+		_build_studio()
+	if _studio != null:
+		_studio.visible = on
+
+func _build_studio() -> void:
+	_studio = Node3D.new()
+	_studio.name = "Studio"
+	add_child(_studio)
+	var key := SpotLight3D.new()
+	key.position = Vector3(3.4, 5.2, 4.6)
+	key.spot_range = 30.0
+	key.spot_angle = 48.0
+	key.spot_attenuation = 0.6
+	key.light_energy = 2.4
+	key.light_color = Color(1.0, 0.96, 0.9)
+	key.shadow_enabled = true
+	key.shadow_blur = 1.6
+	_studio.add_child(key)
+	key.transform = Transform3D(Basis.looking_at(Vector3(0.0, 1.8, 0.0) - key.position, Vector3.UP), key.position)
+	var fill := OmniLight3D.new()
+	fill.position = Vector3(-4.0, 2.0, 3.0)
+	fill.omni_range = 18.0
+	fill.omni_attenuation = 0.8
+	fill.light_energy = 0.9
+	fill.light_color = Color(0.78, 0.88, 1.0)
+	fill.light_specular = 0.4
+	_studio.add_child(fill)
+	var rim := SpotLight3D.new()
+	rim.position = Vector3(-2.6, 4.2, -5.2)
+	rim.spot_range = 30.0
+	rim.spot_angle = 50.0
+	rim.spot_attenuation = 0.6
+	rim.light_energy = 3.0
+	rim.light_color = Color(0.85, 0.93, 1.0)
+	_studio.add_child(rim)
+	rim.transform = Transform3D(Basis.looking_at(Vector3(0.0, 1.8, 0.0) - rim.position, Vector3.UP), rim.position)
+	var top := OmniLight3D.new()
+	top.position = Vector3(0.0, 8.0, 1.0)
+	top.omni_range = 16.0
+	top.light_energy = 1.2
+	top.light_specular = 0.2
+	_studio.add_child(top)
+
 ## Point visé et distance de la caméra pour chaque partie du matériel.
 func focus(part: String) -> Dictionary:
 	var d := _focus_raw(part)

@@ -152,7 +152,7 @@ void fragment() {
 	ground = mix(ground, wetc, wet * (1.0 - smoothstep(-0.5, -1.4, h)));
 	// sous l'eau : sable blanc, lumineux (l'eau turquoise vient de là)
 	float under = 1.0 - smoothstep(-0.9, -0.2, h);
-	vec3 floorc = floor_col * (0.88 + 0.2 * n2) * (0.94 + 0.1 * sin(wp.x * 0.7 + n * 8.0));
+	vec3 floorc = floor_col * (0.94 + 0.1 * n);   // aplat doux, sans bandes ni grain
 	ground = mix(ground, floorc, under);
 
 	// --- dune blanche : sable très clair, rides marquées, arête vive
@@ -317,7 +317,7 @@ void fragment() {
 	if (dot(fnrm, wn) < 0.0) fnrm = -fnrm;
 	float fk = rk * smoothstep(0.12, 0.35, 1.0 - fnrm.y) * 0.3;
 	vec3 bn = normalize(mix(wn, fnrm, fk));
-	vec3 pn = normalize(bn + vec3(nd.x, 0.0, -nd.y) * 0.5 * (0.35 + 0.65 * near) + ndw * rk);
+	vec3 pn = normalize(bn + (vec3(nd.x, 0.0, -nd.y) * 0.5 * (0.35 + 0.65 * near) + ndw * rk) * (1.0 - under));
 	NORMAL = normalize((VIEW_MATRIX * vec4(pn, 0.0)).xyz);
 	// lumière renvoyée par le sable chaud dans les parois à l'ombre (sinon le ciel les bleuit)
 	EMISSION = col * vec3(1.0, 0.86, 0.66) * 0.07 * rk * smoothstep(0.3, 0.6, slope) * max(sun_dir.y, 0.0);

@@ -16,6 +16,7 @@ extends Node
 const SIZE := 256
 const SPAN := 3000.0          # côté du carré couvert (m)
 const SH_MAP := preload("res://shaders/cloud_shadow_map.gdshader")
+const MapLook := preload("res://scripts/world/map_look.gd")
 
 var sky: Node          # SkyEnv
 var _vp: SubViewport
@@ -101,9 +102,14 @@ func _apply_layer(force: bool) -> void:
 	var c := clampf(w.x, 0.0, 1.0)
 	# beau temps : cumulus, base 380 m, sommets 1,6 km ; couvert : stratocumulus plus bas ;
 	# tempête (dark 0,7 et plus) : plafond à 150 m, couche mince et déchirée
-	var base := lerpf(lerpf(0.38, 0.3, c) + _base_jit, 0.15, smoothstep(0.3, 0.85, d))
-	var top := lerpf(lerpf(1.6, 1.35, c), 0.85, smoothstep(0.3, 0.85, d))
+	# 23 dec. (remi : "augmente un peu la hauteur des nuages") : +~25 % (avant 380/300/150 m et 1,6/1,35/0,85 km)
+	var base := lerpf(lerpf(0.48, 0.38, c) + _base_jit, 0.2, smoothstep(0.3, 0.85, d))
+	var top := lerpf(lerpf(1.95, 1.65, c), 1.05, smoothstep(0.3, 0.85, d))
 	var dark := smoothstep(0.25, 0.8, d)
+	# hauteur propre à la map (MapLook : multiplicateurs, neutres par défaut)
+	var lk: Dictionary = MapLook.of(Terrain.map_id)
+	base *= float(lk.cloud_base_k)
+	top *= float(lk.cloud_top_k)
 	var sm: ShaderMaterial = sky.sky_mat
 	for m in [sm, _mat]:
 		m.set_shader_parameter("cloud_base", base)

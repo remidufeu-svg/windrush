@@ -39,12 +39,47 @@ var surf := 1.0          # échelle des vagues de bord (mode VAGUE : > 1 = gross
 var swell_boost := 1.0   # STORM CHALLENGE : houle et vagues de bord grossies (1 = normal)
 var swell_long := 1.0    # STORM CHALLENGE : houle encore plus longue (multiplie la longueur d'onde)
 var giga := 0.0   # mode Nazaré : 0 = normal, 1 = houle géante en séries
+var swell_zone := 1.0    # zone de houle régulière : échelle de l'amplitude (0 = pas de zone)
+# Zone de houle régulière (22 déc., remi : « une zone sur chaque map avec de la houle régulière »).
+# Deux trains de grande période et de direction fixe, sans groupes ni bruit, qui se superposent
+# aux vagues habituelles dans une zone dégagée ; fondu doux à l'entrée et à la sortie, éteinte sur
+# les petits fonds et dans le lagon. Calculée hors de la boucle des 16 vagues (coût quasi nul) ;
+# identique au shader (uniformes sz_*).
+var sz_a := Vector4(0.0, 0.0, 0.0, 1.0)     # centre x, z, demi-longueur (sens de la houle), demi-largeur ; z <= 0 : pas de zone
+var sz_t0 := Vector4(0.0, 1.0, 80.0, 0.0)   # dir.x, dir.z, longueur d'onde, amplitude
+var sz_t1 := Vector4(0.0, 1.0, 56.0, 0.0)
+var sz_p := Vector4(0.7, 0.4, 0.6, 2.1)   # cambrure et phase du train 0, puis du train 1
+var _szd0 := Vector2(0.0, 1.0)
+var _szd1 := Vector2(0.0, 1.0)
+var _szc0 := 10.0
+var _szc1 := 8.0
+
+## Zone de houle de la map en cours : centre x, z, demi-longueur (le long de la houle), demi-largeur.
+## Choisie en eau profonde (> 12 m), loin des îlots ; z <= 0 : la map n'en a pas.
+static func zone_def() -> Vector4:
+	if Terrain.is_bretagne():
+		return Terrain.PG_BRETAGNE.swell_zone()
+	if Terrain.is_porz():
+		return Vector4(-100.0, -1700.0, 380.0, 250.0)
+	if Terrain.is_hookoka():
+		# large de la barrière de récif (crête vers z -500), fonds de 25 à 30 m
+		return Vector4(0.0, -1150.0, 380.0, 300.0)
+	if Terrain.is_dakala():
+		# nord du lagon, hors de l'abri : fonds de 12 à 20 m, la zone s'éteint sur les bancs plus au sud
+		return Vector4(0.0, -1420.0, 230.0, 380.0)
+	return Vector4(0.0, 0.0, 0.0, 1.0)
+
 var wind: Wind    # risées (mêmes plaques que gust_tex du shader) : elles creusent le clapot
 var sea_dir := Vector2(1.0, 0.0)   # sens de la mer du vent (uniforme sea_dir du shader)
+
+const TideDeck := preload("res://scripts/world/bretagne/tide_deck.gd")
+
+var _br_ramp := false
 
 func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	a_list.clear()
 	b_list.clear()
+	_br_ramp = Terrain.is_bretagne()
 	swell_m *= swell_boost
 	# Hookoka (map « crazy ») : grosse houle du large en permanence, gros shorebreak sur le
 	# récif et dans les criques, même par beau temps
@@ -145,6 +180,38 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	b_list[b_list.size() - 1].w = SHORE_C * 0.96
 	while a_list.size() < MAX_WAVES:
 		_add(Vector2(1.0, 0.0), 10.0, 0.0, 0.0, 0.0, 1)
+	_zone_rebuild(swell_dir, swell_m)
+
+## Zone de houle régulière : même sens que la houle du large (elle arrive face à la côte).
+## Hors mode saut (déjà régulier partout) et houle géante.
+func _zone_rebuild(swell_dir: Vector2, swell_m: float) -> void:
+	var zd := zone_def()
+	if zd.z <= 0.0 or swell_zone <= 0.0 or giga > 0.0 or swell_style == "jump":
+		sz_a = Vector4(0.0, 0.0, 0.0, 1.0)
+		sz_t0.w = 0.0
+		sz_t1.w = 0.0
+		return
+	sz_a = zd
+	var a0 := (1.1 + 0.15 * clampf(swell_m, 0.0, 3.0)) * swell_zone
+	_szd0 = swell_dir.normalized()
+	_szd1 = swell_dir.rotated(0.07).normalized()
+	sz_t0 = Vector4(_szd0.x, _szd0.y, 80.0, a0)
+	sz_t1 = Vector4(_szd1.x, _szd1.y, 56.0, 0.22 * a0)
+	_szc0 = sqrt(G * sz_t0.z / TAU)
+	_szc1 = sqrt(G * sz_t1.z / TAU)
+
+## Présence de la zone au point (0..1), identique au shader : ellipse à bord doux, éteinte sur
+## les fonds de moins de ~10 m et dans le lagon.
+func _sz_mask(p: Vector2, dep: float, lg: float) -> float:
+	if sz_a.z <= 0.0 or sz_t0.w <= 0.0:
+		return 0.0
+	var q := p - Vector2(sz_a.x, sz_a.y)
+	var r := Vector2(q.dot(_szd0) / sz_a.z, q.dot(Vector2(-_szd0.y, _szd0.x)) / sz_a.w).length()
+	return (1.0 - smoothstep(0.5, 1.0, r)) * smoothstep(7.0, 14.0, dep) * (1.0 - lg)
+
+## Hauteur de la zone seule au point (x, z) à l'instant t (pour les bancs et la carte).
+func zone_mask_at(x: float, z: float) -> float:
+	return _sz_mask(Vector2(x, z), _depth(x, z), _lagoon(x, z))
 
 func _add(d: Vector2, L: float, A: float, Q: float, ph: float, kind: int) -> void:
 	var k := TAU / L
@@ -335,6 +402,11 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		km0 *= 1.0 - lg
 		km1 *= lerpf(1.0, 0.38, lg)
 		km2 *= 1.0 - lg
+	# zone de houle régulière : la houle du large et le clapot s'effacent en partie (sz_damp du shader)
+	var zm := _sz_mask(p, dep, lg)
+	if zm > 0.0:
+		km0 *= 1.0 - 0.85 * zm
+		km1 *= 1.0 - 0.45 * zm
 	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, dep)
 	var sdx := cos(co.y)
 	var sdz := sin(co.y)
@@ -389,6 +461,18 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		var cc := cos(k * (ph + se_off) - b.w * k * t + b.y) * b.x * A
 		dx += kdx * cc
 		dz += kdz * cc
+	var zA0 := 0.0
+	var zA1 := 0.0
+	if zm > 0.0:
+		zA0 = sz_t0.w * zm
+		zA1 = sz_t1.w * zm
+		amp_sum += zA0 + zA1
+		var zk0 := TAU / sz_t0.z
+		var zk1 := TAU / sz_t1.z
+		var zc0 := cos(zk0 * (_szd0.dot(p) - _szc0 * t) + sz_p.y) * sz_p.x * zA0
+		var zc1 := cos(zk1 * (_szd1.dot(p) - _szc1 * t) + sz_p.w) * sz_p.z * zA1
+		dx += _szd0.x * zc0 + _szd1.x * zc1
+		dz += _szd0.y * zc0 + _szd1.y * zc1
 	var bk := _bottom_k(amp_sum, dep)
 	# 2e passe : somme au point déplacé, avec les amplitudes de la 1re
 	var px := p.x - dx * bk
@@ -418,7 +502,29 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		gx += A * k * _cKx[c] * cs
 		gzz += A * k * _cKz[c] * cs
 		crest += b.x * A * k * s
-	return Vector4(h, gx, gzz, crest) * bk
+	if zm > 0.0:
+		var zq := Vector2(px, pz)
+		var zk0b := TAU / sz_t0.z
+		var zk1b := TAU / sz_t1.z
+		var zth0 := zk0b * (_szd0.dot(zq) - _szc0 * t) + sz_p.y
+		var zth1 := zk1b * (_szd1.dot(zq) - _szc1 * t) + sz_p.w
+		h += zA0 * sin(zth0) + zA1 * sin(zth1)
+		var zg0 := zA0 * zk0b * cos(zth0)
+		var zg1 := zA1 * zk1b * cos(zth1)
+		gx += _szd0.x * zg0 + _szd1.x * zg1
+		gzz += _szd0.y * zg0 + _szd1.y * zg1
+		crest += sz_p.x * zA0 * zk0b * sin(zth0) + sz_p.z * zA1 * zk1b * sin(zth1)
+	var zres := Vector4(h, gx, gzz, crest) * bk
+	if ZodiacFleet._active:   # zodiacs_a : relief du sillage des zodiacs (bourrelets utilisables comme rampes)
+		var zb := ZodiacFleet.bump(x, z)
+		zres.x += zb.x
+		zres.y += zb.y
+		zres.z += zb.z
+	if _br_ramp:   # tremplin de l'épave (Bretagne)
+		zres = Terrain.PG_BRETAGNE.ramp(x, z, zres)
+	if TideDeck.deck != null:   # rampes du parcours TIDE BULL
+		return TideDeck.lift(x, z, zres)
+	return zres
 
 ## Version d'origine en deux passes complètes (gardée pour comparer : tools/wbench).
 func sample_ref(x: float, z: float, t: float) -> Vector4:
@@ -448,6 +554,10 @@ func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
 		km0 *= 1.0 - lg
 		km1 *= lerpf(1.0, 0.38, lg)
 		km2 *= 1.0 - lg
+	var zm := _sz_mask(p, dep, lg)
+	if zm > 0.0:
+		km0 *= 1.0 - 0.85 * zm
+		km1 *= 1.0 - 0.45 * zm
 	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, dep)
 	var shore_dir := Vector2(cos(co.y), sin(co.y))
 	var h := 0.0
@@ -503,6 +613,26 @@ func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
 			gx += A * k * kdx * c
 			gzz += A * k * kdz * c
 			crest += b.x * A * k * s
+	if zm > 0.0:
+		var zA0 := sz_t0.w * zm
+		var zA1 := sz_t1.w * zm
+		amp_sum += zA0 + zA1
+		var zth0 := TAU / sz_t0.z * (_szd0.dot(p) - _szc0 * t) + sz_p.y
+		var zth1 := TAU / sz_t1.z * (_szd1.dot(p) - _szc1 * t) + sz_p.w
+		if disp_only:
+			var zc0 := cos(zth0) * sz_p.x * zA0
+			var zc1 := cos(zth1) * sz_p.z * zA1
+			gx += _szd0.x * zc0 + _szd1.x * zc1
+			gzz += _szd0.y * zc0 + _szd1.y * zc1
+		else:
+			var zk0 := TAU / sz_t0.z
+			var zk1 := TAU / sz_t1.z
+			h += zA0 * sin(zth0) + zA1 * sin(zth1)
+			var zg0 := zA0 * zk0 * cos(zth0)
+			var zg1 := zA1 * zk1 * cos(zth1)
+			gx += _szd0.x * zg0 + _szd1.x * zg1
+			gzz += _szd0.y * zg0 + _szd1.y * zg1
+			crest += sz_p.x * zA0 * zk0 * sin(zth0) + sz_p.z * zA1 * zk1 * sin(zth1)
 	return Vector4(gx, gzz, 0.0, 0.0) * _bottom_k(amp_sum, dep) if disp_only else Vector4(h, gx, gzz, crest) * _bottom_k(amp_sum, dep)
 
 func height(x: float, z: float, t: float) -> float:

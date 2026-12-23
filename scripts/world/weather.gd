@@ -36,6 +36,7 @@ var wet := 0.0                    # eau sur l'objectif (pluie + gerbes)
 var _wet_burst := 0.0
 var _push_t := 0.0
 var _sky_sent := Vector3(-1, -1, -1)
+var _sk_sent := -1.0
 var _pushed := {"kts": -1.0, "gust": -1.0, "swell": -1.0}
 var _rng := RandomNumberGenerator.new()
 var rain: GPUParticles3D
@@ -185,8 +186,13 @@ func tick(dt: float, cam: Camera3D) -> void:
 	var taus := {"kts": 6.0, "gust": 6.0, "swell": 45.0, "cover": 14.0, "dark": 12.0, "rain": 8.0}
 	for k in cur:
 		cur[k] = lerpf(cur[k], t[k], 1.0 - exp(-dt / float(taus[k])))
-	_wet_burst = maxf(_wet_burst - dt * 0.35, 0.0)
+	_wet_burst = maxf(_wet_burst - dt * 0.2, 0.0)   # 23 déc. : ~5 s (avant 0,35)
 	wet = clampf(maxf(cur.rain * 0.9, _wet_burst), 0.0, 1.0)
+	# 23 déc. : embruns qui arrivent sur l'objectif au-delà de ~28 nds, par vagues lentes (pas permanent)
+	var swk := Settings.storm_fx()
+	if swk > 0.4 and Settings.get_q("weather_fx") != false:
+		var pulse := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.00045) * sin(float(Time.get_ticks_msec()) * 0.00113 + 1.7)
+		wet = maxf(wet, 0.26 * smoothstep(0.4, 1.0, swk) * clampf(pulse + 0.15, 0.0, 1.0))
 	_push_t -= dt
 	if _push_t <= 0.0:
 		_push_t = 0.25
@@ -205,7 +211,9 @@ func _push(force: bool) -> void:
 	if main == null:
 		return
 	if main.ocean:
-		main.ocean.mat.set_shader_parameter("storm", storm)
+		# 23 déc. : look de tempête continu (eau grise, moutons) : jusqu à 0,25 à 35 nds (réf. remi : eau vert-bleu texturée, pas noire), sans interrupteur
+		main.ocean.mat.set_shader_parameter("storm", maxf(storm, 0.25 * Settings.storm_look()))
+		main.ocean.mat.set_shader_parameter("gust_boost", Settings.storm_fx())
 	if (force or moved) and main.waves:
 		main.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 		main.ocean.update_waves()
@@ -216,9 +224,11 @@ func _push(force: bool) -> void:
 func _push_sky(force: bool) -> void:
 	if main == null or main.sky == null:
 		return
-	var sky_moved: bool = absf(cur.cover - _sky_sent.x) > 0.003 or absf(cur.dark - _sky_sent.y) > 0.003 or absf(cur.rain - _sky_sent.z) > 0.003
+	var sk_now := Settings.storm_look()
+	var sky_moved: bool = absf(cur.cover - _sky_sent.x) > 0.003 or absf(cur.dark - _sky_sent.y) > 0.003 or absf(cur.rain - _sky_sent.z) > 0.003 or absf(sk_now - _sk_sent) > 0.004
 	if force or sky_moved:
 		_sky_sent = Vector3(cur.cover, cur.dark, cur.rain)
+		_sk_sent = sk_now
 		main.sky.apply_weather(cur.cover, cur.dark, cur.rain)
 		if main.ocean:
 			main.ocean.mat.set_shader_parameter("rain", cur.rain)

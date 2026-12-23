@@ -18,6 +18,7 @@ uniform float sea_y = 0.0;
 uniform vec3 sea_col : source_color = vec3(0.035, 0.13, 0.14);
 uniform vec3 sea_haze : source_color = vec3(0.30, 0.33, 0.35);
 uniform float weave_k = 1.0;
+uniform float relief_k = 0.0012;   // 21 déc. : force du relief de la toile (sail_design_fh)
 uniform float rough = 0.32;
 uniform float spec = 0.65;
 uniform vec3 back_tint : source_color = vec3(0.78, 0.76, 0.72);
@@ -30,6 +31,12 @@ uniform float trans_max = 1.25;   // luminance max transmise (au-delà : compres
 // mat ; les couleurs de la toile sont un peu moins saturées (teintes réelles, soleil dessus)
 uniform float film_rough = 0.14;
 uniform float film_gloss = 1.6;    // spéculaire du monofilm par rapport au tissu
+// 22 déc. : fenêtre de la WAVE = bâche plastique laiteuse
+uniform float win_alpha : hint_range(0.0, 1.0) = 0.52;   // opacité du film (0 = verre, 1 = opaque)
+uniform vec3 win_tint : source_color = vec3(0.86, 0.90, 0.93);
+uniform float win_glow = 0.10;      // léger auto-éclairage blanc (diffusion)
+uniform float win_scatter = 0.85;   // lumière diffuse des deux côtés (film qui diffuse)
+uniform float win_wrinkle = 0.07;   // amplitude des rides
 
 varying vec2 v_win;              // coordonnées photo du sommet (fenêtre WAVE)
 varying float v_fabric;           // 1 = tissu plein, 0 = monofilm clair
@@ -59,13 +66,33 @@ void fragment() {
 		// SHOT WAVE : toile peinte (couleur, transparence, relief, brillance)
 		a = wave_alb(v_win);
 		vec3 nr = texture(w_nr, wave_tc(v_win)).rgb;
-		NORMAL_MAP = vec3(1.0 - nr.r, nr.g, 1.0);
+		// 22 déc. (remi) : la fenêtre est une bâche plastique laiteuse : légères rides larges
+		// (basse fréquence, pas de scintillement), rugosité plus haute = reflets doux
+		float film = 1.0 - smoothstep(0.25, 0.9, a.a);
+		vec2 rid = vec2(sin(v_win.x * 0.019 + sin(v_win.y * 0.011) * 2.3),
+				sin(v_win.y * 0.015 + sin(v_win.x * 0.009) * 2.1)) * win_wrinkle * film;
+		NORMAL_MAP = vec3(clamp(1.0 - nr.r + rid.x, 0.0, 1.0), clamp(nr.g + rid.y, 0.0, 1.0), 1.0);
 		NORMAL_MAP_DEPTH = 1.0;
-		v_rough = nr.b;
+		v_rough = mix(nr.b, 0.42, film);
 	} else {
-		a = sail_design_f(UV, FRONT_FACING);
-		NORMAL_MAP = texture(weave_n, UV2).rgb;
-		NORMAL_MAP_DEPTH = weave_k;
+		// 21 déc. : relief de la toile (coutures, renforts, fourreaux, plis) donné par le décor
+		// (h de sail_design_fh), converti en pente le long des UV par les dérivées d'écran
+		float dh;
+		a = sail_design_fh(UV, FRONT_FACING, dh);
+		vec2 duvx = dFdx(UV);
+		vec2 duvy = dFdy(UV);
+		float dhx = dFdx(dh);
+		float dhy = dFdy(dh);
+		float det = duvx.x * duvy.y - duvx.y * duvy.x;
+		vec2 g = vec2(0.0);
+		if (abs(det) > 1e-14) {
+			g = vec2(dhx * duvy.y - dhy * duvx.y, dhy * duvx.x - dhx * duvy.x) / det;
+		}
+		vec3 wn = texture(weave_n, UV2).rgb * 2.0 - 1.0;
+		wn.xy *= weave_k;
+		wn.xy += clamp(vec2(-g.x, g.y) * relief_k, vec2(-0.8), vec2(0.8));
+		NORMAL_MAP = normalize(wn) * 0.5 + 0.5;
+		NORMAL_MAP_DEPTH = 1.0;
 		v_rough = mix(film_rough, rough, a.a);
 	}
 	v_alb = a.rgb;
@@ -78,11 +105,14 @@ void fragment() {
 		// SHOT WAVE (remi 19 déc.) : la fenêtre est un vrai film clair. Plus de copie d'écran dedans
 		// (elle montrait une mer sombre et des silhouettes décalées) : la toile est simplement
 		// transparente à cet endroit, on voit la vraie scène derrière, avec un très léger voile.
-		ALBEDO = mix(vec3(0.62, 0.68, 0.72), a.rgb, a.a);
-		EMISSION = vec3(0.0);
-		// 19 déc. (2) : le film X-ply laisse plus voir à travers (alpha de la toile ^1,25) ; l'encre
-		// (alpha 0,86) et les bandes pleines restent presque opaques
-		ALPHA = mix(0.07, 1.0, pow(smoothstep(0.0, 0.95, a.a), 1.25));
+		// 22 déc. (remi) : "pas du verre clair, une bâche plastique légèrement opaque, blanchâtre,
+		// qui diffuse la lumière". Fenêtre = film laiteux : albedo blanc bleuté, alpha partiel
+		// (win_alpha, la trame X-ply l'augmente un peu), la scène derrière reste devinée ;
+		// la lumière diffuse est ajoutée dans light(). Encre et bandes pleines restent opaques.
+		float filmw = 1.0 - smoothstep(0.25, 0.9, a.a);
+		ALBEDO = mix(a.rgb, win_tint, filmw);
+		EMISSION = win_tint * win_glow * filmw;
+		ALPHA = clamp(max(win_alpha + 0.3 * a.a, smoothstep(0.3, 0.95, a.a)), 0.0, 1.0);
 	} else {
 		// 20 déc. (remi) : toutes les voiles, la fenêtre se lit « proprement » comme sur la WAVE :
 		// plus de copie d'écran (mer sombre, silhouettes décalées), le monofilm est transparent
@@ -117,6 +147,11 @@ void light() {
 		tint_t = pow(clamp(v_alb, vec3(0.0), vec3(1.0)), vec3(0.8)) * 1.1;   // la lumière sort teintée par la toile
 	}
 	DIFFUSE_LIGHT += lc * tint_t * tk * thick * (0.25 + 0.75 * back) * lobe;
+	if (w_on) {
+		// film laiteux : diffuse la lumière du soleil des deux faces (halo doux, pas de verre)
+		float filmd = 1.0 - smoothstep(0.25, 0.9, v_fabric);
+		DIFFUSE_LIGHT += lc * win_tint * win_scatter * filmd * (0.35 + 0.65 * abs(ndl));
+	}
 	// le soleil juste derrière : lueur large et douce autour de son axe (pas un disque)
 	float hot = pow(al, w_on ? 40.0 : 24.0);
 	DIFFUSE_LIGHT += lc * tint_t * hot * back * hot_k * thick;

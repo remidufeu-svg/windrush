@@ -61,7 +61,8 @@ static func _gust_k(g: float) -> float:
 	var d := g * 2.0 - 1.0
 	if d < 0.0:
 		d *= 0.5
-	return 1.0 + Settings.gust_pct / 100.0 * GUST_SCALE * d
+	# 23 déc. : par gros temps les rafales surprennent plus (+35 % d'écart à 35 nds)
+	return 1.0 + Settings.gust_pct / 100.0 * GUST_SCALE * (1.0 + 0.35 * Settings.storm_k()) * d
 
 func shelter(x: float, z: float, dir: Vector2) -> float:
 	if terrain == null:

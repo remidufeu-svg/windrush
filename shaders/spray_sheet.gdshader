@@ -46,13 +46,20 @@ void vertex() {
 }
 
 // bord net anti-aliasé : 1 si v > seuil, transition d'un pixel
+// 22 déc. (remi : éclaboussures plates, aplats blancs découpés) : transition large et réglable,
+// plus de découpe au couteau ; les bords se fondent (gradient d'opacité) et s'additionnent en volume
 float edge(float v, float th) {
-	float w = max(fwidth(v) * 1.8, 0.045);
+	float w = max(fwidth(v) * 1.8, 0.2);
+	return smoothstep(th - w, th + w, v);
+}
+float edge_s(float v, float th, float soft) {
+	float w = max(fwidth(v) * 1.8, soft);
 	return smoothstep(th - w, th + w, v);
 }
 
 varying float v_drop;   // part "gouttes" du pixel (éclats et transparence)
 varying float v_aer;
+varying float v_dome;
 
 void fragment() {
 	float age = v_age;
@@ -62,11 +69,12 @@ void fragment() {
 	float h = 0.0;      // relief (normale)
 	float aer = 1.0;    // 0 eau claire (couleur de la mer, transparente) -> 1 écume / goutte blanche
 	float drop = 0.0;   // part de gouttes (éclats)
+	float dome = 0.0;
 	if (mist > 1.5) {
 		// goutte isolée : disque net, un peu étiré le long de la vitesse, dôme pour la lumière
-		float r = length(vec2(q.x * 1.25, q.y * 0.9));
+		float r = length(vec2(q.x * 1.5, q.y * 0.55));
 		float r0 = mix(0.55, 0.8, fract(v_seed * 9.1));
-		alpha = (1.0 - edge(r, r0)) * 0.8;
+		alpha = (1.0 - smoothstep(r0 * 0.15, r0, r)) * 0.78;
 		h = clamp(1.0 - r / r0, 0.0, 1.0);
 		drop = 1.0;
 		aer = 0.6 + 0.3 * h;
@@ -94,34 +102,40 @@ void fragment() {
 		// bruits : contour fbm, filets étirés le long de y, gouttes (Worley) à deux échelles
 		vec4 nz = texture(noise_tex, UV * vec2(0.5, 0.7) + o + vec2(0.0, age * 0.15));
 		float n1 = nz.r;
-		float fil = texture(noise_tex, UV * vec2(2.2, 0.35) + o.yx * 3.0 - vec2(0.0, age * 0.25)).a;
+		float fil = texture(noise_tex, UV * vec2(5.0, 0.3) + o.yx * 3.0 - vec2(0.0, age * 0.3)).a;
 		vec4 c1 = texture(noise_tex, UV * vec2(0.9, 1.1) + o * 1.7);
 		vec4 c2 = texture(noise_tex, UV * vec2(2.6, 3.0) + o.yx * 2.3 + vec2(0.37, 0.11));
 		// 1) lame d'eau pleine : contour net, elle rétrécit vite en vieillissant
-		float sheet_f = env * 0.85 + (n1 - 0.5) * 1.1 - 0.22 - tear * 1.15;
-		float sheet = edge(sheet_f, 0.0);
+		float sheet_f = env * 0.85 + (n1 - 0.5) * 1.1 - 0.1 - tear * 1.0;
+		float sheet = edge_s(sheet_f, 0.0, 0.3);
 		// trous dans la lame (elle se perce avant de se déchirer) : cellules Worley évidées
 		float hole_r = 0.05 + 0.2 * smoothstep(0.05, 0.7, age);
-		float hole = (1.0 - edge(c1.g, hole_r)) * step(0.35, fract(c1.b * 2.7 + 0.2));
+		float hole = (1.0 - edge_s(c1.g, hole_r, 0.14)) * step(0.35, fract(c1.b * 2.7 + 0.2)) * 0.75;
 		sheet *= 1.0 - hole;
 		// rim : bord de la lame (eau fine aérée = blanche), intérieur plus clair (eau transparente)
 		float rim = 1.0 - smoothstep(0.0, 0.22, sheet_f) * (1.0 - smoothstep(0.02, 0.12, c1.g - hole_r));
 		float n_fine = c2.r;                                      // bruit fin déjà lu (échelle 2,6x3)
 		// 2) filets : crêtes du bruit étiré, seulement dans l'enveloppe, s'effilochent vers l'arrière
 		float fil_f = fil * (0.55 + 0.45 * lead) + (env + (n1 - 0.5) * 0.5) * 0.6 - 0.25 - tear * 0.35;
-		float fils = edge(fil_f, 0.42) * smoothstep(-0.4, 0.05, env + (n1 - 0.5) * 0.6);
+		float fils = edge_s(fil_f, 0.42, 0.22) * smoothstep(-0.4, 0.05, env + (n1 - 0.5) * 0.6);
 		// 3) gouttes : disques nets aux centres des cellules ; plus présentes en vieillissant
 		float rad1 = mix(0.12, 0.22, fract(c1.b * 7.0)) * (0.7 + 0.5 * smoothstep(0.1, 0.8, age));
 		float rad2 = mix(0.1, 0.18, fract(c2.b * 5.0)) * (0.6 + 0.5 * smoothstep(0.2, 0.9, age));
 		float keep1 = step(0.25 + 0.3 * tear, fract(c1.b * 3.1 + 0.5));   // toutes les cellules n'ont pas de goutte
 		float keep2 = step(0.45, fract(c2.b * 4.3));
-		float d1 = (1.0 - edge(c1.g, rad1)) * keep1;
-		float d2 = (1.0 - edge(c2.g, rad2)) * keep2;
+		float d1 = (1.0 - edge_s(c1.g, rad1, 0.1)) * keep1;
+		float d2 = (1.0 - edge_s(c2.g, rad2, 0.1)) * keep2;
 		float in_env = smoothstep(-0.4, 0.0, env + (n1 - 0.5) * 0.8);
 		float drops = max(d1, d2 * 0.9) * in_env * smoothstep(0.03, 0.3, age);
-		float sheet_a = sheet * mix(0.3, 0.55, rim) * (0.8 + 0.4 * n_fine) * (1.0 - 0.6 * smoothstep(0.3, 0.9, age));
-		alpha = max(max(sheet_a, fils * 0.5), drops * 0.6);
-		if (alpha < 0.02) discard;
+		// densité : forte au centre de la nappe, elle s'éclaircit vers les bords (gradient d'opacité)
+		float dens = smoothstep(-0.25, 0.7, env + (n1 - 0.5) * 0.5);
+		float gran = mix(0.3, 1.0, smoothstep(0.25, 0.7, c2.r) * (0.6 + 0.4 * c1.r));
+		float sheet_a = sheet * gran * mix(0.26, 0.52, rim) * (0.35 + 0.65 * dens) * (1.0 - 0.6 * smoothstep(0.3, 0.9, age));
+		float fils_a = fils * 0.58 * (0.4 + 0.6 * dens);
+		float drops_a = drops * 0.65;
+		alpha = 1.0 - (1.0 - sheet_a) * (1.0 - fils_a) * (1.0 - drops_a);
+		if (alpha < 0.012) discard;
+		dome = dens;
 		// relief : lame plate aux bords arrondis, filets en cylindres, gouttes en dômes
 		float h_sheet = clamp(sheet_f * 2.5, 0.0, 1.0) * 0.5;
 		float h_fil = clamp((fil_f - 0.42) * 4.0, 0.0, 1.0) * 0.8;
@@ -138,13 +152,19 @@ void fragment() {
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, zd, 1.0);
 	float scene_z = -vp.z / vp.w;
 	alpha *= clamp((scene_z + VERTEX.z) / soft_dist, 0.0, 1.0);
+	// 23 déc. : jamais de nappe plein cadre collée à l'objectif (flash blanc) : fondu avant 3 m
+	alpha *= smoothstep(0.7, 3.0, -VERTEX.z);
 	if (alpha < 0.01) discard;
+	// volume : normale en dôme (lisse, sans facettes de pixel) + un peu de relief du bruit
+	float rq = clamp(length(q), 0.0, 1.0);
+	vec2 dn = q * (0.55 + 0.4 * (1.0 - dome)) * smoothstep(0.0, 1.0, rq + 0.15);
 	float gx = dFdx(h);
 	float gy = dFdy(h);
-	NORMAL_MAP = normalize(vec3(-gx * 2.0, gy * 2.0, 1.0)) * 0.5 + 0.5;
+	vec3 nm = normalize(vec3(dn.x - gx * 0.8, -dn.y + gy * 0.8, 1.0 - 0.35 * rq));
+	NORMAL_MAP = nm * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = 1.0;
 	// eau claire au cœur (couleur de la mer, laisse voir derrière), écume/gouttes blanches
-	ALBEDO = mix(body_col, foam_c, aer);
+	ALBEDO = mix(body_col, foam_c, aer) * (0.78 + 0.22 * (1.0 - dome));
 	ROUGHNESS = mist > 0.5 && mist < 1.5 ? 0.95 : mix(0.35, 0.12, drop);
 	SPECULAR = 0.5;
 	// l'écume renvoie la lumière du ciel de tous côtés : petit relevé ambiant (gris clair à l'ombre,
@@ -152,6 +172,7 @@ void fragment() {
 	EMISSION = ALBEDO * (0.06 + 0.07 * aer) * sky_k;
 	ALPHA = clamp(alpha * mix(0.7, 1.0, aer), 0.0, 1.0) * COLOR.a;
 	v_drop = drop;
+	v_dome = dome;
 	v_aer = aer;
 }
 
@@ -162,7 +183,7 @@ void light() {
 	// diffusion "enveloppée" : pas de face sombre (gouttes et lames diffusent dans tous les sens)
 	float wrap = clamp(dot(NORMAL, LIGHT) * 0.5 + 0.5, 0.0, 1.0) * 0.5;
 	float k = wrap * 0.8 + fwd * mix(0.9, 0.6, v_aer);
-	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * k * 0.8;
+	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * k * (0.5 + 0.12 * v_dome);
 	// éclats du soleil sur les gouttes et les filets (une partie seulement scintille)
 	vec3 hv = normalize(VIEW + LIGHT);
 	float nh = clamp(dot(NORMAL, hv), 0.0, 1.0);

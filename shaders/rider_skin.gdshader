@@ -53,6 +53,17 @@ uniform vec4 logo_rect = vec4(-9.0, -9.0, 1.0, 1.0);    // poitrine (x0, y0, lar
 uniform vec4 logo2_rect = vec4(-9.0, -9.0, 1.0, 1.0);   // cuisse
 uniform vec4 logo_col : source_color = vec4(1.0);
 uniform vec4 logo2_col : source_color = vec4(1.0);
+// têtes Meshy 21 / 30 / 40 ans (21 déc.) : leur base de cou se superposait au col de la combi
+// (scintillement, plaques de peau sur le col). neck_tex (R, en UV) marque le bas du cou, qui
+// n'est pas dessiné (neck_in > 0 = actif). Pas de déplacement de sommets : sur les coutures
+// d'UV, le filtrage du masque creusait des trous dans le visage.
+uniform sampler2D neck_tex : hint_default_black, filter_linear, repeat_disable;
+uniform float neck_in = 0.0;
+// haut du col de la combi (corps) : la texture Meshy y garde des restes de peau (ancien cou),
+// visibles en liseré clair et en dents de scie au-dessus du col. Au-dessus de collar_y (hauteur
+// de repos, UV2), les pixels couleur peau prennent la couleur du haut de la combi.
+uniform float collar_y = 9.0;
+uniform vec4 collar_col : source_color = vec4(0.031, 0.082, 0.227, 1.0);
 
 // luminance relative -> facteur d'ombre : garde les plis et les noirs, écrase les reflets
 float shade(float s) {
@@ -82,6 +93,10 @@ float grain(vec2 q) {
 }
 
 void fragment() {
+	// bas du cou entièrement sous le col : pas dessiné du tout
+	if (neck_in > 0.0 && texture(neck_tex, UV).r > 0.9) {
+		discard;
+	}
 	vec4 a = texture(albedo_tex, UV);
 	if (delight > 0.0) {
 		// ombrage cuit : rapport entre la luminance locale (mip 4) et régionale (mip 7) ;
@@ -105,6 +120,21 @@ void fragment() {
 	base = mix(base, col_g.rgb * shade(lum / lum_g), mk.g * col_g.a);
 	base = mix(base, col_b.rgb * shade(lum / lum_b), mk.b * col_b.a);
 	base = mix(base, eye_col.rgb * shade(lum / eye_lum), (1.0 - mk.a) * eye_col.a);
+	// UV2 nul = sommet sans position de repos (22 déc. : la peau des pieds était prise pour le
+	// dessus du col et effacée) : jamais de retouche de col dans ce cas
+	if (collar_y < 5.0 && UV2.x + UV2.y > 0.001) {
+		float ry = (1.0 - UV2.y) * 2.0;
+		float ck = smoothstep(collar_y, collar_y + 0.008, ry) * smoothstep(0.015, 0.06, a.r - a.b);
+		// nettement au-dessus du col, la peau du corps n'est plus dessinée (le cou de la tête est
+		// devant) : repeinte, elle faisait des dents de scie bleu marine derrière la nuque
+		if (ry > collar_y + 0.010 && a.r - a.b > 0.05) {
+			discard;
+		}
+		base = mix(base, collar_col.rgb, ck);
+		// bas de manche : restes de peau de l'ancienne main (|x| de repos > 0,62), couleur de la manche
+		float rx = abs(UV2.x - 0.5);
+		base = mix(base, collar_col.rgb, smoothstep(0.62, 0.628, rx) * smoothstep(0.015, 0.06, a.r - a.b));
+	}
 	float pt = dot(texture(pat_top_tex, UV).rgb, pat_top_sel) * mk.g;
 	float pl = dot(texture(pat_leg_tex, UV).rgb, pat_leg_sel) * mk.b;
 	base = mix(base, pat_top_col.rgb * shade(lum / pat_top_lum), pt);

@@ -8,6 +8,7 @@ var waves: WaveField
 var terrain: Terrain
 var wind: Wind
 var _detail := -1
+var _dof := false   # flou de profondeur actif : le fond doit rester dans le tampon de profondeur
 
 func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 	waves = p_waves
@@ -246,6 +247,10 @@ func build_mesh(detail: int) -> void:
 func update_waves() -> void:
 	mat.set_shader_parameter("wave_a", waves.a_list)
 	mat.set_shader_parameter("wave_b", waves.b_list)
+	mat.set_shader_parameter("sz_a", waves.sz_a)
+	mat.set_shader_parameter("sz_t0", waves.sz_t0)
+	mat.set_shader_parameter("sz_t1", waves.sz_t1)
+	mat.set_shader_parameter("sz_p", waves.sz_p)
 	mat.set_shader_parameter("sea_dir", waves.sea_dir)
 	mat.set_shader_parameter("giga", waves.giga)
 	mat.set_shader_parameter("wind_dir", Settings.wind_to_dir())
@@ -257,7 +262,28 @@ func update_waves() -> void:
 		var amp := 0.0
 		for a: Vector4 in waves.a_list:
 			amp += maxf(a.w, 0.0)
+		amp += waves.sz_t0.w + waves.sz_t1.w
 		terrain.material.set_shader_parameter("deep_cut", -1000.0 if waves.giga > 0.0 else -(amp * 1.6 + 2.5))
+		# 22 déc. (remi : le fond marin ne se voit jamais) : Port Gwen, sous cette hauteur l'eau est opaque
+		# (transparence < 0,2 %, voir ocean.gdshader) : le fond n'est plus dessiné du tout (discard dans
+		# terrain_porz.gdshader). Coupé en houle géante et quand un flou de profondeur est actif.
+		if Terrain.is_porz():
+			terrain.material.set_shader_parameter("deep_drop", -1000.0 if (waves.giga > 0.0 or _dof) else -(amp * 1.6 + 5.0))
+			if Terrain.is_bretagne():   # falaises en volume : second matériau du relief
+				var mf: ShaderMaterial = load("res://maps/bretagne/bretagne_falaises.tres")
+				for k in ["deep_cut", "deep_drop"]:
+					mf.set_shader_parameter(k, terrain.material.get_shader_parameter(k))
+
+## Flou de profondeur (accueil, Ciné Studio) : il lit le tampon de profondeur, le fond y reste alors.
+func _dof_active() -> bool:
+	if not is_inside_tree():
+		return false
+	var cam := get_viewport().get_camera_3d()
+	var at: CameraAttributes = cam.attributes if cam != null else null
+	if at == null:
+		at = get_world_3d().camera_attributes
+	var pr := at as CameraAttributesPractical
+	return pr != null and (pr.dof_blur_far_enabled or pr.dof_blur_near_enabled)
 
 func apply_settings() -> void:
 	build_mesh(int(Settings.get_q("ocean_detail")))
@@ -277,6 +303,10 @@ func apply_settings() -> void:
 	mat.set_shader_parameter("fx_on", 1.0 if Settings.fx() else 0.0)
 
 func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
+	var dof := _dof_active()
+	if dof != _dof:
+		_dof = dof
+		update_waves()
 	# pas d'accrochage à une grille : le maillage radial ne tombe jamais sur les mêmes points
 	# des vagues, chaque saut de 2 m faisait sauter toute la mer (impression de mer à 2 fps)
 	global_position = Vector3(cam_pos.x, 0.0, cam_pos.z)

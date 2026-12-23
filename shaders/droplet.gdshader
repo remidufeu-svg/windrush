@@ -11,6 +11,7 @@ uniform vec3 tint : source_color = vec3(0.86, 0.94, 0.97);
 uniform vec3 sky_col : source_color = vec3(0.82, 0.88, 0.92);
 
 varying float v_seed;
+varying float v_cd;   // distance caméra : fondu des gouttes qui frôlent l'objectif
 
 void vertex() {
 	vec3 axis = normalize(MODEL_MATRIX[1].xyz + vec3(0.0, 1e-4, 0.0));
@@ -30,6 +31,7 @@ void vertex() {
 	vec3 wp = center + side * VERTEX.x * len + up * VERTEX.y * len;
 	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp, 1.0);
 	v_seed = fract(float(INSTANCE_ID) * 0.618034);
+	v_cd = distance(CAMERA_POSITION_WORLD, center);
 }
 
 void fragment() {
@@ -57,5 +59,5 @@ void fragment() {
 	// plus visibles : gouttes blanchies (eau aérée), bord plus net
 	col = mix(col, vec3(0.93, 0.96, 0.98), 0.22);
 	ALBEDO = col;
-	ALPHA = mask * COLOR.a * mix(0.6, 0.95, rim);
+	ALPHA = mask * COLOR.a * mix(0.6, 0.95, rim) * smoothstep(0.6, 2.5, v_cd);
 }

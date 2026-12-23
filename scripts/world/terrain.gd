@@ -17,13 +17,21 @@ const DK := preload("res://scripts/world/dakala.gd")
 const HK := preload("res://scripts/world/hookoka.gd")
 const FR := preload("res://scripts/world/frenetrat.gd")
 ## Porz Gwenn (4e map, Port-Blanc) : map précalculée, données et scène dans maps/porz_gwenn.
-const PG := preload("res://scripts/world/porz.gd")
+## Bretagne (5e map, 23 déc.) : même famille (is_porz() vrai), mêmes fonctions dans bretagne.gd ; PG pointe
+## sur les données de la map en cours.
+const PG_PORZ := preload("res://scripts/world/porz.gd")
+const PG_BRETAGNE := preload("res://scripts/world/bretagne.gd")
+static var PG = PG_PORZ
+static var _br := false
 const MAP_CFG := "user://map.cfg"
-const MAP_NAMES := {"dakala": "Dakala", "hookoka": "Hookoka", "porz_gwenn": "Port Gwen"}
+const MAP_NAMES := {"dakala": "Dakala", "hookoka": "Hookoka", "porz_gwenn": "Port Gwen", "bretagne": "Bretagne"}
 ## Map par défaut (démarrage, accueil, sauvegarde absente ou périmée, modes à map imposée).
-const DEFAULT_MAP := "porz_gwenn"
+const DEFAULT_MAP := "bretagne"
 ## Maps visibles mais verrouillées (cadenas dans le menu) : futures extensions.
 const LOCKED_MAPS := []
+## Maps retirées du jeu (remi 23 déc. : la Bretagne remplace Port Gwen) : fichiers gardés, encore chargeables
+## par les outils (_set_id), mais ni dans le menu ni par une ancienne sauvegarde (repli sur DEFAULT_MAP).
+const RETIRED_MAPS := ["porz_gwenn", "hookoka", "dakala"]
 static var map_id := ""
 static var _dk := false
 static var _hk := false
@@ -46,13 +54,13 @@ static func load_choice() -> void:
 
 ## Map jouable depuis le menu : connue et pas verrouillée.
 static func is_playable(id: String) -> bool:
-	return MAP_NAMES.has(id) and not LOCKED_MAPS.has(id)
+	return MAP_NAMES.has(id) and not LOCKED_MAPS.has(id) and not RETIRED_MAPS.has(id)
 
 static func is_locked(id: String) -> bool:
 	return LOCKED_MAPS.has(id)
 
 static func set_map(id: String) -> void:
-	_set_id(id)
+	_set_id(id if is_playable(id) else DEFAULT_MAP)
 	var cf := ConfigFile.new()
 	cf.set_value("map", "id", map_id)
 	cf.save(MAP_CFG)
@@ -61,9 +69,18 @@ static func _set_id(id: String) -> void:
 	map_id = id if MAP_NAMES.has(id) else DEFAULT_MAP
 	_dk = map_id == "dakala"
 	_hk = map_id == "hookoka"
-	_pg = map_id == "porz_gwenn"
+	_br = map_id == "bretagne"
+	_pg = map_id == "porz_gwenn" or _br
+	PG = PG_BRETAGNE if _br else PG_PORZ
 	# image de la mer (fond, côte, vagues de bord) : Porz Gwenn est plus grande (pas de 8 m)
-	if _pg:
+	if _br:
+		X0 = -2332.0
+		X1 = 2332.0
+		Z0 = -1452.0
+		Z1 = 1452.0
+		DEPTH_W = 584
+		DEPTH_H = 364
+	elif _pg:
 		X0 = -1736.0
 		X1 = 1736.0
 		Z0 = -2296.0
@@ -88,6 +105,9 @@ static func is_hookoka() -> bool:
 ## Porz Gwenn : côte de granit bretonne, îles, mouillages (scripts/world/porz.gd).
 static func is_porz() -> bool:
 	return _pg
+
+static func is_bretagne() -> bool:
+	return _br
 
 static func map_name() -> String:
 	if map_id == "":
@@ -578,7 +598,7 @@ func _generate() -> void:
 var porz_scene: Node3D
 
 func _build_porz() -> void:
-	var d := PG.data()
+	var d: Resource = PG.data()
 	if d == null:
 		return
 	depth_img = d.get_meta("depth")
@@ -601,7 +621,7 @@ func _build_porz() -> void:
 		if key in ["veg_trees", "veg_bush", "shore_blocks", "veg_mass", "veg_oyat", "veg_debris", "rocks_coast", "all"]:
 			_porz_veg())
 	# matériau partagé par tous les morceaux du relief (caustiques, soleil, deep_cut : main, ocean)
-	material = load("res://maps/porz_gwenn/porz_terrain.tres")
+	material = load("res://maps/bretagne/bretagne_terrain.tres" if _br else "res://maps/porz_gwenn/porz_terrain.tres")
 	_porz_shore_fx()
 	Settings.changed.connect(func(key: String) -> void:
 		if key == "photo_fx" or key == "all":
@@ -610,8 +630,8 @@ func _build_porz() -> void:
 ## Port Gwen : laisse de mer et flaques de marée basse (porz_shore.gdshaderinc), coupées par photo_fx.
 func _porz_shore_fx() -> void:
 	var k := 1.0 if Settings.fx() else 0.0
-	for nm in ["porz_terrain", "porz_rock"]:
-		var m := load("res://maps/porz_gwenn/%s.tres" % nm) as ShaderMaterial
+	for nm in (PG_BRETAGNE.MATS if _br else ["porz_terrain", "porz_rock"]):
+		var m := load(("res://maps/bretagne/%s.tres" if _br else "res://maps/porz_gwenn/%s.tres") % nm) as ShaderMaterial
 		if m != null:
 			m.set_shader_parameter("shore_fx", k)
 
@@ -1142,11 +1162,14 @@ func _build_far_hk() -> void:
 	var z1 := HK.FAR_C.y + 4200.0
 	var nx := int((x1 - x0) / step) + 1
 	var nz := int((z1 - z0) / step) + 1
+	# exagération verticale propre à la map (map_look.gd far_vscale) : relief plus grandiose
+	var vscale := float(MAP_LOOK.of(map_id).get("far_vscale", 1.0))
 	var hs := PackedFloat32Array()
 	hs.resize(nx * nz)
 	for j in nz:
 		for i in nx:
-			hs[j * nx + i] = HK.far_height(x0 + i * step, z0 + j * step)
+			var fh := HK.far_height(x0 + i * step, z0 + j * step)
+			hs[j * nx + i] = fh * vscale if fh > 0.0 else fh
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	verts.resize(nx * nz)
@@ -1203,13 +1226,25 @@ func _far_material() -> ShaderMaterial:
 		mat.set_shader_parameter("paint_tex", load(FAR_TEX))
 		mat.set_shader_parameter("paint_rect", FAR_TEX_RECT)
 		mat.set_shader_parameter("paint_k", 1.0)
+	# réglages de la montagne propres à la map (map_look.gd, clé "mount")
+	var mt: Dictionary = MAP_LOOK.of(map_id).get("mount", {})
+	for k in mt:
+		if k != "haze_tint" and k != "haze_tint_k":
+			mat.set_shader_parameter(k, mt[k])
 	return mat
 
 ## Nuages accrochés aux sommets de la montagne lointaine (scripts/world/far_clouds.gd).
 const FAR_CLOUDS := preload("res://scripts/world/far_clouds.gd")
+const FAR_SYNC := preload("res://scripts/world/far_sync.gd")
+const MAP_LOOK := preload("res://scripts/world/map_look.gd")
 
 func _add_far_clouds(far_mat: Material, xf := Transform3D.IDENTITY) -> void:
-	# 19 déc. (remi) : bancs de nuages accrochés à la montagne lointaine retirés
+	# 19 déc. (remi) : bancs de nuages accrochés à la montagne lointaine retirés. 22 déc. : le
+	# matériau reste branché sur le ciel (far_sync.gd : couleurs, brume, soleil, nuages devant la montagne)
+	if not has_node("FarSync"):
+		var fs := FAR_SYNC.new()
+		add_child(fs)
+		fs.setup(far_mat as ShaderMaterial)
 	return
 	var fc := FAR_CLOUDS.new()
 	fc.name = "FarClouds"

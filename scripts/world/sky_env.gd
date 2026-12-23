@@ -1,5 +1,6 @@
 class_name SkyEnv
 extends Node3D
+const CLOUD_DRIFT_K := 0.00004   # vitesse des nuages par m/s de vent (avant : 0.0004)
 ## Soleil d'après-midi breton, ciel et brume, réglages d'environnement (tous désactivables).
 
 var env: Environment
@@ -17,6 +18,9 @@ var sky_mat: ShaderMaterial
 const SH_SKY := preload("res://shaders/sky.gdshader")
 const SH_SKY_HQ := preload("res://shaders/sky_hq.gdshader")
 const CloudShadow := preload("res://scripts/world/cloud_shadow.gd")
+## Réglages de couleur et de lumière PAR MAP (scripts/world/map_look.gd) : neutres par défaut
+const MapLook := preload("res://scripts/world/map_look.gd")
+var _look: Dictionary = MapLook.DEFAULT
 var _hq := false
 
 ## Bruit 3D périodique pour les nuages (forme ou érosion). Généré une fois au chargement.
@@ -128,7 +132,7 @@ func build() -> void:
 	world_env.environment = env
 	cam_attr = CameraAttributesPractical.new()
 	cam_attr.auto_exposure_scale = AE_LUM
-	cam_attr.auto_exposure_speed = 0.9
+	cam_attr.auto_exposure_speed = 0.4   # 22 déc. : plus lent, l'exposition ne pompe plus quand on tourne vers le soleil
 	# sensibilités en « ISO » : luminance bornée = sensibilité x 12,5 / 100 / exposure_sensitivity (100)
 	cam_attr.auto_exposure_min_sensitivity = AE_LUM / AE_RANGE * 800.0
 	cam_attr.auto_exposure_max_sensitivity = AE_LUM * AE_RANGE * 800.0
@@ -152,21 +156,21 @@ const MOMENTS := [
 	{"name": "Après-midi", "el": 27.0, "az": 215.0, "sun": Color(1.0, 0.92, 0.8), "e": 1.0,
 		"zen": Color(0.3, 0.47, 0.68), "hor": Color(0.72, 0.78, 0.82), "glow": Color(0, 0, 0),
 		"cl": Color(1.0, 0.98, 0.95), "cs": Color(0.52, 0.57, 0.65), "amb": 1.0, "exp": 1.0},
-	{"name": "Lever du soleil", "el": 4.0, "az": 100.0, "sun": Color(1.0, 0.6, 0.36), "e": 0.95,
-		"zen": Color(0.24, 0.33, 0.52), "hor": Color(0.92, 0.7, 0.6), "glow": Color(0.9, 0.42, 0.22),
-		"cl": Color(1.0, 0.72, 0.6), "cs": Color(0.36, 0.35, 0.46), "amb": 0.62, "exp": 1.12},
+	{"name": "Lever du soleil", "el": 4.0, "az": 100.0, "sun": Color(1.0, 0.68, 0.38), "e": 0.95,
+		"zen": Color(0.18, 0.34, 0.62), "hor": Color(0.96, 0.76, 0.5), "glow": Color(0.95, 0.5, 0.12),
+		"cl": Color(1.0, 0.8, 0.5), "cs": Color(0.36, 0.33, 0.32), "amb": 0.62, "exp": 1.12},
 	{"name": "Matin", "el": 20.0, "az": 125.0, "sun": Color(1.0, 0.88, 0.74), "e": 0.95,
 		"zen": Color(0.3, 0.46, 0.7), "hor": Color(0.76, 0.8, 0.84), "glow": Color(0.25, 0.14, 0.06),
 		"cl": Color(1.0, 0.95, 0.9), "cs": Color(0.5, 0.54, 0.64), "amb": 0.9, "exp": 1.02},
 	{"name": "Midi", "el": 58.0, "az": 185.0, "sun": Color(1.0, 0.97, 0.93), "e": 1.08,
 		"zen": Color(0.24, 0.44, 0.72), "hor": Color(0.7, 0.78, 0.84), "glow": Color(0, 0, 0),
 		"cl": Color(1.0, 1.0, 0.98), "cs": Color(0.55, 0.6, 0.68), "amb": 1.05, "exp": 0.96},
-	{"name": "Coucher du soleil", "el": 4.5, "az": 250.0, "sun": Color(1.0, 0.52, 0.26), "e": 1.05,
-		"zen": Color(0.2, 0.3, 0.52), "hor": Color(0.95, 0.66, 0.48), "glow": Color(1.0, 0.42, 0.16),
-		"cl": Color(1.0, 0.7, 0.55), "cs": Color(0.42, 0.32, 0.4), "amb": 0.6, "exp": 1.12},
-	{"name": "Heure bleue", "el": -3.0, "az": 262.0, "sun": Color(0.95, 0.45, 0.4), "e": 0.18,
-		"zen": Color(0.09, 0.14, 0.3), "hor": Color(0.48, 0.44, 0.56), "glow": Color(0.55, 0.24, 0.16),
-		"cl": Color(0.95, 0.55, 0.55), "cs": Color(0.2, 0.2, 0.3), "amb": 0.5, "exp": 1.45},
+	{"name": "Coucher du soleil", "el": 4.5, "az": 250.0, "sun": Color(1.0, 0.7, 0.3), "e": 1.05,
+		"zen": Color(0.12, 0.32, 0.66), "hor": Color(0.98, 0.72, 0.34), "glow": Color(1.0, 0.52, 0.06),
+		"cl": Color(1.0, 0.78, 0.38), "cs": Color(0.36, 0.31, 0.28), "amb": 0.6, "exp": 1.12},
+	{"name": "Heure bleue", "el": -3.0, "az": 262.0, "sun": Color(0.95, 0.5, 0.35), "e": 0.18,
+		"zen": Color(0.09, 0.14, 0.3), "hor": Color(0.46, 0.46, 0.54), "glow": Color(0.55, 0.28, 0.12),
+		"cl": Color(0.95, 0.62, 0.45), "cs": Color(0.2, 0.2, 0.28), "amb": 0.5, "exp": 1.45},
 ]
 var mo: Dictionary = MOMENTS[0]
 
@@ -327,11 +331,17 @@ func set_mist(m: float) -> void:
 
 func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	_last_w = Vector3(cover, p_dark, rain)
+	_look = MapLook.of(Terrain.map_id)
 	if menu_mood:
 		# accueil : ciel dégagé, quelques cumulus, pas de pluie
 		cover = float(menu_dbg.get("cover", minf(cover, MENU_COVER)))
 		p_dark = float(menu_dbg.get("dark", minf(p_dark, 0.04)))
 		rain = float(menu_dbg.get("rain", 0.0))
+	# 23 déc. : intensité de gros temps continue (15 -> 35 nds) : le ciel se charge même sans palier de météo
+	var sk := 0.0 if menu_mood else Settings.storm_look()
+	if sk > 0.0:
+		cover = maxf(cover, 0.45 + 0.55 * sk)
+		p_dark = maxf(p_dark, 0.6 * sk)
 	dark = p_dark
 	# même par tempête le ciel reste lisible : on n'assombrit qu'aux trois quarts
 	var d := p_dark * 0.72
@@ -341,19 +351,21 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	# gros temps (16 déc., photoréalisme) : comme sur une vraie photo de tempête, le ciel reste
 	# plus clair que la mer à l'horizon (brume lumineuse), le zénith seul est plombé
 	var zen: Color = mo.zen
-	sky_mat.set_shader_parameter("zenith", zen.lerp(Color(0.23, 0.25, 0.28) * lowk, d))
-	var hor: Color = mo.hor
+	var lk_: Dictionary = _look
+	sky_mat.set_shader_parameter("zenith", zen.lerp(Color(0.23, 0.25, 0.28) * lowk, d) * (lk_.zen_mul as Color))
+	var hor: Color = (mo.hor as Color) * (lk_.hor_mul as Color)
 	var hz := hor.lerp(Color(0.5, 0.52, 0.54) * lowk, d)
 	sky_mat.set_shader_parameter("horizon", hz)
 	sky_mat.set_shader_parameter("below", (hor * Color(0.47, 0.54, 0.57)).lerp(Color(0.27, 0.29, 0.3) * lowk, d))
 	var cl: Color = mo.cl
 	var cs: Color = mo.cs
-	sky_mat.set_shader_parameter("cloud_lit", cl.lerp(Color(0.5, 0.52, 0.55) * lowk, d))
-	sky_mat.set_shader_parameter("cloud_shade", cs.lerp(Color(0.19, 0.2, 0.22) * lowk, d))
+	sky_mat.set_shader_parameter("cloud_lit", cl.lerp(Color(0.5, 0.52, 0.55) * lowk, d) * (lk_.cloud_lit_mul as Color))
+	sky_mat.set_shader_parameter("cloud_shade", cs.lerp(Color(0.19, 0.2, 0.22) * lowk, d) * (lk_.cloud_shade_mul as Color))
 	var gl: Color = mo.glow
-	sky_mat.set_shader_parameter("sun_glow", gl * clampf(1.0 - d * 1.1, 0.0, 1.0))
+	sky_mat.set_shader_parameter("sun_glow", gl * clampf(1.0 - d * 1.1, 0.0, 1.0) * float(lk_.sun_glow_k))
 	sky_mat.set_shader_parameter("sun_vis", clampf(1.0 - d * 1.25, 0.0, 1.0))
 	sky_mat.set_shader_parameter("rain", rain)
+	sky_mat.set_shader_parameter("cloud_speed", CLOUD_DRIFT_K * minf(Settings.wind_ms(), 20.0) * (1.0 + 0.3 * sk))
 	var clear := clampf(1.0 - d * 1.25, 0.0, 1.0)
 	_clear = clear
 	_apply_light()
@@ -368,31 +380,41 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 		env.fog_depth_end = lerpf(env.fog_depth_end, 420.0, murk)
 		env.fog_depth_curve = lerpf(env.fog_depth_curve, 1.0, murk)
 		env.fog_light_color = hz.lerp(Color(0.45, 0.47, 0.48) * lowk, murk * 0.4)
-	if Terrain.is_porz() and murk <= 0.0:
-		# Porz Gwenn : perspective aérienne, les îles lointaines bleuissent et pâlissent
-		env.fog_light_color = env.fog_light_color.lerp(Color(0.6, 0.7, 0.82), 0.4 * clear)
-		env.fog_depth_begin = minf(env.fog_depth_begin, 140.0)
-		env.fog_depth_end = minf(env.fog_depth_end, 3000.0)
-		env.fog_depth_curve = minf(env.fog_depth_curve, 1.3)
-		env.fog_aerial_perspective = 0.6
-	elif Terrain.is_dakala() and murk <= 0.0:
-		# Dakala (19 déc., remi : le lointain était bizarre) : voile de poussière chaud qui
-		# monte progressivement, au lieu d'un brouillard de ciel et d'un volume qui s'arrête net
-		env.fog_light_color = env.fog_light_color.lerp(Color(0.78, 0.72, 0.62) * lowk, 0.35 * clear)
-		env.fog_depth_begin = minf(env.fog_depth_begin, 120.0)
-		env.fog_depth_end = minf(env.fog_depth_end, 4200.0)
-		env.fog_depth_curve = 1.25
-		env.fog_aerial_perspective = 0.55
-	else:
-		env.fog_aerial_perspective = 0.5
-	if Terrain.is_dakala():
-		env.volumetric_fog_density = 0.0006   # le volume (220 m) dessinait une frontière visible au loin
+	# brume propre à la map (MapLook : porz_gwenn = perspective aérienne bleue, dakala = voile de poussière)
+	if murk <= 0.0:
+		var ft: float = float(lk_.fog_tint_k)
+		if ft > 0.0:
+			var tc: Color = lk_.fog_tint
+			if bool(lk_.fog_tint_low):
+				tc = tc * lowk
+			env.fog_light_color = env.fog_light_color.lerp(tc, ft * clear)
+		if float(lk_.fog_begin_max) >= 0.0:
+			env.fog_depth_begin = minf(env.fog_depth_begin, float(lk_.fog_begin_max))
+		if float(lk_.fog_end_max) >= 0.0:
+			env.fog_depth_end = minf(env.fog_depth_end, float(lk_.fog_end_max))
+		if float(lk_.fog_curve) >= 0.0:
+			# fog_curve_set : valeur fixée (Dakala) ; sinon plafond (Port Gwen)
+			if bool(lk_.fog_curve_set):
+				env.fog_depth_curve = float(lk_.fog_curve)
+			else:
+				env.fog_depth_curve = minf(env.fog_depth_curve, float(lk_.fog_curve))
+	if sk > 0.0:
+		# brume d'eau dans l'air : visibilité réduite au loin (-35 % à 35 nds), brume plus grise
+		env.fog_depth_begin *= lerpf(1.0, 0.6, sk)
+		env.fog_depth_end *= lerpf(1.0, 0.65, sk)
+		env.fog_light_color = env.fog_light_color.lerp(Color(0.5, 0.53, 0.55) * lowk, 0.25 * sk)
+	env.fog_aerial_perspective = float(lk_.fog_aerial) if murk <= 0.0 else 0.5
+	if float(lk_.vol_density) >= 0.0:
+		env.volumetric_fog_density = float(lk_.vol_density)
 	env.fog_sun_scatter = lerpf(0.0, 0.25, clear)
-	env.glow_intensity = lerpf(0.25, 0.38, clear)
+	_glow_base = lerpf(0.25, 0.38, clear)
 	if menu_mood and not menu_dbg.is_empty():
-		env.glow_intensity *= float(menu_dbg.get("glow_k", 1.0))
+		_glow_base *= float(menu_dbg.get("glow_k", 1.0))
+	env.glow_intensity = _glow_base * float(Looks.cur().glow)
 
 var _clear := 1.0
+## Halo de base selon la météo, avant le multiplicateur du style d'image.
+var _glow_base := 0.35
 var _light_t := 0.0
 ## Force de la percée de soleil en cours (0..1), lue par la mer et le post.
 var _break := 0.0
@@ -423,24 +445,36 @@ func _apply_light() -> void:
 		brk = 0.0   # sans effets : pas de percées de soleil
 	_break = brk
 	var lit := clampf(clear + brk * 0.75, 0.0, 1.0)
-	sun.light_energy = lerpf(0.95, 1.7, pow(lit, 0.8)) * float(mo.e)
+	var lk_: Dictionary = _look
+	sun.light_energy = lerpf(0.95, 1.7, pow(lit, 0.8)) * float(mo.e) * float(lk_.sun_k)
 	var sc: Color = mo.sun
-	sun.light_color = (Color(0.82, 0.86, 0.92) * sc.lerp(Color(1, 1, 1), 0.5)).lerp(sc, lit)
+	sun.light_color = (Color(0.82, 0.86, 0.92) * sc.lerp(Color(1, 1, 1), 0.5)).lerp(sc, lit) * (lk_.sun_mul as Color)
 	sun.shadow_opacity = lerpf(0.6, 1.0, lit)
 	# percée : disque du soleil moins voilé -> ombres plus nettes
 	sun.light_angular_distance = lerpf(1.4, 0.6, lit)
 	# soleil sous l'horizon (heure bleue) : pas d'ombres portées
 	sun.shadow_enabled = Settings.get_q("shadows") and float(mo.el) > 0.5
 	# moins de lumière d'ambiance : c'est le contraste soleil / ombre qui donne du relief
-	env.ambient_light_energy = lerpf(0.72, 0.92, lit) * float(mo.amb)
-	env.tonemap_exposure = lerpf(1.22, 1.0, lit) * float(mo.exp)
+	env.ambient_light_energy = lerpf(0.72, 0.92, lit) * float(mo.amb) * float(lk_.amb_k)
+	# style d'image du joueur (Looks) : tonemap, exposition, étalonnage et halo, sans passe en plus
+	var lk: Dictionary = Looks.cur()
+	env.tonemap_mode = int(lk.tm)
+	env.tonemap_white = float(lk.tw)
+	env.tonemap_exposure = lerpf(1.22, 1.0, lit) * float(mo.exp) * float(lk.exp) * float(lk_.exp_k)
+	env.glow_intensity = _glow_base * float(lk.glow) * float(lk_.glow_k)
 	env.adjustment_enabled = true
 	# réglages d'image du joueur (Réglages > Graphismes > Image) : multiplient l'étalonnage météo,
 	# ils ne le remplacent pas (actifs même en mode « sans effets »)
-	env.adjustment_brightness = clampf(float(Settings.q.get("img_brightness", 1.0)), 0.5, 1.6)
-	env.adjustment_contrast = lerpf(1.14, 1.06, clear) * clampf(float(Settings.q.get("img_contrast", 1.0)), 0.5, 1.6)
+	env.adjustment_brightness = clampf(float(Settings.q.get("img_brightness", 1.0)), 0.5, 1.6) * float(lk.e_b) * float(lk_.bright)
+	env.adjustment_contrast = lerpf(1.14, 1.06, clear) * clampf(float(Settings.q.get("img_contrast", 1.0)), 0.5, 1.6) * float(lk.e_c) * float(lk_.contrast)
 	# gros temps : couleurs posées (voiles moins criardes), pas de sursaturation
-	env.adjustment_saturation = lerpf(0.98, 1.02, clear) * clampf(float(Settings.q.get("img_saturation", 1.0)), 0.0, 1.8)
+	env.adjustment_saturation = lerpf(0.98, 1.02, clear) * clampf(float(Settings.q.get("img_saturation", 1.0)), 0.0, 1.8) * float(lk.e_s) * float(lk_.sat)
+	# 23 déc. gros temps : lumière plus grise et plus contrastée (jusqu'à -12 % de saturation, +10 % de contraste à 35 nds)
+	var stk := Settings.storm_look()
+	if stk > 0.0:
+		env.adjustment_saturation *= 1.0 - 0.12 * stk
+		env.adjustment_contrast *= 1.0 + 0.10 * stk
+		sun.light_color = sun.light_color.lerp(Color(0.84, 0.87, 0.92) * sun.light_color.v, 0.3 * stk)
 	if menu_mood and not menu_dbg.is_empty():
 		# debug de l'accueil : multiplicateurs par-dessus l'étalonnage
 		sun.light_energy *= float(menu_dbg.get("sun_k", 1.0))
@@ -476,5 +510,8 @@ func apply_settings() -> void:
 			sky_mat.set_shader_parameter(k, keep[k])
 	sky_mat.set_shader_parameter("cloud_steps", 80 if hq else 64)
 	sky_mat.set_shader_parameter("wind_dir", Settings.wind_to_dir())
-	sky_mat.set_shader_parameter("cloud_speed", 0.0004 * Settings.wind_ms())
+	# 22 dec. (remi : "les nuages vont beaucoup trop vite") : /10, vent plafonne a 20 m/s.
+	# Derive = 0,53 x vent (10 m/s de vent -> ~5 m/s de nuage). Reglage : CLOUD_DRIFT_K en haut du fichier.
+	# 23 déc. : un peu plus vite par gros temps (+30 % à 35 nds) en plus du vent
+	sky_mat.set_shader_parameter("cloud_speed", CLOUD_DRIFT_K * minf(Settings.wind_ms(), 20.0) * (1.0 + 0.3 * Settings.storm_look()))
 	_apply_light()

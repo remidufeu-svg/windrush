@@ -17,6 +17,9 @@ uniform sampler2D cloud_noise : filter_linear_mipmap, repeat_enable;   // carte 
 uniform sampler3D cloud_shape : filter_linear, repeat_enable;          // forme 3D (fbm)
 uniform sampler3D cloud_detail : filter_linear, repeat_enable;         // érosion (bulles de Worley)
 
+uniform float edge_detail : hint_range(0.0, 1.0) = 1.0;   // 3e octave d'érosion (frisure des bords)
+uniform float billow : hint_range(0.0, 1.0) = 1.0;   // gros choux-fleurs (creux entre les bulles)
+uniform float interior : hint_range(0.0, 1.0) = 1.0;   // relief de densité à l'intérieur des nuages
 const float SIGMA = 18.0;   // extinction par km à densité 1
 
 float remap01(float x, float a, float b) {
@@ -25,14 +28,18 @@ float remap01(float x, float a, float b) {
 
 // Dérive des nuages avec le vent (même formule dans le ciel et sur la carte d'ombres).
 vec3 cloud_drift() {
-	vec2 w = wind_dir * TIME * cloud_speed / 0.075;
+	// wind_dir = direction VERS laquelle souffle le vent ; le champ est lu en p + drift, donc
+	// le motif avance dans le sens opposé au décalage : on le prend négatif.
+	vec2 w = -wind_dir * TIME * cloud_speed / 0.075;
 	return vec3(w.x, 0.0, w.y);
 }
 
-// Densité 0..1 au point p (km, monde). detail = érosion fine des bords (inutile pour les
-// rayons d'ombre lointains).
 // Densité grossière (carte météo + forme, sans érosion) : sert au test d'entrée, aux rayons
 // d'ombre et à la carte d'ombres. hh reçoit la hauteur relative dans la couche.
+// 23 dec. (remi : "nuages grossiers, forme trop simple") : types de nuages par zone (carte de
+// type basse fréquence) : strato-cumulus étirés par le vent en rouleaux, cumulus classiques,
+// cumulus congestus hauts ; déformation de domaine (formes non répétitives), cisaillement du
+// vent (les sommets penchent sous le vent), 2e octave de forme (lobes moyens).
 float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	float lay = max(cloud_top - cloud_base, 0.05);
 	float h = (p.y - cloud_base) / lay;
@@ -47,41 +54,94 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	if (cvg <= 0.002) return 0.0;
 	// hauteur de la colonne : les gros amas montent en cumulus, les petits restent plats ;
 	// par ciel de tempête tout est bas et plat
-	float tall = mix(0.26, 1.0, cvg * cvg);
+	float wm2 = textureLod(cloud_noise, q.xz * 0.11 + vec2(0.37, 0.61), 0.0).r;   // variété des hauteurs : tours et plats
+	// type de nuage par grande zone (~15 km) : 0 strato-cumulus plat, 0,5 cumulus, 1 congestus ;
+	// plus la couverture est forte plus le plat domine, la tempête est toute plate
+	float ty = textureLod(cloud_noise, q.xz * 0.014 + vec2(0.71, 0.23), 0.0).r;
+	ty = clamp((ty - 0.5) * 2.2 + 0.5, 0.0, 1.0);
+	ty = ty - 0.35 * smoothstep(0.55, 0.95, cover) + 0.18 * (1.0 - smoothstep(0.1, 0.45, cover));
+	ty = mix(ty, 0.0, cloud_dark);
+	float flat_k = 1.0 - smoothstep(0.2, 0.5, ty);     // strato-cumulus
+	float tow_k = smoothstep(0.6, 0.92, ty);           // congestus
+	float tall = mix(0.22, 1.0, cvg * cvg) * mix(0.55, 1.25, smoothstep(0.25, 0.75, wm2));
+	tall = mix(tall, 0.34, flat_k) * mix(1.0, 1.35, tow_k);
+	tall = min(tall, 1.0);
 	tall = mix(tall, mix(0.3, 0.55, wm), cloud_dark);
 	// profil vertical : base plate et nette, sommet arrondi
-	float prof = smoothstep(0.0, 0.05, h) * (1.0 - smoothstep(tall * 0.45, tall, h));
+	float prof = smoothstep(0.0, 0.05, h) * (1.0 - smoothstep(tall * 0.35, tall, h));
 	// nappe de stratocumulus par temps couvert
 	float strat = smoothstep(0.62, 0.95, cover);
 	prof = max(prof, strat * smoothstep(0.0, 0.035, h) * (1.0 - smoothstep(mix(0.2, 0.45, cloud_dark), mix(0.45, 0.9, cloud_dark), h)));
-	// forme : fbm 3D ; seuil remonté par (1 - couverture), rampe douce (bords fondus : la passe
-	// basse résolution du ciel ne supporte pas les bords durs)
-	float shp = textureLod(cloud_shape, q * vec3(0.19, 0.27, 0.19), 0.0).r;
+	// cisaillement : les sommets penchent sous le vent (jusqu'à ~450 m), irrégulièrement
+	vec2 wd = normalize(wind_dir + vec2(1e-4));
+	vec2 off = -wd * (h * h * (0.25 + 0.2 * wm2)) * mix(1.0, 0.4, flat_k);
+	q.xz += off;
+	// déformation de domaine basse fréquence : casse la régularité des lobes, formes organiques
+	// (2 cartes 2D déjà lues : aucune lecture 3D de plus)
+	q.xz += vec2(wm2 - 0.5, 0.5 - wm) * 1.3;
+	// étirement le long du vent pour les strato-cumulus (rouleaux) : on compresse la fréquence
+	// de la forme dans le sens du vent
+	float along = dot(q.xz, wd);
+	float across = dot(q.xz, vec2(-wd.y, wd.x));
+	along *= mix(1.0, 0.42, flat_k * (1.0 - 0.6 * cloud_dark));
+	across *= mix(1.0, 1.3, flat_k);
+	q.xz = wd * along + vec2(-wd.y, wd.x) * across;
+	// forme : fbm 3D ; seuil remonté par (1 - couverture). Une 2e lecture à fréquence double
+	// ajoute des lobes moyens (les gros nuages ne sont plus de simples blobs lisses)
+	float shp = textureLod(cloud_shape, q * vec3(0.27, 0.36, 0.27), 0.0).r;
+	float shp2 = textureLod(cloud_shape, q * vec3(0.62, 0.8, 0.62) + vec3(0.19, 0.5, 0.33), 0.0).r;
+	shp = mix(shp, shp2, 0.34 + 0.12 * tow_k);
+	shp = clamp((shp - 0.5) * 1.18 + 0.5, 0.0, 1.0);
 	float sd = shp * prof;
-	float t0 = mix(0.62, 0.3, cvg) - 0.16 * cloud_dark;
-	float d = smoothstep(t0, t0 + 0.36, sd);
+	float t0 = mix(0.62, 0.3, cvg) - 0.16 * cloud_dark - 0.05 * flat_k;
+	float d = smoothstep(t0, t0 + 0.12, sd);
 	// densité : plus forte au coeur bas, plus légère vers le sommet
 	d *= mix(0.7, 1.0, smoothstep(0.0, 0.2, h)) * mix(1.0, 0.65, smoothstep(0.45, 1.0, h));
-	return d;
+	return d * 0.8;
 }
 
 // Érosion fine des bords (bulles de Worley) appliquée à une densité grossière d > 0.
-float cloud_erode(vec3 p, vec3 drift, float d, float h) {
+// 3 octaves : bulles de ~300 m (gros choux-fleurs), ~100 m (grumeaux), ~35 m (frisure des
+// bords, visible surtout sur les nuages bas et proches). Les sommets gardent les bulles
+// (aspect cumulus), les bases s'effilochent entre les bulles.
+// texel = taille (km) d'un texel de la passe nuages à la distance du pas : les octaves d'érosion
+// plus fines que ~3 texels sont fondues (sinon crénelage = grain en écailles). 0 = pleine finesse.
+float cloud_erode(vec3 p, vec3 drift, float d, float h, float cd_texel) {
 	vec3 q = p + drift;
+	// l'érosion suit le cisaillement (sommets penchés) et se déforme avec un bruit moyen : les
+	// bulles ne forment plus un réseau régulier, les bords s'effilochent en volutes
+	vec2 wd = normalize(wind_dir + vec2(1e-4));
+	q.xz -= wd * (h * h * 0.3);
+	q += vec3(sin(q.z * 3.1 + q.y * 2.3), 0.0, cos(q.x * 2.7 - q.y * 1.9)) * (0.05 * edge_detail);
+	// gros choux-fleurs (~600 m) : creux nets entre les bulles, surtout vers le sommet
+	float det0 = textureLod(cloud_detail, q * vec3(0.4, 0.55, 0.4) + vec3(0.13), 0.0).r;
 	float det = textureLod(cloud_detail, q * vec3(0.8, 1.1, 0.8), 0.0).r;   // 1 au centre des bulles
-	// base : bords effilochés (entre les bulles) ; sommets : choux-fleurs (les bulles restent)
-	float er_n = mix(det, 1.0 - det, smoothstep(0.0, 0.3, h));
-	// seconde octave plus fine : grumeaux visibles de près (nuages bas, tempête)
-	float det2 = textureLod(cloud_detail, q * vec3(2.7, 3.5, 2.7) + vec3(0.37), 0.0).r;
-	er_n = mix(er_n, 1.0 - det2, 0.3);
-	float er = mix(0.24, 0.46, h) * (1.0 + 0.3 * cloud_dark);
-	return remap01(d, er_n * er, 1.0);
+	det0 = clamp((det0 - 0.5) * 1.8 + 0.5, 0.0, 1.0);
+	det = clamp((det - 0.5) * 1.8 + 0.5, 0.0, 1.0);
+	float tops = smoothstep(0.0, 0.3, h);
+	float er_n = mix(det, 1.0 - det, tops);
+	er_n = mix(er_n, 1.0 - det0, 0.5 * tops * billow);
+	float f2 = 1.0 - smoothstep(0.004, 0.018, cd_texel);   // octave ~80 m
+	float f3 = 1.0 - smoothstep(0.0015, 0.006, cd_texel);  // octave ~30 m
+	float f1 = 1.0 - smoothstep(0.03, 0.09, cd_texel);     // octave ~275 m
+	float det2 = clamp((textureLod(cloud_detail, q * vec3(2.7, 3.5, 2.7) + vec3(0.37), 0.0).r - 0.5) * 2.0 + 0.5, 0.0, 1.0);
+	er_n = mix(er_n, 1.0 - det2, 0.34 * f2);
+	float det3 = textureLod(cloud_detail, q * vec3(7.3, 8.6, 7.3) + vec3(0.71), 0.0).r;
+	er_n = mix(er_n, 1.0 - det3, 0.10 * edge_detail * f3);
+	float er = mix(0.30, 0.88, pow(h, 0.7)) * (1.0 + 0.3 * cloud_dark);
+	float dd = min(remap01(d, er_n * er, 0.8) * 1.15, 1.0);
+	// relief intérieur : le coeur des bulles est plus dense que les creux, donc plus sombre en
+	// dessous et mieux ombré (auto-ombrage entre choux-fleurs)
+	return dd * mix(1.0, mix(0.22, 1.0, 1.0 - er_n), interior * tops);
 }
 
 // Densité 0..1 au point p (km, monde). detail = érosion fine des bords.
-float cloud_density(vec3 p, vec3 drift, bool detail) {
+float cloud_density_t(vec3 p, vec3 drift, bool detail, float texel) {
 	float h;
 	float d = cloud_coarse(p, drift, h);
-	if (detail && d > 0.0) d = cloud_erode(p, drift, d, h);
+	if (detail && d > 0.0) d = cloud_erode(p, drift, d, h, texel);
 	return d;
+}
+float cloud_density(vec3 p, vec3 drift, bool detail) {
+	return cloud_density_t(p, drift, detail, 0.0);
 }

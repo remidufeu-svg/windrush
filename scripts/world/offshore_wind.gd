@@ -45,12 +45,16 @@ static func buoys() -> Array:
 ## Pied des fondations pour les gerbes d'écume (rock_surf) : Vector4(x, z, rayon, sommet).
 func foam_rocks() -> Array:
 	var out: Array = []
-	for s in SPOTS:
+	for s in spots():
 		out.append(Vector4(s[0].x, s[0].y, 1.0, 3.9))
 	return out
 
 ## demi-largeur de la pale (m) selon la distance au moyeu, pas de 2 m (relevé sur le maillage)
 const CHORD := [0.40, 0.42, 0.44, 0.45, 0.45, 0.43, 0.40, 0.36, 0.30, 0.26, 0.22, 0.18, 0.12, 0.08]
+
+## Machines de la map en cours : [position, phase].
+static func spots() -> Array:
+	return Terrain.PG_BRETAGNE.turbines() if Terrain.is_bretagne() else SPOTS
 
 var turbines: Array = []         # [{pos, root, pivot, spin, theta, k, cd, prev}]
 var omega := 0.0
@@ -140,7 +144,7 @@ func _part(parent: Node3D, key: String, mat_key: String) -> void:
 func build(wind_from: Vector2) -> void:
 	yaw = atan2(wind_from.x, wind_from.y)
 	_yaw_target = yaw
-	for s in SPOTS:
+	for s in spots():
 		var root := Node3D.new()
 		root.position = Vector3(s[0].x, 0.0, s[0].y)
 		root.rotation.y = yaw
@@ -163,7 +167,7 @@ func build(wind_from: Vector2) -> void:
 ## Obstacles pour la planche (format Props.obstacles) : le mât et la fondation.
 func obstacles() -> Array:
 	var out: Array = []
-	for s in SPOTS:
+	for s in spots():
 		var p: Vector2 = s[0]
 		out.append([p, p + Vector2(0.01, 0.0), 0.7, MAST_TOP, "Contre le mât !"])
 	return out

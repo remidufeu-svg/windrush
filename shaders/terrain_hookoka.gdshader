@@ -147,7 +147,7 @@ void fragment() {
 
 	// --- fond : sable clair entre dalles de basalte, plus sombre en profondeur
 	vec3 floorc = mix(floor_col * (0.85 + 0.25 * n2), lava_col * 2.2 + algae_col * 0.6, rockv);
-	floorc *= 0.92 + 0.12 * sin(wp.x * 0.6 + n * 8.0) * (1.0 - rockv);
+	floorc *= 0.96 + 0.06 * n;   // pas de bandes sinusoïdales sur le fond
 
 	vec3 col = mix(lava, sand, sandv);
 	col = mix(col, grass, smoothstep(0.25, 0.6, grassv) * (1.0 - smoothstep(0.55, 0.8, slope)));
@@ -167,7 +167,7 @@ void fragment() {
 	}
 	ALBEDO = col * cloud_light(wp.xz);   // ombre des nuages
 	float rk = max(rockv, cliffk);
-	vec3 pn = normalize(wn + vec3(nd.x, 0.0, -nd.y) * 0.5 * (0.35 + 0.65 * near) + ndw * rk);
+	vec3 pn = normalize(wn + (vec3(nd.x, 0.0, -nd.y) * 0.5 * (0.35 + 0.65 * near) + ndw * rk) * (1.0 - under));
 	NORMAL = normalize((VIEW_MATRIX * vec4(pn, 0.0)).xyz);
 	ROUGHNESS = mix(mix(0.9, 0.3, wet * sandv), 0.45, lwet * rk * (1.0 - under));
 	SPECULAR = 0.35;

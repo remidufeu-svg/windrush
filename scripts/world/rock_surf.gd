@@ -56,6 +56,10 @@ func _collect() -> void:
 	if wf != null:
 		for r: Vector4 in wf.foam_rocks():
 			_add(r)
+	var par = props.get("parcours") if props else null
+	if par != null:
+		for r: Vector4 in par.foam_rocks():
+			_add(r)
 	# Porz Gwenn : les obstacles « rochers » sont les mêmes blocs que Terrain.rocks()
 	if props and not Terrain.is_porz():
 		for o in props.obstacles:

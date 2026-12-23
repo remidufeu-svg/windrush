@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode diffuse_burley, fog_disabled;
+#include "res://shaders/cloud_field.gdshaderinc"
 // Montagne volcanique lointaine de Hookoka : pentes vertes, arêtes plus sombres, roche sur les
 // pentes raides, bleuie par la distance (brume faite ici : le brouillard de profondeur du ciel
 // l'effacerait complètement à 4-6 km).
@@ -33,14 +34,19 @@ uniform float paint_k = 0.0;
 uniform float paint_sat = 0.85;
 uniform float paint_con = 1.3;
 uniform vec3 paint_tint : source_color = vec3(0.66, 0.84, 0.66);
-// sommets dans les nuages (même couleurs/couverture que le ciel, posées par far_clouds.gd)
+// Nuages DEVANT la montagne : le ciel est dessiné derrière la géométrie, donc un nuage plus proche
+// que le versant serait coupé net par la silhouette (il aurait l'air de traverser la montagne).
+// On refait ici la même couche (cloud_field.gdshaderinc, mêmes uniforms recopiés du ciel par
+// far_sync.gd) mais seulement entre la caméra et le fragment. Mêmes couleurs que le ciel.
 uniform vec3 cloud_lit : source_color = vec3(0.84, 0.86, 0.88);
 uniform vec3 cloud_shade : source_color = vec3(0.36, 0.4, 0.45);
-uniform float cover = 0.5;
+uniform vec3 zenith : source_color = vec3(0.25, 0.47, 0.72);
+uniform vec3 horizon : source_color = vec3(0.70, 0.79, 0.85);
+uniform vec3 sun_col : source_color = vec3(1.0, 0.95, 0.88);
 uniform float clouds_on = 1.0;
-uniform vec2 wind_dir = vec2(1.0, 0.0);
-uniform float wind_ms = 6.0;
-uniform float cloud_base = 550.0;
+uniform float sun_vis = 1.0;
+uniform float mist_len = 0.8;   // km : longueur du fondu des nuages contre le versant
+uniform float front_k : hint_range(0.0, 1.0) = 1.0;   // 0 coupe les nuages devant la montagne
 // terre rouge à nu sur les pentes raides (taches façon Na Pali)
 uniform vec3 soil_col : source_color = vec3(0.45, 0.2, 0.11);
 // roche brune des versants raides (falaises, parois des ravines)
@@ -78,6 +84,14 @@ float sun_shadow(vec3 p0, vec3 ll) {
 		t *= 1.27;
 	}
 	return vis;
+}
+
+float mhg(float c, float g) {
+	float g2 = g * g;
+	return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * c, 1.5);
+}
+float mphase(float cs, float k) {
+	return mix(mhg(cs, 0.72 * k), mhg(cs, -0.22 * k), 0.3);
 }
 
 void fragment() {
@@ -121,17 +135,67 @@ void fragment() {
 	hz = min(hz * (1.0 - 0.2 * smoothstep(200.0, 900.0, wp.y)), haze_max);
 	vec3 alb = c * bright * (1.0 - hz);
 	vec3 emi = haze_col * hz * haze_glow;
-	// nappe nuageuse qui avale le haut des versants, par amas qui dérivent avec le vent
-	vec2 drift = wind_dir * TIME * wind_ms * 0.35;
-	vec2 cq = (wp.xz + drift) * 0.0011;
-	float cn = vnoise(cq) * 0.55 + vnoise(cq * 2.3 + 5.1) * 0.3 + vnoise(cq * 5.2 + 1.7) * 0.15;
-	float cov = mix(0.3, 0.9, clamp(cover, 0.0, 1.0));
-	float ck = smoothstep(cloud_base - 140.0, cloud_base + 170.0, wp.y + cn * 120.0);
-	float thr = 0.66 - cov * 0.3;
-	ck *= smoothstep(thr - 0.1, thr + 0.1, cn) * clouds_on;
-	vec3 ccol = mix(cloud_shade, cloud_lit, 0.45 + 0.45 * cn);
-	ALBEDO = mix(alb, vec3(0.0), ck);
-	EMISSION = mix(emi, mix(ccol, haze_col * haze_glow, hz * 0.6), ck);
+	// nuages entre la caméra et le versant (même champ que le ciel)
+	vec3 cl_L = vec3(0.0);
+	float cl_T = 1.0;
+	if (clouds_on > 0.5 && front_k > 0.0) {
+		vec3 cam = CAMERA_POSITION_WORLD * 0.001;
+		vec3 dv = wp - CAMERA_POSITION_WORLD;
+		float dkm = length(dv) * 0.001;
+		vec3 d = dv / max(length(dv), 0.001);
+		if (d.y > 0.004) {
+			float yy = max(d.y, 0.012);
+			float t0 = cloud_base / yy;
+			float t1 = min(min(cloud_top / yy, t0 + 4.5), dkm);
+			if (t1 > t0) {
+				const int N = 14;
+				float stp = (t1 - t0) / float(N);
+				vec3 drift = cloud_drift() + vec3(cam.x, 0.0, cam.z);
+				vec3 ld = normalize(sun_dir);
+				float cs = dot(d, ld);
+				float sunk = mix(0.3, 1.0, sun_vis);
+				float ph0 = mphase(cs, 1.0);
+				float ph1 = mphase(cs, 0.5);
+				float ph2 = mphase(cs, 0.25);
+				vec3 shade_w = mix(cloud_shade, cloud_lit, 0.04);
+				vec3 amb_top = mix(shade_w, cloud_lit, 0.9);
+				float low = 1.0 - smoothstep(0.08, 0.42, ld.y);
+				vec3 cool = mix(zenith, vec3(dot(horizon, vec3(0.333))), 0.45) * 1.15;
+				shade_w = mix(shade_w, cool * 0.5, low * 0.9);
+				amb_top = mix(amb_top, cool + cloud_lit * 0.12, low * 0.7);
+				vec3 sun_tint = sun_col * mix(vec3(1.0), cloud_lit, 0.2);
+				for (int i = 0; i < N; i++) {
+					float t = t0 + (float(i) + 0.5) * stp;
+					vec3 p = vec3(0.0, cam.y, 0.0) + d * t;
+					float h;
+					float dn = cloud_coarse(p, drift, h);
+					if (dn <= 0.002) continue;
+					dn = cloud_erode(p, drift, dn, h);
+					if (dn <= 0.002) continue;
+					float hh;
+					float od = (cloud_coarse(p + ld * 0.16, drift, hh) * 0.3 + cloud_coarse(p + ld * 0.5, drift, hh) * 0.7) * SIGMA * 1.5;
+					float beer = exp(-od) * ph0 + 0.5 * exp(-od * 0.5) * ph1 + 0.25 * exp(-od * 0.25) * ph2;
+					float powder = 1.0 - exp(-dn * 7.0);
+					vec3 sunl = sun_tint * beer * mix(0.5, 1.0, powder) * sunk * mix(1.9, 2.3, low);
+					vec3 amb = mix(shade_w * 0.62, amb_top, pow(clamp(h, 0.0, 1.0), 0.8));
+					vec3 S = amb + sunl;
+					S = mix(vec3(dot(S, vec3(0.333))), S, mix(0.7, 0.95, low));
+					S = mix(horizon, S, exp(-t * 0.04));
+					// le nuage s'effiloche au contact du versant (la montagne sort du nuage, pas de coupe franche)
+					dn *= smoothstep(0.0, mist_len, dkm - t);
+					float a = 1.0 - exp(-dn * SIGMA * stp);
+					cl_L += cl_T * a * S;
+					cl_T *= 1.0 - a;
+					if (cl_T < 0.02) break;
+				}
+				// le versant plus proche que le début de la couche n'est pas touché ; fondu en fin de segment
+				cl_T = mix(1.0, cl_T, front_k);
+				cl_L *= front_k;
+			}
+		}
+	}
+	ALBEDO = alb * cl_T;
+	EMISSION = emi * cl_T + cl_L;
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.2;
 }

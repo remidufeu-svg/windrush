@@ -42,6 +42,10 @@ uniform float time_s = 0.0;
 uniform float caustics_on = 1.0;
 uniform vec3 sun_dir = vec3(0.4, 0.7, 0.5);
 uniform float deep_cut = -1000.0;
+// 22 déc. (remi : « je ne vois jamais le fond marin ») : sous cette hauteur l'eau est opaque (transparence
+// < 0,2 %), le fond n'est plus dessiné du tout : pas de calcul d'éclairage ni d'ombre sur toute la mer.
+// Réglé par Ocean.update_waves (-1000 = désactivé : caméra sous l'eau, houle géante).
+uniform float deep_drop = -1000.0;
 
 // relief des matières au sol (1 = ancien rendu)
 uniform float sand_nk = 1.35;       // normal map du sable
@@ -94,11 +98,29 @@ vec3 cliff_pat(float u, float y, vec2 sz, float shear) {
 }
 
 void fragment() {
+	if (wp.y < deep_drop && CAMERA_POSITION_WORLD.y > 0.5) {
+		discard;
+	}
 	if (wp.y < deep_cut && CAMERA_POSITION_WORLD.y > 0.5) {
 		ALBEDO = wet_col * 0.35;
 		ROUGHNESS = 0.9;
 		SPECULAR = 0.2;
 		NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	} else if (wp.y < -1.3) {
+	// 23 déc. (fil GPU) : sous -1,3 m le fond est un aplat (sb = 1 plus bas) : plus aucune matière n'est
+	// calculée ici, seulement l'aplat de sable, les caustiques et la sortie neutre. Image identique.
+	float n_u = pz_fbm(wp.xz * 0.05);
+	vec3 col_u = floor_col * mix(1.0, 0.62, smoothstep(0.5, 12.0, -wp.y)) * (0.97 + 0.06 * n_u);
+	if (caustics_on > 0.5 && sun_dir.y > 0.0) {
+		float c_u = caustic(wp.xz * 0.9, time_s) * exp(-(-wp.y) * 0.2);
+		col_u += vec3(0.8, 0.95, 0.9) * c_u * 0.4 * sun_dir.y;
+	}
+	ALBEDO = tune_col(col_u * cloud_light(wp.xz));
+	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	ROUGHNESS = clamp(0.95 + tune_rough, 0.02, 1.0);
+	SPECULAR = 0.35 * tune_spec;
+	AO = 1.0;
+	AO_LIGHT_AFFECT = 0.35;
 	} else {
 	float h = wp.y;
 	float slope = 1.0 - clamp(wn.y, 0.0, 1.0);
@@ -113,10 +135,14 @@ void fragment() {
 
 	// --- granit (pentes raides toujours en granit)
 	float gk = clamp(sp.r + smoothstep(0.5, 0.75, slope + (n - 0.5) * 0.2), 0.0, 1.0);
-	vec3 gn;
-	float grough;
-	float gcav;
-	vec3 gran = pz_granite(wp, wn, near, n2, gn, grough, gcav);
+	vec3 gn = wn;
+	float grough = 0.9;
+	float gcav = 1.0;
+	vec3 gran = granite_col;
+	// 23 déc. : le granit (1 fbm + 9 bruits + photo triplanaire) ne sert que si gk > 0 ou sous la surface (algues)
+	if (gk > 0.0 || h < 0.0) {
+		gran = pz_granite(wp, wn, near, n2, gn, grough, gcav);
+	}
 
 	// --- sable : sec, mouillé près de l'eau, fond clair ridé sous l'eau
 	vec3 sand = sand_col * (0.9 + 0.18 * n2);
@@ -158,13 +184,17 @@ void fragment() {
 	gal = mix(gal, gal * 0.55, wet * 0.8);
 
 	// --- lande : herbe rase olive, bruyère, touffes d'ajonc fleuri ; bocage sur le plateau
-	float heath = smoothstep(0.45, 0.7, pz_fbm(wp.xz * 0.012 + 5.0));
-	vec3 lande = mix(lande_col, heather_col, heath * 0.7) * (0.85 + 0.3 * n2);
+	vec3 lande = lande_col * (0.85 + 0.3 * n2);
 	vec2 lnd = vec2(0.0);
-	if (use_gal && near > 0.0) lnd = (texture(nrm_gal, uv * 0.8 + 0.5).xy * 2.0 - 1.0) * lande_nk * near;
-	float gorse = smoothstep(0.58, 0.72, pz_vn(wp.xz * 0.11) * 0.7 + pz_vn(wp.xz * 0.5) * 0.3);
-	lande = mix(lande, gorse_col * (0.8 + 0.4 * n2), gorse * 0.85);
-	lande = mix(lande, bloom_col, gorse * smoothstep(0.7, 0.85, pz_vn(wp.xz * 2.3)) * 0.5);
+	// 23 déc. : bruyère, ajonc et fleurs ne comptent que là où le canal lande du splat est présent (sp.b)
+	if (sp.b > 0.002) {
+		float heath = smoothstep(0.45, 0.7, pz_fbm(wp.xz * 0.012 + 5.0));
+		lande = mix(lande_col, heather_col, heath * 0.7) * (0.85 + 0.3 * n2);
+		if (use_gal && near > 0.0) lnd = (texture(nrm_gal, uv * 0.8 + 0.5).xy * 2.0 - 1.0) * lande_nk * near;
+		float gorse = smoothstep(0.58, 0.72, pz_vn(wp.xz * 0.11) * 0.7 + pz_vn(wp.xz * 0.5) * 0.3);
+		lande = mix(lande, gorse_col * (0.8 + 0.4 * n2), gorse * 0.85);
+		lande = mix(lande, bloom_col, gorse * smoothstep(0.7, 0.85, pz_vn(wp.xz * 2.3)) * 0.5);
+	}
 	// champs : parcelles irrégulières (cellules de Voronoï étirées), talus plantés entre elles
 	vec2 fq = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94)) * wp.xz / vec2(105.0, 70.0);
 	fq += vec2(pz_fbm(wp.xz * 0.004), pz_fbm(wp.xz * 0.004 + 7.0)) * 0.9;
@@ -173,7 +203,8 @@ void fragment() {
 	float d1 = 8.0;
 	float d2 = 8.0;
 	vec2 best = vec2(0.0);
-	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * smoothstep(0.5, 0.62, pz_fbm(wp.xz * 0.003 + 2.0));
+	if (fieldk > 0.0) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
 		vec2 g = vec2(float(x), float(y));
 		vec2 o = vec2(pz_hash(fi + g), pz_hash(fi + g + 17.1)) * 0.8 + 0.1;
 		float dd = length(g + o - ff);
@@ -185,7 +216,6 @@ void fragment() {
 	field = mix(field, soil_col, step(0.82, fh) * 0.7);
 	field = mix(lande, field, 0.75);
 	field *= 0.95 + 0.05 * sin(dot(wp.xz, vec2(cos(fh * 6.28), sin(fh * 6.28))) * 1.6) * near;
-	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * smoothstep(0.5, 0.62, pz_fbm(wp.xz * 0.003 + 2.0));
 	// talus : fins de près, fondus en simple assombrissement de loin (pas de quadrillage noir)
 	float flod = 1.0 - smoothstep(0.004, 0.02, length(fwidth(fq)));
 	float hedge = (1.0 - smoothstep(1.5, 3.5, edge)) * fieldk * mix(0.25, 1.0, flod);
@@ -194,9 +224,11 @@ void fragment() {
 
 	// --- sous l'eau, le canal lande = fond d'algues (laminaires brun-olive, quelques dalles nues)
 	float under_b = 1.0 - smoothstep(-0.8, 0.0, h);
-	vec3 algae = mix(algae_a, algae_b, pz_fbm(wp.xz * 0.05 + 4.0)) * (0.7 + 0.6 * n2);
-	algae = mix(algae, gran * 0.55, smoothstep(0.62, 0.76, pz_fbm(wp.xz * 0.02 + 8.0)) * 0.6);
-	lande = mix(lande, algae, under_b);
+	if (under_b > 0.0) {
+		vec3 algae = mix(algae_a, algae_b, pz_fbm(wp.xz * 0.05 + 4.0)) * (0.7 + 0.6 * n2);
+		algae = mix(algae, gran * 0.55, smoothstep(0.62, 0.76, pz_fbm(wp.xz * 0.02 + 8.0)) * 0.6);
+		lande = mix(lande, algae, under_b);
+	}
 
 	// --- mélange
 	float sum = max(sp.g + sp.b + sp.a, 0.001);
@@ -205,10 +237,12 @@ void fragment() {
 	float cavs = mix(1.0, scav, sp.a / sum);
 	// sous l'eau : fond de sable/vase plus sombre en profondeur, herbiers par endroits
 	float under = 1.0 - smoothstep(-1.0, -0.1, h);
-	vec3 floorc = floor_col * (0.85 + 0.25 * n2) * mix(1.0, 0.7, smoothstep(2.0, 14.0, -h));
-	floorc = mix(floorc, wrack_col * 1.3, smoothstep(0.6, 0.75, pz_fbm(wp.xz * 0.03 + 9.0)) * 0.6 * (1.0 - smoothstep(6.0, 12.0, -h)));
-	floorc *= 0.94 + 0.08 * sin(wp.x * 0.5 + wp.z * 0.3 + n * 8.0);
-	soft = mix(soft, floorc, under * sp.a / sum);
+	if (under > 0.0) {
+		vec3 floorc = floor_col * (0.85 + 0.25 * n2) * mix(1.0, 0.7, smoothstep(2.0, 14.0, -h));
+		floorc = mix(floorc, wrack_col * 1.3, smoothstep(0.6, 0.75, pz_fbm(wp.xz * 0.03 + 9.0)) * 0.6 * (1.0 - smoothstep(6.0, 12.0, -h)));
+		floorc *= 0.94 + 0.08 * sin(wp.x * 0.5 + wp.z * 0.3 + n * 8.0);
+		soft = mix(soft, floorc, under * sp.a / sum);
+	}
 
 	// --- laisse de mer : cordon de varech sec, coquilles et bois flotté en haut de plage
 	float wrk_k = 0.0;
@@ -294,6 +328,18 @@ void fragment() {
 		col = mix(col, cc * occl, ck);
 	}
 
+	// 22 déc. (remi : « enlève la texture PBR au fond de l'eau ») : sous la surface, plus aucune matière
+	// (ni photo de sable, ni granit, ni algues, ni blocs de falaise) : un aplat de sable doux qui fonce
+	// avec la profondeur, une variation très lente, et la normale lisse du maillage.
+	float sb = 1.0 - smoothstep(-1.3, -0.35, h);
+	if (sb > 0.0) {
+		vec3 sea = floor_col * mix(1.0, 0.62, smoothstep(0.5, 12.0, -h)) * (0.97 + 0.06 * n);
+		col = mix(col, sea, sb);
+		nrm = normalize(mix(nrm, wn, sb));
+		occl = mix(occl, 1.0, sb);
+		cavs = mix(cavs, 1.0, sb);
+		gcav = mix(gcav, 1.0, sb);
+	}
 	float uw = 1.0 - smoothstep(-0.2, 0.15, h);
 	if (caustics_on > 0.5 && uw > 0.0) {
 		float depth = max(-h, 0.0);
@@ -305,6 +351,7 @@ void fragment() {
 	float srough = clamp(mix(0.92 + srv, 0.35, wet * (sp.a + sp.g) / sum), 0.3, 1.0);
 	ROUGHNESS = mix(srough, grough, gk);
 	ROUGHNESS = mix(ROUGHNESS, 0.95, wrk_k * 0.8);
+	ROUGHNESS = mix(ROUGHNESS, 0.95, sb);
 	ROUGHNESS = mix(mix(ROUGHNESS, 0.42, rim_k), 0.03, pool_k);
 	SPECULAR = mix(0.35 * occl, 0.55, pool_k);
 	AO = mix(occl * mix(cavs, gcav, gk), 1.0, pool_k);

@@ -157,67 +157,6 @@ vec4 d_film_col(float u, float v) {
 	return vec4(c, a);
 }
 
-// coutures, lattes, rubans, renforts (repris de l'ancienne peinture CPU)
-vec4 d_details(vec4 col, float u, float v) {
-	vec3 c = col.rgb;
-	float a = col.a;
-	// coutures horizontales fines entre panneaux
-	float sh = d_line(fract(v * 22.0 - u * 1.2) - 0.5, 0.009) * step(0.2, a);
-	c = mix(c, c * 0.88, sh);
-	a = max(a, mix(a, 0.6, sh));
-	// renforts verticaux qui croisent les lattes
-	for (int i = 0; i < 3; i++) {
-		float tu = (i == 0) ? 0.3 : ((i == 1) ? 0.52 : 0.72);
-		float k = d_line(u - tu - 0.04 * v, 0.0045) * d_edge(v - 0.04) * d_edge(0.93 - v);
-		c = mix(c, c * vec3(0.72, 0.74, 0.76), k);
-		a = max(a, mix(a, 0.75, k));
-	}
-	// fourreaux de lattes sur toute la corde (couleur d'accent), les deux du haut partent à 20 %
-	for (int i = 0; i < 6; i++) {
-		float b = D_BATTENS[i];
-		float on = (i >= 4) ? d_edge(u - 0.18) : 1.0;
-		float d = v - b;
-		float sleeve = d_line(d, 0.0095) * on;
-		float core = d_line(d, 0.0075) * on;
-		float rim = d_line(d, 0.012) * on * (1.0 - sleeve);
-		c = mix(c, c * 0.7, rim);
-		a = max(a, mix(a, 0.85, rim));
-		c = mix(c, mix(d_acc * 0.7, d_acc, core), sleeve);
-		a = mix(a, 0.97, sleeve);
-		// tendeurs qui dépassent à la chute
-		float t = d_line(d, 0.006) * d_edge(u - 0.975);
-		c = mix(c, vec3(0.05, 0.05, 0.06), t);
-		a = mix(a, 1.0, t);
-	}
-	// ruban de chute et de bordure
-	float tape = max(d_edge(u - 0.986), d_edge(0.008 - v));
-	tape = max(tape, d_edge(v - 0.975));
-	c = mix(c, d_trim, tape);
-	a = mix(a, 0.96, tape);
-	// renforts : point d'écoute, amure (dacron superposé)
-	float clew_d = length(vec2(1.0 - u, v * 0.5));
-	float rk = mix(0.35, 0.7, d_edge(0.07 - clew_d)) * d_edge(0.11 - clew_d);
-	rk = max(rk, 0.8 * d_edge(0.07 - u) * d_edge(0.06 - v));
-	c = mix(c, d_trim, rk);
-	a = mix(a, 0.96, rk);
-	return vec4(c, a);
-}
-
-vec3 d_ink_for(vec3 under) {
-	if (d_ink == 1) return vec3(0.96);
-	if (d_ink == 2) return vec3(0.03, 0.035, 0.04);
-	if (d_ink == 3) return d_acc;
-	float l = dot(under, vec3(0.2126, 0.7152, 0.0722));
-	return l > 0.42 ? vec3(0.03, 0.06, 0.08) : vec3(0.96, 0.97, 0.97);
-}
-
-// ---------------------------------------------------------------------------
-// 18 déc. : les textes (SHOTSAIL, logo, taille, numéro) font partie de la toile. Ils ne sont
-// plus un aplat net collé dessus : encre imprimée dans le tissage (densité qui suit les fils,
-// bords qui bavent le long des fils), semi-transparente sur le monofilm (la lumière passe
-// encore), un peu d'usure (encre qui s'écaille vers le bas de la voile, la chute et le long
-// des plis), léger halo d'encre autour des lettres.
-// ---------------------------------------------------------------------------
 uniform float d_wear : hint_range(0.0, 1.0) = 0.5;   // usure de l'encre et salissure légère
 
 float d_h(vec2 p) {
@@ -235,6 +174,348 @@ float d_fbm(vec2 p) {
 	return d_n(p) * 0.5 + d_n(p * 2.03 + 7.1) * 0.3 + d_n(p * 4.1 + 3.7) * 0.2;
 }
 
+// ---------------------------------------------------------------------------
+// 21 déc. (remi : « aussi détaillé niveau texturing et détails que la WAVE ») : la toile est
+// construite comme une vraie voile. Coupe tri-radiale (panneaux en éventail depuis le point
+// d'écoute, panneaux horizontaux au milieu, éventail depuis la têtière), coutures à recouvrement
+// avec double piqûre, renforts superposés et piqués au point d'écoute, à l'amure et en têtière,
+// œillets métal, panneau de pied de mât (hachuré, liseré, étiquette), renfort d'accroche du
+// wishbone, fourreaux de lattes piqués avec embouts et tendeurs, rubans de chute / bordure /
+// guindant, fenêtre à coins arrondis bordée d'un ruban, trame X-ply visible dans le film,
+// plis qui partent du point d'écoute, teintes de lots de tissu, jaunissement, traces d'eau.
+// Tout est calculé en mètres (d_m) pour garder la même taille de couture partout sur la voile ;
+// les détails fins s'effacent avec la distance (d_thin conserve l'énergie, pas de halo gris).
+// h (inout) = petit relief (épaisseur des couches) lu par sail.gdshader pour la normale.
+// ---------------------------------------------------------------------------
+uniform float d_fine : hint_range(0.0, 1.0) = 1.0;   // force des détails fins (piqûres, trame, plis)
+
+const float D_SM = 4.7;      // longueur du guindant de référence (m)
+const float D_CM = 2.45;     // corde à la bordure (m)
+
+// corde relative de la rangée v (forme de voile : pleine en bas, pointue en tête)
+float d_cw(float v) {
+	return mix(1.0, 0.075, pow(clamp(v, 0.0, 1.0), 1.15));
+}
+
+// position sur la toile en mètres (x le long de la corde depuis le guindant, y en hauteur)
+vec2 d_m(float u, float v) {
+	return vec2(u * d_cw(v) * D_CM, v * D_SM);
+}
+
+// trait fin de demi-largeur hw : s'efface (énergie conservée) quand il devient sous-pixel
+float d_thin(float x, float hw) {
+	float w = max(fwidth(x), 1e-6);
+	float k = clamp(hw / w, 0.0, 1.0);
+	return (1.0 - smoothstep(hw - w, hw + w, abs(x))) * mix(k, 1.0, k);
+}
+
+// pointillé (piqûre) le long de t (m) : 1 = point de fil
+float d_dash(float t, float per, float duty) {
+	float q = t / per;
+	float w = max(fwidth(q), 1e-5);
+	float f = fract(q);
+	float d = smoothstep(0.0, w, f) * (1.0 - smoothstep(duty - w, duty + w, f));
+	return mix(d, duty, clamp(w * 2.0 - 0.5, 0.0, 1.0));
+}
+
+// zone x > 0 adoucie (x en mètres)
+float d_in(float x) {
+	return d_edge(x);
+}
+
+// SDF d'un rectangle arrondi (centre c, demi-taille b, rayon r)
+float d_box(vec2 p, vec2 c, vec2 b, float r) {
+	vec2 q = abs(p - c) - b + r;
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// couture à recouvrement : x = distance signée (m, > 0 côté panneau du dessus), t = abscisse (m).
+// Ajoute au tissu : bande double épaisseur, arête d'ombre, deux rangs de piqûre.
+void d_seam(inout vec3 c, inout float a, inout float h, float x, float t, float k) {
+	float band = d_in(x) * d_in(0.02 - x) * k;
+	float edge = d_thin(x - 0.02, 0.0016) * k;
+	float st = (d_thin(x - 0.005, 0.0008) + d_thin(x - 0.015, 0.0008)) * d_dash(t, 0.0065, 0.6) * k * d_fine;
+	float fl = 1.0 - smoothstep(0.3, 0.75, a);
+	// tissu : double épaisseur plus sombre ; film : double couche laiteuse (plus claire, plus opaque)
+	c = mix(c, mix(c * 0.84, vec3(0.86, 0.88, 0.9), fl * 0.7), band * 0.75);
+	a = mix(a, max(a, mix(0.6, 0.45, fl)), band);
+	c = mix(c, c * 0.55, edge * 0.85);
+	c = mix(c, c * 0.55 + vec3(0.02), st * 0.75);
+	h += band * 0.5 + edge * 0.25 + st * 0.15;
+}
+
+// bord de renfort piqué (zigzag) : x = distance au bord (m, > 0 dedans)
+void d_patch_edge(inout vec3 c, inout float h, float x, float t) {
+	float zz = abs(fract(t / 0.009) - 0.5) * 0.008;   // zigzag de 8 mm
+	float st = d_thin(x - 0.006 - zz, 0.0008) * d_fine;
+	float rim = d_thin(x, 0.0012);
+	c = mix(c, c * 0.6, rim * 0.7);
+	c = mix(c, c * 0.5 + vec3(0.03), st * 0.7);
+	h += rim * 0.3 + st * 0.1;
+}
+
+// œillet métal (anneau inox, trou) en p (m), rayon r
+void d_grommet(inout vec3 c, inout float a, inout float h, vec2 p, vec2 o, float r) {
+	float d = length(p - o);
+	float ring = d_in(r - d) * d_in(d - r * 0.55);
+	float hole = d_in(r * 0.55 - d);
+	float sh = clamp((p.y - o.y) / r, -1.0, 1.0);   // reflet en haut de l'anneau
+	vec3 metal = vec3(0.62, 0.64, 0.66) * (0.85 + 0.25 * sh);
+	c = mix(c, metal, ring);
+	a = mix(a, 1.0, ring);
+	h += ring * (1.4 - abs(d - r * 0.78) / r * 2.0);
+	c = mix(c, vec3(0.02), hole);
+	a = mix(a, 0.0, hole);
+	// ombre portée de l'anneau sur la toile
+	c *= 1.0 - 0.25 * d_in(r * 1.25 - d) * d_in(d - r) ;
+}
+
+// hachures fines (panneau X-ply foncé)
+float d_hatch(vec2 p, float per) {
+	float t = (p.x * 0.7 + p.y * 0.71) / per;
+	float w = max(fwidth(t), 1e-5);
+	float l = 1.0 - smoothstep(0.12 - w, 0.12 + w, abs(fract(t) - 0.5));
+	return mix(l, 0.24, clamp(w * 2.0 - 0.4, 0.0, 1.0));
+}
+
+// trame X-ply (fils à ±60° + fils de chaîne) : intensité 0..1
+float d_xply(vec2 p) {
+	float a1 = dot(p, vec2(0.5, 0.866)) / 0.016;
+	float a2 = dot(p, vec2(-0.5, 0.866)) / 0.016;
+	float a3 = p.x / 0.028;
+	float l1 = d_thin(fract(a1) - 0.5, 0.035);
+	float l2 = d_thin(fract(a2) - 0.5, 0.035);
+	float l3 = d_thin(fract(a3) - 0.5, 0.045);
+	return clamp(l1 + l2 + l3 * 0.7, 0.0, 1.0);
+}
+
+vec4 d_details_h(vec4 col, float u, float v, inout float h) {
+	vec3 c = col.rgb;
+	float a = col.a;
+	vec2 p = d_m(u, v);
+	float cw = d_cw(v) * D_CM;          // corde de la rangée (m)
+	float film = 1.0 - smoothstep(0.3, 0.75, a);   // 1 = monofilm clair
+
+	// --- coupe tri-radiale -------------------------------------------------------------
+	// éventail depuis le point d'écoute (u = 1, v = 0) : v = s (1 - u)
+	float fan_top = 0.42;
+	float above_fan = d_edge(v - fan_top * (1.0 - u) - 0.004);
+	float pid = 0.0;
+	for (int i = 0; i < 4; i++) {
+		float s = 0.09 + 0.11 * float(i);
+		float gy = (v - s * (1.0 - u)) * D_SM;
+		float sl = s * D_SM;
+		float x = gy * cw / sqrt(cw * cw + sl * sl);
+		d_seam(c, a, h, x, p.x, 1.0);
+		pid += d_edge(v - s * (1.0 - u));
+	}
+	// panneaux horizontaux au-dessus de l'éventail, jusqu'à l'éventail de têtière
+	float head_zone = d_edge(v - 0.64);
+	for (int i = 0; i < 8; i++) {
+		float b = 0.12 + 0.07 * float(i) + 0.025 * u;
+		float x = (v - b) * D_SM;
+		d_seam(c, a, h, x, p.x, above_fan * (1.0 - head_zone));
+		pid += d_edge(v - b) * above_fan;
+	}
+	// éventail de têtière : lignes de u constant (elles convergent vers la tête)
+	for (int i = 0; i < 4; i++) {
+		float r = 0.2 + 0.2 * float(i) - 0.03 * (v - 0.64);
+		float x = (u - r) * cw;
+		d_seam(c, a, h, x, p.y, head_zone);
+		pid += d_edge(u - r) * head_zone * 3.0;
+	}
+	// teinte du lot de tissu par panneau (±3 %), un peu moins sur le film
+	float jit = d_h(vec2(floor(pid + 0.5), 7.3)) - 0.5;
+	c *= 1.0 + jit * 0.06 * (1.0 - film * 0.6);
+	// coutures des bandes de monofilm (recouvrement plus visible dans le film)
+	if (d_film >= 2) {
+		d_seam(c, a, h, ((0.13 - 0.04 * u) - v) * D_SM, p.x, d_edge(0.96 - u));
+		d_seam(c, a, h, (v - (0.3 - 0.07 * u)) * D_SM, p.x, d_edge(0.96 - u));
+	}
+	if (d_film >= 3) {
+		d_seam(c, a, h, (v - (0.47 - 0.12 * u)) * D_SM, p.x, d_edge(0.97 - u));
+	}
+
+	// --- trame X-ply : visible dans le film (contre-jour), à peine sur le dacron -------------
+	float xp = d_xply(p) * d_fine;
+	c = mix(c, c * 0.66 + vec3(0.03), xp * mix(0.14, 0.6, film));
+	a = mix(a, a + 0.3, xp * film);
+	// tissu : grain et marbrure (lots de fils, enduction irrégulière), pas d'aplat parfait
+	float mot = d_fbm(p * vec2(1.6, 0.9)) - 0.5;
+	float grn = d_h(floor(p * 260.0)) - 0.5;
+	c *= 1.0 + (mot * 0.07 + grn * 0.035 * clamp(1.0 - fwidth(p.x) * 160.0, 0.0, 1.0)) * (1.0 - film * 0.5);
+
+	// --- fenêtre de visibilité : coins arrondis, ruban noir piqué --------------------------
+	if (d_film >= 1) {
+		vec2 q = vec2(p.x, (v - 0.04 * (u - 0.06)) * D_SM);
+		float wd = d_box(q, vec2(0.49, 0.33), vec2(0.35, 0.165), 0.07);
+		float win = d_in(-wd);
+		c = mix(c, vec3(0.9, 0.94, 0.96), win);
+		a = mix(a, 0.04, win);
+		// trame X-ply bien visible dans la fenêtre
+		c = mix(c, vec3(0.55, 0.58, 0.6), xp * win * 0.5);
+		a = mix(a, 0.22, xp * win * 0.6);
+		float tape = d_in(wd) * d_in(0.024 - wd);
+		c = mix(c, vec3(0.07, 0.08, 0.09), tape);
+		a = mix(a, 0.97, tape);
+		float st = (d_thin(wd - 0.005, 0.0008) + d_thin(wd - 0.019, 0.0008)) * d_dash(q.x + q.y, 0.006, 0.6) * d_fine;
+		c = mix(c, vec3(0.34, 0.35, 0.36), st * tape);
+		h += tape * 0.6;
+	}
+
+	// --- renforts piqués aux coins ---------------------------------------------------------
+	// point d'écoute : 3 couches en éventail, du dacron gris clair au noir
+	vec2 clew = vec2(D_CM, 0.0);
+	vec2 dc = (p - clew) * vec2(1.0, 1.3);
+	float rc = length(dc);
+	float tc = atan(dc.y, -dc.x) * 0.4;
+	for (int i = 0; i < 3; i++) {
+		float R = 0.42 - 0.12 * float(i);
+		float inside = d_in(R - rc);
+		vec3 lay = i == 0 ? mix(c, vec3(0.62, 0.64, 0.66), 0.75) : (i == 1 ? d_trim * 2.2 : d_trim);
+		c = mix(c, lay, inside);
+		a = mix(a, 0.98, inside);
+		h += inside * 0.35;
+		d_patch_edge(c, h, R - rc, tc);
+	}
+	d_grommet(c, a, h, p, clew + vec2(-0.075, 0.055), 0.022);
+	d_grommet(c, a, h, p, clew + vec2(-0.175, 0.04), 0.014);
+	// têtière : couches horizontales piquées
+	for (int i = 0; i < 2; i++) {
+		float y0 = (0.915 + 0.03 * float(i)) * D_SM;
+		float inside = d_in(p.y - y0);
+		vec3 lay = i == 0 ? mix(c, vec3(0.5, 0.52, 0.54), 0.7) : d_trim * 1.3;
+		c = mix(c, lay, inside);
+		a = mix(a, 0.98, inside);
+		h += inside * 0.35;
+		d_patch_edge(c, h, p.y - y0, p.x);
+	}
+
+	// --- panneau de pied de mât (amure) : hachuré noir, liseré d'accent, étiquette -------------
+	float tk_d = (p.x / 0.62 + p.y / 0.15 - 1.0) * 0.14;
+	float tack = d_in(-tk_d);
+	vec3 tk_c = d_trim * mix(1.0, 1.9, d_hatch(p, 0.012) * d_fine);
+	c = mix(c, tk_c, tack);
+	a = mix(a, 0.99, tack);
+	h += tack * 0.4;
+	d_patch_edge(c, h, -tk_d, p.x + p.y);
+	float lis = d_thin(tk_d + 0.022, 0.003);
+	c = mix(c, d_acc, lis * tack);
+	// étiquette d'accent triangulaire dans le coin, avec lignes de texte et 3 carrés
+	float tri = d_in(0.075 - p.x * 0.33 - p.y) * d_in(p.x - 0.1) * d_in(p.y - 0.03);
+	c = mix(c, d_acc * 0.9, tri);
+	float tl = d_thin(fract(p.y / 0.012) - 0.5, 0.14) * d_in(0.06 - p.x * 0.33 - p.y) * d_in(p.x - 0.12);
+	c = mix(c, c * 0.35, tl * tri * d_fine);
+	for (int i = 0; i < 3; i++) {
+		vec2 o = vec2(0.36 + 0.045 * float(i), 0.035);
+		float sq = d_in(0.012 - max(abs(p.x - o.x), abs(p.y - o.y)));
+		c = mix(c, d_acc, sq * tack);
+	}
+	d_grommet(c, a, h, p, vec2(0.05, 0.05), 0.016);
+	d_grommet(c, a, h, p, vec2(0.045, 0.2), 0.013);
+
+	// --- renfort d'accroche du wishbone (au guindant) -----------------------------------------
+	float bd = d_box(p, vec2(0.08, 1.04), vec2(0.17, 0.2), 0.06);
+	float bp = d_in(-bd);
+	c = mix(c, d_trim * mix(1.0, 1.7, d_hatch(p, 0.012) * d_fine), bp);
+	a = mix(a, 0.99, bp);
+	h += bp * 0.45;
+	d_patch_edge(c, h, -bd, p.x + p.y);
+	c = mix(c, d_acc, d_thin(bd + 0.025, 0.003) * bp);
+	for (int i = 0; i < 3; i++) {
+		vec2 o = vec2(0.17, 0.95 + 0.06 * float(i));
+		float sq = d_in(0.014 - max(abs(p.x - o.x), abs(p.y - o.y)));
+		c = mix(c, vec3(0.92), sq);
+	}
+
+	// --- fourreaux de lattes : piqués des deux côtés, latte en relief, embout et tendeur -------
+	for (int i = 0; i < 6; i++) {
+		float b = D_BATTENS[i];
+		float on = (i >= 4) ? d_edge(u - 0.18) : 1.0;
+		float x = (v - b) * D_SM;
+		float pk = d_in(0.022 - abs(x)) * on;
+		vec3 pc = mix(d_acc * 0.72, d_acc, 0.6 + 0.4 * (1.0 - abs(x) / 0.022));
+		c = mix(c, pc, pk);
+		a = mix(a, 0.97, pk);
+		h += pk * (0.6 + 0.8 * (1.0 - smoothstep(0.0, 0.012, abs(x))));
+		float st = (d_thin(abs(x) - 0.017, 0.0007)) * d_dash(p.x, 0.0065, 0.6) * on * d_fine;
+		c = mix(c, c * 0.5, st * 0.8);
+		float rim = d_thin(abs(x) - 0.023, 0.0011) * on;
+		c = mix(c, c * 0.6, rim);
+		h += rim * 0.2;
+		// embout noir à la chute + tendeur (carré gris troué)
+		float dl = cw - p.x;
+		float cap = d_in(0.13 - dl) * d_in(0.028 - abs(x)) * on;
+		c = mix(c, vec3(0.045, 0.048, 0.05), cap);
+		a = mix(a, 1.0, cap);
+		h += cap * 0.9;
+		float tn = d_in(0.016 - max(abs(dl - 0.065), abs(x)));
+		c = mix(c, vec3(0.42, 0.43, 0.44), tn * on);
+		c = mix(c, vec3(0.02), d_in(0.005 - length(vec2(dl - 0.065, x))) * on);
+		h += tn * 0.5;
+		// entrée de latte côté guindant (renfort)
+		float ent = d_in(0.09 - p.x) * d_in(0.03 - abs(x)) * ((i >= 4) ? 0.0 : 1.0);
+		c = mix(c, d_trim * 1.4, ent);
+		a = mix(a, 0.98, ent);
+	}
+
+	// --- rubans de chute, bordure, guindant, têtière ------------------------------------------
+	float dl2 = cw - p.x;
+	float lt = d_in(0.026 - dl2);
+	float ft = d_in(0.022 - p.y);
+	float lu = d_in(0.03 - p.x);
+	float tape = max(max(lt, ft), max(lu, d_edge(v - 0.975)));
+	c = mix(c, d_trim, tape);
+	a = mix(a, 0.97, tape);
+	h += tape * 0.5;
+	c = mix(c, vec3(0.3), d_thin(dl2 - 0.017, 0.0007) * d_dash(p.y, 0.0065, 0.6) * d_fine * 0.8);
+	c = mix(c, vec3(0.3), d_thin(p.y - 0.014, 0.0007) * d_dash(p.x, 0.0065, 0.6) * d_fine * 0.8);
+	c = mix(c, vec3(0.3), d_thin(p.x - 0.022, 0.0007) * d_dash(p.y, 0.0065, 0.6) * d_fine * 0.8);
+	// coutures d'assemblage au guindant (fourreau) et petite ombre
+	c *= 1.0 - 0.18 * d_in(0.06 - p.x) * d_in(p.x - 0.03);
+
+	// --- plis : partent du point d'écoute (tension), plus marqués près du coin ----------------
+	float th = atan(p.y, D_CM - p.x);
+	float rr = length(p - clew);
+	float wob = d_n(vec2(rr * 2.2, th * 3.0)) * 2.0;
+	float cr = sin(th * 46.0 + wob * 3.0);
+	float cf = (1.0 - smoothstep(0.4, 2.2, rr)) * smoothstep(0.08, 0.3, rr) * d_fine;
+	c *= 1.0 + cr * 0.06 * cf;
+	h += cr * 0.5 * cf;
+	// plis de tension du renfort de wishbone vers le point d'écoute, et petits froissés partout
+	vec2 bt = normalize(clew - vec2(0.1, 1.04));
+	float along = dot(p - vec2(0.1, 1.04), bt);
+	float across = dot(p - vec2(0.1, 1.04), vec2(-bt.y, bt.x));
+	float tw = sin(across * 38.0 + d_n(vec2(along * 1.5, across * 4.0)) * 4.0);
+	float twk = smoothstep(0.0, 0.3, along) * (1.0 - smoothstep(0.3, 1.1, abs(across))) * (1.0 - smoothstep(1.2, 2.4, along)) * d_fine;
+	c *= 1.0 + tw * 0.035 * twk;
+	h += tw * 0.35 * twk;
+	float crumple = d_fbm(p * vec2(5.0, 3.0) + 2.0) - 0.5;
+	h += crumple * 0.8 * d_fine;
+	c *= 1.0 + crumple * 0.03 * d_fine;
+	return vec4(c, clamp(a, 0.0, 1.0));
+}
+
+vec4 d_details(vec4 col, float u, float v) {
+	float h = 0.0;
+	return d_details_h(col, u, v, h);
+}
+
+vec3 d_ink_for(vec3 under) {
+	if (d_ink == 1) return vec3(0.96);
+	if (d_ink == 2) return vec3(0.03, 0.035, 0.04);
+	if (d_ink == 3) return d_acc;
+	float l = dot(under, vec3(0.2126, 0.7152, 0.0722));
+	return l > 0.42 ? vec3(0.03, 0.06, 0.08) : vec3(0.96, 0.97, 0.97);
+}
+
+// ---------------------------------------------------------------------------
+// 18 déc. : les textes (SHOTSAIL, logo, taille, numéro) font partie de la toile. Ils ne sont
+// plus un aplat net collé dessus : encre imprimée dans le tissage (densité qui suit les fils,
+// bords qui bavent le long des fils), semi-transparente sur le monofilm (la lumière passe
+// encore), un peu d'usure (encre qui s'écaille vers le bas de la voile, la chute et le long
+// des plis), léger halo d'encre autour des lettres.
+// ---------------------------------------------------------------------------
 // couverture d'encre : bord adouci et rongé par le grain du tissu (m = masque lu, fwm = sa dérivée, ph = grain 0..1)
 float d_cov(float m, float fwm, float ph) {
 	float w = max(fwm * 0.75, 0.3);
@@ -246,20 +527,17 @@ float d_cov(float m, float fwm, float ph) {
 // Couleur finale de la toile (rgb) et opacité (a : 1 tissu plein, ~0 monofilm clair).
 // front = face où les textes se lisent ; sur l'autre face le numéro de voile est relu à
 // l'endroit, un peu plus bas (comme sur les vraies voiles de course).
-vec4 sail_design_f(vec2 uv, bool front) {
+// h (out) = relief de la toile (couches, coutures, plis), pour la normale de sail.gdshader.
+vec4 sail_design_fh(vec2 uv, bool front, out float h) {
+	h = 0.0;
 	float u = uv.x;
 	float v = 1.0 - uv.y;
 	vec4 col = d_panels(u, v);
-	// monofilm : bande(s) claire(s) + fenêtre de visibilité près du mât
+	// monofilm : bande(s) claire(s) (la fenêtre est dessinée avec les détails)
 	float fm = d_film_mask(u, v);
 	vec4 film = d_film_col(u, v);
 	col = mix(col, film, fm);
-	if (d_film >= 1) {
-		vec2 w = d_window(u, v, 0.06, 0.36, 0.035, 0.105);
-		col = mix(col, vec4(0.9, 0.94, 0.96, 0.04), w.x);
-		col = mix(col, vec4(0.12, 0.14, 0.15, 0.95), w.y);
-	}
-	col = d_details(col, u, v);
+	col = d_details_h(col, u, v, h);
 	// tissage (fils de chaîne et de trame) : s'estompe avec la distance
 	vec2 gu = vec2(u * 330.0, v * 580.0);
 	float gfw = max(fwidth(gu.x), fwidth(gu.y));
@@ -321,9 +599,21 @@ vec4 sail_design_f(vec2 uv, bool front) {
 	float dirt = d_fbm(vec2(u * 7.0, v * 12.0) + 11.0);
 	float dk = d_wear * 0.09 * ((1.0 - smoothstep(0.0, 0.3, v)) * 0.8 + smoothstep(0.85, 1.0, u) * 0.4) * smoothstep(0.35, 0.8, dirt);
 	col.rgb = mix(col.rgb, col.rgb * vec3(0.9, 0.88, 0.82), dk * fab * 6.0);
+	// blancs un peu jaunis par le soleil, traces d'eau séchée (auréoles) sur le bas de la voile
+	vec2 pm = d_m(u, v);
+	float lw = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
+	col.rgb = mix(col.rgb, col.rgb * vec3(1.0, 0.975, 0.9), d_wear * 0.35 * smoothstep(0.55, 0.9, lw) * fab);
+	float wn = d_n(pm * 3.1 + 5.0);
+	float ring = d_thin(wn - 0.74, 0.012) * (1.0 - smoothstep(0.2, 0.6, v));
+	col.rgb *= 1.0 - 0.07 * ring * d_wear * d_fine;
 	float sl = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
 	col.rgb = mix(vec3(sl), col.rgb, sail_sat) * vec3(0.97, 0.965, 0.95);
 	return col;
+}
+
+vec4 sail_design_f(vec2 uv, bool front) {
+	float h;
+	return sail_design_fh(uv, front, h);
 }
 
 vec4 sail_design(vec2 uv) {

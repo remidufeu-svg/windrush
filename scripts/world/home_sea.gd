@@ -23,7 +23,7 @@ const CAM_LOOK := Vector3(0.35, 1.9, -40.0)
 ## 2e point de vue (menus suivants) : on se lève un peu et on tourne vers la droite.
 const CAM_B_POS := Vector3(0.6, 2.4, 1.5)
 const CAM_B_LOOK := Vector3(9.0, 2.2, -40.0)
-const BUOY_POS := Vector3(-5.2, 0.0, -19.0)  # fond_flou_a : grosse bouée de chenal (8,9 m) à gauche, entière dans le cadre
+const BUOY_POS := Vector3(4.5, 0.0, -19.0)  # bouée de chenal (8,9 m) au tiers droit de l'écran (22 déc., remi : 1/3 depuis la droite)
 const BeaconKit := preload("res://scripts/world/beacon_kit.gd")
 const BUOY_HW := 0.75
 const BUOY_HH := 0.8
@@ -65,6 +65,19 @@ func setup(p_main: Node) -> void:
 	for r: Array in RIDERS:
 		_add_rider(r)
 	# build_board change la forme active de Gear (sert au rider du joueur) : on remet celle du joueur
+	Gear.use_shape(str(UITheme.sget("board_model", "slalom")), float(UITheme.sget("board_l", 0.0)))
+
+## Même construction que setup(), en coroutine : step.call(texte) est attendu entre la bouée et chaque
+## planchiste (écran de chargement qui avance, main.gd).
+func setup_async(p_main: Node, step: Callable) -> void:
+	main = p_main
+	if _built:
+		return
+	_built = true
+	_build_buoy()
+	for r: Array in RIDERS:
+		await step.call()
+		_add_rider(r)
 	Gear.use_shape(str(UITheme.sget("board_model", "slalom")), float(UITheme.sget("board_l", 0.0)))
 
 func place(origin: Vector3, look_dir: Vector3) -> void:

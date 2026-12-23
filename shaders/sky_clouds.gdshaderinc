@@ -20,7 +20,8 @@ uniform float sun_vis = 1.0;
 uniform float rain = 0.0;
 uniform vec3 sun_glow : source_color = vec3(0.0);   // lueur de l'horizon côté soleil (lever, coucher)
 uniform int cloud_steps = 64;
-uniform float cloud_jitter = 0.0;   // décalage de départ par pixel (0 = aucun, bords lisses)
+uniform float edge_sharp : hint_range(0.0, 1.0) = 0.3;   // dureté des bords (passe basse résolution)
+uniform float cloud_jitter = 0.5;   // décalage de départ par pixel (bruit à gradients entrelacés, immobile) : casse le crénelage en strates
 // Couches hautes en nappes 2D (pas de marche : 1 lecture de texture chacune, pleine résolution) :
 // altocumulus à 3,6 km, voile d'altostratus à 4,5 km, cirrus à 8 km. Textures tuilables
 // (assets/textures/sky), opacités high_k (x cirrus, y altocumulus, z voile) et rotation/graine
@@ -31,6 +32,9 @@ uniform sampler2D high_veil : filter_linear_mipmap, repeat_enable;
 uniform vec4 high_k = vec4(0.0);
 uniform vec4 high_par = vec4(0.0, 0.0, 1.0, 0.0);
 
+#ifndef TEXEL_K
+#define TEXEL_K 0.0045   // km de texel par km de distance (quart de résolution) ; sky_hq : moitié
+#endif
 const float MAX_DIST = 30.0;   // au-delà, les nuages se fondent dans la brume d'horizon
 
 // Fonction de phase Henyey-Greenstein normalisée (moyenne 1 sur la sphère).
@@ -44,13 +48,15 @@ float phase2(float cs, float k) {
 	return mix(hg(cs, 0.72 * k), hg(cs, -0.22 * k), 0.3);
 }
 
-// Épaisseur optique vers le soleil (5 échantillons, le premier avec les détails des bords).
-float light_od(vec3 p, vec3 ld, vec3 drift) {
-	float od = cloud_density(p + ld * 0.03, drift, true) * 0.05;
-	od += cloud_density(p + ld * 0.10, drift, false) * 0.09;
-	od += cloud_density(p + ld * 0.24, drift, false) * 0.18;
-	od += cloud_density(p + ld * 0.55, drift, false) * 0.40;
-	od += cloud_density(p + ld * 1.20, drift, false) * 0.65;
+// Épaisseur optique vers le soleil (5 échantillons). Les 3 premiers (20 m, 70 m, 160 m) lisent
+// l'érosion fine : chaque bulle projette une petite ombre sur sa voisine, c'est ce qui donne le
+// relief « choux-fleurs » au lieu d'un volume lisse.
+float light_od(vec3 p, vec3 ld, vec3 drift, float tx) {
+	float od = cloud_density_t(p + ld * 0.015, drift, true, tx) * 0.05;
+	od += cloud_density_t(p + ld * 0.05, drift, true, tx) * 0.09;
+	od += cloud_density_t(p + ld * 0.13, drift, true, tx) * 0.14;
+	od += cloud_density(p + ld * 0.36, drift, false) * 0.32;
+	od += cloud_density(p + ld * 0.90, drift, false) * 0.64;
 	return od;
 }
 
@@ -61,7 +67,9 @@ vec4 march_clouds(vec3 d, vec3 cam, vec3 ld, vec3 lcol, int steps, float jit) {
 	float t0 = cloud_base / yy;
 	if (t0 > MAX_DIST) return vec4(0.0, 0.0, 0.0, 1.0);
 	float t1 = min(cloud_top / yy, t0 + 4.5);
-	float stp = (t1 - t0) / float(steps);
+	// pas GEOMETRIQUES (fins pres de la camera, larges au loin) : un nuage proche n'est plus tranche en
+	// strates epaisses ; un nuage lointain, petit a l'ecran, garde des pas larges. Decalage par pixel complet.
+	float rr = pow(max(t1 / t0, 1.0001), 1.0 / float(steps));
 	vec3 drift = cloud_drift() + vec3(cam.x, 0.0, cam.z);
 	float cs = dot(d, ld);
 	float sunk = mix(0.3, 1.0, sun_vis);
@@ -70,31 +78,49 @@ vec4 march_clouds(vec3 d, vec3 cam, vec3 ld, vec3 lcol, int steps, float jit) {
 	float ph1 = phase2(cs, 0.5);
 	float ph2 = phase2(cs, 0.25);
 	// 19 dec : nuages plus blancs (remi : "sales") -> ombres moins sombres et moins bleues
-	vec3 shade_w = mix(cloud_shade, cloud_lit, 0.35);
+	vec3 shade_w = mix(cloud_shade, cloud_lit, 0.04);
 	vec3 amb_top = mix(shade_w, cloud_lit, 0.9);
+	// soleil bas (lever, coucher) : l'ombre prend la couleur du ciel (violet-bleu froid), la
+	// lumière directe reste dorée mais non teintée deux fois (cloud_lit est déjà chaud)
+	float low = 1.0 - smoothstep(0.08, 0.42, ld.y);
+	vec3 cool = mix(zenith, vec3(dot(horizon, vec3(0.333))), 0.45) * 1.15;
+	shade_w = mix(shade_w, cool * 0.5, low * 0.9);
+	amb_top = mix(amb_top, cool * 1.0 + cloud_lit * 0.12, low * 0.7);
+	vec3 sun_tint = lcol * mix(vec3(1.0), cloud_lit, 0.2);
 	float T = 1.0;
 	vec3 L = vec3(0.0);
-	float t = t0 + jit * stp * cloud_jitter;
-	for (int i = 0; i < steps; i++) {
+	float t = t0 * pow(rr, jit * cloud_jitter);
+	// pas adaptatif : grands pas dans le ciel vide, pas divisés par 2 dès qu'on est dans un nuage
+	// (les pas fixes de ~48 découpaient les nuages en strates : grain en écailles)
+	float rr_fine = sqrt(rr);
+	bool fine = false;
+	for (int i = 0; i < steps * 2; i++) {
+		if (t >= t1) break;
+		float tn = t * (fine ? rr_fine : rr);
+		float stp = tn - t;
 		vec3 p = vec3(0.0, cam.y, 0.0) + d * (t + 0.5 * stp);
-		t += stp;
+		float tprev = t;
+		t = tn;
 		// test d'entrée bon marché (2 lectures) ; érosion et lumière seulement dans le nuage
 		float h;
 		float dn = cloud_coarse(p, drift, h);
+		bool was_fine = fine;
+		fine = dn > 0.002;
+		if (!fine) continue;
+		if (!was_fine) { t = tprev; continue; }   // entrée dans un nuage : on revient en arrière et on repasse en pas fins
+		dn = cloud_erode(p, drift, dn, h, t * TEXEL_K);
 		if (dn <= 0.002) continue;
-		dn = cloud_erode(p, drift, dn, h);
-		if (dn <= 0.002) continue;
-		float od = light_od(p, ld, drift) * SIGMA;
+		float od = light_od(p, ld, drift, t * TEXEL_K) * SIGMA * 1.35;
 		// soleil : Beer multi-octaves + « poudre » (les bords fins s'éclairent moins)
 		float beer = exp(-od) * ph0 + 0.5 * exp(-od * 0.5) * ph1 + 0.25 * exp(-od * 0.25) * ph2;
 		float powder = 1.0 - exp(-dn * 7.0);
-		vec3 sun = cloud_lit * lcol * beer * mix(0.7, 1.0, powder) * sunk * 1.45;
+		vec3 sun = sun_tint * beer * mix(0.5, 1.0, powder) * sunk * mix(1.9, 2.3, low);
 		// ambiance : ciel au-dessus (clair), sol/ombre en dessous ; assombrie sous un nuage épais
 		float up = cloud_density(p + vec3(0.0, 0.2, 0.0), drift, false);
-		vec3 amb = mix(shade_w * 0.95, amb_top, h) * mix(1.0, 0.6, min(up * 2.0, 1.0));
+		vec3 amb = mix(shade_w * 0.62, amb_top, pow(clamp(h, 0.0, 1.0), 0.8)) * mix(1.0, 0.42, min(up * 2.4, 1.0));
 		vec3 S = amb + sun;
 		// blanc : on rapproche la teinte du gris neutre (le beige venait de la lumière chaude et de l'ombre bleue)
-		S = mix(vec3(dot(S, vec3(0.333))), S, 0.7);
+		S = mix(vec3(dot(S, vec3(0.333))), S, mix(0.7, 0.95, low));
 		// perspective aérienne : les nuages lointains se fondent dans l'horizon
 		S = mix(horizon, S, exp(-t * 0.04));
 		float a = 1.0 - exp(-dn * SIGMA * stp);
@@ -118,7 +144,8 @@ vec2 layer_uv(vec3 d, vec3 cam, float h, float speed_k) {
 	w = vec2(ca * w.x - sa * w.y, sa * w.x + ca * w.y);
 	vec2 wd = normalize(wind_dir);
 	wd = vec2(0.906 * wd.x - 0.423 * wd.y, 0.423 * wd.x + 0.906 * wd.y);
-	w += wd * TIME * cloud_speed / 0.075 * speed_k + high_par.xy;
+	w -= wd * TIME * cloud_speed / 0.075 * speed_k;   // le motif avance VERS wd (w = point de lecture)
+	w += high_par.xy;
 	return w * high_par.z;
 }
 
@@ -162,16 +189,29 @@ vec3 high_layers(vec3 col, vec3 d, vec3 cam, vec3 ld, vec3 lcol) {
 
 vec3 sky_base(vec3 d, vec3 ld, vec3 lcol, bool cubemap) {
 	float y = d.y;
-	vec3 col = mix(horizon, zenith, pow(clamp(y, 0.0, 1.0), 0.5));
-	col = mix(col, below, smoothstep(0.0, -0.25, y));
 	float sd = max(dot(d, ld), 0.0);
 	// soleil bas : bande chaude le long de l'horizon, plus intense vers le soleil,
 	// qui remonte un peu dans le ciel (dégradé orangé -> bleu)
 	vec2 dh = normalize(d.xz + vec2(1e-5));
 	vec2 lh = normalize(ld.xz + vec2(1e-5));
 	float az = dot(dh, lh) * 0.5 + 0.5;
+	// 22 dec. (remi : "trop rose") : loin du soleil bas l'horizon se refroidit (gris-bleu, moins
+	// saturé) ; la couleur chaude reste côté soleil
+	float lowk = 1.0 - smoothstep(0.08, 0.42, ld.y);
+	vec3 hz_cool = mix(vec3(dot(horizon, vec3(0.333))), zenith * 1.35, 0.4);
+	vec3 hor_e = mix(horizon, hz_cool, lowk * (1.0 - az) * 0.75);
+	float yt = pow(clamp(y, 0.0, 1.0), 0.5);
+	vec3 col = mix(hor_e, zenith, yt);
+	// 22 dec. (remi : "trop rose") : orange -> bleu direct passe par du mauve ; au soleil bas on
+	// insere un palier jaune pale / bleu-vert clair entre les deux (comme les photos de reference)
+	vec3 mid_c = mix(vec3(dot(horizon, vec3(0.333))) * vec3(1.08, 1.04, 0.92), zenith * 1.5, 0.3);
+	mid_c = mix(mid_c, horizon * vec3(1.0, 1.0, 0.8), az * az * 0.7);   // cote soleil : le palier reste jaune dore
+	vec3 col_g = yt < 0.4 ? mix(hor_e, mid_c, yt / 0.4) : mix(mid_c, zenith, (yt - 0.4) / 0.6);
+	col = mix(col, col_g, lowk * 0.85);
+	col = mix(col, below, smoothstep(0.0, -0.25, y));
 	float band = exp(-max(y, 0.0) * 9.5);
 	col += sun_glow * band * (0.25 + 0.75 * pow(az, 3.0)) * step(-0.02, y);
+	col += sun_glow * (pow(sd, 3.0) * 0.5 + pow(sd, 14.0) * 0.7) * smoothstep(-0.05, 0.1, y) * (1.0 - smoothstep(0.0, 0.7, y));
 	col += lcol * (pow(sd, 4.0) * 0.12 + pow(sd, 48.0) * 0.4 + pow(sd, 600.0) * 1.2) * sun_vis;
 	if (!cubemap) {
 		col += lcol * smoothstep(0.99965, 0.99985, sd) * 24.0 * sun_vis;
@@ -184,7 +224,8 @@ void sky() {
 	vec3 ld = LIGHT0_DIRECTION;
 	vec3 lcol = LIGHT0_COLOR;
 	if (LOWRES_PASS) {
-		int n = AT_CUBEMAP_PASS ? 12 : cloud_steps;
+		// 24 dec. : 3/4 des pas (le décalage par pixel masque les strates) pour payer l'érosion fine
+		int n = AT_CUBEMAP_PASS ? 12 : max(24, (cloud_steps * 3) / 4);
 		// décalage de départ fixe par pixel (bruit à gradients entrelacés, immobile dans le
 		// temps) : casse les strates de la marche sans grain animé
 		float jit = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
@@ -198,7 +239,15 @@ void sky() {
 		}
 		if (clouds_on > 0.5 && d.y > 0.0) {
 			vec4 c = LOWRES_COLOR;
-			col = col * c.a + c.rgb;
+			// bords nets malgré la passe basse résolution : on durcit l'opacité (0 = transparent,
+			// 1 = opaque) autour de ses valeurs moyennes et on garde la couleur moyenne du nuage
+			// (L / o), sinon un liseré sombre apparaîtrait. Les voiles très fins (o < 0,12) restent
+			// intacts. Le bord du nuage ne bouge pas (o = 0,5 reste à 0,5).
+			float o = 1.0 - c.a;
+			float o2 = mix(o, smoothstep(0.12, 0.88, o), edge_sharp) ;
+			vec3 avg = c.rgb / max(o, 0.03);
+			vec3 Lr = avg * o2 * smoothstep(0.0, 0.03, o);
+			col = col * (1.0 - o2) + Lr;
 		}
 		// voile de brume au ras de l'horizon (plus épais sous la pluie)
 		col = mix(col, horizon, (1.0 - smoothstep(0.0, 0.07 + rain * 0.1, max(d.y, 0.0))) * (0.6 + rain * 0.25) * step(0.0, d.y));
