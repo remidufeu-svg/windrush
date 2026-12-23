@@ -7,7 +7,8 @@ extends Node3D
 
 const N := 24          # points envoyés au shader (le plus récent en premier)
 const SPACING := 1.8   # 24 points -> ~40 m de traînée
-const LIFE := 9.0
+const LIFE := 3.8      # 22 déc. (remi) : sillage plus court (avant 9 s)
+const LIFE_FOIL := 1.5  # trace fine du foil en vol : très courte
 
 var pts: Array = []    # [Vector2 pos MONDE, age, force, Vector2 repos (cache)]
 var _fr := 0
@@ -15,6 +16,7 @@ const NEAR_N := 8      # points proches : reconvertis à chaque image (les autre
 var _last := Vector2(INF, INF)
 var _tw := 0.0
 var _gw := 1.0
+var _kf := 0           # 1 : le foil vole (trace fine, sans relief) ; codé +10 dans la force envoyée
 var _gap := false      # vol ou arrêt depuis le dernier point : la trace reprend au point de réception
 var _axis := Vector2.ZERO   # axe de la planche vers l'arrière (début du sillage dans l'axe)
 var _speed := 0.0
@@ -130,7 +132,7 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 	_board_dims()
 	for e in pts:
 		e[1] += dt
-	while pts.size() > 0 and pts[0][1] > LIFE:
+	while pts.size() > 0 and pts[0][1] > (LIFE_FOIL if (pts[0].size() > 4 and pts[0][4] == 1) else LIFE):
 		pts.pop_front()
 	# départ du sillage = là où la carène touche l'eau À L'INSTANT T (13 déc. soir, remi) :
 	# avant, un point fixe aux 2/3 de la planche, qui se décalait avec les vagues et le tangage.
@@ -151,6 +153,7 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 		var ff := 0.0
 		if bool(get_parent().get("foil")):
 			ff = clampf(float(get_parent().get("foil_fly")), 0.0, 1.0)
+		_kf = 1 if ff > 0.5 else 0
 		if ff > 0.0:
 			var mz := Gear.WFOIL_Z if str(get_parent().get("_shape_model")) == "wingfoil" else Gear.FOIL_Z
 			c = c.lerp(Vector2(0.0, mz), ff)
@@ -219,12 +222,16 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 		if pts.size() > 0 and (_gap or tail.distance_to(_last) > SPACING * 3.0):
 			f = -maxf(f, 0.01)
 		_gap = false
-		pts.append([tail, 0.0, f, rest])
+		pts.append([tail, 0.0, f, rest, _kf])
 		_last = tail
 		while pts.size() > N:
 			pts.pop_front()
 	# le point de tête suit la planche en continu (pas de saut tous les mètres)
 	_send(rest if active else Vector2(INF, INF), force)
+
+## Force envoyée au shader : le signe marque une coupure, +10 marque un point posé foil en vol.
+func _enc(f: float, k: float) -> float:
+	return (-1.0 if f < 0.0 else 1.0) * (absf(f) + k)
 
 func _send(head := Vector2(INF, INF), head_force := 0.0) -> void:
 	var main = get_parent().get("main") if get_parent() else null
@@ -241,9 +248,10 @@ func _send(head := Vector2(INF, INF), head_force := 0.0) -> void:
 			if i < 2 or (i < NEAR_N and (_fr + i) % 2 == 0) or (_fr + i) % 4 == 0 or pts[k].size() < 4:
 				pts[k][3] = _to_rest1(pts[k][0], i < NEAR_N)
 		var skip := -1
+		var kh := 10.0 * _kf
 		var head_w := head_force
 		if head.x < INF and pts.size() > 0:
-			arr.append(Vector4(head.x, head.y, 0.0, head_force))
+			arr.append(Vector4(head.x, head.y, 0.0, _enc(head_force, kh)))
 			# point virtuel dans l'axe de la planche, juste derrière la poupe : le début du
 			# sillage est toujours directionnel (aligné sur la planche), puis il rejoint la trace
 			if _axis != Vector2.ZERO:
@@ -256,12 +264,12 @@ func _send(head := Vector2(INF, INF), head_force := 0.0) -> void:
 						head_w = -maxf(head_force, 0.01)
 				if skip < 0 or pts.size() > 1:
 					var vp := head + _axis * AXIS_LEN
-					arr.append(Vector4(vp.x, vp.y, AXIS_LEN / maxf(_speed, 1.0), head_w))
+					arr.append(Vector4(vp.x, vp.y, AXIS_LEN / maxf(_speed, 1.0), _enc(head_w, kh)))
 		for i in range(pts.size() - 1, -1, -1):
 			if i == skip:
 				continue
 			var e = pts[i]
-			arr.append(Vector4(e[3].x, e[3].y, e[1], e[2]))
+			arr.append(Vector4(e[3].x, e[3].y, e[1], _enc(e[2], 10.0 * (e[4] if e.size() > 4 else 0))))
 			if arr.size() >= N:
 				break
 	# 2e joueur en écran partagé : sa propre mer (Windsurfer.ocean_over)

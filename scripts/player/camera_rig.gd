@@ -8,7 +8,7 @@ const Tuning := preload("res://scripts/core/tuning.gd")  # réglages des vues (m
 var player: Windsurfer
 var waves: WaveField
 var main: Node
-var mode := 0           # 0 poursuite au vent, 2 côté, 3 embarquée (1 large : plus dans le cycle)
+var mode := 1           # défaut rapprochée. 0 poursuite au vent, 2 côté, 3 embarquée (1 large : plus dans le cycle)
 var orbit := Vector2.ZERO
 var _yaw_s := 0.0
 var _pos := Vector3.ZERO
@@ -45,6 +45,9 @@ var _cam_bank := 0.0           # roulis léger en virage (modes 0 et 1)
 var _wet_cd := 0.0
 var _jibe_k := 0.0             # 0..1 jibe en cours : recul léger, moins de retard de lacet
 var _tack_k := 0.0             # 0..1 virement de bord en cours : la caméra s'écarte et se centre
+var _sf_roll := 0.0            # 22 déc. sensation de vitesse sans flou : roulis fin de vibration (vues 1 et 4)
+var _sf_k := 0.0               # 0..1 intensité de la sensation de vitesse, lissée
+var _sf_alpha := -1.0
 
 func _ready() -> void:
 	near = 0.08
@@ -121,10 +124,10 @@ func _build_streaks() -> void:
 	m.roughness = 1.0
 	m.disable_receive_shadows = true
 	m.proximity_fade_enabled = true
-	m.proximity_fade_distance = 1.5
+	m.proximity_fade_distance = 2.5
 	m.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
-	m.distance_fade_min_distance = 2.0
-	m.distance_fade_max_distance = 6.0
+	m.distance_fade_min_distance = 4.0
+	m.distance_fade_max_distance = 9.0
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0))
 	g.set_color(1, Color(1, 1, 1, 0))
@@ -141,17 +144,19 @@ func _build_streaks() -> void:
 	mesh.surface_set_material(0, m)
 	streaks = GPUParticles3D.new()
 	streaks.amount = 40   # 19 déc. : 120 -> 40, traits de vent presque invisibles (remi : trop chargé)
-	streaks.lifetime = 0.45
+	streaks.lifetime = 0.4
 	streaks.local_coords = true
 	streaks.draw_pass_1 = mesh
 	streaks.visibility_aabb = AABB(Vector3(-10, -6, -20), Vector3(20, 12, 24))
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(5.0, 2.6, 3.0)
+	pm.emission_box_extents = Vector3(5.0, 2.6, 2.0)
 	pm.direction = Vector3(0, 0, 1)
 	pm.spread = 2.0
-	pm.initial_velocity_min = 26.0
-	pm.initial_velocity_max = 40.0
+	# 23 déc. (remi : flashs devant la caméra) : avant, v 26-40 m/s x 0,45 s = 12-18 m depuis z -15..-9,
+	# donc beaucoup de traits traversaient l'objectif. Maintenant ils meurent au plus à ~3 m devant.
+	pm.initial_velocity_min = 16.0
+	pm.initial_velocity_max = 24.0
 	pm.gravity = Vector3.ZERO
 	pm.scale_min = 0.5
 	pm.scale_max = 1.7
@@ -163,7 +168,7 @@ func _build_streaks() -> void:
 	ft.gradient = fade
 	pm.color_ramp = ft
 	streaks.process_material = pm
-	streaks.position = Vector3(0, -0.4, -12.0)
+	streaks.position = Vector3(0, -0.4, -14.0)
 	streaks.emitting = false
 	add_child(streaks)
 
@@ -213,7 +218,7 @@ func _unhandled_input(e: InputEvent) -> void:
 
 ## Trois vues : poursuite (derrière, décalée au vent), cinéma de côté, embarquée (FPS).
 ## Vues : poursuite (3e personne), caméra sur perche, POV dans la tête du rider.
-const MODES := [0, 1, 4, 5]   # 5 = CINÉ (travelling qui tourne autour du rider, pour les vidéos)
+const MODES := [0, 1, 4]   # poursuite, rapprochée, POV. CINÉ (5) hors cycle (Ciné Studio intact). Poursuite remise dans le cycle le 23 déc.
 func cycle() -> void:
 	var i := MODES.find(mode)
 	mode = MODES[(i + 1) % MODES.size()]
@@ -324,6 +329,15 @@ func _cine(dt: float) -> void:
 var _snap := false
 var _pov_q := Basis.IDENTITY
 var _pov_ok := false
+const POV_HEAD_MARGIN := 0.02    # m au-dessus du sommet de la tête (ou du casque / de la casquette)
+const POV_FLOOR_SOFT := 0.07     # m : arrondi du plancher (pas de cassure de hauteur)
+const POV_FLOOR_RELEASE := 6.0   # 1/s : le plancher redescend en douceur quand la tête plonge (montée immédiate)
+var _pov_floor := -INF           # plancher POV lissé (m, monde)
+var _pov_loc := Vector3.ZERO     # POV : position de la caméra dans le repère de la planche, filtrée pendant le virement
+var _pov_loc_ok := false
+var _pov_tk := 0.0
+var _pov_my := 0.0
+var _pov_mp := 0.0               # POV : poids du regard vers le mât (virement)
 var _sail_push := 0.0    # POV : écart lissé qui garde la caméra du côté au vent de la voile
 
 func menu_orbit(dt: float) -> void:
@@ -419,12 +433,31 @@ func follow(dt: float) -> void:
 	_side_s = lerpf(_side_s, player.side, 1.0 - exp(-float(c3["side_smooth"]) * dt))
 	# au planing la caméra descend vers l'eau et se rapproche : l'eau défile tout près
 	var lowk := player.planing * smoothstep(0.3, 1.0, s01)
+	# sensation de vitesse SANS flou (22 déc.) : vues rapprochée (1) et POV (4) seulement, poursuite inchangée.
+	# Réglages > Graphismes > Vitesse : champ de vision, vibrations, rapprochement, traits de vent.
+	var sf_t := 0.0
+	if (mode == 1 or mode == 4) and not tune_free and (intro == null or not intro.active) and Settings.q.get("speed_feel", true):
+		sf_t = smoothstep(0.12, 1.0, s01) * (0.4 + 0.6 * player.planing) * (1.0 - 0.8 * _air)
+	_sf_k = lerpf(_sf_k, sf_t, 1.0 - exp(-3.0 * dt))
+	var sf := _sf_k
 	# accélération lissée : un coup de rafale fait décrocher la caméra, elle revient ensuite
 	var acc := (speed - _spd_prev) / maxf(dt, 0.001)
 	_spd_prev = speed
 	_acc_s = lerpf(_acc_s, clampf(acc, -6.0, 6.0), 1.0 - exp(-3.0 * dt))
 	var acc_back := clampf(_acc_s * 0.16, -0.35, 0.8) * player.planing
 	var desired: Vector3
+	# POV : plancher de hauteur = sommet de la tête + marge. Monte immédiatement avec la tête, redescend
+	# lentement (la caméra ne suit pas un plongeon de tête en chute, mais reste toujours au-dessus)
+	var pov_floor := -INF
+	if mode == 4 and player.rider.visible and player.rider.has_method("head_top_global"):
+		var fl_raw: float = player.rider.head_top_global().y + POV_HEAD_MARGIN
+		if _snap or _pov_floor == -INF or fl_raw >= _pov_floor:
+			_pov_floor = fl_raw
+		else:
+			_pov_floor = lerpf(_pov_floor, fl_raw, 1.0 - exp(-POV_FLOOR_RELEASE * dt))
+		pov_floor = _pov_floor
+	else:
+		_pov_floor = -INF
 	match mode:
 		0, 1:
 			# poursuite (0) et 3e personne rapprochée (1) : mêmes formules, valeurs propres à
@@ -437,7 +470,9 @@ func follow(dt: float) -> void:
 			var hgt := float(c["height"]) + orbit.y * (4.0 if mode == 0 else 3.0) + s01 * float(c["height_speed"]) \
 					- float(c["height_planing"]) * lowk + float(c["air_h"]) * _air + float(c["far_h"]) * _far
 			dist += 2.2 * _tack_k + 1.2 * _jibe_k
+			dist -= 0.8 * sf * float(Settings.q.get("speed_zoom", 1.0))   # léger rapprochement quand ça va vite
 			hgt += 1.0 * _tack_k + 0.5 * _jibe_k
+			hgt -= 0.12 * sf * float(Settings.q.get("speed_zoom", 1.0))
 			dist *= dist_k
 			hgt *= dist_k
 			desired = target + back * dist + side_dir * (_side_s * float(c["side"]) * (1.0 - 0.85 * _tack_k) - _turn_lag * float(c["lag_side"])) + Vector3(0, hgt, 0)
@@ -466,6 +501,23 @@ func follow(dt: float) -> void:
 					lat = minf(lat, -need)
 				desired = head + fwd_b * (float(c["fwd"]) + float(c["fwd_slow"]) * slow) + side_b * lat \
 						+ Vector3(0, float(c["up"]) + float(c["up_slow"]) * slow + float(c["up_fast"]) * fast, 0)
+				# remi 22 déc. (virement) : la tête fait le tour du mât, la planche tourne : la position
+				# est filtrée dans le repère de la planche (plus de saccades), de moins en moins
+				# raide pendant le virement
+				if player.hull != null:
+					var hbp: Basis = player.hull.global_transform.basis.orthonormalized()
+					var loc := hbp.inverse() * (desired - player.global_position)
+					if not _pov_loc_ok or _snap:
+						_pov_loc = loc
+					else:
+						_pov_loc = _pov_loc.lerp(loc, 1.0 - exp(-exp(lerpf(5.7, 1.25, _tack_k)) * dt))
+					_pov_loc_ok = true
+					desired = player.global_position + hbp * _pov_loc
+				# remi 22 déc. : la caméra reste toujours AU-DESSUS de la tête (jamais au niveau du
+				# menton ni dans le buste) ; plancher arrondi pour ne pas casser la hauteur
+				if pov_floor > -1e8:
+					var dd := desired.y - pov_floor
+					desired.y = pov_floor + 0.5 * (dd + sqrt(dd * dd + POV_FLOOR_SOFT * POV_FLOOR_SOFT))
 			else:
 				desired = head - fwd_b * 1.9 + side_b * player.side * 0.95 + Vector3(0, 0.15, 0)
 			# caméra fixée au matériel : elle gîte avec la planche
@@ -529,6 +581,7 @@ func follow(dt: float) -> void:
 		_pov_spray_cd = randf_range(1.2, 3.5)
 		main.weather.splash_wet(0.35 + 0.3 * player.chatter)
 	var shake := Vector3.ZERO
+	_sf_roll = 0.0
 	if Settings.get_q("camera_shake"):
 		_shake_t += dt
 		# tremblement léger qui monte avec la vitesse (au-delà de ~20 nds surtout)
@@ -536,9 +589,21 @@ func follow(dt: float) -> void:
 		# lent et ample plutôt que vibrant (le tremblement rapide était fatigant)
 		# remi 16 déc. : tremblement réduit de moitié ou plus (POV insupportable), vitesse gardée par le FOV et le flou
 		var amp := player.planing * (s01 * 0.003 + hi * 0.005) + _impulse * 0.05 + player.chatter * 0.002
+		# 23 déc. gros temps : le vent secoue la caméra (léger, présent même à faible vitesse)
+		var stk := Settings.storm_fx()
+		amp += stk * (0.0012 + 0.0025 * player.planing)
 		# en l'air et en jibe : pas de tremblement parasite (seuls les chocs restent)
 		amp *= (1.0 - 0.85 * _air) * (1.0 - 0.5 * _jibe_k)
 		shake = Vector3(shake_noise.get_noise_2d(_shake_t * 5.0, 0.0), shake_noise.get_noise_2d(0.0, _shake_t * 5.0), 0.0) * amp * float(c["shake"])
+		# vibrations fines de vitesse (22 déc.) : plus rapides que le tremblement de base, proportionnelles à la vitesse
+		_sf_roll = 0.0
+		if sf > 0.001:
+			var kv := float(Settings.q.get("speed_shake", 1.0))
+			var t2 := _shake_t * 9.0
+			var a2 := sf * kv * (0.010 if mode == 1 else 0.006)
+			shake += Vector3(shake_noise.get_noise_2d(t2, 31.0), shake_noise.get_noise_2d(47.0, t2), 0.0) * a2
+			_sf_roll = shake_noise.get_noise_2d(t2 * 0.7, 83.0) * sf * kv * 0.004
+		_sf_roll += shake_noise.get_noise_2d(_shake_t * 3.0, 12.0) * stk * 0.004
 	_impulse = maxf(_impulse - dt * 2.5, 0.0)
 	if _slam > 0.01:
 		# rebonds secs et rapides, puis tremblement qui s'éteint
@@ -595,6 +660,9 @@ func follow(dt: float) -> void:
 			gp += sn * _sail_push
 	else:
 		_sail_push = 0.0
+	# POV : plancher dur après secousses, plongée de réception et poussée de voile
+	if pov_floor > -1e8:
+		gp.y = maxf(gp.y, pov_floor)
 	# jamais sous l'eau, même avec la plongée de réception et les secousses
 	gp.y = maxf(gp.y, waves.sample(gp.x, gp.z, main.time_s).x + 0.3)
 	global_position = gp
@@ -605,7 +673,15 @@ func follow(dt: float) -> void:
 		# l'arrêt on sent le vent fort), et encore plus avec la vitesse de la planche
 		var wk := smoothstep(4.0, 18.0, Settings.wind_ms())
 		var amt := maxf(fast, wk * 0.55)
-		streaks.emitting = false
+		# 22 déc. : traits de vent très discrets, vues 1 et 4 seulement (avant : coupés partout)
+		var kl := float(Settings.q.get("speed_wind", 1.0))
+		streaks.emitting = (mode == 1 or mode == 4) and kl > 0.01 and sf > 0.15 and Settings.get_q("speed_lines") and not tune_free
+		var want_a := 0.055 * (0.4 + 1.1 * kl) * (1.0 + 0.6 * Settings.storm_fx())
+		if absf(want_a - _sf_alpha) > 0.002:
+			_sf_alpha = want_a
+			var sm := streaks.draw_pass_1.surface_get_material(0) as StandardMaterial3D
+			if sm != null:
+				sm.albedo_color.a = want_a
 		# sensation de vitesse (sans toucher au champ) : au planing les traits sont plus
 		# nombreux, filent plus vite et descendent au ras de l'eau (là où l'oeil lit la vitesse)
 		streaks.amount_ratio = clampf(maxf(amt * 0.6, fast), 0.05, 1.0)
@@ -645,14 +721,29 @@ func follow(dt: float) -> void:
 		# POV : la caméra suit le regard du rider, collée à la planche, y compris en looping,
 		# vrille ou rotation (orientation complète, pas seulement le cap)
 		var hb: Basis = player.hull.global_transform.basis.orthonormalized()
-		var want := hb * Basis(Vector3.UP, player.side * deg_to_rad(float(c["yaw"])) + orbit.x + rear_a) \
-				* Basis(Vector3.RIGHT, deg_to_rad(float(c["pitch"]) + float(c["pitch_fast"]) * smoothstep(6.0, 14.0, player.vh.length())) + orbit.y)
+		# virement : le regard suit le mât que le rider contourne (fondu doux, jamais d'à-coup)
+		var tk_t := 0.0
+		var m_yaw := 0.0
+		var m_pit := 0.0
+		if player.state_name() == "tack":
+			var kt: float = player._man_phase()
+			tk_t = smoothstep(0.04, 0.2, kt) * (1.0 - smoothstep(0.76, 0.96, kt))
+			var ml: Vector3 = hb.inverse() * (player.mast_foot_pos() + Vector3(0, 0.9, 0) - global_position)
+			m_yaw = clampf(atan2(-ml.x, -ml.z), -1.3, 1.3)
+			m_pit = clampf(atan2(ml.y, Vector2(ml.x, ml.z).length()), -0.5, 0.15)
+		_pov_tk = lerpf(_pov_tk, tk_t, 1.0 - exp(-3.0 * dt))
+		_pov_my = move_toward(_pov_my, lerpf(_pov_my, m_yaw, 1.0 - exp(-2.2 * dt)), 1.2 * dt)
+		_pov_mp = move_toward(_pov_mp, lerpf(_pov_mp, m_pit, 1.0 - exp(-2.2 * dt)), 0.6 * dt)
+		var want := hb * Basis(Vector3.UP, player.side * deg_to_rad(float(c["yaw"])) + orbit.x + rear_a + 0.6 * _pov_tk * _pov_my) \
+				* Basis(Vector3.RIGHT, deg_to_rad(float(c["pitch"]) + float(c["pitch_fast"]) * smoothstep(6.0, 14.0, player.vh.length())) + orbit.y + _pov_tk * _pov_mp)
 		var qa := Quaternion(_pov_q if _pov_ok else want).normalized()
 		_pov_q = Basis(qa.slerp(Quaternion(want.orthonormalized()), 1.0 - exp(-float(c["smooth"]) * dt)))
 		_pov_ok = true
 		basis = _pov_q
 	else:
 		_pov_ok = false
+	if mode != 4:
+		_pov_loc_ok = false
 	if mode < 3:
 		# virage appuyé à pleine vitesse : l'horizon penche un peu avec la planche
 		var bk := clampf(-player.yaw_rate * speed * 0.006, -0.07, 0.07) * player.planing * float(c["bank"])
@@ -665,6 +756,8 @@ func follow(dt: float) -> void:
 			rotate_object_local(Vector3.RIGHT, deg_to_rad(float(c["pitch"])))
 	if mode in [0, 1, 4] and float(c["roll"]) != 0.0:
 		rotate_object_local(Vector3.FORWARD, deg_to_rad(float(c["roll"])))
+	if _sf_roll != 0.0:
+		rotate_object_local(Vector3.FORWARD, _sf_roll)
 	if Settings.get_q("camera_shake"):
 		# le choc de carène fait aussi piquer l'image d'un rien
 		rotate_object_local(Vector3.RIGHT, _jolt * 0.9 * jk)
@@ -685,6 +778,8 @@ func follow(dt: float) -> void:
 		fov_t = 82.0 + player.planing * s01 * 5.0    # caméra sur perche, grand angle modéré
 	elif mode == 4:
 		fov_t = float(c["fov"]) + player.planing * s01 * float(c["fov_speed"])    # POV : large sans déformer
+	if sf > 0.001:
+		fov_t += sf * float(Settings.q.get("speed_fov", 1.0)) * (9.0 if mode == 1 else 7.0) * (1.0 + 0.3 * Settings.storm_fx())   # champ qui s'ouvre avec la vitesse (+30 % à 35 nds)
 	_surge = maxf(_surge - dt * 1.3, 0.0)
 	fov_t += float(c["surge_fov"]) * _surge * _surge
 	fov_t += fov_add

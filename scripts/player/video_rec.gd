@@ -31,6 +31,20 @@ var _take_ok := true
 
 var recording := false
 var main: Node
+# Touche B : « prise lisse » 30 FPS fixes. Le jeu ralentit tout seul si le PC ne suit pas (temps simulé
+# ~1/30 s par image rendue), chaque image rendue est filmée, pas de son (il serait ralenti).
+var self_pace := false            # video_rec règle lui-même Engine.time_scale (touche B, pas le Ciné Studio)
+const FRAME_DT := 1.0 / 30.0
+var _lk_last := 0
+var _lk_real := 0.0
+var _saved_max_fps := 0
+# fenêtre de contrôle (hors vidéo) : REC, FPS réels, allure du jeu
+var _mon: Window
+var _mon_dot: ColorRect
+var _mon_l1: Label
+var _mon_l2: Label
+var _mon_t := 0.0
+var _title_saved := ""
 
 var _file: FileAccess
 var _path := ""
@@ -95,7 +109,11 @@ func toggle() -> void:
 	if recording:
 		stop()
 	else:
-		start()
+		locked = bool(UITheme.qget("rec_lock", true))
+		self_pace = locked
+		if not start():
+			locked = false
+			self_pace = false
 
 func start() -> bool:
 	if recording:
@@ -149,7 +167,11 @@ func start() -> bool:
 	_t0 = Time.get_ticks_usec()
 	recording = true
 	set_process(true)
-	_toast("REC")
+	_lk_last = 0
+	_lk_real = 0.0
+	_saved_max_fps = Engine.max_fps
+	if bool(UITheme.qget("rec_monitor", true)):
+		_mon_open()
 	return true
 
 func stop() -> void:
@@ -158,6 +180,11 @@ func stop() -> void:
 	var was_locked := locked
 	locked = false
 	hold = false
+	if self_pace:
+		self_pace = false
+		Engine.time_scale = 1.0
+		Engine.max_fps = _saved_max_fps
+	_mon_close()
 	_pull_audio()
 	recording = false
 	_audio_stop()
@@ -206,6 +233,9 @@ func _process(delta: float) -> void:
 			set_process(false)
 		return
 	_pull_audio()
+	if self_pace:
+		_pace()
+	_mon_tick(delta)
 	if _skip > 0:
 		_skip -= 1
 		return
@@ -238,6 +268,24 @@ func _process(delta: float) -> void:
 			return
 	# repli (rendu sans RenderingDevice) : relecture bloquante
 	_push(tex.get_image(), n)
+
+## Prise lisse : règle l'allure du jeu pour que chaque image rendue dure ~1/30 s de temps de jeu.
+## PC assez rapide : on plafonne à 30 images/s réelles (allure 1,0, image régulière). PC trop lent :
+## plus de plafond, le jeu ralentit (Engine.time_scale = 1/30 s / durée réelle de l'image), aucune
+## image n'est perdue. File d'encodage pleine : temps quasi figé, l'image n'est pas prise.
+func _pace() -> void:
+	var now := Time.get_ticks_usec()
+	var real := FRAME_DT if _lk_last == 0 else minf(float(now - _lk_last) / 1e6, 0.5)
+	_lk_last = now
+	_lk_real = real if _lk_real <= 0.0 else lerpf(_lk_real, real, 0.25)
+	if not can_take():
+		Engine.time_scale = 0.05
+		return
+	Engine.max_fps = 30 if _lk_real <= FRAME_DT * 1.08 else 0
+	if _lk_real <= FRAME_DT * 1.04:
+		Engine.time_scale = 1.0
+	else:
+		Engine.time_scale = clampf(FRAME_DT / maxf(_lk_real, 0.001), 0.05, 1.0)
 
 ## Prise verrouillée : peut-on capturer l'image de ce tour ? La réponse est figée pour l'image
 ## en cours, pour que le Studio et la capture décident pareil.
@@ -559,11 +607,90 @@ func _finish_file() -> void:
 	f.close()
 	_file = null
 
+# --- Fenêtre de contrôle (hors vidéo) ----------------------------------------------------
+# Vraie fenêtre système, petite, toujours au-dessus, sans focus ni souris : elle n'est pas dans la
+# texture de rendu, donc jamais dans la vidéo. Si la fenêtre est incluse dans le jeu (éditeur en mode
+# « jeu intégré »), on se rabat sur le titre de la fenêtre.
+
+func _mon_open() -> void:
+	_mon_close()
+	if DisplayServer.get_name() == "headless":
+		return
+	var s := UITheme.ui_scale(self)
+	var w := Window.new()
+	w.title = "WINDRUSH REC"
+	w.size = Vector2i(roundi(330.0 * s), roundi(62.0 * s))
+	w.set_flag(Window.FLAG_BORDERLESS, true)
+	w.set_flag(Window.FLAG_RESIZE_DISABLED, true)
+	w.set_flag(Window.FLAG_ALWAYS_ON_TOP, true)
+	w.set_flag(Window.FLAG_NO_FOCUS, true)
+	w.set_flag(Window.FLAG_MOUSE_PASSTHROUGH, true)
+	add_child(w)
+	if w.is_embedded():
+		w.queue_free()
+		_title_saved = str(ProjectSettings.get_setting("application/config/name", "WINDRUSH"))   # pas de window_get_title() en Godot 4
+		return
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.07, 0.10, 1.0)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	w.add_child(bg)
+	_mon_dot = ColorRect.new()
+	_mon_dot.color = UITheme.CORAL
+	_mon_dot.position = Vector2(12.0, 12.0) * s
+	_mon_dot.size = Vector2(12.0, 12.0) * s
+	bg.add_child(_mon_dot)
+	_mon_l1 = Label.new()
+	_mon_l1.position = Vector2(34.0, 4.0) * s
+	_mon_l1.add_theme_font_size_override("font_size", roundi(20.0 * s))
+	bg.add_child(_mon_l1)
+	_mon_l2 = Label.new()
+	_mon_l2.position = Vector2(12.0, 32.0) * s
+	_mon_l2.add_theme_font_size_override("font_size", roundi(15.0 * s))
+	_mon_l2.add_theme_color_override("font_color", Color(0.78, 0.84, 0.92))
+	bg.add_child(_mon_l2)
+	_mon = w
+	_mon_t = 0.0
+	_mon_tick(1.0)
+
+func _mon_close() -> void:
+	if _mon != null:
+		_mon.queue_free()
+		_mon = null
+	if _title_saved != "":
+		DisplayServer.window_set_title(_title_saved)
+		_title_saved = ""
+
+func _mon_tick(delta: float) -> void:
+	if _mon == null and _title_saved == "":
+		return
+	_mon_t += delta
+	if _mon_t < 0.25:
+		return
+	_mon_t = 0.0
+	var secs := int(float(Time.get_ticks_usec() - _t0) / 1e6)
+	var t1 := "REC  %02d:%02d" % [floori(secs / 60.0), secs % 60]
+	var fps := roundi(Engine.get_frames_per_second())
+	var t2 := ""
+	if self_pace:
+		t2 = "%s %d FPS  |  %s 30 FPS  |  %s x%.2f" % [tr("Rendu"), fps, tr("vidéo"), tr("jeu"), Engine.time_scale]
+	else:
+		t2 = "%s %d FPS  |  %s 30 FPS" % [tr("Rendu"), fps, tr("vidéo")]
+	if _mon == null:
+		DisplayServer.window_set_title("WINDRUSH - %s - %s" % [t1, t2])
+		return
+	_mon_l1.text = t1
+	_mon_l2.text = t2
+	_mon_dot.modulate.a = 0.4 + 0.6 * float(int(Time.get_ticks_msec() / 500) % 2)
+	var wp := DisplayServer.window_get_position()
+	var ws := DisplayServer.window_get_size()
+	var m := roundi(16.0 * UITheme.ui_scale(self))
+	_mon.position = Vector2i(wp.x + ws.x - _mon.size.x - m, wp.y + m)
+
 # --- Indicateur ------------------------------------------------------------------------
 
 func _toast(s: String) -> void:
-	if quiet and recording:
-		return
+	if recording:
+		return   # rien de filmé : l'état de la prise est dans la fenêtre de contrôle (_mon)
 	_msg = s
 	_msg_t = 3.0 if s != "REC" else 1.2
 	set_process(true)
@@ -572,12 +699,7 @@ func _draw() -> void:
 	var s := UITheme.ui_scale(self)
 	var fh := UITheme.font_hud()
 	var vs := get_viewport_rect().size
-	if recording and not quiet:
-		# petit carré rouge discret en haut à droite (il apparaît dans la vidéo)
-		@warning_ignore("integer_division")
-		var a := 0.55 + 0.45 * float(int(Time.get_ticks_msec() / 500) % 2)
-		var r := Rect2(vs.x - 22.0 * s, 14.0 * s, 8.0 * s, 8.0 * s)
-		draw_rect(r, Color(UITheme.CORAL, a))
+	# plus de carré rouge : tout ce qui est dessiné ici serait filmé
 	if _msg_t > 0.0 and _msg != "":
 		var a2 := clampf(_msg_t / 0.4, 0.0, 1.0)
 		var fs := roundi((30 if _msg == "REC" else 18) * s)

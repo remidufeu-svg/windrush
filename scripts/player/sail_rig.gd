@@ -10,6 +10,10 @@ const G := preload("res://scripts/player/gear.gd")
 ## Décor procédural de la toile (remi 14 déc. : plus de voile texturée), page CUSTOM.
 const SailDesign := preload("res://scripts/player/sail_design.gd")
 const Custom := preload("res://scripts/core/custom.gd")
+## Tire-veille (21 déc.) : élastique froncé, ruban SHOTSAIL, physique simplifiée (uphaul.gd).
+const Uphaul := preload("res://scripts/player/uphaul.gd")
+## Wishbone détaillé (remi 21 déc.) : tête, mousse, extension graduée, embout, palan de bordure.
+const BoomBuild := preload("res://scripts/player/boom_build.gd")
 
 const EXT_Y0 := 0.07          # bas de la rallonge (au-dessus du cardan)
 const TACK_Y := 0.10          # point d'amure : la voile descend jusqu'au pont
@@ -41,6 +45,7 @@ const HAND_S_FRONT := 0.18    # position des mains le long du wishbone (0 = têt
 const HAND_S_BACK := 0.40
 const HARNESS_S0 := 0.25      # attaches du bout de harnais (sangles autour du tube)
 const HARNESS_S1 := 0.33
+const TuningRig := preload("res://scripts/core/tuning.gd")
 const SLEEVE_P := 8           # points par section du fourreau
 const LINE_DROP := 0.24         # bout de harnais libre : profondeur du V sous le wishbone
 const LINE_P := 23            # points par bout de harnais (boucle en goutte)
@@ -111,10 +116,11 @@ const SH_SAIL_BAKE := preload("res://shaders/sail_bake.gdshader")
 var design: Dictionary = {}
 var follow_player := true
 var _mat_spars: ShaderMaterial
+var _mat_boom: ShaderMaterial
 ## petite image de la voile pour son reflet dans la mer (créée à la demande, joueur seulement)
 var _bake_vp: SubViewport
 var _bake_mat: ShaderMaterial
-var _mat_sleeve: StandardMaterial3D
+var _mat_sleeve: ShaderMaterial
 var _mat_line: StandardMaterial3D
 
 var _rot := 0.0
@@ -132,6 +138,9 @@ var _suv := PackedVector2Array()
 var _si := PackedInt32Array()
 var _kv := PackedVector3Array()
 var _kn := PackedVector3Array()
+var _ku := PackedVector2Array()    # UV du fourreau : (distance au milieu avant, hauteur y) en m
+var _ku2 := PackedVector2Array()   # UV2 : (distance milieu avant -> bord de fuite, hauteur au-dessus du pied)
+const SH_SLEEVE := preload("res://shaders/sleeve.gdshader")
 var _ki := PackedInt32Array()
 var _lv := PackedVector3Array()
 var _ln := PackedVector3Array()
@@ -165,6 +174,10 @@ var _lb: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]    # point bas de chaque 
 var _lbv: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _lb_built: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _ln_dt := 0.0
+# tire-veille : tendu entre la tête du wishbone et le pied de mât
+var _uphaul: Uphaul
+var _uh_pos := Vector3.ZERO
+var _uh_speed := 0.0
 ## perfs : valeurs par colonne de la grille de la voile (bordure, têtière, profil), une fois par image
 var _c_fu := PackedVector3Array()
 var _c_tu := PackedVector3Array()
@@ -217,6 +230,9 @@ func _init() -> void:
 	# et n'en reçoit plus (voir aussi _mat_sleeve.disable_receive_shadows).
 	_parts_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_turn.add_child(_parts_mi)
+	_uphaul = Uphaul.new()
+	_uphaul.mast_fn = func(y: float) -> Vector2: return Vector2(mast_z(y), _uh_front(y))
+	_turn.add_child(_uphaul)
 	# marque SHOTSAIL imprimée le long du fourreau, des deux côtés
 	var font := UITheme._sport("Designer.otf", ["Bahnschrift", "Arial"], 700)
 	for i in 2:
@@ -288,9 +304,9 @@ func _apply_design() -> void:
 	SailDesign.apply(_mat_sail, design, size_text)
 	var sl := SailDesign.color_of(design.get("sleeve"))
 	if _mat_sleeve != null:
-		_mat_sleeve.albedo_color = Color(sl.r, sl.g, sl.b, 0.96)
+		_mat_sleeve.set_shader_parameter("albedo", Color(sl.r, sl.g, sl.b, 1.0))
 		if _wave:
-			_mat_sleeve.albedo_color = Color(0.03, 0.032, 0.04, 1.0)   # fourreau noir de la SHOT WAVE
+			_mat_sleeve.set_shader_parameter("albedo", Color(0.03, 0.032, 0.04, 1.0))   # fourreau noir de la SHOT WAVE
 	_sync_boom_model()
 	_paint_spars()
 	_color_battens()
@@ -336,6 +352,7 @@ func _paint_spars() -> void:
 	_mat_spars.set_shader_parameter("paint_mast", SailDesign.color_of(m))
 	_mat_spars.set_shader_parameter("boom_alu", 1.0 if boom_model == BM_ALU else 0.0)
 	_mat_spars.set_shader_parameter("paint_mast_k", 0.0 if str(m) == SailDesign.CARBON else 1.0)
+	BoomBuild.paint(_mat_boom, design, boom_model, Callable(SailDesign, "color_of"), SailDesign.CARBON)
 
 
 ## Taille de voile (5,8 à 8,4 m²), tension de bordure (0 molle .. 1 dure) et modèle.
@@ -374,7 +391,7 @@ func configure(area: float, outhaul_tension: float, sail_model: String = "slalom
 	if _wave:
 		# wishbone court : sa longueur place le point d'écoute à la largeur de la photo (1,8 m pour 5,6 m2)
 		var wt := WAVE_ZCLEW * sqrt(area_m2 / WAVE_AREA_PX)
-		_boom_len = wt + mast_z(BOOM_H + 0.045) - (mast_z(BOOM_H) - 0.08) + _clew_gap - 0.06 + 0.04 * (1.0 - outhaul) * _k
+		_boom_len = wt + mast_z(BOOM_H + 0.045) - (mast_z(BOOM_H) - HEAD_OFF) + _clew_gap - 0.06 + 0.04 * (1.0 - outhaul) * _k
 	_apply_wave_window()
 	_spars.mesh = _build_spars()
 	_refresh_boom_extras()
@@ -463,11 +480,103 @@ func hand_targets(side: float) -> Dictionary:
 	return _hands
 
 
+## Tronçon du vrai tube de wishbone autour du point p (global) : n points globaux, de la tête
+## vers l'arrière, sur +/- half mètres. Les mains s'enroulent sur ce tracé (remi 22 déc. : la
+## main avant, posée sur l'arrondi, suivait une droite tangente et restait ouverte / tordue).
+func tube_near(p: Vector3, half := 0.10, n := 9) -> PackedVector3Array:
+	var best := INF
+	var bs := 0.0
+	var bsg := 1.0
+	var se := boom_end_s()
+	var inv := _turn.global_transform.affine_inverse() if is_inside_tree() else Transform3D()
+	var pl := inv * p
+	for sg in [-1.0, 1.0]:
+		for k in 41:
+			var s := se * float(k) / 40.0
+			var d := pl.distance_squared_to(boom_point(s, sg))
+			if d < best:
+				best = d
+				bs = s
+				bsg = sg
+	# affinage autour du meilleur échantillon
+	var st := se / 40.0
+	for _r in 4:
+		st *= 0.5
+		for ds in [-st, st]:
+			var s2 := clampf(bs + ds, 0.0, se)
+			var d2 := pl.distance_squared_to(boom_point(s2, bsg))
+			if d2 < best:
+				best = d2
+				bs = s2
+	var out := PackedVector3Array()
+	var dsm := half / maxf(_boom_len, 0.5)
+	for k in n:
+		var s3 := bs + dsm * (2.0 * float(k) / (n - 1) - 1.0)
+		var q := boom_point(clampf(s3, 0.0, se), bsg)
+		if s3 < 0.0:
+			# avant la tête : prolonge sur l'autre bras (la tête est continue)
+			q = boom_point(clampf(-s3, 0.0, se), -bsg)
+		out.append(_to_global_turn(q))
+	return out
+
+
+## Tangente globale du tube tenu au point p (bras du wishbone le plus proche, ou mât) : les
+## mains procédurales (21 déc.) s'orientent et referment les doigts sur le vrai tube, pas sur
+## la corde entre les deux mains (fausse à l'avant, où le wishbone tourne).
+func tube_tangent_at(p: Vector3) -> Vector3:
+	var best := INF
+	var tg := Vector3.ZERO
+	var se := boom_end_s()
+	for sg in [-1.0, 1.0]:
+		var prev := _to_global_turn(boom_point(0.0, sg))
+		for k in range(1, 25):
+			var q := _to_global_turn(boom_point(se * float(k) / 24.0, sg))
+			var ab := q - prev
+			var t := clampf((p - prev).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
+			var d := (p - prev - ab * t).length()
+			if d < best:
+				best = d
+				tg = ab
+			prev = q
+	var m0 := to_global(Vector3(0.0, BOOM_H - 0.7, mast_z(BOOM_H - 0.7)))
+	var m1 := to_global(Vector3(0.0, BOOM_H + 0.5, mast_z(BOOM_H + 0.5)))
+	var mm := m1 - m0
+	var tm := clampf((p - m0).dot(mm) / mm.length_squared(), 0.0, 1.0)
+	if (p - m0 - mm * tm).length() < best:
+		tg = mm
+	return tg.normalized() if tg.length_squared() > 1e-10 else Vector3.ZERO
+
+
+## Courbure globale du tube au point p (dérivée de la tangente, 1/m) : les doigts du bord de la
+## main suivent le cintre du wishbone.
+func tube_curve_at(p: Vector3) -> Vector3:
+	var t := tube_tangent_at(p)
+	if t == Vector3.ZERO:
+		return t
+	var a := tube_tangent_at(p + t * 0.05)
+	var b := tube_tangent_at(p - t * 0.05)
+	if a.dot(t) < 0.5 or b.dot(t) < 0.5:
+		return Vector3.ZERO
+	return (a - b) / 0.1
+
+
 ## Deux points globaux d'attache du bout de harnais sur le bras au vent.
+## remi 22 déc. 23h21 : départ des bouts de harnais réglable dans F4 > PERSONNAGE > CORPS.
+## line_pos = décalage du milieu des deux attaches le long du tube (cm, + vers l'arrière),
+## line_gap = écartement en plus ou en moins (cm). 0 / 0 = positions d'origine.
+func _line_s(i: int) -> float:
+	var g: Dictionary = TuningRig.body_g_of(0)
+	var bl := maxf(_boom_len, 0.5)
+	var half := maxf((HARNESS_S1 - HARNESS_S0) * 0.5 + float(g.get("line_gap", 0.0)) * 0.005 / bl, 0.012)
+	var mid := (HARNESS_S0 + HARNESS_S1) * 0.5 + float(g.get("line_pos", 0.0)) * 0.01 / bl
+	mid = clampf(mid, 0.04 + half, maxf(boom_end_s() - 0.03 - half, 0.05 + half))
+	return mid - half if i == 0 else mid + half
+
+
 func harness_points(side: float) -> Array:
 	var sg := 1.0 if side >= 0.0 else -1.0
-	_harness[0] = _to_global_turn(boom_point(HARNESS_S0, sg))
-	_harness[1] = _to_global_turn(boom_point(HARNESS_S1, sg))
+	_harness[0] = _to_global_turn(boom_point(_line_s(0), sg))
+	_harness[1] = _to_global_turn(boom_point(_line_s(1), sg))
 	return _harness
 
 
@@ -502,7 +611,7 @@ func mast_r(y: float) -> float:
 ## Forme relevée sur la photo de référence : tête ronde et pleine, maxi vers 22 % de la longueur
 ## (~58 cm hors tout), puis bras DROITS qui se resserrent régulièrement jusqu'à ~21 cm à l'arrière.
 func boom_point(s: float, sg: float) -> Vector3:
-	var z0 := mast_z(BOOM_H) - 0.08
+	var z0 := mast_z(BOOM_H) - HEAD_OFF
 	# s reste en fraction de _boom_len (mains, harnais) ; la forme suit le bras raccourci
 	var sc := clampf(s / boom_end_s(), 0.0, 1.0)
 	var hw: float
@@ -587,6 +696,8 @@ func _alloc_buffers() -> void:
 	var kr := ROWS + 2
 	_kv.resize(kr * SLEEVE_P)
 	_kn.resize(kr * SLEEVE_P)
+	_ku.resize(kr * SLEEVE_P)
+	_ku2.resize(kr * SLEEVE_P)
 	_tube_indices(_ki, kr, SLEEVE_P, 0)
 	_lv.resize(2 * LINE_PER)
 	_ln.resize(2 * LINE_PER)
@@ -755,10 +866,14 @@ func _rebuild() -> void:
 		_c_lk[c] = clampf((u - 0.8) / 0.2, 0.0, 1.0)
 	var ytop := lerpf(head_l.y, head_r.y, 0.5)
 	# remi 16 déc. : tremblement de tête de voile réduit de moitié (faseyement réel inchangé)
-	var ah0 := (0.005 + 0.011 * head_flick) * _k
+	# remi 22 déc. : haut de voile moins faseyant (sauf wave) : tremblement x0,5, balancement x0,35 ;
+	# le terme fl (voile choquée) garde 70 % pour qu'une voile lâchée faseye encore franchement
+	var ah0 := (0.005 + 0.011 * head_flick) * _k * (1.0 if _wave else 0.5)
 	# remi 18 déc. : le haut de voile balance franchement d'un bord à l'autre (vent / sous le vent)
 	# et claque par à-coups, comme une vraie voile de windsurf : houle lente + bascule sèche
 	var sw_amp := (0.04 + 0.11 * minf(head_flick, 1.4) + 0.10 * fl) * _k
+	if not _wave:
+		sw_amp = (0.014 + 0.04 * minf(head_flick, 1.4) + 0.07 * fl) * _k
 	var sw_t2 := sin(tt * 1.35 + 1.1)
 	var h3s := sin(tt * 14.0)
 	var h3c := cos(tt * 14.0)
@@ -890,14 +1005,12 @@ func _rebuild() -> void:
 	if is_inside_tree():
 		down = (_turn.global_transform.basis.inverse() * Vector3.DOWN).normalized()
 	# perfs : recalculés quand la gravité vue du gréement a tourné de plus de ~1,5°
-	var ln_key := [_hooked, _side]
-	var moved := _step_lines(down)
+	# 21 déc. : bouts photoréalistes (harness_line.gd) ; l'ancien V en tubes (_build_lines) n'est plus dessiné
+	_step_lines(down)
+	_ln_down = down
+	_harness_place(_ln_dt)
 	var lines_new := false
-	if ln_key != _ln_key or moved:
-		_ln_key = ln_key
-		_ln_down = down
-		_build_lines(down)
-		lines_new = true
+	_step_uphaul(down)
 	PerfLog.e("sr_fourreau")
 	PerfLog.b()
 	_build_battens(belly)
@@ -939,31 +1052,278 @@ func _build_sleeve(belly: float) -> void:
 		_kv[base + 6] = Vector3(-h * km, y, mz + c * 0.12)
 		_kv[base + 7] = Vector3(-h * 0.8 * km, y, mz + c * 0.55)
 	_accum_normals(_kv, _ki, _kn)
+	_smooth_sleeve_normals()
+	_sleeve_uvs()
+	_mat_sleeve.set_shader_parameter("head_len", _head_y - TACK_Y)
+	_mat_sleeve.set_shader_parameter("boom_v", BOOM_H - TACK_Y)
 	_place_brand(belly)
+
+
+## 23 déc. : UV du fourreau en mètres. u = distance au milieu avant le long de la section (symétrique :
+## le motif est le même des deux côtés, le bord de fuite est le point 0), v = hauteur. UV2 = (distance
+## totale milieu avant -> bord de fuite, hauteur au-dessus du pied).
+func _sleeve_uvs() -> void:
+	var kr := _kv.size() / SLEEVE_P
+	for r in kr:
+		var b := r * SLEEVE_P
+		var arc_a := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]   # côté +x : 4 -> 3 -> 2 -> 1 -> 0
+		var arc_b := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]   # côté -x : 4 -> 5 -> 6 -> 7 -> 0
+		var acc := 0.0
+		for j in [3, 2, 1, 0]:
+			acc += _kv[b + j].distance_to(_kv[b + j + 1])
+			arc_a[j] = acc
+		var total_a: float = arc_a[0]
+		acc = 0.0
+		for j in [5, 6, 7]:
+			acc += _kv[b + j].distance_to(_kv[b + j - 1])
+			arc_b[j] = acc
+		acc += _kv[b + 7].distance_to(_kv[b + 0])
+		var total_b := acc
+		var um := 0.5 * (total_a + total_b)
+		var y := _kv[b + 4].y
+		for j in SLEEVE_P:
+			var u := 0.0
+			if j >= 1 and j <= 3:
+				u = arc_a[j] * um / maxf(total_a, 1e-5)
+			elif j >= 5:
+				u = arc_b[j] * um / maxf(total_b, 1e-5)
+			elif j == 0:
+				u = um
+			_ku[b + j] = Vector2(u, y)
+			_ku2[b + j] = Vector2(um, y - TACK_Y)
+
+
+## 22 déc. : normales du fourreau = normale de la section (plan XZ) lissée entre voisins, sans
+## composante verticale : plus de facettes ni de normales qui sautent d'un triangle à l'autre.
+func _smooth_sleeve_normals() -> void:
+	var kr := _kv.size() / SLEEVE_P
+	for r in kr:
+		var b := r * SLEEVE_P
+		for j in SLEEVE_P:
+			var p0 := _kv[b + maxi(j - 1, 0)]
+			var p1 := _kv[b + mini(j + 1, SLEEVE_P - 1)]
+			var tx := p1.x - p0.x
+			var tz := p1.z - p0.z
+			var n := Vector3(-tz, 0.0, tx)
+			if n.length_squared() < 1e-10:
+				n = Vector3(0.0, 0.0, -1.0)
+			_kn[b + j] = n.normalized()
+
+
+# ---------------------------------------------------------------- bouts de harnais photoréalistes
+# (21 déc.) Modèle : harness_line.gd. Les maillages sont en cache et partagés entre tous les gréements ;
+# ici on ne fait que placer un nœud par bout (base = échelle + cisaillement vers le point bas ou le crochet)
+# et donner au shader la direction où flotte la queue de sangle. Aucun maillage refait par image.
+const HarnessLine := preload("res://scripts/player/harness_line.gd")
+const HL_HOOK_IN := 0.12        # s : fondu du bout qui vient se tendre sur le crochet
+const HL_HOOK_PAST := 0.02      # m : l'axe de la gaine passe sous le crochet
+var harness_look := {}          # couleurs du bout (col, tube, web, pull, logo), voir HarnessLine.DEFAULTS
+var _hl_depth := 0.34           # profondeur du bout libre sous le wishbone (m)
+var _hl_len := 0.5              # longueur X du bout accroché (crochet -> milieu des attaches)
+var _hl_node: Array[Node3D] = [null, null]
+var _hl_mi: Array[Dictionary] = [{}, {}]
+var _hl_set: Array[Dictionary] = [{}, {}]
+var _hl_k: Array[float] = [0.0, 0.0]
+var _hl_sway: Array[Vector4] = [Vector4.ZERO, Vector4.ZERO]
+var _hook_on := false
+var _hook_l := Vector3.ZERO     # crochet du harnais, repère tournant
+var _hl_wind := Vector3.ZERO    # vent apparent, repère tournant (m/s)
+
+
+## Crochet du rider (global), longueur du bout et vent apparent (global, m/s) : appelé par le planchiste
+## après la pose du rider. Le bout au vent se tend alors vers le crochet.
+func set_hook(on: bool, hook_global: Vector3, line_len: float, wind_global: Vector3) -> void:
+	var inside := is_inside_tree()
+	_hook_on = on and inside
+	if inside:
+		var inv := _turn.global_transform.affine_inverse()
+		if on:
+			_hook_l = inv * hook_global
+		_hl_wind = inv.basis * wind_global
+	if line_len > 0.05:
+		_hl_len = line_len
+		# remi 22 déc. : bout trop long -> boucle libre de 30 cm environ
+		_hl_depth = clampf(line_len * 0.6, 0.24, 0.34)
+	_harness_place(-1.0)
+
+
+## Change les couleurs des bouts (clés de HarnessLine.DEFAULTS).
+func set_harness_look(look: Dictionary) -> void:
+	harness_look = look
+	for li in 2:
+		for mi: MeshInstance3D in _hl_mi[li].values():
+			mi.queue_free()
+		_hl_mi[li] = {}
+		_hl_set[li] = {}
+
+
+func _harness_place(dt: float) -> void:
+	var down := _ln_down if _ln_down != Vector3.ZERO else Vector3.DOWN
+	var br := _grip_r(0.5)
+	for li in 2:
+		var sg := 1.0 if li == 0 else -1.0
+		var a := boom_point(_line_s(0), sg)
+		var ab := boom_point(_line_s(1), sg) - a
+		var sp := ab.length()
+		if sp < 1e-4:
+			continue
+		var tg := ab / sp
+		var mid := a + ab * 0.5
+		var hooked := _hook_on and _hooked and sg == _side
+		if dt >= 0.0:
+			var kt := 1.0 if hooked else 0.0
+			_hl_k[li] = move_toward(_hl_k[li], kt, dt / HL_HOOK_IN) if (dt > 0.0 and dt <= 0.2) else kt
+		var k := _hl_k[li]
+		var p: Vector3 = _lb[li] if _lb[li] != Vector3.ZERO else mid + down * _hl_depth
+		var taut := 0.0
+		if k > 0.0:
+			var hv := _hook_l - mid
+			var hd := maxf(hv.length(), 1e-4)
+			taut = smoothstep(0.80, 0.97, hd / _hl_len) * k
+			p = p.lerp(_hook_l + hv / hd * HL_HOOK_PAST, k)
+		var v := p - mid
+		var perp := v - tg * v.dot(tg)
+		var d := perp.length()
+		if d < 0.05:
+			continue
+		var side := -sg     # Z local du bout = tg x haut : vers la voile sur le bras +x, d'où le miroir
+		var opts := harness_look.duplicate()
+		opts["depth"] = d
+		opts["taut"] = taut
+		opts["spread"] = sp
+		opts["side"] = side
+		opts["boom_r"] = br
+		var ms: Dictionary = HarnessLine.meshes_ready(opts)
+		if ms.is_empty():
+			ms = _hl_set[li]
+			if ms.is_empty():
+				ms = HarnessLine.meshes(opts)
+		if not is_same(ms, _hl_set[li]):
+			_harness_apply(li, ms, side)
+		var meta: Dictionary = ms["_meta"]
+		var yu := -perp / d
+		var bs := Basis(tg, -v / float(meta["depth"]), tg.cross(yu))
+		_hl_node[li].transform = Transform3D(bs, mid)
+		# queue de sangle : pend selon la gravité, poussée par le vent apparent ; elle ne traverse pas le bout
+		var wl := _hl_wind.length()
+		var loc := bs.inverse() * (down + _hl_wind * (0.0045 * wl))
+		var ll := loc.length()
+		if ll < 1e-4:
+			continue
+		loc /= ll
+		if loc.z * side < 0.03:
+			loc.z = 0.03 * side
+			loc = loc.normalized()
+		var sw := Vector4(loc.x, loc.y, loc.z, 0.006 + 0.05 * clampf(wl / 14.0, 0.0, 1.2))
+		if sw.distance_squared_to(_hl_sway[li]) > 2e-5:
+			_hl_sway[li] = sw
+			for nm: String in ["tail", "tailtab"]:
+				if _hl_mi[li].has(nm):
+					(_hl_mi[li][nm] as MeshInstance3D).set_instance_shader_parameter("sway_dir", sw)
+
+
+func _harness_apply(li: int, ms: Dictionary, side: float) -> void:
+	_hl_set[li] = ms
+	if _hl_node[li] == null:
+		var n := Node3D.new()
+		n.name = "HarnessLine%d" % li
+		_turn.add_child(n)
+		_hl_node[li] = n
+	var mats: Dictionary = {}
+	var piv: Vector3 = ms["_meta"]["pivot"]
+	for nm: String in HarnessLine.MAT_NAMES:
+		var mi: MeshInstance3D = _hl_mi[li].get(nm)
+		if mi == null:
+			if not ms.has(nm):
+				continue
+			if mats.is_empty():
+				var mo := harness_look.duplicate()
+				mo["side"] = side
+				mats = HarnessLine.materials(mo)
+			mi = MeshInstance3D.new()
+			mi.name = nm
+			mi.material_override = mats[nm]
+			HarnessLine.setup_instance(mi, nm)
+			if nm.begins_with("tail"):
+				mi.extra_cull_margin = 0.45
+				mi.set_instance_shader_parameter("sway_dir", _hl_sway[li] if _hl_sway[li] != Vector4.ZERO else Vector4(0.0, -1.0, 0.0, 0.0))
+			_hl_node[li].add_child(mi)
+			_hl_mi[li][nm] = mi
+		mi.mesh = ms.get(nm)
+		if nm.begins_with("tail"):
+			mi.set_instance_shader_parameter("tail_pivot", Vector4(piv.x, piv.y, piv.z, 2.1 * li + fmod(float(get_instance_id() % 997), TAU)))
 
 
 ## Pendule du point bas des bouts de harnais libres ; vrai si l'un a bougé de plus de 2 mm
 ## depuis le dernier maillage (perfs : on ne reconstruit pas une boucle immobile).
+func _step_uphaul(down: Vector3) -> void:
+	if _uphaul == null or not is_inside_tree() or not is_visible_in_tree():
+		return
+	var fy := 0.078
+	var top := Vector3(0.0, BOOM_H - 0.012, mast_z(BOOM_H) - HEAD_OFF + 0.014)
+	var bot := Vector3(0.0, fy, mast_z(fy) - Uphaul.FOOT_MAST_R - Uphaul.CORD_R)
+	_uphaul.lod = 0 if follow_player else 1
+	_uphaul.rebuild_period = (1.0 / 30.0) if follow_player else 0.1
+	var dt := _ln_dt
+	if _uphaul.nodes().size() != Uphaul.N or top.distance_to(_uphaul.top_anchor) > 0.25 or bot.distance_to(_uphaul.bottom_anchor) > 0.25:
+		_uphaul.reset(top, bot)
+	else:
+		_uphaul.set_anchors(top, bot)
+	var gp := _turn.global_position
+	if dt > 0.0 and dt < 0.2:
+		_uh_speed = lerpf(_uh_speed, minf(gp.distance_to(_uh_pos) / dt, 30.0), 1.0 - exp(-dt * 6.0))
+	_uh_pos = gp
+	_uphaul.speed = _uh_speed
+	_uphaul.down = down
+	if dt > 0.0:
+		_uphaul.step(dt)
+
+
+## Demi-largeur avant du fourreau (collision du tire-veille) : zone réduite au pied, puis fourreau.
+func _uh_front(y: float) -> float:
+	if y < 0.07:
+		return 0.0275
+	var s := clampf((y - TACK_Y) / (_head_y - TACK_Y), 0.0, 1.0)
+	var h := _sleeve_half(maxf(y, TACK_Y), s)
+	if y < TACK_Y:
+		return lerpf(0.0275, h, (y - 0.07) / (TACK_Y - 0.07))
+	return h
+
+
 func _step_lines(down: Vector3) -> bool:
 	var moved := false
 	for li in 2:
 		var sg := 1.0 if li == 0 else -1.0
-		var a := boom_point(HARNESS_S0, sg)
-		var b := boom_point(HARNESS_S1, sg)
-		var tgt := (a + b) * 0.5 + down * LINE_DROP
+		var a := boom_point(_line_s(0), sg)
+		var b := boom_point(_line_s(1), sg)
+		# remi 22 déc. : le bout est tenu par ses attaches rigides, il part dans l'axe du wishbone
+		# (perpendiculaire au plan du wishbone, un peu vers l'extérieur) et ne suit la gravité
+		# que très peu ; il ne passe jamais du côté de la voile.
+		var out := Vector3(sg, 0.0, 0.0)
+		var rest := (Vector3.DOWN + out * (0.10 if sg == _side else 0.16) + down * 0.14).normalized()
+		var tgt := (a + b) * 0.5 + rest * _hl_depth
 		if _lb[li] == Vector3.ZERO or _ln_dt <= 0.0 or _ln_dt > 0.2:
 			_lb[li] = tgt
 			_lbv[li] = Vector3.ZERO
 		else:
 			# ressort peu amorti : le bout balance un peu quand le gréement bouge, puis se calme
-			var w := 7.0
-			_lbv[li] += ((tgt - _lb[li]) * w * w - _lbv[li] * (2.0 * 0.3 * w)) * _ln_dt
+			var w := 12.0
+			_lbv[li] += ((tgt - _lb[li]) * w * w - _lbv[li] * (2.0 * 0.45 * w)) * _ln_dt
 			_lb[li] += _lbv[li] * _ln_dt
 			# longueur de bout fixe : le point bas reste à LINE_DROP sous le milieu des attaches
 			var m := (a + b) * 0.5
 			var off := _lb[li] - m
 			if off.length() > 1e-4:
-				_lb[li] = m + off.normalized() * LINE_DROP
+				off = off.normalized()
+				# oscillation bornée autour de l'axe de repos (12°), jamais vers la voile
+				var dev := off - rest
+				if dev.length() > 0.21:
+					off = (rest + dev.normalized() * 0.21).normalized()
+				if off.x * sg < 0.06:
+					off.x = 0.06 * sg
+					off = off.normalized()
+					_lbv[li].x = 0.0
+				_lb[li] = m + off * _hl_depth
 		if _lb[li].distance_squared_to(_lb_built[li]) > 4e-6:
 			moved = true
 	return moved
@@ -972,8 +1332,8 @@ func _step_lines(down: Vector3) -> bool:
 func _build_lines(down: Vector3) -> void:
 	for li in 2:
 		var sg := 1.0 if li == 0 else -1.0
-		var a := boom_point(HARNESS_S0, sg)
-		var b := boom_point(HARNESS_S1, sg)
+		var a := boom_point(_line_s(0), sg)
+		var b := boom_point(_line_s(1), sg)
 		var hidden := _hooked and sg == _side
 		# boucle en goutte : attaches proches en haut, s'élargit et s'arrondit largement en bas
 		var tg := (b - a).normalized()
@@ -1044,7 +1404,11 @@ func _upload(parts: bool) -> void:
 		_arr[Mesh.ARRAY_VERTEX] = _kv
 		_arr[Mesh.ARRAY_NORMAL] = _kn
 		_arr[Mesh.ARRAY_INDEX] = _ki
+		_arr[Mesh.ARRAY_TEX_UV] = _ku
+		_arr[Mesh.ARRAY_TEX_UV2] = _ku2
 		_mesh2.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arr)
+		_arr[Mesh.ARRAY_TEX_UV] = null
+		_arr[Mesh.ARRAY_TEX_UV2] = null
 		_arr[Mesh.ARRAY_VERTEX] = _lv
 		_arr[Mesh.ARRAY_NORMAL] = _ln
 		_arr[Mesh.ARRAY_COLOR] = _lc
@@ -1106,7 +1470,7 @@ func sail_points(n: int = 6) -> PackedVector3Array:
 func _clew_point() -> Vector3:
 	# point d'écoute un peu plus bas et plus en arrière : le bout du wishbone arrive juste
 	# au coin de l'encoche, sans traverser la toile
-	var z := mast_z(BOOM_H) - 0.08 + _boom_len - _clew_gap + 0.06 - 0.04 * (1.0 - outhaul) * _k
+	var z := mast_z(BOOM_H) - HEAD_OFF + _boom_len - _clew_gap + 0.06 - 0.04 * (1.0 - outhaul) * _k
 	return Vector3(0.0, BOOM_H + 0.045, z)
 
 
@@ -1405,52 +1769,16 @@ func _build_spars() -> ArrayMesh:
 	var mast_c := Color(carbon.r, carbon.g, carbon.b, 0.15)
 	G.sweep(st, path, radii, ref_x, 10, id, func(_i: int, _a: float) -> Color: return mast_c, true)
 
-	_boom_arms(st, carbon, grip, alu, plastic)
-	var z0 := mast_z(BOOM_H) - 0.08
-	# tête : courbe lisse (Bézier) d'un bras à l'autre devant le mât, plus épaisse au milieu
-	var hl := boom_point(0.05, -1.0)
-	var hrr := boom_point(0.05, 1.0)
-	var hc := Vector3(0.0, BOOM_H, z0 - 0.05)
-	var hp := PackedVector3Array()
-	var hr := PackedVector2Array()
-	for i in 17:
-		var t := float(i) / 16.0
-		hp.append(hl.lerp(hc, t).lerp(hc.lerp(hrr, t), t))
-		var m := sin(PI * t)
-		hr.append(Vector2(lerpf(0.02, 0.03, m), lerpf(0.02, 0.034, m)))
-	var shell := Color(0.8, 0.81, 0.82, 0.75)   # alpha 0,75 : tête de wishbone, suit la couleur du wishbone
-	G.sweep(st, hp, hr, Vector3.UP, 16, id, func(_i: int, _a: float) -> Color: return shell, true)
-	# Tête moulée claire : col qui rejoint le mât, mâchoire noire articulée serrée par une vis.
-	var zm := mast_z(BOOM_H)
-	var rm := mast_r(BOOM_H)
-	var neck := Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, BOOM_H + 0.004, 0.0))
-	G.loft(st, [Vector4(z0 - 0.02, 0.03, 0.036, 0.0), Vector4(z0 + 0.02, 0.028, 0.034, 0.0),
-			Vector4(zm - rm - 0.004, 0.022, 0.03, 0.0), Vector4(zm, 0.021, 0.029, 0.0)], 20, neck,
-			func(_y: float, _a: float) -> Color: return shell, Callable(), true)
-	var rc := rm + 0.011
-	var jaw := Color(0.05, 0.05, 0.055)
-	G.loft(st, [Vector4(BOOM_H - 0.03, rc, rc, zm), Vector4(BOOM_H + 0.035, rc, rc, zm),
-			Vector4(BOOM_H + 0.042, rc - 0.004, rc - 0.004, zm)], 20, id,
-			func(_y: float, a: float) -> Color: return jaw if sin(a) > -0.05 else shell,
-			func(_y: float, a: float) -> float: return 1.0 + 0.09 * smoothstep(-0.05, 0.5, sin(a)), true)
-	# levier de la mâchoire, couché à l'arrière du mât
-	G.loft(st, [Vector4(-0.035, 0.012, 0.007, 0.0), Vector4(0.035, 0.012, 0.007, 0.0)], 8,
-			Transform3D(Basis(), Vector3(0.0, BOOM_H + 0.003, zm + rc + 0.006)),
-			func(_y: float, _a: float) -> Color: return jaw, Callable(), true)
-	# vis de serrage inox sur le flanc
-	for sgx: float in [1.0, -1.0]:
-		var bx := Basis(Vector3.FORWARD, -PI * 0.5 * sgx)
-		G.loft(st, [Vector4(0.0, 0.006, 0.006, 0.0), Vector4(0.004, 0.006, 0.006, 0.0),
-				Vector4(0.005, 0.0035, 0.0035, 0.0)], 10,
-				Transform3D(bx, Vector3(sgx * (rc - 0.002), BOOM_H + 0.004, zm + 0.006)),
-				func(_y: float, _a: float) -> Color: return alu, Callable(), true)
+	# wishbone : boom_build.gd (surface à part, voir plus bas)
 	st.generate_normals()
 	st.index()
 	# carbone tissé verni sur mât, rallonge et bras de wishbone ; le reste garde sa couleur
 	_mat_spars = G.carbon_material(6.8, false)
 	st.set_material(_mat_spars)
+	var sm := st.commit()
+	_mat_boom = BoomBuild.add_surface(sm, self)
 	_paint_spars()
-	return st.commit()
+	return sm
 
 
 # ---------------------------------------------------------------------------
@@ -1508,11 +1836,12 @@ func _boom_colors() -> Dictionary:
 
 
 ## Position de l'arrière : le centre de la courbe qui relie les deux bras (z).
+const HEAD_OFF := 0.058         # axe du tube de tête -> axe du mât (0,08 avant le 22 déc.)
 const TAIL_BULGE := 0.13        # décalage des points de contrôle (profondeur de la courbe ~ 0,75 x)
 const S_CLIP := 0.58            # fin de la partie avant (mousse) : collier d'extension, puis carbone nu
 
 func _tail_center_z() -> float:
-	return mast_z(BOOM_H) - 0.08 + boom_end_s() * _boom_len + 0.75 * TAIL_BULGE
+	return mast_z(BOOM_H) - HEAD_OFF + boom_end_s() * _boom_len + 0.75 * TAIL_BULGE
 
 
 func _grip_r(f: float) -> float:
@@ -1561,8 +1890,7 @@ func _boom_arms(st: SurfaceTool, carbon: Color, _grip: Color, alu: Color, plasti
 		_arm_seg(st, 0.035, S_CLIP, sg, _grip_r, foam, 40)
 		_arm_seg(st, S_CLIP, se, sg, func(_f: float) -> float: return rr, arm_c, 10)
 		_arm_collar(st, S_CLIP + 0.012, sg, rr + 0.0085, 0.06, col.collar, col.lever)
-		_harness_strap(st, HARNESS_S0, sg, 0.06, false)
-		_harness_strap(st, HARNESS_S1, sg, 0.09, true)
+		# (21 déc.) sangles remplacées par les attaches de harness_line.gd
 	# arrière : courbe en carbone nu d'un bras à l'autre
 	var pl := boom_point(se, -1.0)
 	var pr := boom_point(se, 1.0)
@@ -1599,44 +1927,12 @@ func _boom_arms(st: SurfaceTool, carbon: Color, _grip: Color, alu: Color, plasti
 ## Point d'écoute : anneau alu cousu dans la voile, boucle de sangle, bout court et simple jusqu'à la poulie.
 ## Repère local : l'origine est le coin de l'encoche (point d'attache), le mesh suit la bordure.
 func _build_clew() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var org := _clew_point() + Vector3(0.0, 0.028, -0.07)   # dans la voile, au coin du point d'écoute
-	var ring_c := Color(0.7, 0.72, 0.76)
-	var strap := Color(0.92, 0.92, 0.94)
-	var rope := Color(0.9, 0.9, 0.92)
-	var id := Transform3D.IDENTITY
-	var rad := 0.024
-	# anneau (plan de la voile : YZ)
-	var rp := PackedVector3Array()
-	var rrr := PackedVector2Array()
-	for i in 25:
-		var a := TAU * float(i) / 24.0
-		rp.append(Vector3(0.0, sin(a) * rad, cos(a) * rad))
-		rrr.append(Vector2(0.0035, 0.0035))
-	G.sweep(st, rp, rrr, Vector3.RIGHT, 6, id, func(_i: int, _a: float) -> Color: return ring_c, false)
-	# boucle de sangle cousue dans la toile, de l'autre côté de l'anneau (vers l'avant)
-	var sp := PackedVector3Array()
-	var sr := PackedVector2Array()
-	for i in 25:
-		var a := TAU * float(i) / 24.0
-		sp.append(Vector3(0.0, sin(a) * 0.026 - 0.004, cos(a) * 0.034 - 0.036))
-		sr.append(Vector2(0.0022, 0.0075))
-	G.sweep(st, sp, sr, Vector3.RIGHT, 6, id, func(_i: int, _a: float) -> Color: return strap, false)
-	# bout court : de l'anneau à la poulie, un seul brin, avec un nœud à l'anneau
-	var end_z := _tail_center_z() - 0.03 - org.z
-	var end_y := BOOM_H + 0.037 - org.y
-	var bp := PackedVector3Array([Vector3(0.0, 0.0, rad), Vector3(0.0, end_y * 0.5, (rad + end_z) * 0.5), Vector3(0.0, end_y, end_z)])
-	G.sweep(st, bp, PackedVector2Array([Vector2(0.0035, 0.0035), Vector2(0.0035, 0.0035), Vector2(0.0035, 0.0035)]),
-			Vector3.RIGHT, 6, id, func(_i: int, _a: float) -> Color: return rope, true)
-	G.loft(st, [Vector4(-0.007, 0.0065, 0.0065, 0.0), Vector4(0.007, 0.0065, 0.0065, 0.0)], 8,
-			Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, 0.0, rad + 0.006)),
-			func(_y: float, _a: float) -> Color: return rope, Callable(), true)
-	st.generate_normals()
-	var m := st.commit()
+	# (21 déc.) palan de bordure détaillé, plus d'anneau : boom_build.gd
+	var org := _clew_point() + Vector3(0.0, 0.028, -0.07)
 	_clew_mi.position = org
-	return m
-
+	if _mat_boom != null:
+		_clew_mi.material_override = _mat_boom
+	return BoomBuild.clew(self, org)
 
 ## Marque sur la tranche extérieure des poignées, lisible de l'extérieur de chaque bras.
 func _place_boom_labels() -> void:
@@ -1651,6 +1947,7 @@ func _place_boom_labels() -> void:
 		var y := n.cross(xdir)
 		var lb := _boom_lbl[i]
 		lb.transform = Transform3D(Basis(xdir, y, n), p + n * 0.0212)
+		lb.visible = false   # marque imprimée sur la mousse (boom.gdshader)
 
 
 
@@ -1663,15 +1960,12 @@ func _make_materials() -> void:
 	# trame fine du monofilm / dacron (UV2 en ~20 cm)
 	_mat_sail.set_shader_parameter("weave_n", G.micro_normal("weave", 1.2))
 
-	_mat_sleeve = StandardMaterial3D.new()
-	_mat_sleeve.albedo_color = Color(accent.r * 0.55, accent.g * 0.55, accent.b * 0.55, 0.92)
-	_mat_sleeve.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_mat_sleeve.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_mat_sleeve.disable_receive_shadows = true
-	_mat_sleeve.backlight_enabled = true
-	_mat_sleeve.backlight = Color(0.5, 0.45, 0.4)
-	_mat_sleeve.roughness = 0.45
-	G.add_micro_tri(_mat_sleeve, "weave", 1.6, 14.0, 0.15)
+	# 23 déc. (remi : « plus de détails ») : shader dédié shaders/sleeve.gdshader, tissu tissé, coutures
+	# plates surpiquées, renforts, usure, en UV (m) et non plus en triplanar : pas de dents de scie.
+	# Reste opaque, sans ombres reçues, normales lissées du maillage conservées.
+	_mat_sleeve = ShaderMaterial.new()
+	_mat_sleeve.shader = SH_SLEEVE
+	_mat_sleeve.set_shader_parameter("albedo", Color(accent.r * 0.55, accent.g * 0.55, accent.b * 0.55, 1.0))
 
 	_mat_line = StandardMaterial3D.new()
 	_mat_line.albedo_color = Color(1, 1, 1)

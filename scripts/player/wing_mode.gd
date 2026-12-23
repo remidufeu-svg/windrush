@@ -79,6 +79,7 @@ var flag := 1.0                  # wing en drapeau (tenue par la poignée avant)
 var pwr := 0.0                   # traction / force tenable
 var lift_k := 0.0                # (portance foil + wing) / poids : approche du décollage
 var over_t := 0.0
+var breach_t := 0.0              # s passees avec l'aile du foil a la surface (ventilation)
 var pump_t := 0.0                # coup de pompe en cours (s restantes)
 var pump_cd := 0.0
 var pump_a := 0.0                # animation du pompage 0..1
@@ -169,7 +170,34 @@ static func gear_for(kts: float, kg: float) -> Dictionary:
 
 ## Couleurs de l'onglet WING de RUSHCUSTOM (scripts/ui/custom_wing.gd), sinon livrée d'origine.
 func wing_palette() -> Dictionary:
+	if not _ai_pal.is_empty():
+		return _ai_pal
 	return WingRig.saved_palette()
+
+## Wing d'une IA (spots de la Bretagne) : couleurs tirées au sort, puis pose sans physique
+## (la cinématique d'AiCrowd donne la position, la vitesse et le cap).
+var _ai_pal := {}
+func ai_palette(rng: RandomNumberGenerator) -> void:
+	var cols := [Color("e8432e"), Color("1f6fd6"), Color("f2b21c"), Color("18a37a"), Color("f4f4f2"), Color("23262e"), Color("e86aa6"), Color("36b9d8")]
+	var k := rng.randi_range(0, cols.size() - 1)
+	_ai_pal = {"toile": cols[k], "secondaire": cols[(k + rng.randi_range(1, 3)) % cols.size()], "accent": cols[(k + 5) % cols.size()], "boudins": cols[4] if k != 4 else cols[5]}
+	build_wing()
+
+func ai_visuals(dt: float, yr: float) -> void:
+	w.state = Windsurfer.S.SAILING
+	w.app_wind = w.true_wind - w.vh
+	var fwd := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
+	var from_a := -w.app_wind.normalized()
+	w.awa = atan2(from_a.dot(Vector3(cos(w.yaw), 0.0, -sin(w.yaw))), from_a.dot(fwd))
+	w.sheet = 0.7
+	w.yaw_rate = yr
+	fly = w.foil_fly > 0.5
+	pwr = 0.35 + 0.4 * w.foil_fly
+	man = ""
+	man_t = 0.0
+	rise = 1.0
+	h = w.pos.y - w.water_h
+	_visuals(dt)
 
 func _on_custom(section: String) -> void:
 	if section == "wing" and wing != null:
@@ -219,6 +247,7 @@ func respawn() -> void:
 	fly = false
 	flag = 0.6
 	over_t = 0.0
+	breach_t = 0.0
 	pump_t = 0.0
 	man = ""
 	rise = 1.0
@@ -363,6 +392,9 @@ func _step(dt: float) -> void:
 			cl_f += 0.6 * maxf(pwr - 0.2, 0.0) * smoothstep(0.82, 1.0, w.sheet)
 			var depth := Gear.WFOIL_MAST - h - 0.12
 			var vent := smoothstep(BREACH_D + 0.12, BREACH_D, depth)
+			# aile a la surface : le foil ventile, la portance s'effondre d'un coup (audit 23 dec)
+			if depth < BREACH_D:
+				vent = 1.0
 			var lf := qw * cl_f * (1.0 - 0.8 * vent)
 			if pump_t > 0.0:
 				lf += wgt * 0.25 * (pump_t / 0.35)
@@ -374,8 +406,17 @@ func _step(dt: float) -> void:
 			drag = qw * (0.011 + cl_f * cl_f / (PI * ar * 0.85)) + 0.5 * RHO_W * vf * vf * (mast_wet * 0.11 * 0.012 + 0.0012)
 			lift_k = (lf + f_v) / wgt
 			if depth < BREACH_D:
-				_crash("catapult", "Foil sorti de l'eau : choquez")
-				return
+				# plus de chute immediate : le foil ventile et retombe ; chute seulement si
+				# ca dure, si le rider est surpuissant ou si la vitesse est trop basse
+				breach_t += dt
+				if breach_t > 0.6 or pwr > 1.0 or vf < 5.0:
+					_crash("catapult", "Foil sorti de l'eau : choquez")
+					return
+				if drop_msg_cd <= 0.0:
+					w.notify.emit("Foil ventile : choquez", "warn")
+					drop_msg_cd = 2.0
+			else:
+				breach_t = maxf(breach_t - dt * 2.0, 0.0)
 			if h <= 0.0:
 				# touche l'eau : trop lent, la coque se repose ; sinon rebond (touch and go)
 				var v_min := sqrt(maxf(wgt - f_v, 0.0) / (0.5 * RHO_W * foil_s * FOIL_CL_MAX))
@@ -549,6 +590,7 @@ func _crash(kind: String, msg: String) -> void:
 	fly = false
 	man = ""
 	over_t = 0.0
+	breach_t = 0.0
 	w.foil_fly = 0.0
 	if was_fly:
 		h = maxf(h, 0.0)
@@ -944,7 +986,9 @@ func _air_step(dt: float, va: float) -> void:
 	hv -= G * (1.0 - air_lift) * dt
 	h += hv * dt
 	w.vf *= exp(-0.1 * dt)
-	w.max_height = maxf(w.max_height, h + Gear.WFOIL_MAST - 0.12)
+	# hauteur de saut = dessous de la planche au-dessus de l'eau (audit 23 dec : on ajoutait la
+	# longueur du mat, ce qui affichait 1,2 m de plus au repos et gonflait les points)
+	w.max_height = maxf(w.max_height, h)
 	# figures : flèches haut / bas = backflip / frontflip ; gauche / droite = 360 ;
 	# harnais (F) + haut / bas = backloop / frontloop ; manœuvre (E) tenue = grab
 	var ud: float = w._arrow_ud()
@@ -1074,7 +1118,7 @@ func _visuals(dt: float) -> void:
 	var spd_k := smoothstep(3.5, 11.0, w.vf)
 	if fly:
 		pitch_t = (cl_f - 0.35) * 0.14 + clampf(hv, -1.0, 1.0) * 0.05
-		roll_t = -s * clampf((0.05 + 0.22 * clampf(pwr, 0.0, 1.2) + 0.38 * spd_k) * heel_k, 0.0, 1.25)
+		roll_t = -s * clampf((0.05 + 0.22 * clampf(pwr, 0.0, 1.2) + 0.38 * spd_k) * heel_k, 0.0, 0.9)
 	else:
 		var ws: Vector4 = w._last_ws
 		pitch_t = atan(-(ws.y * fwd.x + ws.z * fwd.z)) * 0.8

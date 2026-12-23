@@ -637,12 +637,14 @@ static func _build_board_raw(accent: Color, fin_cm: float = 44.0, model: String 
 
 	var st_hw := SurfaceTool.new()
 	st_hw.begin(Mesh.PRIMITIVE_TRIANGLES)
+	begin_straps()
 	_build_hardware(st_hw, accent)
 	var hw_mat := StandardMaterial3D.new()
 	hw_mat.vertex_color_use_as_albedo = true
 	hw_mat.roughness = 0.6
 	add_micro_tri(hw_mat, "grain", 3.0, 30.0, 0.2)
 	_commit(st_hw, mesh, hw_mat)
+	commit_straps(mesh)
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Hull"
@@ -763,6 +765,87 @@ static func set_mast_foot(board: Node3D, t: float) -> void:
 	var mf := board.get_node_or_null("MastFoot") as Node3D
 	if mf:
 		mf.position = MAST_TRACK_BACK.lerp(MAST_TRACK_FRONT, clampf(t, 0.0, 1.0))
+
+
+## Matieres de detail (21 dec.) : tissu des footstraps (ambientCG Fabric077) et plastique du pied
+## de mat (Plastic018B), CC0, 1K, dans assets/textures/gearfx. Teinte neutre : la couleur reste
+## celle des sommets. Repli sans texture : grain procedural d'avant.
+static var _gx_cache := {}
+static var _strap_st: SurfaceTool = null
+static var _strap_used := false
+static var _strap_st2: SurfaceTool = null   # velcro + patch (2e tissu)
+
+static func _gx_tex(name: String) -> Texture2D:
+	if _gx_cache.has(name):
+		return _gx_cache[name]
+	var path := "res://assets/textures/gearfx/%s.jpg" % name
+	var img: Image = null
+	if ResourceLoader.exists(path):
+		var t := load(path) as Texture2D
+		if t != null:
+			img = t.get_image()
+	if img == null and FileAccess.file_exists(path):
+		img = Image.load_from_file(ProjectSettings.globalize_path(path))
+	var out: Texture2D = null
+	if img != null:
+		img = img.duplicate()
+		if img.is_compressed():
+			img.decompress()
+		img.clear_mipmaps()
+		img.generate_mipmaps()
+		out = ImageTexture.create_from_image(img)
+	_gx_cache[name] = out
+	return out
+
+
+## Ouvre la surface des straps : tout _strap() y ecrit jusqu'a commit_straps().
+static func begin_straps() -> void:
+	_strap_st = SurfaceTool.new()
+	_strap_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_strap_used = false
+	_strap_st2 = SurfaceTool.new()
+	_strap_st2.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+
+static func commit_straps(mesh: ArrayMesh) -> void:
+	var st := _strap_st
+	var st2 := _strap_st2
+	var used := _strap_used
+	_strap_st = null
+	_strap_st2 = null
+	_strap_used = false
+	if st != null and used:
+		_commit(st, mesh, strap_fabric_material(false))
+		if st2 != null:
+			_commit(st2, mesh, strap_fabric_material(true))
+
+
+static func strap_fabric_material(velcro: bool = false) -> StandardMaterial3D:
+	# 22 dec : deux tissus PBR a grosse echelle. neoprene = crepe ambientCG Fabric085 (relief
+	# large), velcro/patch = serge Fabric077 contraste. Teinte neutre : couleur des sommets.
+	var pre := "vel" if velcro else "neo"
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.9
+	var a := _gx_tex(pre + "_a")
+	var n := _gx_tex(pre + "_n")
+	var r := _gx_tex(pre + "_r")
+	if a == null or n == null or r == null:
+		add_micro_tri(m, "grain", 3.0, 30.0, 0.2)
+		return m
+	m.albedo_texture = a
+	m.normal_enabled = true
+	m.normal_texture = n
+	m.normal_scale = 1.3 if velcro else 1.6
+	m.roughness_texture = r
+	m.roughness = 1.0
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = false
+	var sc := 7.0 if velcro else 4.5
+	m.uv1_scale = Vector3(sc, sc, sc)
+	m.texture_repeat = true
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return m
 
 
 static func _commit(st: SurfaceTool, mesh: ArrayMesh, mat: Material) -> void:
@@ -1257,14 +1340,17 @@ static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
 
 
 static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Color) -> void:
+	if _strap_st != null:
+		st = _strap_st
+		_strap_used = true
 	var n := deck_normal(center.x, center.z)
 	var x := (span - n * span.dot(n)).normalized()
 	var z := x.cross(n)
 	var xf := Transform3D(Basis(x, n, z), Vector3(center.x, deck_y(center.x, center.z) + PAD_H - 0.002, center.z))
 	st.set_smooth_group(0)
-	var neo := Color(0.045, 0.045, 0.05)
-	var velcro := Color(0.028, 0.028, 0.032)
-	var seam := Color(0.26, 0.26, 0.28)
+	var neo := Color(0.075, 0.075, 0.082)    # neoprene noir charbon, le grain ressort par le relief
+	var velcro := Color(0.03, 0.03, 0.034)   # velcro plus noir encore
+	var seam := Color(0.36, 0.36, 0.39)
 	# Sangle large (5,6 cm) : embouts plats vissés sur le pad, arche basse où passe le pied,
 	# rembourrage néoprène bombé, bande velcro cousue par-dessus, patch de marque au sommet.
 	var body := func(u: float) -> Array:   # [y, demi-largeur, épaisseur dessus, dessous]
@@ -1272,6 +1358,8 @@ static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Colo
 		var pad := smoothstep(0.075, 0.045, au)
 		return [_strap_h(u), 0.028 - 0.002 * (1.0 - pad), 0.004 + 0.012 * pad, 0.0025]
 	_strap_layer(st, xf, -0.105, 0.105, 30, body, func(_u: float, _a: float) -> Color: return neo)
+	if _strap_st2 != null:
+		st = _strap_st2   # velcro et patch : 2e surface
 	var vel := func(u: float) -> Array:
 		var b: Array = body.call(u)
 		return [float(b[0]) + float(b[2]) - 0.0015, 0.019, 0.0028, 0.001]
@@ -1293,10 +1381,10 @@ static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Colo
 
 ## Hauteur de l'arche du strap (repère local, x le long de la sangle).
 static func _strap_h(u: float) -> float:
-	var a := 0.072
+	var a := 0.079
 	if absf(u) >= a:
 		return 0.0
-	return 0.078 * pow(1.0 - pow(u / a, 2.0), 0.55)   # arche haute : le pied entre jusqu'au cou-de-pied
+	return 0.088 * pow(1.0 - pow(u / a, 2.0), 0.55)   # arche haute : le pied entre jusqu'au cou-de-pied
 
 
 ## Couche de strap : tube aplati (superellipse) suivant l'arche de x0 à x1.
@@ -2115,6 +2203,7 @@ static func _build_foil_board(accent: Color, wing_cm2: float) -> Node3D:
 
 	var st_hw := SurfaceTool.new()
 	st_hw.begin(Mesh.PRIMITIVE_TRIANGLES)
+	begin_straps()
 	_build_hardware(st_hw, accent)
 	# vis du boîtier Deep Tuttle sur le pont (tête inox dans un insert noir)
 	for dz: float in [-0.075, 0.075]:
@@ -2129,6 +2218,7 @@ static func _build_foil_board(accent: Color, wing_cm2: float) -> Node3D:
 	hw_mat.roughness = 0.6
 	add_micro_tri(hw_mat, "grain", 3.0, 30.0, 0.2)
 	_commit(st_hw, mesh, hw_mat)
+	commit_straps(mesh)
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Hull"
@@ -2760,6 +2850,12 @@ static func _commit_fd_pad(st: SurfaceTool, st_edge: SurfaceTool, mesh: ArrayMes
 
 const WINGB_PAD_A := Color(0.8, 0.81, 0.82)
 const WINGB_PAD_B := Color(0.27, 0.28, 0.3)
+## Footstraps de la SKYWING (23 dec) : un strap au centre par pied, bride le long de la planche, pied
+## en travers qui passe dessous. Positions = pieds du mode wingfoil (FRONT_Z / BACK_Z de wing_mode.gd
+## + f_back -0,07 des reglages de remi), donc les pieds n'ont pas bouge.
+const WSTRAP_F_Z := 0.27
+const WSTRAP_B_Z := 0.79
+const WSTRAP_ACCENT := Color(0.95, 0.42, 0.1)
 
 ## Aile de wingfoil valable (la plus proche de WFOIL_SIZES).
 static func snap_wfoil(cm2: float) -> float:
@@ -2881,13 +2977,22 @@ static func _build_wingfoil_board(wing_cm2: float) -> Node3D:
 	st_hw.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var dark := func(_y: float, _a: float) -> Color: return Color(0.05, 0.05, 0.055)
 	var steel := func(_y: float, _a: float) -> Color: return Color(0.58, 0.59, 0.61)
-	for ins: Vector2 in [Vector2(0.0, 0.43), Vector2(0.0, 0.47), Vector2(-0.13, 0.5), Vector2(0.13, 0.5),
-			Vector2(0.0, 0.56), Vector2(-0.09, 0.84), Vector2(0.09, 0.84), Vector2(-0.09, 0.88), Vector2(0.09, 0.88)]:
+	# inserts : un par bout de strap (devant et derriere), 
+	var ins_f0 := (WSTRAP_F_Z - 0.095 - _z0) / _len
+	var ins_f1 := (WSTRAP_F_Z + 0.095 - _z0) / _len
+	var ins_b0 := (WSTRAP_B_Z - 0.095 - _z0) / _len
+	var ins_b1 := (WSTRAP_B_Z + 0.095 - _z0) / _len
+	for ins: Vector2 in [Vector2(0.0, ins_f0), Vector2(0.0, ins_f1),
+			Vector2(0.0, ins_b0), Vector2(0.0, ins_b1)]:
 		var z := _z0 + ins.y * _len
 		var y := deck_y(ins.x, z) + PAD_H + 0.0005
 		var xf := Transform3D(Basis(), Vector3(ins.x, y, z))
 		loft(st_hw, [Vector4(0.0, 0.009, 0.009, 0.0), Vector4(0.0012, 0.009, 0.009, 0.0)], 12, xf, dark, Callable(), true)
 		loft(st_hw, [Vector4(0.0012, 0.0035, 0.0035, 0.0), Vector4(0.0016, 0.0035, 0.0035, 0.0)], 8, xf, steel, Callable(), true)
+	# footstraps : deux sangles centrees, le pied passe en travers dessous
+	begin_straps()
+	_strap(st_hw, Vector3(0.0, 0.0, WSTRAP_F_Z), Vector3(0.0, 0.0, 1.0), WSTRAP_ACCENT)
+	_strap(st_hw, Vector3(0.0, 0.0, WSTRAP_B_Z), Vector3(0.0, 0.0, 1.0), WSTRAP_ACCENT)
 	var zl := _z0 + 0.975 * _len
 	var xl := Transform3D(Basis(), Vector3(0.0, deck_y(0.0, zl) + PAD_H - 0.002, zl))
 	loft(st_hw, [Vector4(0.0, 0.016, 0.016, 0.0), Vector4(0.004, 0.016, 0.016, 0.0)], 16, xl, steel, Callable(), true)
@@ -2899,6 +3004,7 @@ static func _build_wingfoil_board(wing_cm2: float) -> Node3D:
 	hw_mat.vertex_color_use_as_albedo = true
 	hw_mat.roughness = 0.55
 	_commit(st_hw, mesh, hw_mat)
+	commit_straps(mesh)
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Hull"

@@ -165,7 +165,7 @@ func setup(player: bool) -> void:
 	# 19 déc. (remi : éclats gris à l'écran) : moitié moins de gouttes libres, plus petites, vie plus courte
 	var n_rdrop := 34 if player else 12
 	for s in [-1.0, 1.0]:
-		var r := _make(n_rail, 0.5, K_SHEET, 0.38)
+		var r := _make(n_rail, 0.5, K_SHEET, 0.34)
 		var pm := r.process_material as ParticleProcessMaterial
 		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 		pm.emission_box_extents = Vector3(0.02, 0.02, RAIL_LEN)
@@ -174,7 +174,7 @@ func setup(player: bool) -> void:
 		add_child(r)
 		rails.append(r)
 		# gouttes libres du même rail : plus rapides, plus dispersées, elles retombent en pluie
-		var d := _make(n_rdrop, 0.42, K_DROP, 0.05)
+		var d := _make(int(n_rdrop * 1.8), 0.42, K_DROP, 0.05)
 		var dm := d.process_material as ParticleProcessMaterial
 		dm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 		dm.emission_box_extents = Vector3(0.03, 0.03, RAIL_LEN)
@@ -182,7 +182,7 @@ func setup(player: bool) -> void:
 		d.position = Vector3(s * RAIL_X, 0.06, RAIL_Z)
 		add_child(d)
 		rail_drops.append(d)
-	tail = _make(16 if player else 8, 0.6, K_SHEET, 0.4)
+	tail = _make(16 if player else 8, 0.6, K_SHEET, 0.32)
 	var tpm := tail.process_material as ParticleProcessMaterial
 	tpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	tpm.emission_box_extents = Vector3(0.14, 0.02, 0.05)
@@ -190,7 +190,7 @@ func setup(player: bool) -> void:
 	tpm.gravity = Vector3(0, -7.5, 0)
 	tail.position = Vector3(0, 0.03, Gear.TAIL_Z + 0.08)
 	add_child(tail)
-	tail_drops = _make(16 if player else 6, 0.45, K_DROP, 0.045)
+	tail_drops = _make(28 if player else 8, 0.45, K_DROP, 0.038)
 	var tdm := tail_drops.process_material as ParticleProcessMaterial
 	tdm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	tdm.emission_box_extents = Vector3(0.16, 0.03, 0.06)
@@ -208,9 +208,9 @@ func setup(player: bool) -> void:
 	mist.position = Vector3(0, 0.1, Gear.TAIL_Z + 0.2)
 	add_child(mist)
 	for i in (2 if player else 1):
-		var b := _make(44 if player else 20, 0.7, K_SHEET, 0.42, true)
+		var b := _make(44 if player else 20, 0.7, K_SHEET, 0.32, true)
 		var bm := _make(10 if player else 5, 1.5, K_MIST, 1.0, true)
-		var bd := _make(36 if player else 12, 0.6, K_DROP, 0.05, true)
+		var bd := _make(80 if player else 20, 0.6, K_DROP, 0.05, true)
 		for e in [b, bm, bd]:
 			e.top_level = true
 			var epm := e.process_material as ParticleProcessMaterial

@@ -27,7 +27,7 @@ const F_STOPS := [1.4, 2.0, 2.8, 4.0, 5.6, 8.0, 11.0, 16.0, 22.0]
 
 ## Réglages affichés dans le panneau, dans l'ordre.
 const ALL_ROWS := ["time", "focal", "af", "focus", "aperture", "exposure", "roll", "filter", "grain",
-	"saturation", "contrast", "vignette", "grid"]
+	"saturation", "contrast", "vignette", "grid", "quality"]
 const LABELS := {
 	"time": "Heure",
 	"focal": "Focale",
@@ -42,11 +42,12 @@ const LABELS := {
 	"contrast": "Contraste",
 	"vignette": "Vignettage",
 	"grid": "Grille des tiers",
+	"quality": "Qualité",
 }
 const DEFAULTS := {
 	"time": 16.0, "focal": 35.0, "af": 0, "focus": 8.0, "aperture": 2, "exposure": 0.0,
 	"roll": 0.0, "filter": 0, "grain": 0.0, "saturation": 1.0, "contrast": 1.0, "vignette": true,
-	"grid": false,
+	"grid": false, "quality": true,
 }
 ## Modes de mise au point : suit la tête du planchiste, ce qui est au centre de l'image, ou fixe.
 const AF_MODES := ["Planchiste", "Centre", "Manuelle"]
@@ -458,7 +459,7 @@ func _repeat_keys(dt: float) -> void:
 		_sel = posmod(_sel + v, _rows.size())
 	var id: String = _rows[_sel]
 	# listes (mode, filtre, oui/non) : répétition lente ; heure : un quart d'heure par cran
-	var slow := id in ["af", "filter", "aperture", "vignette", "grid"]
+	var slow := id in ["af", "filter", "aperture", "vignette", "grid", "quality"]
 	var every := 0.25 if slow else (0.09 if id == "time" else 0.045)
 	if _tick_repeat("h", h, dt, 0.3, every):
 		var held: float = _rep_t["h"]
@@ -514,7 +515,7 @@ func _change(id: String, d: int, mult: int = 1) -> void:
 			_v["saturation"] = clampf(snappedf(float(_v["saturation"]) + 0.05 * d * mult, 0.05), 0.0, 2.0)
 		"contrast":
 			_v["contrast"] = clampf(snappedf(float(_v["contrast"]) + 0.05 * d * mult, 0.05), 0.5, 1.6)
-		"vignette", "grid":
+		"vignette", "grid", "quality":
 			_v[id] = not _v[id]
 
 # --- Application à la caméra et au post-traitement -----------------------------
@@ -660,9 +661,14 @@ func take_photo() -> void:
 	_capturing = true
 	_grain_seed = (_grain_seed + 1) % 997
 	visible = false
+	var maxq: bool = bool(_v["quality"])
+	if maxq:
+		await _q_enter()
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
+	if maxq:
+		_q_leave()
 	var path := _save(img)
 	visible = true
 	_capturing = false
@@ -671,6 +677,153 @@ func take_photo() -> void:
 		_toast_msg("Photo enregistrée : " + path)
 	else:
 		_toast_msg("Impossible d'enregistrer la photo")
+
+# --- Qualité maximale (le temps de la capture seulement) -------------------------------
+## Ce que « Qualité : Maximale » change pendant la prise, puis rend tel quel :
+## rendu 3D sur-échantillonné (jusqu'à x2, ramené à la taille de l'écran par le viewport),
+## MSAA 4x (2x si l'image est très grande) + FXAA, filtrage anisotrope 16x, LOD à zéro,
+## débandage, ombres du soleil en 4 cascades plus loin, SSAO, reflets d'eau (SSR), maillage
+## de mer au maximum, nuages haute qualité. Les réglages du joueur (Settings) sont seulement
+## surchargés en mémoire et rendus à la sortie ; « sans effets » (photo_fx) reste respecté.
+const Q_FORCE := {"shadows": true, "ssao": true, "ocean_ssr": true, "ocean_detail": 2,
+	"clouds_hq": true, "ocean_refraction": true, "render_auto": false}
+const Q_PIXELS := 16.0e6      # budget de pixels 3D sur-échantillonnés
+const Q_MSAA4_PIXELS := 9.5e6 # au-delà, MSAA 2x au lieu de 4x
+var _q_on := false
+var _q_vp := {}
+var _q_set := {}
+var _q_sun := {}
+
+func _q_enter() -> void:
+	if _q_on:
+		return
+	_q_on = true
+	var vp := get_viewport()
+	_q_vp = {
+		"scale": vp.scaling_3d_scale, "mode": vp.scaling_3d_mode, "msaa": vp.msaa_3d,
+		"ssaa": vp.screen_space_aa, "taa": vp.use_taa, "lod": vp.mesh_lod_threshold,
+		"aniso": vp.anisotropic_filtering_level, "deband": vp.use_debanding,
+	}
+	var win := Vector2(get_window().size)
+	var sc := clampf(sqrt(Q_PIXELS / maxf(win.x * win.y, 1.0)), 1.0, 2.0)
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = sc
+	vp.msaa_3d = Viewport.MSAA_4X if win.x * win.y * sc * sc <= Q_MSAA4_PIXELS else Viewport.MSAA_2X
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+	vp.use_taa = false
+	vp.mesh_lod_threshold = 0.0
+	vp.anisotropic_filtering_level = Viewport.ANISOTROPY_16X
+	vp.use_debanding = true
+	_q_set.clear()
+	for k in Q_FORCE:
+		_q_set[k] = Settings.q.get(k)
+		Settings.q[k] = Q_FORCE[k]
+	var sky = main.get("sky")
+	var sun = sky.get("sun") if sky else null
+	_q_sun.clear()
+	if sun != null:
+		_q_sun = {"mode": sun.directional_shadow_mode, "dist": sun.directional_shadow_max_distance,
+			"s1": sun.directional_shadow_split_1, "s2": sun.directional_shadow_split_2,
+			"s3": sun.directional_shadow_split_3}
+	_q_refresh(sky)
+	if sun != null:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sun.directional_shadow_max_distance = 130.0
+		sun.directional_shadow_split_1 = 0.06
+		sun.directional_shadow_split_2 = 0.18
+		sun.directional_shadow_split_3 = 0.45
+	_q_scale = sc
+	# le temps que maillage, nuages HQ, ombres et SSAO soient prêts, et surtout que le moteur ait
+	# compilé les variantes de shaders (MSAA, SSAO, ombres) : tant qu'un pipeline n'est pas prêt,
+	# Godot ne dessine pas l'objet (22 déc. : décor, planchiste et planche manquaient à la photo)
+	await _q_settle()
+
+var _q_scale := 1.0
+
+func _q_pipes() -> int:
+	var n := 0
+	for k in [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_CANVAS,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
+			RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		n += int(RenderingServer.get_rendering_info(k))
+	return n
+
+## Attend que plus aucun pipeline ne se compile, mais selon l'HORLOGE et non le nombre d'images :
+## en x2 + MSAA + ombres 4 cascades une image peut durer 0,5 a 2 s sur un portable, et l'ancienne
+## attente (45 images mini, 900 maxi) ne finissait jamais (22 déc. : « aucune photo même après
+## 2 minutes »). Ici : 8 images de calme d'affilée et 1,5 s mini, 6 s MAXI quoi qu'il arrive.
+## L'échelle dynamique (PerfLog) est coupée pendant la prise (render_auto), on re-impose l'échelle
+## par sécurité.
+const Q_SETTLE_MIN_MS := 1500
+const Q_SETTLE_MAX_MS := 6000
+func _q_settle() -> void:
+	var vp := get_viewport()
+	var last := -1
+	var calm := 0
+	var frames := 0
+	var t0 := Time.get_ticks_msec()
+	while true:
+		await RenderingServer.frame_post_draw
+		frames += 1
+		var el := Time.get_ticks_msec() - t0
+		if el >= Q_SETTLE_MAX_MS:
+			break
+		if not is_equal_approx(vp.scaling_3d_scale, _q_scale):
+			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+			vp.scaling_3d_scale = _q_scale
+			calm = 0
+		var n := _q_pipes()
+		if n == last:
+			calm += 1
+		else:
+			calm = 0
+			last = n
+		if frames >= 3 and calm >= 8 and el >= Q_SETTLE_MIN_MS:
+			break
+
+func _q_leave() -> void:
+	if not _q_on:
+		return
+	_q_on = false
+	var vp := get_viewport()
+	vp.scaling_3d_scale = _q_vp["scale"]
+	vp.scaling_3d_mode = _q_vp["mode"]
+	vp.msaa_3d = _q_vp["msaa"]
+	vp.screen_space_aa = _q_vp["ssaa"]
+	vp.use_taa = _q_vp["taa"]
+	vp.mesh_lod_threshold = _q_vp["lod"]
+	vp.anisotropic_filtering_level = _q_vp["aniso"]
+	vp.use_debanding = _q_vp["deband"]
+	for k in _q_set:
+		if _q_set[k] == null:
+			Settings.q.erase(k)
+		else:
+			Settings.q[k] = _q_set[k]
+	_q_set.clear()
+	var sky = main.get("sky")
+	var sun = sky.get("sun") if sky else null
+	if sun != null and not _q_sun.is_empty():
+		sun.directional_shadow_mode = _q_sun["mode"]
+		sun.directional_shadow_max_distance = _q_sun["dist"]
+		sun.directional_shadow_split_1 = _q_sun["s1"]
+		sun.directional_shadow_split_2 = _q_sun["s2"]
+		sun.directional_shadow_split_3 = _q_sun["s3"]
+	_q_refresh(sky)
+
+func _q_refresh(sky) -> void:
+	if sky != null and sky.has_method("apply_settings"):
+		sky.apply_settings()
+	var ocean = main.get("ocean")
+	if ocean != null and ocean.has_method("apply_settings"):
+		ocean.apply_settings()
+
+func _notification(what: int) -> void:
+	# fenêtre fermée en pleine prise : on rend les réglages avant de quitter
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+		if _q_on:
+			_q_leave()
 
 func _save(img: Image) -> String:
 	var nm := "windrush_%s.png" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
@@ -724,6 +877,8 @@ func _value_text(id: String) -> String:
 			return "%d %%" % roundi(float(_v[id]) * 100.0)
 		"vignette", "grid":
 			return "Oui" if _v[id] else "Non"
+		"quality":
+			return "Maximale" if _v[id] else "Normale"
 	return ""
 
 func _time_label(h: float) -> String:

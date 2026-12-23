@@ -89,12 +89,14 @@ static func build(fin_cm: float) -> Node3D:
 	# --- quincaillerie : rail de mât, inserts, straps, vis de dégazage, plug de leash ---
 	var st_hw := SurfaceTool.new()
 	st_hw.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Gear.begin_straps()
 	_build_hardware(st_hw)
 	var hw_mat := StandardMaterial3D.new()
 	hw_mat.vertex_color_use_as_albedo = true
 	hw_mat.roughness = 0.6
 	Gear.add_micro_tri(hw_mat, "grain", 3.0, 30.0, 0.2)
 	Gear._commit(st_hw, mesh, hw_mat)
+	Gear.commit_straps(mesh)
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Hull"

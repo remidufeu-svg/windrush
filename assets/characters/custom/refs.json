@@ -29,7 +29,8 @@
   "g": 0.04381547724120318,
   "b": 0.03,
   "eye": 0.05220764860659838,
-  "mask": "mask_head_21.png"
+  "mask": "mask_head_21.png",
+  "neck": "neck_21.png"
  },
  "Head_30": {
   "skin": [
@@ -40,7 +41,8 @@
   "g": 0.006892656538635493,
   "b": 0.027884166434034702,
   "eye": 0.03898015181422233,
-  "mask": "mask_head_30.png"
+  "mask": "mask_head_30.png",
+  "neck": "neck_30.png"
  },
  "Head_40": {
   "skin": [
@@ -51,7 +53,8 @@
   "g": 0.025286896173655985,
   "b": 0.06974253574460745,
   "eye": 0.028167258698679504,
-  "mask": "mask_head_40.png"
+  "mask": "mask_head_40.png",
+  "neck": "neck_40.png"
  },
  "Helmet": {
   "skin": [

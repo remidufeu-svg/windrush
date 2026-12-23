@@ -11,10 +11,19 @@ const SCENE := "res://assets/characters/windsurfer_custom.glb"
 const DIR := "res://assets/characters/custom/"
 const SECTION := "rider"
 const Tuning := preload("res://scripts/core/tuning.gd")  # casque / gilet replacés en jeu (F4)
+## remi 21 déc. : casque et gilet IMPACT refaits en code (plus les maillages Meshy du GLB).
+const ImpactHelmet := preload("res://scripts/player/impact_helmet.gd")
+const ImpactVest := preload("res://scripts/player/impact_vest.gd")
+const RiderCollar := preload("res://scripts/player/rider_collar.gd")
+## remi 21 déc. : casquette collector WINDRUSH lovers et lunettes PAOLO, en code.
+const RiderAcc := preload("res://scripts/player/rider_acc.gd")
 ## Mode réglage (F4, onglet ÉQUIPEMENT) : casque et gilet affichés même s'ils sont désactivés.
 static var tune_show := false
-## remi 15 déc. : gilets d'impact retirés pour l'instant (joueur, IA et CUSTOM). true = ils reviennent.
-const VEST_ON := false
+## Pièce en cours de réglage : lunettes et casquette sont montrées à la place du casque.
+static var tune_item := "helmet"
+## remi 15 déc. : gilets d'impact retirés (le modèle Meshy était raté). 21 déc. : gilet refait en
+## code (impact_vest.gd), ils reviennent. false = retirés partout (joueur, IA et CUSTOM).
+const VEST_ON := true
 
 ## Têtes : id = nom du maillage "Head_<id>" dans le GLB.
 const HEADS := [
@@ -46,7 +55,12 @@ const DEFAULTS := {
 	"brand": "neokai", "top": "", "bottom": "",
 	"top_pat": 0, "top_pat_col": "#f1f1ee", "leg_pat": 0, "leg_pat_col": "#1c6fd8",
 	"helmet": false, "helmet_col": "#f1f1ee",
+	"helmet_finish": "gloss", "helmet_pat": 0, "helmet_col2": "#101114",
+	"helmet_ears": true, "helmet_strap": "#4a4b4f", "helmet_logo": true,
 	"vest": false, "vest_col": "#101114",
+	"vest_pat": 0, "vest_col2": "#101114", "vest_straps": true, "vest_logo": true,
+	"cap": false, "cap_col": "#16405a", "cap_mesh": "#efe9dc",
+	"glasses": false, "glasses_frame": "crystal", "glasses_lens": "green",
 }
 
 ## Logo de marque en position de repos (m, perso de face, +X = sa gauche) : centre et taille.
@@ -132,7 +146,21 @@ static func ai_look(seed_v: int) -> Dictionary:
 	o.top_pat_col = acc
 	o.leg_pat_col = acc
 	o.helmet_col = acc if r.randf() < 0.2 else ["#101114", "#3c4047", "#e4e4e0"][r.randi() % 3]
+	# casque procédural : finition et motif variés, touche de couleur en seconde teinte
+	o.helmet_finish = ["gloss", "gloss", "satin", "matte", "matte", "carbon"][r.randi() % 6]
+	o.helmet_pat = [0, 0, 0, 1, 2, 3][r.randi() % 6]
+	o.helmet_col2 = acc
+	o.helmet_ears = r.randf() < 0.7
+	o.vest_pat = [0, 0, 1, 2, 3][r.randi() % 5]
+	o.vest_col2 = acc if r.randf() < 0.4 else "#101114"
 	o.vest_col = acc if r.randf() < 0.15 else ["#101114", "#101114", "#2b2f35", "#3c4047"][r.randi() % 4]
+	# casquette (si pas de casque) et lunettes PAOLO
+	o.cap = r.randf() < 0.3
+	o.cap_col = ["#16405a", "#101114", "#1d2c5e", "#3f4a2c", "#5b6066"][r.randi() % 5]
+	o.cap_mesh = ["#efe9dc", "#101114", "#d8d9d6"][r.randi() % 3]
+	o.glasses = r.randf() < 0.4
+	o.glasses_frame = ["black", "black", "crystal", "tortoise", "white"][r.randi() % 5]
+	o.glasses_lens = ["smoke", "smoke", "green", "blue", "gold", "silver"][r.randi() % 6]
 	return o
 
 
@@ -162,18 +190,25 @@ static func apply(sc: Node, look: Dictionary, skin_shader: Shader) -> void:
 	for n in sc.find_children("Head_*", "MeshInstance3D", true, false):
 		if n.name == "Head_" + str(lk.head):
 			head_ok = true
+	var head_mi: MeshInstance3D = null
+	var body_mi: MeshInstance3D = null
 	for n in sc.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
 		var nm := str(mi.name)
 		if nm.begins_with("Head_"):
 			mi.visible = nm == "Head_" + str(lk.head) or (not head_ok and nm == "Head_50")
+			if mi.visible:
+				head_mi = mi
+				_norm_head(mi)
 		elif nm.begins_with("Helmet"):
-			# casque ajusté à la tête choisie (Helmet_21...) ; "Helmet" = tête d'origine
-			var own := "Helmet_" + str(lk.head)
-			var want := own if has_part(own) else "Helmet"
-			mi.visible = (bool(lk.helmet) or tune_show) and nm == want
+			# anciens casques Meshy du GLB : remplacés par le casque procédural (plus bas)
+			mi.visible = false
 		elif nm == "Vest":
-			mi.visible = VEST_ON and (bool(lk.vest) or tune_show)
+			mi.visible = false   # ancien gilet Meshy : remplacé par le gilet procédural
+		elif nm == "Body":
+			body_mi = mi
+		elif nm == ImpactVest.NODE or nm == ImpactHelmet.NODE or nm == RiderCollar.NODE:
+			continue   # matériaux propres, réglés par leur script
 		if not mi.visible:
 			continue
 		var ref := _ref(nm)
@@ -185,6 +220,95 @@ static func apply(sc: Node, look: Dictionary, skin_shader: Shader) -> void:
 					continue
 				mi.set_surface_override_material(i, m)
 			_set_colors(m, nm, ref, lk)
+	# casque IMPACT procédural, ajusté à la tête affichée et accroché à l'os de la tête
+	var sks := sc.find_children("*", "Skeleton3D", true, false)
+	var bi := 0
+	for i in BRANDS.size():
+		if BRANDS[i].id == str(lk.brand):
+			bi = i
+	# mains procédurales (21 déc.) : avant le gilet (il lit la surface du corps)
+	RiderHands.ensure(body_mi)
+	RiderHands.sync(body_mi)
+	# col de combi lisse par-dessus le bord déchiqueté du col Meshy (remi 22 déc.)
+	RiderCollar.ensure(body_mi, COLLAR_Y, Color.html(str(lk.top) if str(lk.top) != "" else COLLAR_DEFAULT))
+	ImpactVest.ensure(body_mi, lk, VEST_ON and (bool(lk.vest) or tune_show), _t("brand_%s.png" % BRANDS[bi].id))
+	if not sks.is_empty():
+		if ImpactHelmet._shared.is_empty() and head_mi != null and head_mi.get_parent() != null:
+			var hs := []
+			for n in head_mi.get_parent().get_children():
+				var hm := n as MeshInstance3D
+				if hm != null and hm.mesh != null and str(hm.name).begins_with("Head_"):
+					var xf := head_xform(hm)
+					var vs: PackedVector3Array = hm.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+					var v2 := PackedVector3Array()
+					v2.resize(vs.size())
+					for i in vs.size():
+						v2[i] = xf * vs[i]
+					hs.append({"key": str(hm.name), "verts": v2})
+			ImpactHelmet.set_heads(hs)
+			RiderAcc.set_heads(hs)
+		var helmet_on := bool(lk.helmet)
+		if tune_show:
+			helmet_on = false if tune_item == "cap" else (helmet_on if tune_item == "glasses" else true)
+		ImpactHelmet.ensure(sks[0] as Skeleton3D, head_mi, head_xform(head_mi), lk,
+				helmet_on, _t("brand_%s.png" % BRANDS[bi].id))
+		# casquette et lunettes : la casquette ne se porte pas sous le casque
+		RiderAcc.ensure(sks[0] as Skeleton3D, head_mi, head_xform(head_mi), lk,
+				(bool(lk.get("cap", false)) or (tune_show and tune_item == "cap")) and not helmet_on,
+				bool(lk.get("glasses", false)) or (tune_show and tune_item == "glasses"))
+
+
+## Têtes de tailles différentes (remi 21 déc.) : les 4 têtes sont alignées en hauteur (menton,
+## nez, sommet) mais pas en largeur ni en profondeur de crâne (16 à 18 cm de large, 19 à 21,5 cm
+## de long). On ramène chaque tête aux mêmes cotes de crâne, mesurées dans la bande du front, par
+## une mise à l'échelle X / Z autour de l'axe du cou (bind poses du Skin, comme apply_gear_tune).
+const COLLAR_Y := 1.488       # haut du col : restes de peau repeints couleur combi (rider_skin)
+const COLLAR_DEFAULT := "#08153a"   # haut de combi d'origine (texture Meshy)
+const NECK_IN := 0.012      # bas du cou des têtes 21 / 30 / 40 rentré sous le col (m)
+const HEAD_W := 0.172
+const HEAD_D := 0.212
+const HEAD_ZBAND := 0.125
+const HEAD_PIVOT_Z := -0.049
+static var _head_xf := {}
+
+static func head_xform(mi: MeshInstance3D) -> Transform3D:
+	if mi == null or mi.mesh == null:
+		return Transform3D.IDENTITY
+	var key := str(mi.name)
+	if _head_xf.has(key):
+		return _head_xf[key]
+	var verts: PackedVector3Array = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var top := -1e9
+	for p in verts:
+		top = maxf(top, p.y)
+	var lo := Vector3(1e9, 0.0, 1e9)
+	var hi := Vector3(-1e9, 0.0, -1e9)
+	for p in verts:
+		if p.y > top - 0.10 and p.y < top - 0.06:
+			lo.x = minf(lo.x, p.x)
+			hi.x = maxf(hi.x, p.x)
+		# profondeur sur toute la zone couverte par le casque (les crânes n'ont pas la même
+		# inclinaison : mesurée sur la seule bande du front, la tête 50 débordait de 3 cm derrière)
+		if p.y > top - HEAD_ZBAND and p.y < top - 0.02:
+			lo.z = minf(lo.z, p.z)
+			hi.z = maxf(hi.z, p.z)
+	var xf := Transform3D.IDENTITY
+	if hi.x > lo.x and hi.z > lo.z:
+		var sc := Vector3(clampf(HEAD_W / (hi.x - lo.x), 0.92, 1.10), 1.0, clampf(HEAD_D / (hi.z - lo.z), 0.92, 1.10))
+		var piv := Vector3((lo.x + hi.x) * 0.5, 0.0, HEAD_PIVOT_Z)
+		xf = Transform3D(Basis.IDENTITY, piv) * Transform3D(Basis.from_scale(sc), Vector3.ZERO) * Transform3D(Basis.IDENTITY, -piv)
+	_head_xf[key] = xf
+	return xf
+
+
+static func _norm_head(mi: MeshInstance3D) -> void:
+	if mi.skin == null or mi.has_meta("bind0h"):
+		return
+	var xf := head_xform(mi)
+	mi.skin = mi.skin.duplicate()
+	mi.set_meta("bind0h", true)
+	for i in mi.skin.get_bind_count():
+		mi.skin.set_bind_pose(i, mi.skin.get_bind_pose(i) * xf)
 
 
 static func _make_mat(src: Material, sh: Shader) -> ShaderMaterial:
@@ -229,6 +353,9 @@ static func _set_colors(m: ShaderMaterial, part: String, ref: Dictionary, lk: Di
 	else:
 		m.set_shader_parameter("skin_mul", Vector3.ONE)
 		m.set_shader_parameter("skin_lum", 0.0)
+	if part.begins_with("Head_") and ref.has("neck"):
+		m.set_shader_parameter("neck_tex", _t(str(ref.neck)))
+		m.set_shader_parameter("neck_in", NECK_IN)
 	if part.begins_with("Head_") and ref.has("eye"):
 		var ec := Color.html(eye_color(lk))
 		ec.a = 1.0
@@ -239,6 +366,10 @@ static func _set_colors(m: ShaderMaterial, part: String, ref: Dictionary, lk: Di
 	_set_ch(m, "g", g, float(ref.get("g", 0.1)))
 	_set_ch(m, "b", b, float(ref.get("b", 0.1)))
 	if part == "Body":
+		m.set_shader_parameter("collar_y", COLLAR_Y)
+		var cc := Color.html(g if g != "" else COLLAR_DEFAULT)
+		cc.a = 1.0
+		m.set_shader_parameter("collar_col", cc)
 		var bi := 0
 		for i in BRANDS.size():
 			if BRANDS[i].id == str(lk.brand):
@@ -307,8 +438,21 @@ static func apply_gear_tune(sc: Node) -> void:
 	for n in sc.find_children("*", "MeshInstance3D", true, false):
 		var mi := n as MeshInstance3D
 		var nm := str(mi.name)
-		var item := "helmet" if nm.begins_with("Helmet") else ("vest" if nm == "Vest" else "")
-		if item == "" or mi.skin == null:
+		if nm == RiderAcc.CAP_NODE or nm == RiderAcc.GLASSES_NODE:
+			RiderAcc.apply_tune(mi)
+			continue
+		var item := "helmet" if (nm.begins_with("Helmet") or nm == ImpactHelmet.NODE) else ("vest" if nm == "Vest" else "")
+		# gilet procédural : épouse le corps par construction, pas de réglage F4 (celui du gilet
+		# Meshy, échelle 0,72 en largeur, l'écraserait)
+		if item == "":
+			continue
+		if nm == ImpactHelmet.NODE:
+			# casque procédural : rigide, accroché à l'os de la tête -> transformation du nœud
+			if not mi.has_meta("xf0"):
+				mi.set_meta("xf0", mi.transform)
+			mi.transform = (mi.get_meta("xf0") as Transform3D) * Tuning.gear_xform(item, mi.mesh.get_aabb().get_center())
+			continue
+		if mi.skin == null:
 			continue
 		if not mi.has_meta("bind0"):
 			mi.skin = mi.skin.duplicate()

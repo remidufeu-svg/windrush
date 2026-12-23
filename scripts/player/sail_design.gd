@@ -35,17 +35,19 @@ const COUNTRIES := ["FRA", "ESP", "ITA", "POR", "GBR", "GER", "NED", "BEL", "SUI
 ## "carbon" = carbone d'origine pour le wishbone et le mât.
 const CARBON := "carbon"
 
-## Voile d'origine (proche de l'ancienne SHOTSAIL FREERIDE : bleu pétrole, panneau blanc, lattes orange).
+## Voile de départ : uniquement les 4 coloris libres (anthracite, blanc, gris perle), sans monofilm. Le reste se débloque par niveau (rareté, remi 21 déc.).
 const DEFAULT := {
 	"pattern": 0,
-	"main": "0e5e66",
+	"main": "3a3f45",
 	"sec": "f2f4f5",
-	"acc": "f26a1b",
-	"sleeve": "f26a1b",
+	"acc": "b9c0c5",
+	"sleeve": "3a3f45",
 	"boom": CARBON,
 	"boom_model": 1,
+	"boom_grip": "141619",    # mousse des poignées (boom_build.gd)
+	"boom_print": "f2f4f5",   # marque et hachures imprimées sur la mousse
 	"mast": CARBON,
-	"film": 2,
+	"film": 0,
 	"film_tint": 0,
 	"ink": 0,
 	"finish": 1,
@@ -132,6 +134,7 @@ static func random(rng: RandomNumberGenerator) -> Dictionary:
 	d["boom"] = CARBON if rng.randf() < 0.7 else PALETTE[[3, 0, ai][rng.randi_range(0, 2)]][1]
 	d["mast"] = CARBON
 	d["boom_model"] = 0 if rng.randf() < 0.2 else 1
+	d["boom_grip"] = "141619" if rng.randf() < 0.75 else PALETTE[[mi, ai][rng.randi_range(0, 1)]][1]
 	d["country"] = COUNTRIES[rng.randi_range(0, COUNTRIES.size() - 1)]
 	d["number"] = rng.randi_range(1, 999)
 	d["num_on"] = rng.randf() < 0.8

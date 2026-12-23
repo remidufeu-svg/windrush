@@ -19,7 +19,7 @@ const AX_COL := [Color(0.95, 0.32, 0.3), Color(0.38, 0.88, 0.42), Color(0.3, 0.6
 const AX_NAME := ["X  vers le vent", "Y  vers le haut", "Z  vers le nez"]
 const ARROW_LEN := 0.32      # longueur des flèches du gizmo (m)
 const RING_R := 0.22         # rayon des anneaux de rotation (m)
-const PANEL_W := 470.0
+const PANEL_W := 500.0
 
 var main: Node
 var camera: Camera3D
@@ -36,14 +36,24 @@ const SAIL_AX_COL := [Color(0.95, 0.32, 0.3), Color(0.3, 0.6, 1.0)]
 const SAIL_AX_NAME := ["Penchée au vent (+) / sous le vent (-)", "Vers l'arrière (+) / vers l'avant (-)"]
 var _view := 0               # mode de camera_rig réglé
 var _profile := "planing"    # lent, planing, both
-var _rsub := "corps"         # onglet personnage : "corps" (règles) ou "points" (retouches)
+var _rsub := "corps"         # onglet personnage : "corps" (règles), "kf" (keyframes) ou "points" (retouches)
+var _kf := "ws_1"            # keyframe réglée (onglet KEYFRAMES)
 var _point := "bassin"
 var _kind := "t"             # gizmo : t (déplacer) ou r (tourner)
 var _saved := {}
 var _s := 1.0
 var _panel_on := true
 var _dirty := false
-var _save_t := 0.0
+# remi 22 déc. 22h30 : rien ne s'écrit sans ENREGISTRER ; retour en arrière (Ctrl+Z)
+var _undo: Array = []        # copies des réglages avant chaque changement
+var _cur: Array = []         # réglages au repos (avant le geste en cours)
+var _base: Array = []        # réglages du fichier (ouverture ou dernier ENREGISTRER)
+var _base_key := 0
+var _cur_stale := false
+var _chg_ms := 0
+var _confirm: Control
+var _undo_btn: Button
+var _undo_all_btn: Button
 var _toast_t := 0.0
 
 # caméra libre (onglet personnage)
@@ -84,6 +94,13 @@ func open() -> void:
 		return
 	Tuning.ensure()
 	active = true
+	_base = Tuning.snapshot()
+	_base_key = Tuning.snap_key(_base)
+	_cur = _base
+	_cur_stale = false
+	_undo.clear()
+	_dirty = false
+	_confirm = null
 	Tuning.edit_wing = _is_wing()   # chaque discipline a ses propres réglages
 	if _is_wing() and Tuning.is_step(_profile):
 		_profile = "planing"
@@ -115,12 +132,17 @@ func open() -> void:
 	_msg("Mode réglage : le jeu est en pause")
 
 
-func close() -> void:
+## Quitter : s'il reste des changements non enregistrés on demande (enregistrer, abandonner,
+## rester). Rien ne s'écrit jamais tout seul.
+func close(force := false) -> void:
 	if not active:
 		return
-	if _dirty:
-		Tuning.save()
-		_dirty = false
+	if not force:
+		_sync_dirty()
+		if _dirty:
+			_ask_quit()
+			return
+	_confirm = null
 	active = false
 	if RiderLook.tune_show:
 		_gear_show(false)
@@ -174,7 +196,7 @@ func _build() -> void:
 
 	_root = Panel.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.025, 0.05, 0.095, 0.86)
+	sb.bg_color = Color(0.025, 0.05, 0.095, 0.97)
 	sb.set_corner_radius_all(0)
 	_root.add_theme_stylebox_override("panel", sb)
 	_root.anchor_top = 0.0
@@ -182,6 +204,8 @@ func _build() -> void:
 	_root.offset_left = 0.0
 	_root.offset_right = PANEL_W * s
 	_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	# rien ne sort du panneau (remi 22 déc. : boutons et titres débordaient sur le jeu)
+	_root.clip_contents = true
 	add_child(_root)
 
 	var mc := MarginContainer.new()
@@ -215,6 +239,9 @@ func _build() -> void:
 		tabs.add_child(b)
 	tabs.name = "Tabs"
 	_run_btn = _toggle("", _running)
+	_run_btn.clip_text = false
+	_run_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_run_btn.add_theme_font_size_override("font_size", roundi(16 * s))
 	_run_btn.pressed.connect(func() -> void: _set_running(not _running))
 	v.add_child(_run_btn)
 	_set_running(_running)
@@ -234,6 +261,27 @@ func _build() -> void:
 	_toast_lbl.modulate = Color(1, 1, 1, 0.85)
 	v.add_child(_toast_lbl)
 
+	var back := HBoxContainer.new()
+	back.add_theme_constant_override("separation", roundi(6 * s))
+	v.add_child(back)
+	_undo_btn = Button.new()
+	_undo_btn.text = "RETOUR"
+	_undo_btn.tooltip_text = "Annule le dernier changement (Ctrl+Z)"
+	_undo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_undo_btn.clip_text = true
+	_undo_btn.focus_mode = Control.FOCUS_NONE
+	_undo_btn.pressed.connect(_undo_last)
+	back.add_child(_undo_btn)
+	_undo_all_btn = Button.new()
+	_undo_all_btn.text = "TOUT ANNULER"
+	_undo_all_btn.tooltip_text = "Revient aux réglages enregistrés"
+	_undo_all_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_undo_all_btn.clip_text = true
+	_undo_all_btn.focus_mode = Control.FOCUS_NONE
+	_undo_all_btn.pressed.connect(_revert_all)
+	back.add_child(_undo_all_btn)
+	_update_undo_btn()
+
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", roundi(6 * s))
 	v.add_child(foot)
@@ -242,16 +290,21 @@ func _build() -> void:
 	bs.theme_type_variation = "AccentButton"
 	bs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bs.pressed.connect(_save_now)
-	foot.add_child(bs)
+	bs.clip_text = true
+	# seul sur sa ligne (à trois sur la ligne le mot était coupé)
+	v.add_child(bs)
+	v.move_child(bs, foot.get_index())
 	var be := Button.new()
 	be.text = "EXPORTER"
 	be.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	be.pressed.connect(_export)
+	be.clip_text = true
 	foot.add_child(be)
 	var bq := Button.new()
 	bq.text = "QUITTER"
 	bq.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bq.pressed.connect(close)
+	bq.pressed.connect(func() -> void: close())
+	bq.clip_text = true
 	foot.add_child(bq)
 
 
@@ -261,6 +314,10 @@ func _toggle(text: String, on: bool) -> Button:
 	b.toggle_mode = true
 	b.button_pressed = on
 	b.focus_mode = Control.FOCUS_NONE
+	# un libellé trop long est coupé (…) au lieu d'élargir le panneau ; il reste en info-bulle
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.tooltip_text = text
 	return b
 
 
@@ -351,14 +408,28 @@ func _mark_label(l: Label, x: float) -> void:
 		l.modulate = Color(1, 1, 1, 1.0) if absf(x - float(l.get_meta("def"))) > 0.00005 else Color(1, 1, 1, 0.78)
 
 
-func _button_row(defs: Array) -> HBoxContainer:
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", roundi(6 * _s))
+func _button_row(defs: Array) -> Container:
+	# 3 boutons ou plus : grille à 2 colonnes (une ligne de 4 sortait du panneau)
+	var h: Container
+	if defs.size() > 2:
+		var gr := GridContainer.new()
+		gr.columns = 2
+		gr.add_theme_constant_override("h_separation", roundi(6 * _s))
+		gr.add_theme_constant_override("v_separation", roundi(4 * _s))
+		h = gr
+	else:
+		h = HBoxContainer.new()
+		h.add_theme_constant_override("separation", roundi(6 * _s))
 	for d in defs:
 		var b: Button = _toggle(d[0], d[1]) if d.size() > 3 else Button.new()
 		if d.size() <= 3:
 			b.text = d[0]
 			b.focus_mode = Control.FOCUS_NONE
+			b.clip_text = true
+			b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			b.tooltip_text = d[0]
+		if defs.size() > 2:
+			b.add_theme_font_size_override("font_size", roundi(16 * _s))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(d[2])
 		h.add_child(b)
@@ -566,12 +637,16 @@ func _reset_view() -> void:
 
 func _fill_rider() -> void:
 	_button_row([
-		["CORPS (règles)", _rsub == "corps", _set_rsub.bind("corps"), true],
-		["RETOUCHES PAR POINT", _rsub == "points", _set_rsub.bind("points"), true],
+		["CORPS", _rsub == "corps", _set_rsub.bind("corps"), true],
+		["KEYFRAMES", _rsub == "kf", _set_rsub.bind("kf"), true],
+		["PAR POINT", _rsub == "points", _set_rsub.bind("points"), true],
 		["ÉQUIPEMENT", _rsub == "gear", _set_rsub.bind("gear"), true],
 	])
 	if _rsub == "gear":
 		_fill_gear()
+		return
+	if _rsub == "kf":
+		_fill_kf()
 		return
 	_button_row([
 		["LENT", _profile == "lent", _set_profile.bind("lent"), true],
@@ -654,10 +729,10 @@ func _fill_rider() -> void:
 ## regard). Communes en haut, puis par pose (LENT / PLANING / LES DEUX).
 func _fill_body() -> void:
 	if Tuning.legacy_pose_dropped and not _is_wing():
-		_small("Pose de planing refaite (14 déc.) : tes anciens réglages du corps et retouches par point ne sont plus appliqués. Ils sont gardés dans data/reglages_avant_planing_v3.json.", 0.85)
+		_small("Nouveau calcul de pose (22 déc.) : tes anciens réglages du corps et retouches par point ne sont plus appliqués (ils visaient l'ancien calcul). Ils sont gardés dans data/reglages_avant_pose_v4.json.", 0.85)
 	_state_lbl = _small("", 0.7)
 	_update_state_label()
-	_small("Valeurs en blanc = différentes du code. " + ("La position du bassin et du buste se règle dans l'onglet WING." if _is_wing() else "Les mains restent toujours sur le wishbone : elles glissent le long, rien d'autre."))
+	_small("Valeurs en blanc = différentes du code. " + ("La position du bassin et du buste se règle dans l'onglet WING." if _is_wing() else "Ordre du calcul : pieds dans les straps, corps assis dans le harnais (distance X), puis bras, puis jambes. Les mains ne déplacent jamais le corps."))
 	var skip := false
 	for p in Tuning.BODY_G_PARAMS:
 		# pas de harnais ni de waterstart de planche à voile en wingfoil
@@ -695,6 +770,57 @@ func _fill_body() -> void:
 	_button_row([["REMETTRE LE CORPS AU CODE", false, _reset_body]])
 
 
+## remi 22 déc. : keyframes des manœuvres. Une keyframe = quelques curseurs ; le calcul de pose
+## fait le reste, et entre deux keyframes tout est interpolé.
+func _fill_kf() -> void:
+	if _is_wing():
+		_small("Les keyframes règlent les manœuvres de planche à voile (le wingfoil a les siennes).")
+		return
+	_small("Choisis une keyframe, règle ses curseurs. Tout est à 0 = la pose normale. Entre deux keyframes la pose est calculée toute seule.", 0.85)
+	for m in Tuning.MAN_STEPS:
+		_header(String(Tuning.MAN_NAMES.get(m, m)))
+		var defs := []
+		for e in Tuning.MAN_STEPS[m]:
+			var lbl: String = e[1]
+			var nm := lbl.get_slice(":", 0).strip_edges()
+			var short := nm.get_slice(" ", nm.get_slice_count(" ") - 1) + " " + lbl.get_slice(":", 1).strip_edges().to_lower()
+			if not Tuning.kf_is_zero(e[0]):
+				short += " *"
+			defs.append([short, _kf == e[0], _set_kf.bind(e[0]), true])
+		_button_row(defs)
+	_header(_step_label(_kf))
+	var on := Tuning.freeze_step == _kf
+	_button_row([["FIGER LE JEU SUR CETTE KEYFRAME : " + ("OUI" if on else "NON"), on, _toggle_freeze_kf, true]])
+	_small("Sur OUI : ferme le réglage (F4) et fais la manœuvre, le jeu se fige tout seul sur cette keyframe et le réglage s'ouvre dessus.", 0.75)
+	for p in Tuning.KF_PARAMS:
+		var key: String = p[0]
+		_row("kf_" + key, p[1], Tuning.get_kf(_kf, key), p[2], p[3], p[4], p[5],
+				func(x: float) -> void:
+					Tuning.set_kf(_kf, key, x)
+					_changed(),
+				0.0)
+	var sp := Control.new()
+	sp.custom_minimum_size = Vector2(0, 8 * _s)
+	_body.add_child(sp)
+	_button_row([["REMETTRE CETTE KEYFRAME À ZÉRO", false, _reset_kf]])
+
+
+func _set_kf(k: String) -> void:
+	_kf = k
+	_fill()
+
+
+func _toggle_freeze_kf() -> void:
+	Tuning.freeze_step = "" if Tuning.freeze_step == _kf else _kf
+	_fill()
+
+
+func _reset_kf() -> void:
+	Tuning.reset_kf(_kf)
+	_changed()
+	_fill()
+
+
 func _set_rsub(t: String) -> void:
 	_rsub = t
 	_gear_show(t == "gear")
@@ -710,8 +836,9 @@ func _fill_gear() -> void:
 		if not Tuning.gear_is_zero(it[0]):
 			lbl += " *"
 		defs.append([lbl, _gear_item == it[0], _set_gear_item.bind(it[0]), true])
-	_button_row(defs)
-	_small("Le casque et le gilet sont affichés tant que cet onglet est ouvert (même s'ils sont désactivés dans CUSTOM). Mêmes réglages pour toutes les têtes et pour les IA. L'équipement est commun au windsurf et au wingfoil.", 0.8)
+	_button_row(defs.slice(0, 3))
+	_button_row(defs.slice(3))
+	_small("La pièce choisie est affichée tant que cet onglet est ouvert (même si elle est désactivée dans CUSTOM). Mêmes réglages pour toutes les têtes et pour les IA. L'équipement est commun au windsurf et au wingfoil.", 0.8)
 	var e := Tuning.get_gear(_gear_item)
 	_header("Position (cm)")
 	for i in 3:
@@ -745,6 +872,8 @@ func _fill_gear() -> void:
 
 func _set_gear_item(it: String) -> void:
 	_gear_item = it
+	RiderLook.tune_item = it
+	_refresh_rider()
 	_fill()
 
 
@@ -756,6 +885,7 @@ func _reset_gear() -> void:
 
 func _gear_show(on: bool) -> void:
 	RiderLook.tune_show = on
+	RiderLook.tune_item = _gear_item
 	_refresh_rider()
 
 
@@ -786,6 +916,8 @@ func _pdef(pt: String) -> Array:
 
 func _set_profile(p: String) -> void:
 	_profile = p
+	if Tuning.is_step(p):
+		_kf = p
 	# la voile n'a pas de pose par étape : l'onglet voile reste sur la pose de base
 	if (_tab == "sail" or _is_wing()) and Tuning.is_step(p):
 		_profile = "planing"
@@ -849,10 +981,19 @@ func _update_state_label() -> void:
 # --- Changements, sauvegarde ----------------------------------------------------------------
 
 func _changed() -> void:
+	# nouveau geste (plus de 0,7 s après le précédent) : l'état d'avant va dans la pile de retour
+	var now := Time.get_ticks_msec()
+	if now - _chg_ms > 700 and not _cur.is_empty():
+		_undo.append(_cur)
+		if _undo.size() > 80:
+			_undo.pop_front()
+	_chg_ms = now
+	_cur_stale = true
 	_dirty = true
-	_save_t = 1.2
-	if _tab == "sail" or _is_wing():
+	_update_undo_btn()
+	if _tab == "sail" or _is_wing() or (_tab == "rider" and _rsub == "corps"):
 		# wingfoil : la pose du rider est recalculée par wing_mode (tune_refresh_rig)
+		# CORPS : le départ des bouts de harnais se voit tout de suite, jeu en pause
 		_rig_refresh_t = 0.8
 	_refresh_rider()
 
@@ -867,14 +1008,119 @@ func _refresh_rider() -> void:
 
 func _save_now() -> void:
 	var paths := Tuning.save()
-	_dirty = false
+	if paths.size() > 0:
+		_base = Tuning.snapshot()
+		_base_key = Tuning.snap_key(_base)
+		_dirty = false
+	_update_undo_btn()
 	_msg("Enregistré : " + (", ".join(paths) if paths.size() > 0 else "échec d'écriture"))
 
 
-func _export() -> void:
-	if _dirty:
+func _sync_dirty() -> void:
+	_dirty = Tuning.snap_key(Tuning.snapshot()) != _base_key
+
+
+func _update_undo_btn() -> void:
+	if _undo_btn != null and is_instance_valid(_undo_btn):
+		_undo_btn.disabled = _undo.is_empty()
+		_undo_btn.text = "RETOUR" if _undo.is_empty() else "RETOUR (%d)" % _undo.size()
+	if _undo_all_btn != null and is_instance_valid(_undo_all_btn):
+		_undo_all_btn.disabled = not _dirty
+
+
+func _after_restore(msg: String) -> void:
+	_cur_stale = false
+	_chg_ms = 0
+	_sync_dirty()
+	_rig_refresh_t = 0.8
+	_refresh_rider()
+	_fill()
+	_update_undo_btn()
+	_msg(msg)
+
+
+## Annule le dernier changement (un geste de curseur, une flèche tirée, une remise à zéro).
+func _undo_last() -> void:
+	if _undo.is_empty():
+		_msg("Rien à annuler")
+		return
+	var d: Array = _undo.pop_back()
+	Tuning.restore(d)
+	_cur = d
+	_after_restore("Dernier changement annulé")
+
+
+## Revient aux réglages enregistrés (ouverture de F4 ou dernier ENREGISTRER). RETOUR le défait.
+func _revert_all() -> void:
+	_sync_dirty()
+	if not _dirty:
+		_msg("Aucun changement à annuler")
+		return
+	_undo.append(Tuning.snapshot())
+	Tuning.restore(_base)
+	_cur = Tuning.snapshot()
+	_after_restore("Retour aux réglages enregistrés (RETOUR pour revenir)")
+
+
+func _ask_quit() -> void:
+	if _confirm != null and is_instance_valid(_confirm):
+		return
+	var s := _s
+	var dim := ColorRect.new()
+	dim.color = Color(0.0, 0.01, 0.03, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(dim)
+	_confirm = dim
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.025, 0.05, 0.095, 0.98)
+	sb.set_content_margin_all(22 * s)
+	pc.add_theme_stylebox_override("panel", sb)
+	pc.set_anchors_preset(Control.PRESET_CENTER)
+	pc.custom_minimum_size = Vector2(460 * s, 0)
+	pc.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	pc.grow_vertical = Control.GROW_DIRECTION_BOTH
+	dim.add_child(pc)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", roundi(10 * s))
+	pc.add_child(v)
+	var t := Label.new()
+	t.text = "CHANGEMENTS NON ENREGISTRÉS"
+	t.add_theme_font_override("font", UITheme.font_title(1))
+	t.add_theme_font_size_override("font_size", roundi(24 * s))
+	v.add_child(t)
+	var l := Label.new()
+	l.text = "Tu as modifié des réglages sans les enregistrer."
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", roundi(16 * s))
+	v.add_child(l)
+	var b1 := Button.new()
+	b1.text = "ENREGISTRER ET QUITTER"
+	b1.theme_type_variation = "AccentButton"
+	b1.pressed.connect(func() -> void:
 		Tuning.save()
-		_dirty = false
+		close(true))
+	v.add_child(b1)
+	var b2 := Button.new()
+	b2.text = "QUITTER SANS ENREGISTRER"
+	b2.pressed.connect(func() -> void:
+		Tuning.restore(_base)
+		close(true))
+	v.add_child(b2)
+	var b3 := Button.new()
+	b3.text = "RESTER"
+	b3.pressed.connect(_cancel_quit)
+	v.add_child(b3)
+
+
+func _cancel_quit() -> void:
+	if _confirm != null and is_instance_valid(_confirm):
+		_confirm.queue_free()
+	_confirm = null
+
+
+func _export() -> void:
 	var paths := Tuning.export()
 	_msg("Exporté (copié dans le presse-papiers) : " + (paths[0] if paths.size() > 0 else "?"))
 
@@ -893,11 +1139,10 @@ func _process(delta: float) -> void:
 		size = vs
 	if not active:
 		return
-	if _dirty:
-		_save_t -= delta
-		if _save_t <= 0.0:
-			Tuning.save()
-			_dirty = false
+	# geste terminé depuis 0,5 s : cet état devient celui d'avant le prochain changement
+	if _cur_stale and Time.get_ticks_msec() - _chg_ms > 500:
+		_cur = Tuning.snapshot()
+		_cur_stale = false
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		if _toast_t <= 0.0 and _toast_lbl:
@@ -920,8 +1165,16 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
 		var k := (e as InputEventKey).physical_keycode
-		if k == KEY_ESCAPE or k == KEY_F4:
+		if _confirm != null and is_instance_valid(_confirm):
+			# question « quitter » ouverte : Échap = rester
+			if k == KEY_ESCAPE:
+				_cancel_quit()
+			get_viewport().set_input_as_handled()
+		elif k == KEY_ESCAPE or k == KEY_F4:
 			close()
+			get_viewport().set_input_as_handled()
+		elif (e as InputEventKey).keycode == KEY_Z and (e as InputEventKey).ctrl_pressed:
+			_undo_last()
 			get_viewport().set_input_as_handled()
 		elif k == KEY_H:
 			_panel_on = not _panel_on
