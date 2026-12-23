@@ -14,3 +14,16 @@ _tiktok_v2/
 captures_carte/
 *.tmp
 *.bak
+
+# captures, fonds d'ecran et images perso (lourds, hors jeu)
+Best pictures/
+Screeshots/
+Wallpaper/
+
+# sauvegardes et anciennes versions
+*.avant_*
+*.avant_*.txt
+data/reglages_avant_pose_v4.json
+assets/decals/_anciens/
+assets/ui/_anciennes_miniatures/*
+!assets/ui/_anciennes_miniatures/.gdignore
