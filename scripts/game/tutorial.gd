@@ -54,17 +54,17 @@ const L := {
 		"text": "Vous êtes accroché au harnais : il soulage les bras. Décrochez-le, puis recrochez-le.",
 		"do": "Décrochez puis recrochez"},
 	"jibe": {"title": "Jibe", "anchor": "jibe", "keys": ["manoeuvre"],
-		"text": "Vent dans le dos : c'est le moment du jibe. Abattez encore. Quand la fenêtre de jibe s'allume sous la case E, appuyez sur E.",
-		"do": "Abattez, puis E dans la fenêtre"},
+		"text": "Vent dans le dos : c'est le moment du jibe. Abattez encore. Quand la fenêtre de jibe s'allume sous la case {manoeuvre}, appuyez sur {manoeuvre}.",
+		"do": "Abattez, puis {manoeuvre} dans la fenêtre"},
 	"virement": {"title": "Virement", "anchor": "tack", "keys": ["border", "manoeuvre"],
-		"text": "Près du vent : c'est le moment du virement. Appuyez sur E en bordant, vous passez de l'autre côté de la voile.",
-		"do": "E en bordant"},
+		"text": "Près du vent : c'est le moment du virement. Appuyez sur {manoeuvre} en bordant, vous passez de l'autre côté de la voile.",
+		"do": "{manoeuvre} en bordant"},
 	"saut": {"title": "Saut", "anchor": "above", "keys": ["saut"],
-		"text": "Lancé, maintenez Espace : la jauge monte puis redescend. Lâchez dans la zone haute, puis tenez la planche droite en l'air.",
-		"do": "Maintenez Espace, lâchez en haut"},
+		"text": "Lancé, maintenez {saut} : la jauge monte puis redescend. Lâchez dans la zone haute, puis tenez la planche droite en l'air.",
+		"do": "Maintenez {saut}, lâchez en haut"},
 	"fin": {"title": "Tutoriel terminé", "anchor": "right", "keys": [],
-		"text": "Vous avez les bases. Naviguez librement ici, ou Échap pour revenir au menu.",
-		"do": "Vous avez les bases. Échap : menu"},
+		"text": "Vous avez les bases. Naviguez librement ici, ou {pause} pour revenir au menu.",
+		"do": "Vous avez les bases. {pause} : menu"},
 }
 
 ## Suggestion quand aucune leçon libre ne se déclenche.
@@ -344,7 +344,7 @@ func update(dt: float) -> void:
 				var jg: Dictionary = p.jibe_gauge()
 				if not jg.is_empty() and bool(jg.get("open", false)):
 					_jibe_frz = true
-					_freeze("Maintenant !", "La fenêtre de jibe est ouverte : appuyez sur E.")
+					_freeze("Maintenant !", "La fenêtre de jibe est ouverte : appuyez sur {manoeuvre}.")
 					return
 			if st == "jibe":
 				_phase = maxi(_phase, 1)
@@ -493,7 +493,7 @@ func _fs(v: float) -> int:
 
 func _text(pos: Vector2, s: String, sz: float, col: Color, caps: bool = false, width: float = -1.0, ttl: bool = false) -> float:
 	var f: Font = UITheme.font_title() if ttl else UITheme.font_hud()
-	s = tr(s)
+	s = preload("res://scripts/core/keybinds.gd").subst(tr(s))
 	if caps:
 		s = s.to_upper()
 	var fs := _fs(sz)
@@ -507,7 +507,7 @@ func _text(pos: Vector2, s: String, sz: float, col: Color, caps: bool = false, w
 	return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 
 func _text_h(s: String, sz: float, width: float) -> float:
-	return UITheme.font_hud().get_multiline_string_size(tr(s), HORIZONTAL_ALIGNMENT_LEFT, width, _fs(sz)).y
+	return UITheme.font_hud().get_multiline_string_size(preload("res://scripts/core/keybinds.gd").subst(tr(s)), HORIZONTAL_ALIGNMENT_LEFT, width, _fs(sz)).y
 
 ## Direction de la flèche pour une action de direction ou d'écoute (selon le schéma).
 func _arrow_dir(action: String) -> Vector2:
@@ -690,7 +690,7 @@ func _draw() -> void:
 		var kx2 := x + _p(6)
 		kx2 += _enter_key(kx2, y + _p(4), a * blink)
 		_text(Vector2(kx2, y + _p(10)), "Continuer", 15, Color(WHITE, a * blink), true)
-		_text(Vector2(x, y + _p(40)), "Échap : quitter le tutoriel", 11, Color(WHITE, 0.4 * a), true)
+		_text(Vector2(x, y + _p(40)), "{pause} : quitter le tutoriel", 11, Color(WHITE, 0.4 * a), true)
 	elif _ok_t >= 0.0 and not is_fin:
 		var ka := clampf(_ok_t / 0.15, 0.0, 1.0)
 		var vw := _text(Vector2(x, y + _p(10)), "Validé", 22, Color(WHITE, a * ka), true)
@@ -707,7 +707,7 @@ func _draw() -> void:
 		var sw := _text(Vector2(x, y + _p(44)), "Maintenir Entrée : passer", 11, Color(WHITE, 0.4 * a), true)
 		if _skip > 0.0:
 			draw_rect(Rect2(x, y + _p(48), sw * clampf(_skip / SKIP_HOLD, 0.0, 1.0), maxf(2.0, _p(2))), Color(WHITE, 0.8 * a))
-		_text(Vector2(x, y + _p(62)), "Échap : quitter le tutoriel", 11, Color(WHITE, 0.4 * a), true)
+		_text(Vector2(x, y + _p(62)), "{pause} : quitter le tutoriel", 11, Color(WHITE, 0.4 * a), true)
 
 ## Case « Entrée » du pied de l'arrêt sur image.
 func _enter_key(x: float, y: float, a: float) -> float:

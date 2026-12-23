@@ -16,6 +16,8 @@ signal message(text: String, kind: String)
 signal sound(name: String)
 
 const BoatFleet := preload("res://scripts/world/boat_fleet.gd")   # lot bateaux_c
+const CommitteeRig := preload("res://scripts/world/committee_rig.gd")   # lot comite_a : portique et pavillons du bateau comité
+const RibZodiac := preload("res://scripts/world/rib_zodiac.gd")         # lot comite_a : zodiac de sécurité (modèle réutilisable : RibZodiac.build)
 
 const PREP_S := 20.0
 ## Mise à l'eau loin derrière la ligne (remi 12 déc.) : ~150 m, réduite si le fond manque.
@@ -863,6 +865,12 @@ var _line_mesh: ArrayMesh
 var _logo_mesh: QuadMesh
 var _handle_mat: StandardMaterial3D
 const MARK_YELLOW := Color(1.0, 0.82, 0.02)
+## Bouée usée (bidon de PVC avachi, plis, carrés, cordage) : alterne avec le cube simple (23 déc.)
+const BuoyWorn := preload("res://scripts/world/buoy_worn.gd")
+var _worn_mat: ShaderMaterial
+var _worn_tab_mat: StandardMaterial3D
+var _worn_rope_mat: StandardMaterial3D
+var _worn_cache := {}     # "grosse"/"ligne" -> [{body, gear}] (3 et 2 formes différentes)
 
 
 func _make_meshes() -> void:
@@ -894,6 +902,20 @@ func _make_meshes() -> void:
 	lm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	qm.material = lm
 	_logo_mesh = qm
+	# PVC usé : shader buoy_pvc (carrés, logo, vieillissement), même contour de voile que la simple
+	_worn_mat = ShaderMaterial.new()
+	_worn_mat.shader = load("res://shaders/buoy_pvc.gdshader")
+	_worn_mat.set_shader_parameter("base", MARK_YELLOW)
+	_worn_mat.set_shader_parameter("logo", load("res://assets/decals/zephal_logo.png"))
+	_worn_mat.next_pass = _mat.next_pass
+	_worn_tab_mat = StandardMaterial3D.new()
+	_worn_tab_mat.albedo_color = Color(0.85, 0.65, 0.03)
+	_worn_tab_mat.roughness = 0.6
+	_worn_tab_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_worn_rope_mat = StandardMaterial3D.new()
+	_worn_rope_mat.albedo_color = Color(0.66, 0.6, 0.48)
+	_worn_rope_mat.roughness = 0.95
+	_worn_rope_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
 ## Coussin gonflable : section en carré arrondi (superellipse) et profil vertical arrondi,
@@ -975,26 +997,40 @@ func _build_buoys() -> void:
 	for b in _buoys:
 		b.node.queue_free()
 	_buoys.clear()
+	# une bouée sur deux (par groupe : une porte, une ligne, un empannage) en version usée
+	var groups := {}
 	for w in want:
+		var key: String = w[0]
+		key = key.replace("PorteA", "Porte").replace("PorteB", "Porte")
+		if key.ends_with("A") or key.ends_with("B"):
+			key = key.left(key.length() - 1)
+		if not groups.has(key):
+			groups[key] = groups.size()
+		var worn: bool = int(groups[key]) % 2 == 1
 		if w[1]:
-			_add_buoy(w[0], _mark_mesh, 0.75, 0.8, 0.42, w[2])
+			_add_buoy(w[0], _mark_mesh, 0.75, 0.8, 0.42, w[2], worn)
 		else:
-			_add_buoy(w[0], _line_mesh, 0.58, 0.62, 0.32, w[2])
+			_add_buoy(w[0], _line_mesh, 0.58, 0.62, 0.32, w[2], worn)
 			# côté B de la départ : c'est le bateau comité qui porte le pavillon
 			if w[0] != "DepartB":
-				_add_pole(_buoys[-1], 0.62)
+				_add_pole(_buoys[-1], float(_buoys[-1].hh))
 	# bateau comité au bout de la ligne de départ (côté B), en dehors de la ligne
 	if not headings.is_empty():
 		var h0b: Vector2 = headings[0]
 		var al := Vector2(-h0b.y, h0b.x)
-		_add_boat(start_c + al * (LINE_HALF + 5.0))
+		var comite_pos := start_c + al * (LINE_HALF + 5.0)
+		_add_boat(comite_pos)
+		_add_rib(comite_pos + al * 12.5 + Vector2(_t.x, _t.y).normalized() * 4.0)
 	_show_buoys(vis)
 
 
-func _add_buoy(n: String, body: Mesh, half_w: float, half_h: float, draft: float, pos: Vector2) -> void:
+func _add_buoy(n: String, body: Mesh, half_w: float, half_h: float, draft: float, pos: Vector2, worn := false) -> void:
 	var root := Node3D.new()
 	root.name = n
 	root.top_level = true
+	if worn:
+		_add_worn(root, n, half_w, half_h, pos)
+		return
 	var mi := MeshInstance3D.new()
 	mi.mesh = body
 	mi.position.y = half_h
@@ -1030,6 +1066,43 @@ func _add_buoy(n: String, body: Mesh, half_w: float, half_h: float, draft: float
 	add_child(root)
 	_buoys.append({"node": root, "pos": pos, "draft": draft, "up": Vector3.UP, "body": mi, "xr": 0.0,
 		"spin": randf() * TAU, "hw": half_w, "hh": half_h, "off": Vector2.ZERO, "vel": Vector2.ZERO})
+
+
+## Bouée usée : bidon avachi de 2 m (grosse) ou 1,56 m (ligne), incliné sous la houle, avec
+## pattes d'ancrage et cordage. Mêmes collisions et même contour de voile que la bouée simple.
+func _add_worn(root: Node3D, n: String, half_w: float, half_h: float, pos: Vector2) -> void:
+	var big := half_h > 0.7
+	var key := "grosse" if big else "ligne"
+	var hw := 0.68 if big else 0.52
+	var hh := 1.0 if big else 0.78
+	if not _worn_cache.has(key):
+		var arr: Array = []
+		for k in (3 if big else 2):
+			var sd := 1.3 + 2.9 * float(k) + (0.0 if big else 5.0)
+			var gm := BuoyWorn.gear(hw, hh, sd)
+			gm.surface_set_material(0, _worn_tab_mat)
+			gm.surface_set_material(1, _worn_rope_mat)
+			arr.append({"body": BuoyWorn.body(hw, hh, sd), "gear": gm, "seed": sd})
+		_worn_cache[key] = arr
+	var forms: Array = _worn_cache[key]
+	var f: Dictionary = forms[_buoys.size() % forms.size()]
+	var mi := MeshInstance3D.new()
+	mi.mesh = f.body
+	mi.position.y = hh
+	mi.material_override = _worn_mat
+	mi.set_instance_shader_parameter("seed", float(f.seed) + float(_buoys.size()) * 0.37)
+	mi.set_instance_shader_parameter("y_off", hh)
+	mi.set_instance_shader_parameter("xray", 0.0)
+	root.add_child(mi)
+	var g := MeshInstance3D.new()
+	g.mesh = f.gear
+	g.position.y = hh
+	root.add_child(g)
+	add_child(root)
+	var draft := 0.525 * hh
+	_buoys.append({"node": root, "pos": pos, "draft": draft, "up": Vector3.UP, "body": mi, "xr": 0.0,
+		"spin": randf() * TAU, "hw": hw * 1.03, "hh": hh, "off": Vector2.ZERO, "vel": Vector2.ZERO,
+		"lean": randf_range(0.05, 0.13) * (1.0 if randf() > 0.5 else -1.0), "lax": randf() * TAU})
 
 
 ## Mât et pavillon orange sur la bouée de ligne (côté gauche) ; bateau comité à l'autre bout.
@@ -1112,19 +1185,10 @@ func _add_boat(pos: Vector2) -> void:
 	var root := Node3D.new()
 	root.name = "Comite"
 	root.top_level = true
-	var navy := StandardMaterial3D.new()
-	navy.albedo_color = Color(0.06, 0.12, 0.24)
-	navy.roughness = 0.5
 	# coque et superstructure : bateau à deux moteurs du pack low poly (lot bateaux_c, 19 déc.), 10,7 m, proue vers -Z
 	root.add_child(BoatFleet.instance("deux_moteurs"))
-	# mât de signaux sur le toit, vergue, antenne
-	_cyl(root, 0.035, 0.05, 4.2, Vector3(0.0, 3.3 + 2.1, 0.9), _pole_mat)
-	_cyl(root, 0.02, 0.02, 2.4, Vector3(0.0, 6.32, 0.9), _pole_mat, Vector3(0.0, 0.0, PI * 0.5))
-	_cyl(root, 0.012, 0.02, 1.6, Vector3(0.6, 4.1, 1.6), navy)
-	var flags: Array = []
-	flags.append(_make_flag(root, Vector3(-1.15, 6.27, 0.9), 1.3, 0.85, _flag_material(ORANGE)))
-	flags.append(_make_flag(root, Vector3(1.15, 6.27, 0.9), 1.1, 0.75, _flag_material(Color(0.1, 0.25, 0.62))))
-	flags.append(_make_flag(root, Vector3(0.0, 7.5, 0.9), 0.9, 0.55, _flag_material(Color(0.95, 0.95, 0.93))))
+	# portique de signaux en tube alu, traverse, mâts de pavillons en tissu, cordages, bouées de sauvetage (lot comite_a)
+	var flags: Array = CommitteeRig.build(root)
 	for c in root.get_children():
 		if c is GeometryInstance3D:
 			(c as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1132,6 +1196,17 @@ func _add_boat(pos: Vector2) -> void:
 	_buoys.append({"node": root, "pos": pos, "draft": 0.0, "up": Vector3.UP, "boat": true,
 		"spin": atan2(_t.x, _t.y), "hw": 1.4, "hh": 0.7, "off": Vector2.ZERO, "vel": Vector2.ZERO,
 		"flags": flags})
+
+## Zodiac de sécurité du comité (lot comite_a), au mouillage à côté du bateau comité, nez au vent, pilote à la console.
+func _add_rib(pos: Vector2) -> void:
+	var root := Node3D.new()
+	root.name = "ZodiacSecurite"
+	root.top_level = true
+	var flags: Array = RibZodiac.build(root)
+	add_child(root)
+	_buoys.append({"node": root, "pos": pos, "draft": 0.07, "up": Vector3.UP, "boat": true,
+		"spin": atan2(_t.x, _t.y) + 0.35, "hw": 1.0, "hh": 0.5, "off": Vector2.ZERO, "vel": Vector2.ZERO,
+		"flags": flags, "hit_ks": [-1.6, 0.0, 1.6], "hit_r": 1.15, "hit_h": 1.0, "hit_msg": "Zodiac de sécurité percuté !"})
 
 const BOAT_L := 9.0
 const BOAT_B := 1.45      # demi-largeur au maître-bau
@@ -1227,6 +1302,8 @@ static func _deck_mesh() -> ArrayMesh:
 ## haut) contre le triangle de la voile (amure, tête, point d'écoute) ; le contour blanc
 ## apparaît en fondu. Quelques tests par bouée et par image, aucun coût GPU hors bouée cachée.
 func _update_xray(dt: float) -> void:
+	if aids_hidden:
+		return
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	var pl = main.get("player") if main != null else null
 	var rig = pl.get("rig") if pl != null else null
@@ -1256,6 +1333,35 @@ func _update_xray(dt: float) -> void:
 			b.xr = xr
 			(mi as GeometryInstance3D).set_instance_shader_parameter("xray", xr)
 
+
+## Repères d'aide (contour blanc des bouées cachées par la voile, rideau et peinture de la ligne de
+## départ / d'arrivée) : masqués en mode photo, Ciné Studio, vue CINÉ et interface masquée.
+## Appelé à chaque image par main ; ne fait rien tant que l'état ne change pas.
+var aids_hidden := false
+var _rl_last := Vector4.ZERO
+
+func set_aids_hidden(v: bool) -> void:
+	if v == aids_hidden:
+		return
+	aids_hidden = v
+	if v:
+		for b in _buoys:
+			var mi = b.get("body")
+			if mi != null and float(b.xr) != 0.0:
+				b.xr = 0.0
+				(mi as GeometryInstance3D).set_instance_shader_parameter("xray", 0.0)
+		if _wall != null:
+			_wall.visible = false
+		var m := _ocean_mat()
+		if m != null:
+			m.set_shader_parameter("rl_par", Vector4.ZERO)
+	else:
+		if line_visible:
+			if _wall != null:
+				_wall.visible = true
+			var m2 := _ocean_mat()
+			if m2 != null:
+				m2.set_shader_parameter("rl_par", _rl_last)
 
 func _show_buoys(v: bool) -> void:
 	for b in _buoys:
@@ -1289,7 +1395,15 @@ func _update_buoys(dt: float, snap: bool) -> void:
 		b.up = cur
 		var q := Quaternion(Vector3.UP, cur)
 		var bs := Basis(q) * Basis(Vector3.UP, b.spin)
-		n.transform = Transform3D(bs, Vector3(bp.x, h - b.draft, bp.y))
+		var org := Vector3(bp.x, h - b.draft, bp.y)
+		if b.has("lean"):
+			# bouée usée : avachie, penche en plus de la pente de la vague (pivot à la flottaison)
+			var ax := Vector3(cos(float(b.lax)), 0.0, sin(float(b.lax)))
+			var bs2 := bs * Basis(ax, float(b.lean) * (1.0 + 0.25 * sin(t * 0.8 + float(b.spin) * 2.0)))
+			var pv := Vector3(0.0, float(b.draft), 0.0)
+			org += bs * pv - bs2 * pv
+			bs = bs2
+		n.transform = Transform3D(bs, org)
 		# pavillons : orientés sous le vent, ils claquent un peu
 		for fl in b.get("flags", []):
 			var fn: Node3D = fl
@@ -1319,8 +1433,8 @@ func _collide(dt: float) -> void:
 			# coque de 8 m : trois cercles le long de l'axe, le bateau ne bouge pas
 			var ax := Vector2(-sin(float(b.spin)), -cos(float(b.spin)))
 			var hit := false
-			for k: float in [-3.4, 0.0, 3.4]:
-				if _hit.check(b.pos + ax * k, 1.9, 0.0, false, b.node.position.y + 1.8, "Bateau comité percuté !") != Vector2.ZERO:
+			for k: float in b.get("hit_ks", [-3.4, 0.0, 3.4]):
+				if _hit.check(b.pos + ax * k, float(b.get("hit_r", 1.9)), 0.0, false, b.node.position.y + float(b.get("hit_h", 1.8)), String(b.get("hit_msg", "Bateau comité percuté !"))) != Vector2.ZERO:
 					hit = true
 					break
 			if hit:
@@ -1390,17 +1504,20 @@ func _update_line() -> void:
 	var col := LINE_RED if st == "red" else LINE_BLUE
 	var is_finish := phase == "racing" and leg == n_legs
 	_place_wall(c, along, col, is_finish)
+	if aids_hidden:
+		_wall.visible = false
 	var m := _ocean_mat()
 	if m == null:
 		return
 	m.set_shader_parameter("rl_geo", Vector4(c.x, c.y, along.x, along.y))
-	m.set_shader_parameter("rl_par", Vector4(LINE_HALF - 1.0, 0.55, 0.0, 1.0 if is_finish else 0.0))
+	_rl_last = Vector4(LINE_HALF - 1.0, 0.42, 0.0, 1.0 if is_finish else 0.0)
+	m.set_shader_parameter("rl_par", Vector4.ZERO if aids_hidden else _rl_last)
 	m.set_shader_parameter("rl_col", Vector3(col.r, col.g, col.b))
 
 # --- Rideau de lumière au-dessus de la ligne --------------------------------------------
 
-const WALL_H := 10.0      # hauteur du quad (m)
-const WALL_BASE := 1.8    # part du quad sous le niveau moyen de la mer (m)
+const WALL_H := 3.4       # hauteur du quad (m) : voile bas, 2,4 m au-dessus de la mer
+const WALL_BASE := 1.0    # part du quad sous le niveau moyen de la mer (m)
 var _wall: MeshInstance3D
 var _wall_mat: ShaderMaterial
 
@@ -1427,9 +1544,11 @@ func _place_wall(c: Vector2, along: Vector2, col: Color, is_finish: bool) -> voi
 	_wall.scale = Vector3(half, 1.0, 1.0)
 	# axe X du quad le long de la ligne, normale horizontale
 	var ax := Vector3(along.x, 0.0, along.y).normalized()
-	var basis := Basis(ax, Vector3.UP, ax.cross(Vector3.UP).normalized())
-	_wall.global_transform = Transform3D(basis.scaled(Vector3(half, 1.0, 1.0)),
-		Vector3(c.x, WALL_H * 0.5 - WALL_BASE, c.y))
+	# demi-longueur dans l'axe X du quad (Basis.scaled() agit dans le repère monde : il
+	# déformait le voile dès que la ligne n'était pas alignée sur X, d'où le décalage)
+	var zax := ax.cross(Vector3.UP).normalized()
+	var basis := Basis(ax * half, Vector3.UP, zax)
+	_wall.global_transform = Transform3D(basis, Vector3(c.x, WALL_H * 0.5 - WALL_BASE, c.y))
 	_wall.visible = true
 	_wall_mat.set_shader_parameter("col", Vector3(col.r, col.g, col.b))
 	_wall_mat.set_shader_parameter("finish", 1.0 if is_finish else 0.0)

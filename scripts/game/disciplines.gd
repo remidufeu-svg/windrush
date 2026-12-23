@@ -3,7 +3,8 @@ extends Node
 ## Disciplines de compétition, choisies dans « Choisir une map » :
 ## - VITESSE (SpeedRun) : couloir de 500 m chronométré sur eau plate, au largue ;
 ## - VAGUE (WaveContest) : manche notée dans les déferlantes du bord ;
-## - FREESTYLE (FreestyleContest) : figures sur eau plate, score et combos.
+## - FREESTYLE (FreestyleContest) : figures sur eau plate, score et combos ;
+## - TIDE BULL (TideBullChallenge) : manche dans la zone des bouées géantes, en pleine tempête.
 ## Ce nœud règle la météo et la mer de chaque discipline, place le planchiste, tient les records
 ## (user://disciplines.cfg) et passe les données au HUD (clé "disc").
 
@@ -25,15 +26,20 @@ const ENV := {
 		"chop": 1.9, "surf": 4.5},
 	"freestyle": {"level": 4, "kts": 19.0, "gust": 10.0, "swell": 1.9, "shore": false, "sail": 0.0,
 		"chop": 1.1},
+	# remi 23 déc. : mer déchaînée (photo de réf.), 36 nds, houle 4,2 m, déferlantes, ciel voilé ; l'intensité
+	# visuelle suit Settings.storm_k (vent 15 -> 35 nds, lot tempete_a), "storm" donne l'embrun et la pluie
+	"tidebull": {"level": 7, "kts": 36.0, "gust": 32.0, "swell": 4.2, "shore": true, "sail": 5.0,
+		"chop": 2.2, "surf": 4.5, "storm": 0.45},
 }
 ## remi 12 déc. : VITESSE renommée SPEED, la manche vague et figures WAVES
-const TITLES := {"speed": "SPEED", "wave": "WAVES", "freestyle": "FREESTYLE"}
+const TITLES := {"speed": "SPEED", "wave": "WAVES", "freestyle": "FREESTYLE", "tidebull": "TIDE BULL CHALLENGE"}
 
 var main: Node
 var id := ""
 var speed: SpeedRun
 var wave: WaveContest
 var freestyle: FreestyleContest
+var tidebull: TideBullChallenge
 var hud_overlay: DisciplineHud
 var _cfg := ConfigFile.new()
 
@@ -43,7 +49,8 @@ func setup(p_main: Node) -> void:
 	speed = SpeedRun.new()
 	wave = WaveContest.new()
 	freestyle = FreestyleContest.new()
-	for d in [speed, wave, freestyle]:
+	tidebull = TideBullChallenge.new()
+	for d in [speed, wave, freestyle, tidebull]:
 		add_child(d)
 		d.setup(main, self)
 		d.message.connect(func(t: String, k: String) -> void: message.emit(t, k))
@@ -63,6 +70,7 @@ func current() -> Node:
 		"speed": return speed
 		"wave": return wave
 		"freestyle": return freestyle
+		"tidebull": return tidebull
 	return null
 
 ## Lance une discipline (main a déjà coupé les autres modes et affiché la scène de jeu).
@@ -79,6 +87,10 @@ func start(p_id: String) -> void:
 	if id == "wave":
 		# VAGUE ET FREESTYLE : les figures freestyle sont notées dans la manche de vague
 		freestyle.on_figure = wave.add_figure
+		freestyle.start_embedded()
+	elif id == "tidebull":
+		# les figures G + direction comptent aussi dans le TIDE BULL (points marqués dans la zone)
+		freestyle.on_figure = Callable()
 		freestyle.start_embedded()
 	elif id == "speed":
 		# vitesse à plusieurs : planchistes IA dans le couloir (fil IA : AiCrowd.start_speed)
@@ -97,6 +109,8 @@ func stop() -> void:
 	if d != null:
 		d.stop()
 	freestyle.stop()
+	if id == "tidebull":
+		main.weather.storm = 0.0
 	id = ""
 	# remet la mer et la voile du joueur
 	main.waves.shore_on = Settings.get_q("shore_waves")
@@ -121,7 +135,7 @@ func on_restart() -> void:
 	var d := current()
 	if d != null:
 		d.restart()
-	if id == "wave":
+	if id == "wave" or id == "tidebull":
 		freestyle.start_embedded()
 
 func update(dt: float) -> void:
@@ -130,12 +144,12 @@ func update(dt: float) -> void:
 		return
 	_hold_env()
 	d.update(dt, main.player)
-	if id == "wave" and freestyle.embedded:
+	if (id == "wave" or id == "tidebull") and freestyle.embedded:
 		freestyle.update(dt, main.player)
 
 ## Visuel à poser après la physique du planchiste (figures freestyle).
 func after_player(dt: float) -> void:
-	if id == "freestyle" or (id == "wave" and freestyle.embedded):
+	if id == "freestyle" or ((id == "wave" or id == "tidebull") and freestyle.embedded):
 		freestyle.after_player(dt, main.player)
 
 func hud_data() -> Dictionary:
@@ -159,7 +173,7 @@ func set_rec(key: String, v: Variant) -> void:
 
 func _apply_env(e: Dictionary) -> void:
 	var w: Weather = main.weather
-	w.storm = 0.0
+	w.storm = float(e.get("storm", 0.0))
 	w.set_level(int(e.level))
 	# vent et houle de la discipline : eau plate pour la vitesse et le freestyle
 	w._custom = {"kts": float(e.kts), "gust": float(e.gust), "swell": float(e.swell)}

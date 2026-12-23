@@ -47,10 +47,18 @@ func setup(m: Node, s: Disciplines) -> void:
 
 func start() -> void:
 	var ra := Terrain.race_area(Vector2(-60.0, -520.0), Vector2(-430.0, -1150.0), Vector2(430.0, -140.0))
+	if Terrain.is_bretagne():
+		ra = Terrain.PG_BRETAGNE.speed_area()
 	PREFER = ra[0]
 	BAY_MIN = ra[1]
 	BAY_MAX = ra[2]
 	_place()
+	if Terrain.is_bretagne() and a == Vector2(-250.0, -600.0):   # vent trop de travers pour la mer intérieure : la rade
+		ra = Terrain.race_area(PREFER, BAY_MIN, BAY_MAX)
+		PREFER = ra[0]
+		BAY_MIN = ra[1]
+		BAY_MAX = ra[2]
+		_place()
 	_build_buoys()
 	visible = true
 	phase = "approach"

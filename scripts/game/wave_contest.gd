@@ -75,7 +75,7 @@ func spawn() -> Dictionary:
 	var p1 := Vector2(-d.y, d.x)
 	var p := p1 if p1.y < 0.0 else -p1
 	p = (p - Vector2(0.0, 0.6)).normalized()
-	return {"pos": SPAWN, "yaw": atan2(-p.x, -p.y)}
+	return {"pos": Terrain.PG_BRETAGNE.WAVE_SPAWN if Terrain.is_bretagne() else SPAWN, "yaw": atan2(-p.x, -p.y)}
 
 func restart() -> void:
 	if done:

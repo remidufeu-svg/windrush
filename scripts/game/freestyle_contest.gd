@@ -25,12 +25,23 @@ const WIN_HI := 0.93
 const CHAIN_S := 1.1          # fenêtre pour enchaîner
 ## id : nom, points, durée (s), pivot (-1 arrière, 0 centre, 1 nez), saut (m), bascule (rad),
 ## vitesse mini (nds)
+## Physique (sauts_a, 21 déc.) : plus de durée fixe. La rotation est un vrai mouvement :
+## rot = angle total (rad), om0 = vitesse de rotation au départ (x vitesse de la planche),
+## hv0 = impulsion verticale (m/s), cd = frottement de l'eau sur la rotation (le nez ou l'arrière
+## accroché dans l'eau freine, planche en travers freine encore plus), tq = couple de la voile
+## quand on tient la direction de la figure, brk = freinage de la vitesse planche en travers.
 const MOVES := {
-	"spock": {"name": "SPOCK", "pts": 500, "dur": 1.2, "pivot": 1.0, "hop": 0.12, "tilt": 0.22, "min_kts": 7.0},
-	"vulcan": {"name": "VULCAN", "pts": 650, "dur": 1.35, "pivot": 0.0, "hop": 0.75, "tilt": 0.0, "min_kts": 12.0},
-	"culo": {"name": "CULO", "pts": 700, "dur": 1.45, "pivot": -1.0, "hop": 0.1, "tilt": -0.3, "min_kts": 9.0},
-	"flaka": {"name": "FLAKA", "pts": 900, "dur": 1.7, "pivot": 1.0, "hop": 1.1, "tilt": 0.55, "min_kts": 14.0},
+	"spock": {"name": "SPOCK", "pts": 500, "dur": 1.2, "pivot": 1.0, "hop": 0.12, "tilt": 0.22, "min_kts": 7.0,
+		"rot": TAU, "om0": 4.8, "hv0": 1.6, "cd": 0.9, "tq": 7.0, "brk": 0.9},
+	"vulcan": {"name": "VULCAN", "pts": 650, "dur": 1.35, "pivot": 0.0, "hop": 0.75, "tilt": 0.0, "min_kts": 12.0,
+		"rot": TAU, "om0": 4.4, "hv0": 4.4, "cd": 0.6, "tq": 5.0, "brk": 0.7},
+	"culo": {"name": "CULO", "pts": 700, "dur": 1.45, "pivot": -1.0, "hop": 0.1, "tilt": -0.3, "min_kts": 9.0,
+		"rot": TAU, "om0": 4.2, "hv0": 1.4, "cd": 0.8, "tq": 6.0, "brk": 1.0},
+	"flaka": {"name": "FLAKA", "pts": 900, "dur": 1.7, "pivot": 1.0, "hop": 1.1, "tilt": 0.55, "min_kts": 14.0,
+		"rot": 2.0 * TAU, "om0": 5.6, "hv0": 5.4, "cd": 0.5, "tq": 5.5, "brk": 0.8},
 }
+const G := 9.81
+const DONE_K := 0.97          # fraction de la rotation à partir de laquelle la figure est posée
 const CHAINS := {"vulcan>spock": 350, "spock>culo": 300, "flaka>spock": 400, "vulcan>flaka": 450, "culo>vulcan": 300}
 
 var main: Node
@@ -52,6 +63,12 @@ var _vis_t := 0.0            # retour en douceur après la figure
 var _last_move := ""
 var _chain_t := 0.0
 var _fail_cd := 0.0
+var _th := 0.0               # angle parcouru (rad), positif dans le sens de la figure
+var _om := 0.0               # vitesse de rotation (rad/s) : l'inertie vient de là
+var _h := 0.0                # hauteur au-dessus de l'eau (m)
+var _hv := 0.0
+var _spl_cd := 0.0
+var _anchor_w := Vector3.ZERO   # point de la planche accroché dans l'eau (pivot), pour les gerbes
 # Intégré à la manche VAGUE (mode VAGUE ET FREESTYLE) : pas de chrono ni de fin de manche
 # propres, chaque figure posée est transmise à on_figure(id, nom, points).
 var embedded := false
@@ -107,7 +124,7 @@ func spawn() -> Dictionary:
 	var p1 := Vector2(-d.y, d.x)
 	var p := p1 if p1.y < 0.0 else -p1
 	p = (p + d * 0.35).normalized()
-	return {"pos": SPAWN, "yaw": atan2(-p.x, -p.y)}
+	return {"pos": Terrain.PG_BRETAGNE.FREESTYLE_SPAWN if Terrain.is_bretagne() else SPAWN, "yaw": atan2(-p.x, -p.y)}
 
 func restart() -> void:
 	if done:
@@ -182,6 +199,12 @@ func _try_start(p: Windsurfer) -> void:
 	_yaw0 = p.yaw
 	var lr := _arrow_lr()
 	_mdir = signf(lr) if absf(lr) > 0.3 else -p.side
+	_th = 0.0
+	_h = 0.0
+	_hv = float(m.hv0)
+	_spl_cd = 0.0
+	# la vitesse de planche donne l'élan : lent = rotation molle, rapide = plus vive
+	_om = float(m.om0) * clampf(kts / 14.0, 0.6, 1.3)
 	if main.sfx != null:
 		main.sfx.play("sail_flap")
 
@@ -190,19 +213,72 @@ func _run_move(dt: float, p: Windsurfer) -> void:
 	if p.state == Windsurfer.S.FALL or p.state == Windsurfer.S.WATER:
 		move = ""
 		return
-	mt += dt / float(m.dur)
-	# la figure mange la vitesse : on repart doucement
-	var k := exp(-dt * (1.6 if m.hop < 0.3 else 0.9))
-	p.vf *= k
-	p.vh *= k
+	var rot: float = m.rot
+	# verticale : saut balistique, aucun frottement de l'eau tant que la planche est en l'air
+	if _h > 0.0 or _hv > 0.0:
+		_h += _hv * dt
+		_hv -= G * dt
+		if _h <= 0.0:
+			_h = 0.0
+			_hv = 0.0
+			p.sound.emit("land_soft")
+			_splash(p, 0.5)
+	var contact := _h <= 0.0 and _hv <= 0.0
+	# couple de la voile : tenir la direction de la figure en bordant fait tourner, lâcher laisse
+	# filer sur l'élan, la direction inverse freine
+	var u := clampf(_arrow_lr() * _mdir, -1.0, 1.0)
+	var pw := clampf(p.sheet, 0.3, 1.0)
+	var tq := float(m.tq) * pw * (0.08 + 0.92 * maxf(u, 0.0)) - 3.5 * maxf(-u, 0.0)
+	if not contact:
+		tq *= 0.3
+	# frottement de l'eau sur la rotation : l'appui (nez ou arrière) accroche, et planche en
+	# travers elle prend le rail et freine encore plus ; en l'air il ne reste que l'air
+	var sd := absf(sin(_th))
+	var drag := float(m.cd) * (1.0 + sd) if contact else 0.02
+	_om = maxf(_om + (tq - drag * _om) * dt, 0.0)
+	_th += _om * dt
+	# la vitesse : planche en travers, elle frotte l'eau et freine
+	if contact:
+		var kf := exp(-dt * (0.2 + float(m.brk) * sd))
+		p.vf *= kf
+		p.vh *= kf
+		_spl_cd -= dt
+		if _om > 1.5 and _spl_cd <= 0.0:
+			_spl_cd = 0.11
+			_splash(p, clampf(0.15 + 0.04 * _om + 0.25 * sd, 0.2, 0.7))
+	mt = clampf(_th / rot, 0.0, 1.4)
 	if Input.is_action_just_pressed(ACTION) and _press_k < 0.0:
 		_press_k = mt
 		if mt < 0.5:
 			move = ""
 			p._fall("normal", "Figure lâchée trop tôt")
 			return
-	if mt >= 1.0:
+	# calée : plus d'élan avant d'avoir fini
+	if contact and _om < 0.6 and mt < DONE_K:
+		move = ""
+		_vis_t = 0.25
+		if mt < 0.2:
+			if _fail_cd <= 0.0:
+				_fail_cd = 1.0
+				message.emit("Pas assez d'élan : bordez et tenez la direction", "warn")
+		elif sd > 0.5:
+			p._fall("normal", "Rotation calée : la planche s'arrête de travers")
+		else:
+			p.vf *= 0.6
+			p.vh *= 0.6
+			message.emit("Figure incomplète", "warn")
+		return
+	# fin : posée quand la rotation est faite et que la planche touche l'eau
+	if contact and mt >= DONE_K:
+		if mt > 1.2 and absf(wrapf(_th, -PI, PI)) > 0.9:
+			move = ""
+			p._fall("normal", "Trop tourné : planche de travers")
+			return
 		_land(p, m)
+
+func _splash(p: Windsurfer, force: float) -> void:
+	if _anchor_w != Vector3.ZERO:
+		p._splash_at(_anchor_w, force)
 
 func _land(p: Windsurfer, m: Dictionary) -> void:
 	var id := move
@@ -237,6 +313,7 @@ func after_player(_dt: float, p: Windsurfer) -> void:
 		return
 	var k := clampf(mt, 0.0, 1.0)
 	var q := _pose(move, k)
+	q.hop = _h + (0.04 * _hump(0.0, 1.0, k) if _h <= 0.0 else 0.0)
 	# 1) rotation autour du centre (en l'air), 2) rotation à plat autour du point accroché
 	# (nez, arrière), 3) bascule et gîte autour de ce même point
 	var yc: float = q.yc * _mdir
@@ -244,6 +321,7 @@ func after_player(_dt: float, p: Windsurfer) -> void:
 	var anchor_l := Vector3(0.0, 0.0, -float(q.piv))
 	var b1 := Basis(Vector3.UP, p.yaw + yc)
 	var anchor_w: Vector3 = p.pos + b1 * anchor_l + Vector3(0.0, q.hop, 0.0)
+	_anchor_w = Vector3(anchor_w.x, p.water_h, anchor_w.z) if q.hop < 0.15 else Vector3.ZERO
 	var bas := Basis(Vector3.UP, p.yaw + yc + th) * Basis(Vector3.FORWARD, -q.roll * _mdir) * Basis(Vector3.RIGHT, -q.pitch)
 	p.global_transform = Transform3D(bas, anchor_w - bas * anchor_l)
 
@@ -268,15 +346,15 @@ static func _pose(id: String, k: float) -> Dictionary:
 	match id:
 		"spock":
 			d.piv = 1.1
-			d.yaw = TAU * _ss(0.12, 0.92, k)
+			d.yaw = TAU * k
 			d.pitch = 0.62 * _hump(0.0, 1.0, k, 0.18)
 			d.hop = 0.04 * _hump(0.0, 1.0, k)
 		"vulcan":
 			# envol nez levé, demi-tour en l'air, réception arrière
 			var air := _hump(0.0, 0.46, k, 0.5)
 			d.hop = 0.95 * sin(PI * clampf(k / 0.46, 0.0, 1.0))
-			d.yc = PI * _ss(0.06, 0.42, k)
-			d.yaw = PI * _ss(0.62, 0.96, k)
+			d.yc = PI * clampf(k / 0.5, 0.0, 1.0)
+			d.yaw = PI * clampf((k - 0.5) / 0.5, 0.0, 1.0)
 			d.pitch = -0.35 * _hump(0.0, 0.2, k, 0.5) + 0.2 * _hump(0.3, 0.5, k, 0.5)
 			d.roll = 0.25 * air
 			# glisse arrière puis retour : on pivote sur l'arrière (qui est devant dans la marche)
@@ -285,15 +363,15 @@ static func _pose(id: String, k: float) -> Dictionary:
 		"culo":
 			# l'arrière s'enfonce, le nez monte, la planche tourne lentement à plat
 			d.piv = -1.0
-			d.yaw = TAU * _ss(0.05, 0.97, k)
+			d.yaw = TAU * k
 			d.pitch = -0.5 * _hump(0.0, 1.0, k, 0.15)
 			d.roll = -0.12 * sin(TAU * k)
 			d.hop = 0.03 * _hump(0.0, 1.0, k)
 		"flaka":
 			# grand saut, demi-tour en l'air couché sur le rail, nez plongeant
 			d.hop = 1.25 * sin(PI * clampf(k / 0.4, 0.0, 1.0))
-			d.yc = PI * _ss(0.04, 0.38, k)
-			d.yaw = 3.0 * PI * _ss(0.42, 0.98, k)
+			d.yc = PI * clampf(k / 0.25, 0.0, 1.0)
+			d.yaw = 3.0 * PI * clampf((k - 0.25) / 0.75, 0.0, 1.0)
 			d.roll = 0.6 * _hump(0.02, 0.4, k, 0.4)
 			d.pitch = 0.3 * _hump(0.05, 0.35, k, 0.5) - 0.42 * _hump(0.42, 1.0, k, 0.15)
 			d.piv = -0.95

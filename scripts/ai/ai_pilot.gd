@@ -496,6 +496,9 @@ const NEED := {"jump": 0.0, "tweak": 0.45, "one": 0.6, "table": 0.75, "no": 0.8,
 const LEVEL := {"jump": 0.0, "tweak": 0.1, "one": 0.2, "table": 0.3, "no": 0.45,
 	"backloop": 0.5, "frontloop": 0.65, "helico": 0.7, "back_one": 0.75, "table_back": 0.8}
 
+const ROT_TRICKS := ["backloop", "frontloop", "helico", "back_one", "table_back"]
+const ROT_RARE := 0.3
+
 func _pick_trick(t_fly: float) -> String:
 	var opts: Array = []
 	var wsum := 0.0
@@ -511,6 +514,10 @@ func _pick_trick(t_fly: float) -> String:
 		var wt := 1.0 + float(LEVEL[t]) * 2.5 * skill
 		if t == "jump":
 			wt = 0.6
+		# remi 23 déc. : IA « bien trop penchées » en l'air = loops et hélicos vus de loin ;
+		# les rotations complètes restent possibles mais rares (x0,3), les figures sages dominent
+		if t in ROT_TRICKS:
+			wt *= ROT_RARE
 		opts.append([t, wt])
 		wsum += wt
 	if opts.is_empty():

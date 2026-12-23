@@ -35,6 +35,60 @@ var _rng := RandomNumberGenerator.new()
 var _built := 0
 var _active := 0
 
+# Bretagne : spots par sport aux coins de la map (ai_spots.gd), null ailleurs
+var spots: RefCounted = null
+
+## Vide la troupe : les riders du spot quitté ne sont plus ni calculés ni dessinés.
+func spot_clear() -> void:
+	_active = 0
+	for w: Windsurfer in riders:
+		w.visible = false
+	for b in _buoys:
+		b.node.visible = false
+	_trail_clear()
+
+func spot_marks(a: Vector2, b: Vector2, show: bool) -> void:
+	mark_a = a
+	mark_b = b
+	_buoys[0].pos = a
+	_buoys[1].pos = b
+	for q in _buoys:
+		q.off = Vector2.ZERO
+		q.vel = Vector2.ZERO
+		q.node.visible = show
+	_update_buoys(0.0, true)
+
+## Le rider i arrive sur le spot avec le matériel de son sport ; il compte à partir de maintenant.
+func spot_rider(i: int, sport: String, at: Vector2, used: Dictionary) -> void:
+	var p: AiPilot = pilots[i]
+	var w: Windsurfer = riders[i]
+	p.style = sport if sport in ["wave", "speed", "jump"] else "free"
+	p.skill = clampf(_rng.randfn(0.66, 0.16), 0.3, 0.97)
+	p.aggr = clampf(_rng.randfn(0.45, 0.25), 0.0, 1.0)
+	p.lazy = 0.0
+	p.brake = false
+	p.configure()
+	p.jibe_only = sport != "wave"
+	if str(w.get_meta("sport", "")) != sport or absf(float(w.get_meta("sport_kts", 0.0)) - Settings.wind_kts) > 4.0:
+		if sport == "wing":
+			w.set_wing(true)
+			w.wing_ctl.call("ai_palette", _rng)
+			_tier[i] = -1
+		else:
+			_equip(i, AiGear.choose(_rng, Settings.wind_kts, sport, p.skill, used))
+		w.set_meta("sport", sport)
+		w.set_meta("sport_kts", Settings.wind_kts)
+	mem[i] = {"task": "circuit", "to_b": i % 2 == 0, "lane": _rng.randf_range(-45.0, 45.0), "laps": 0, "t": 0.0,
+		"wp": Vector2.ZERO, "out": true, "stuck": 0.0}
+	_active = maxi(_active, i + 1)
+	_spawn(i, _wet_point(at), (mark_b if i % 2 == 0 else mark_a) - at)
+	if sport == "wing":
+		_to_kin(i)
+		_kin_v[i] = 6.0
+	_next_task(i)
+	if str(mem[i].task) == "circuit":
+		p.set_goal(_circuit_goal(i))
+
 # mode libre
 var mark_a := Vector2.ZERO     # bouée du bord
 var mark_b := Vector2.ZERO     # bouée du large
@@ -180,6 +234,7 @@ func count_wanted() -> int:
 
 func stop() -> void:
 	mode = ""
+	spots = null
 	_active = 0
 	visible = false
 	for w: Windsurfer in riders:
@@ -210,6 +265,10 @@ func start_free() -> void:
 	if n == 0:
 		return
 	mode = "free"
+	if Terrain.is_bretagne():
+		visible = true
+		spots = preload("res://scripts/ai/ai_spots.gd").new(self)
+		return
 	_active = n
 	visible = true
 	_place_free_marks()
@@ -382,6 +441,9 @@ func _race_tgt(role: String) -> float:
 
 func _equip(i: int, g: Dictionary) -> void:
 	var w: Windsurfer = riders[i]
+	w.set_meta("sport", "")
+	if w.is_wing():
+		w.set_wing(false)
 	w.gear_over = g
 	w.apply_gear()
 	pilots[i].over = float(g.get("over", 0.0))
@@ -957,6 +1019,8 @@ var us_vis := 0
 var last_us := 0              # coût du dernier tick (µs), pour les tests et le journal de perfs
 
 func tick(dt: float) -> void:
+	if spots != null and mode == "free":
+		spots.tick(dt)
 	if mode == "" or _active == 0:
 		last_us = 0
 		return
@@ -1034,6 +1098,8 @@ func tick(dt: float) -> void:
 		var want_full := (i == near_a or i == near_b) and ((d < FULL_RANGE and on_screen) or d < 30.0)
 		if dbg_full >= 0:
 			want_full = dbg_full == 1     # banc : tout en physique (1) ou tout en cinématique (0)
+		if w.is_wing():
+			want_full = false    # wing : cinématique et pose de wing_mode.gd seulement
 		if want_full != (not _kin[i]):
 			if want_full:
 				_to_full(i)
@@ -1111,6 +1177,10 @@ func tick(dt: float) -> void:
 				_kin_vacc[i] = float(_kin_vacc[i]) + dt
 				var k_every := 2 if d < 40.0 else (3 if d < 100.0 else (5 if d < 200.0 else 8))
 				var k_now: bool = _kin_dirty[i] or (Engine.get_process_frames() + i) % k_every == 0
+				if w.is_wing() and k_now and d < 260.0:
+					w.wing_ctl.call("ai_visuals", minf(float(_kin_vacc[i]), 0.2), float(_kin_yr[i]))
+					_kin_dirty[i] = false
+					_kin_pose[i] = 0.0
 				if (_kin_dirty[i] or float(_kin_pose[i]) > 0.0) and k_now:
 					_kin_sail(w)
 					w.lod = 2
@@ -1266,6 +1336,8 @@ func _free_task(i: int, dt: float) -> void:
 	var w: Windsurfer = riders[i]
 	m.t = float(m.t) + dt
 	var pp := Vector2(w.pos.x, w.pos.z)
+	if spots != null and str(m.task) != "circuit" and pp.distance_to(spots.spot().get("c", pp)) > float(spots.spot().get("r", 1e9)):
+		_next_task(i, "wave" if spots.is_wave() else "circuit")   # sorti de la zone : il rentre
 	match str(m.task):
 		"circuit":
 			var g := _circuit_goal(i)
@@ -1281,7 +1353,7 @@ func _free_task(i: int, dt: float) -> void:
 			if float(m.t) < 0.05 or pp.distance_to(m.wp) < 30.0:
 				m.out = not m.out
 				var x: float = mark_a.x + _rng.randf_range(-220.0, 220.0)
-				m.wp = _depth_point(x, 11.0 if m.out else 4.5)
+				m.wp = spots.wave_point(m.out) if spots != null else _depth_point(x, 11.0 if m.out else 4.5)
 			p.set_goal(m.wp)
 			p.jump_rate = 0.85 if m.out else 0.15
 			if float(m.t) > 150.0:
@@ -1320,6 +1392,11 @@ func _next_task(i: int, force := "") -> void:
 				task = "circuit" if r < 0.5 else ("explore" if r < 0.8 else "wave")
 			_:
 				task = "explore" if r < 0.4 else ("wave" if r < 0.55 else "circuit")
+	if spots != null:   # spot : on reste autour des bouées, ou dans la zone de vague
+		if spots.is_wave():
+			task = task if task in ["show", "buzz"] else "wave"
+		elif not task in ["show", "buzz"]:
+			task = "circuit"
 	m.task = task
 	m.t = 0.0
 	m.laps = 0
@@ -1335,7 +1412,7 @@ func _next_task(i: int, force := "") -> void:
 			m.wp = _clip_water(pp, u, 650.0)
 		"wave":
 			m.out = false
-			m.wp = _depth_point(mark_a.x + _rng.randf_range(-200.0, 200.0), 11.0)
+			m.wp = spots.wave_point(false) if spots != null else _depth_point(mark_a.x + _rng.randf_range(-200.0, 200.0), 11.0)
 		"circuit":
 			var ab := mark_b - mark_a
 			m.to_b = (pp - mark_a).dot(ab) < ab.length_squared() * 0.5

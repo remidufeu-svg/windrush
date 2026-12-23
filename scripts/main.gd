@@ -15,6 +15,7 @@ var player: Windsurfer
 var race: Race
 var sfx: Sfx
 var props: Props
+var zodiacs: ZodiacFleet   # zodiacs_a : zodiacs qui planent (menu debug + patrouilles)
 var reefs: Array = Terrain.reefs()   # Vector4(x, z, rayon, profondeur du plateau) ; vide sur Dakala
 var ocean: Ocean
 var sky: SkyEnv
@@ -35,6 +36,9 @@ const TuneModeScript := preload("res://scripts/player/tune_mode.gd")
 ## Vagues qui percutent les rochers : gerbes + écume (14 déc.)
 const RockSurfScript := preload("res://scripts/world/rock_surf.gd")
 var rock_surf: Node3D
+## Événement dauphins (23 déc.) : voir scripts/world/dolphin_event.gd
+const DolphinEventScript := preload("res://scripts/world/dolphin_event.gd")
+var dolphins: Node3D
 var tune: Control   # mode réglage caméra / personnage (F4), scripts/player/tune_mode.gd
 var _tune_from_pause := false
 const CineStudioScript := preload("res://scripts/player/cine_studio.gd")
@@ -102,9 +106,12 @@ func _ready() -> void:
 	add_child(load_layer)
 	_loading = LoadingScreen.new()
 	load_layer.add_child(_loading)
+	_load_lowres(true)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	_pmark("debut _build")
 	await _build()
+	_pmark("_build fini")
 	_loading.finish()
 	_loading.finished_free(load_layer)
 	# la barre finit de se remplir (au plus 0,35 s, remi 13 déc. : chargement trop long) avant de découvrir le menu
@@ -190,8 +197,78 @@ func _shot_tick(delta: float) -> void:
 
 var _loading: LoadingScreen
 
+func _menu_progress(k: float, text: String) -> void:
+	await _step(k, text)
+
+func _home_wanted() -> bool:
+	var pend := Terrain.pending_page
+	if pend.begins_with("launch:"):
+		return false
+	if pend == "" and not _shot_mode and not OS.get_cmdline_user_args().has("shot") and TutorialScript.onboarding_pending():
+		return false
+	return true
+
+func _home_prebuild() -> void:
+	if home != null or not _home_wanted() or not HOME_SEA:
+		return
+	home = HomeSeaScript.new()
+	home.visible = false
+	add_child(home)
+	var n := 0
+	var step := func() -> void:
+		n += 1
+		await _step(0.975 + 0.02 * float(n) / 6.0, "Décor de l'accueil")
+	await home.setup_async(self, step)
+
+func _home_warmup() -> void:
+	if home == null or not _home_wanted() or _menu_demo:
+		return
+	_menu_demo_start()
+	for i in 4:
+		_menu_scene(0.016)
+		await _step(0.995, "Mise en scène")
+
 ## Avance l'écran de chargement et laisse une image s'afficher.
+## remi 22 déc. (chargement saccadé, bloqué sur la dernière image) : le 3D est rendu en petit derrière
+## l'écran de chargement (il est entièrement masqué, inutile de payer les pixels, la barre avance à
+## chaque image), puis la résolution du réglage est rendue avant l'accueil.
+## remi 23 déc. (liseré blanc autour du rider) : le FSR 1 de Godot applique un filtre de netteté (RCAS)
+## réglé à 0,2 par défaut (le plus net = 0). Sur un bord sombre contre une mer très contrastée il
+## déborde et dessine un contour clair d'un pixel. Plus la valeur est haute, moins il y en a
+## (la netteté est divisée par 2 à chaque +1,0). 0,2 = ancien rendu, 2,0 = quasi sans netteté.
+const FSR_SHARPNESS := 1.5
+var _lowres := false
+func _load_lowres(on: bool) -> void:
+	if OS.get_cmdline_user_args().has("shot"):
+		return
+	var vp := get_viewport()
+	if on:
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		vp.scaling_3d_scale = 0.25
+	else:
+		var rs: float = Settings.get_q("render_scale")
+		vp.scaling_3d_scale = rs
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+		vp.fsr_sharpness = FSR_SHARPNESS
+	_lowres = on
+
+## Chronomètre du chargement : WINDRUSH_LOADLOG=1 (variable d'environnement) écrit chaque bloc
+## dans la sortie ("LOADPROBE temps total, durée du bloc, repère").
+var _pt0 := 0
+var _ptl := 0
+var _plog := OS.get_environment("WINDRUSH_LOADLOG") != "" or OS.is_debug_build()   # 23 déc. : temps de chargement dans user://logs/godot.log
+func _pmark(lbl: String) -> void:
+	if not _plog:
+		return
+	var n := Time.get_ticks_usec()
+	if _pt0 == 0:
+		_pt0 = n
+		_ptl = n
+	print("LOADPROBE %7.0f ms  (+%6.0f)  %s" % [(n - _pt0) / 1000.0, (n - _ptl) / 1000.0, lbl])
+	_ptl = n
+
 func _step(k: float, text: String) -> void:
+	_pmark(text)
 	if _loading:
 		_loading.set_step(k, text)
 	await get_tree().process_frame
@@ -200,17 +277,22 @@ func _step(k: float, text: String) -> void:
 		await _loading.swap()
 
 func _build() -> void:
-	await _step(0.05, "Ciel de traîne et lumière")
-	sky = SkyEnv.new()
-	add_child(sky)
-	sky.build()
-
 	# remi 16 déc. : au lancement du jeu, l'accueil est à Port Gwen, la map par défaut
 	# (Hookoka et Dakala sont verrouillées, Frénétrat retirée) ; un changement de map
 	# recharge la scène
 	if Terrain.map_id == "":
 		Terrain._set_id(Terrain.DEFAULT_MAP)
 	Terrain.load_choice()
+	# remi 22 déc. : la scène de Port Gwen (~1 s conteneur, ~3,5 s PC, bloquait tout) se charge
+	# dans un fil de fond pendant le ciel ; l'étape du relief attend sans figer l'écran
+	var porz_path := ""
+	if Terrain.is_porz():
+		porz_path = Terrain.PG.SCENE
+		ResourceLoader.load_threaded_request(porz_path)
+	await _step(0.03, "Ciel de traîne et lumière")
+	sky = SkyEnv.new()
+	add_child(sky)
+	sky.build()
 	var relief_txt := "Relief de la côte, falaises et rochers"
 	if Terrain.is_dakala():
 		relief_txt = "Dunes, mesas et lagon"
@@ -218,14 +300,23 @@ func _build() -> void:
 		relief_txt = "Criques, récif et montagne"
 	elif Terrain.is_porz():
 		relief_txt = "Îles, granit et mouillages"
-	await _step(0.15, relief_txt)
+	await _step(0.08, relief_txt)
+	# 23 déc. (remi : "ça reste bloqué là") : au premier lancement d'une map le pilote compile ses shaders (~2 min) ;
+	# la barre avance avec la scène et le temps écoulé au lieu de rester figée
+	var porz_prog := []
+	var porz_t0 := Time.get_ticks_msec()
+	while porz_path != "" and ResourceLoader.load_threaded_get_status(porz_path, porz_prog) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if is_instance_valid(_loading) and not porz_prog.is_empty():
+			var el := (Time.get_ticks_msec() - porz_t0) / 1000.0
+			_loading.set_step(lerpf(0.08, 0.6, clampf(maxf(float(porz_prog[0]) * 0.6, el / (el + 40.0)), 0.0, 1.0)), relief_txt)
+		await get_tree().process_frame
 	terrain = Terrain.new()
 	add_child(terrain)
 	terrain.build()
 	map_texture = terrain.map_tex
 	map_rect = terrain.depth_rect()
 
-	await _step(0.45, "Vent et risées")
+	await _step(0.3, "Vent et risées")
 	wind = Wind.new()
 	wind.terrain = terrain
 	waves = WaveField.new()
@@ -234,24 +325,28 @@ func _build() -> void:
 	waves.shore_on = Settings.get_q("shore_waves")
 	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 
-	await _step(0.55, "Houle, clapot et écume")
+	await _step(0.34, "Houle, clapot et écume")
 	ocean = Ocean.new()
 	add_child(ocean)
 	ocean.setup(waves, terrain, wind)
 
-	await _step(0.68, "Balises et bouées" if Terrain.is_dakala() or Terrain.is_porz() else ("Rochers de lave et hautes herbes" if Terrain.is_hookoka() else "Phare et blocs de granit"))
+	await _step(0.4, "Balises et bouées" if Terrain.is_dakala() or Terrain.is_porz() else ("Rochers de lave et hautes herbes" if Terrain.is_hookoka() else "Phare et blocs de granit"))
 	props = Props.new()
 	add_child(props)
 	props.build(terrain)
 	rock_surf = RockSurfScript.new()
 	add_child(rock_surf)
 	rock_surf.setup(self)
+	dolphins = DolphinEventScript.new()
+	add_child(dolphins)
+	dolphins.setup(self)
 
+	await _step(0.5, "Plage d'équipement")
 	stage = SetupStage.new()
 	add_child(stage)
 	stage.setup(self)
 
-	await _step(0.8, "Planche, voile et planchiste")
+	await _step(0.58, "Planche, voile et planchiste")
 	player = Windsurfer.new()
 	add_child(player)
 	player.setup(self)
@@ -276,6 +371,10 @@ func _build() -> void:
 	add_child(netgame)
 	netgame.setup(self)
 
+	zodiacs = ZodiacFleet.new()
+	add_child(zodiacs)
+	zodiacs.setup(self)
+
 	weather = Weather.new()
 	add_child(weather)
 	weather.setup(self)
@@ -289,7 +388,7 @@ func _build() -> void:
 			Settings.sail_model = "race"
 			player.apply_gear()
 
-	await _step(0.9, "Bouées de régate et sons")
+	await _step(0.66, "Bouées de régate et sons")
 	race = Race.new()
 	add_child(race)
 	race.setup(self)
@@ -304,11 +403,15 @@ func _build() -> void:
 	disc.setup(self)
 	disc.message.connect(_on_notify)
 
-	await _step(0.93, "Les autres planchistes")
+	await _step(0.7, "Les autres planchistes")
 	crowd = AiCrowd.new()
 	add_child(crowd)
 	crowd.setup(self)
-	crowd.build(crowd.count_wanted())
+	# un planchiste par étape (~0,16 s chacun au conteneur) : la barre avance entre deux
+	var n_ai := crowd.count_wanted()
+	for i in n_ai:
+		crowd.build(i + 1)
+		await _step(0.7 + 0.16 * float(i + 1) / float(n_ai), "Les autres planchistes")
 
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -326,7 +429,7 @@ func _build() -> void:
 	post.material = post_mat
 	post_layer.add_child(post)
 
-	await _step(0.97, "Instruments")
+	await _step(0.88, "Instruments")
 	var hud_layer := CanvasLayer.new()
 	hud_layer.layer = 1
 	add_child(hud_layer)
@@ -354,6 +457,7 @@ func _build() -> void:
 	forecast.closed.connect(_on_forecast_closed)
 	forecast.visible = false
 	menu = GameMenu.new()
+	menu.defer_build = true   # construit par étapes juste après (écran de chargement qui avance)
 	menu.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(menu)
 	menu.start_free.connect(start_free)
@@ -365,6 +469,8 @@ func _build() -> void:
 	menu.restart.connect(_restart)
 	menu.quit_to_menu.connect(to_menu)
 	menu.open_setup.connect(_open_setup)
+	await menu._build(_menu_progress)
+	await _step(0.96, "Équipement")
 	setup_panel = SetupPanel.new()
 	setup_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(setup_panel)
@@ -439,7 +545,7 @@ func _build() -> void:
 	achievements.setup(self, levelfx)
 	bilan.begin()
 
-	add_child(preload("res://scripts/core/perf_log.gd").new())
+	# (PerfLog est ajouté tout à la fin, après le chargement : il lit l'échelle de rendu)
 	# défis du jour, records, statistiques et fantôme (RACE, VITESSE) : observe le joueur
 	progress = preload("res://scripts/game/progress.gd").new()
 	add_child(progress)
@@ -450,6 +556,18 @@ func _build() -> void:
 	Settings.apply_audio()
 	player.respawn(free_spawn())
 	player.visible = false
+
+	# remi 22 déc. : décor de l'accueil (bouée, planchistes du fond) construit ici, derrière l'écran de
+	# chargement et par étapes, au lieu d'un bloc de ~1,3 s (conteneur) figé sur la dernière image
+	# après la barre pleine ; puis l'accueil est mis en scène quelques images (rendu en petit) pour que
+	# les shaders se compilent sous l'écran de chargement et non au dévoilement. Pas pour un lancement
+	# direct (tutoriel de départ, session après un changement de map) : l'accueil n'est pas montré.
+	_load_lowres(true)
+	await _home_prebuild()
+	await _home_warmup()
+	_load_lowres(false)
+	_pmark("accueil pret")
+	add_child(preload("res://scripts/core/perf_log.gd").new())
 
 # --- Modes ------------------------------------------------------------------
 
@@ -482,7 +600,7 @@ var _beach_yaw := 0.0
 var _beach_t := 0.0
 
 func _beach_spawn() -> Dictionary:
-	if not Terrain.is_porz():
+	if not Terrain.is_porz() or (Terrain.is_bretagne() and Terrain.PG_BRETAGNE.depart != "grande_plage"):
 		return {}
 	var fs: Vector3 = Terrain.free_spawn_pos()
 	var best := {}
@@ -882,6 +1000,7 @@ func _bilan_title() -> String:
 		match str(disc.id):
 			"speed": return "Vitesse"
 			"wave": return "Vague"
+			"tidebull": return "Tide Bull"
 			"freestyle": return "Freestyle"
 	return "Mode libre"
 
@@ -901,6 +1020,7 @@ func _quit_page() -> int:
 	return GameMenu.Page.MAIN
 
 func _loading_done() -> void:
+	_pmark("_loading_done")
 	if sfx:
 		sfx.release_ambience()
 	if is_instance_valid(_loading):
@@ -991,6 +1111,7 @@ func _open_setup() -> void:
 	hud.visible = false
 	player.visible = false
 	_focus = ""
+	camera._focus_t = Vector3.ZERO   # rack_centre_a : le zoom repart du plan d'ensemble
 	_setup_beach(_setup_from != "pause")
 	# MY RACK propre à chaque sport (windsurf, windfoil, wingfoil) ; la planche de foil n'est prise
 	# que pour le windfoil, et rendue dès qu'on ouvre le matériel d'un autre sport
@@ -1009,10 +1130,12 @@ func _open_setup() -> void:
 		stage.visible = true
 		if _setup_on_beach and home != null:
 			home.call("_tag_layers", stage)
+		_setup_backdrop(SETUP_BLUE and _setup_on_beach and home != null and home.get("coast") == null)
 	else:
 		stage.visible = false
 		if _setup_on_beach and home != null:
 			home.call("set_actors_visible", true)
+		_setup_backdrop(false)
 	camera.h_offset = 0.0
 	setup_panel.set_context("", 0.0, "foil" if ((_setup_prev_mode == "race" and race.format == "foil") or (_sport() == "windfoil" and _setup_prev_mode != "menu")) else "")
 	setup_panel.set_go_label("VALIDER" if _setup_home else "NAVIGUER")
@@ -1208,6 +1331,7 @@ func _menu_sea(on: bool) -> void:
 		ocean.update_waves()
 
 func _menu_demo_start() -> void:
+	_pmark("accueil: debut")
 	_menu_demo = true
 	_menu_sea(true)
 	stage.visible = false
@@ -1233,6 +1357,7 @@ func _menu_demo_start() -> void:
 	if sky != null and sky.env != null:
 		_menu_sat = sky.env.adjustment_saturation
 		sky.env.adjustment_saturation = _menu_sat * home.MENU_SAT
+	_pmark("accueil: pret")
 	_menu_dof(true)
 	# remi 17 déc. : soleil bas en contre-jour face à la caméra (un peu à droite du cadre), ciel bleu, mer bleue
 	var sea_d: Vector3 = home.global_transform.basis * Vector3(0.0, 0.0, -1.0)
@@ -1367,10 +1492,55 @@ var _setup_on_beach := false
 const SETUP_SEA_LOCAL := Vector3(3.0, 0.0, -9.0)   # setup_vue_d : MY SETUP devant la caméra de l'accueil bouée
 const SETUP_BEACH_LOCAL := Vector2(0.9, 0.6)   # x, z dans le repère de l'accueil (planchiste à l'origine)
 
+## setup_bleu_a (remi 22 déc.) : MY SETUP depuis l'accueil = fond bleu dégradé (comme CUSTOM) à la place de
+## la mer et de la bouée, et le matériel monté plus gros. false = ancienne vue (mer + bouée, taille 1).
+const SETUP_BLUE := true
+const SETUP_STAGE_SCALE := 1.3
+const SETUP_BLUE_SHADER := """shader_type spatial;
+render_mode unshaded, fog_disabled, depth_draw_opaque, cull_disabled;
+void fragment() {
+	// rack_centre_a : même dégradé radial que le fond des autres menus (menu.gd _home_blue, setup_bg.gd blue_tex)
+	float t = length(UV - vec2(0.4, 0.5)) / length(vec2(0.6, 0.5));
+	vec3 c0 = vec3(0.2, 0.34, 0.54);
+	vec3 c1 = vec3(0.07, 0.16, 0.32);
+	vec3 c2 = vec3(0.03, 0.08, 0.19);
+	vec3 c = t < 0.6 ? mix(c0, c1, t / 0.6) : mix(c1, c2, clamp((t - 0.6) / 0.4, 0.0, 1.0));
+	ALBEDO = pow(c, vec3(2.2));
+}
+"""
+var _setup_blue: MeshInstance3D = null
+
+func _setup_backdrop(on: bool) -> void:
+	if on:
+		if _setup_blue == null:
+			_setup_blue = MeshInstance3D.new()
+			var q := QuadMesh.new()
+			q.size = Vector2(60.0, 36.0)
+			_setup_blue.mesh = q
+			var sh := Shader.new()
+			sh.code = SETUP_BLUE_SHADER
+			var mat := ShaderMaterial.new()
+			mat.shader = sh
+			_setup_blue.material_override = mat
+			_setup_blue.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_setup_blue.position = Vector3(0.0, 0.0, -14.0)
+			camera.add_child(_setup_blue)
+		_setup_blue.visible = true
+		ocean.visible = false
+		stage.scale = Vector3.ONE * SETUP_STAGE_SCALE
+		stage.set_studio(true)
+	else:
+		if _setup_blue != null and _setup_blue.visible:
+			_setup_blue.visible = false
+			ocean.visible = Settings.q.get("dbg_ocean", true)
+		stage.scale = Vector3.ONE
+		stage.set_studio(false)
+
 func _setup_beach(on: bool) -> void:
 	if not on:
 		if _setup_on_beach:
 			_setup_on_beach = false
+			_setup_backdrop(false)
 			stage.floating = false
 			stage.restore_spot()
 			if home != null:
@@ -1396,6 +1566,7 @@ func _setup_beach(on: bool) -> void:
 func _close_setup() -> void:
 	setup_panel.visible = false
 	stage.visible = false
+	_setup_backdrop(false)
 	_setup_beach(false)
 	camera.h_offset = 0.0
 	camera.orbit = Vector2.ZERO
@@ -1671,11 +1842,11 @@ func _on_forecast_closed() -> void:
 ## direction choisie par le joueur.
 static var _player_wind_deg := -1.0
 func _map_wind() -> void:
-	if Terrain.is_dakala() or Terrain.is_hookoka():
+	if Terrain.is_dakala() or Terrain.is_hookoka() or Terrain.is_bretagne():
 		if _player_wind_deg < 0.0:
 			_player_wind_deg = Settings.wind_from_deg
 		# Dakala : de la mer à 30° ; Hookoka : alizé d'ENE, de côté-terre venant de la droite
-		var base := 30.0 if Terrain.is_dakala() else 65.0
+		var base := 30.0 if Terrain.is_dakala() else (300.0 if Terrain.is_bretagne() else 65.0)   # Bretagne : ONO
 		Settings.set_value("wind_from_deg", fposmod(base + randf_range(-10.0, 10.0), 360.0))
 	elif _player_wind_deg >= 0.0:
 		Settings.set_value("wind_from_deg", _player_wind_deg)
@@ -1953,11 +2124,21 @@ func _apply_quality() -> void:
 	post_mat.set_shader_parameter("grain_on", 1.0 if Settings.get_q("grain") else 0.0)
 	post_mat.set_shader_parameter("ca_on", 1.0 if Settings.get_q("chromatic") else 0.0)
 	post_mat.set_shader_parameter("lines_on", 1.0 if Settings.get_q("speed_lines") else 0.0)
+	# flou de mouvement de vitesse : éteint par défaut (clé "motion_blur", jamais touchée par les styles d'image)
+	post_mat.set_shader_parameter("mblur_on", 1.0 if Settings.q.get("motion_blur", false) else 0.0)
 	post_mat.set_shader_parameter("rays_on", 1.0 if Settings.get_q("sun_rays") else 0.0)
+	# style d'image (Looks) : courbe, teintes, vignette, grain, noirs (mêmes uniforms que d'origine)
+	var lk: Dictionary = Looks.cur()
+	for lkey in ["contrast", "saturation", "brightness", "shadow_tint", "high_tint"]:
+		post_mat.set_shader_parameter(lkey, lk[lkey])
+	post_mat.set_shader_parameter("vig_k", float(lk.vig))
+	post_mat.set_shader_parameter("grain_k", float(lk.grain))
+	post_mat.set_shader_parameter("lift_k", float(lk.lift))
 	var vp := get_viewport()
 	var rs: float = Settings.get_q("render_scale")
 	vp.scaling_3d_scale = rs
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.fsr_sharpness = FSR_SHARPNESS
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if Settings.get_q("fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.use_taa = Settings.get_q("taa")
 	var ms := int(Settings.get_q("msaa"))
@@ -2122,6 +2303,12 @@ func _unhandled_input(e: InputEvent) -> void:
 				hud.hud_mode_toast()
 			get_viewport().set_input_as_handled()
 
+## Repères d'aide du jeu (bouées surlignées, ligne de départ / d'arrivée) cachés : photo, Ciné Studio,
+## vue CINÉ, interface masquée (touche I). 23 déc. : remi voulait des images propres.
+func aids_hidden() -> bool:
+	return (photo != null and photo.active) or (studio != null and studio.active) or camera.mode == 5 \
+		or int(UITheme.qget("hud_mode", 0)) == 2
+
 func _process(delta: float) -> void:
 	if not built:
 		return
@@ -2129,9 +2316,13 @@ func _process(delta: float) -> void:
 	_sync_pause()
 	if camera.mode == 5 and hud.visible:
 		hud.visible = false   # vue CINÉ : pas de HUD
+	if race != null:
+		race.set_aids_hidden(aids_hidden())
 	if crowd != null:
 		crowd.visible = crowd.mode != "" and (mode == "free" or mode == "race")
-	var dt := minf(delta, 0.05)
+	# 22 déc. : un hoquet de plus de 0,25 s (chargement, compilation) compte pour une image normale,
+	# sinon la simulation rattrape 0,05 s d'un coup au milieu d'un saut ; ralenti, pas de catapulte
+	var dt := minf(delta, 0.05) if delta < 0.25 else 1.0 / 60.0
 	if _shot_mode:
 		_shot_tick(delta)
 	# tutoriel : arrêt sur image (la simulation et la caméra s'arrêtent, l'explication s'affiche)
@@ -2143,6 +2334,8 @@ func _process(delta: float) -> void:
 	_tick_restart_hold(delta)
 	if mode != "menu" and _menu_demo and not (mode == "setup" and _setup_on_beach):
 		_menu_demo_stop()
+	if (mode == "menu" or mode == "setup") and camera.streaks != null and camera.streaks.emitting:
+		camera.streaks.emitting = false   # rack_centre_a : plus de traits de vent dans les menus
 	if mode == "menu":
 		_menu_scene(dt)
 	elif mode == "setup":
@@ -2150,6 +2343,12 @@ func _process(delta: float) -> void:
 		if _setup_on_beach:
 			_menu_scene(dt)
 		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-3.0 * dt))
+		# rack_centre_a (remi 23 déc.) : MY SETUP = le matériel au centre, la caméra zoome sur la pièce
+		# choisie (aileron, planche, voile, réglages fins), comme au début
+		if setup_panel.visible and setup_panel.uses_stage() and stage.visible:
+			var fd: Dictionary = stage.focus(_focus)
+			fd["dist"] = float(fd.get("dist", 5.6)) * stage.scale.x
+			camera.focus_orbit(fd, dt)
 	else:
 		if not paused and tuto_hold:
 			tuto.update(dt)
@@ -2212,6 +2411,8 @@ func _process(delta: float) -> void:
 	ocean.update_rig_reflect(player, sky)
 	if rock_surf:
 		rock_surf.tick(camera.global_position, time_s, delta)
+	if dolphins:
+		dolphins.tick(0.0 if (paused or tuto_hold or _dying or _respawn_t >= 0.0 or photo.active) else dt)
 	PerfLog.e("ocean")
 	terrain.material.set_shader_parameter("time_s", time_s)
 	terrain.material.set_shader_parameter("sun_dir", -sun)
@@ -2235,7 +2436,9 @@ func _process(delta: float) -> void:
 	post_mat.set_shader_parameter("aspect", vps.x / maxf(vps.y, 1.0))
 	_wipe += dt * player.vh.length() * 0.004
 	post_mat.set_shader_parameter("wipe", _wipe)
-	post_mat.set_shader_parameter("wet", weather.wet if Settings.get_q("weather_fx") and mode != "setup" else 0.0)
+	post_mat.set_shader_parameter("lens_size", float(Settings.q.get("lens_size", 0.6)))
+	post_mat.set_shader_parameter("lens_density", float(Settings.q.get("lens_density", 1.3)))
+	post_mat.set_shader_parameter("wet", weather.wet if Settings.get_q("weather_fx") and Settings.fx() and mode != "setup" else 0.0)
 	var sun_pos := camera.global_position - sun * 2000.0
 	var sv := 0.0
 	if not camera.is_position_behind(sun_pos):
@@ -2244,6 +2447,10 @@ func _process(delta: float) -> void:
 		# visible si à l'écran ou juste en dehors, et si le ciel n'est pas bouché
 		var inside := 1.0 - smoothstep(0.0, 0.35, maxf(maxf(-su.x, su.x - 1.0), maxf(-su.y, su.y - 1.0)))
 		sv = inside * clampf(1.0 - sky.dark * 1.4, 0.0, 1.0)
+	# 23 déc. (remi : gros flashs dus au soleil) : sun_vis commandait tout l'éblouissement d'un coup
+	# (entrée/sortie du soleil à l'écran, ciel qui se bouche) : montée/descente en ~0,35 s
+	var sv_prev = post_mat.get_shader_parameter("sun_vis")
+	sv = move_toward(float(sv_prev) if sv_prev != null else sv, sv, delta * 3.0)
 	post_mat.set_shader_parameter("sun_vis", sv)
 	# rayon du disque du soleil à l'écran (1,5° de rayon) : sert à mesurer la part encore visible
 	post_mat.set_shader_parameter("sun_rad", 0.0265 / (2.0 * tan(deg_to_rad(camera.fov) * 0.5)))
