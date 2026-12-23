@@ -1,0 +1,4 @@
+Modele de dauphin fourni par remi (dolphin.zip, export Blender 3.6.8 - 5.4.1, auteur FBX "Blender Foundation" = champ par defaut).
+Licence et credit d'origine : AUCUNE information dans l'archive. A confirmer par remi (source, licence) avant publication/trailer.
+Fichiers : LPP.fbx (squelette 40 os, animation "Scene" 2,24 s de nage), dolphin_albedo.jpg (2048), dolphin_normal.jpg (1024).
+Les textures d'origine (damier UV, AO, metal...) ne sont pas copiees : le materiau est refait dans scripts/world/dolphin_event.gd.
