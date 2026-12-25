@@ -8,7 +8,6 @@ const Menhirs := preload("res://scripts/world/bretagne/menhirs.gd")
 
 const FOOTPRINT := Vector2(26.0, 32.0)
 const FOUNDATION := 2.5
-const FOOTPRINT_MENHIRS := Menhirs.FOOTPRINT
 const FOUNDATION_MENHIRS := Menhirs.FOUNDATION
 
 const LOD1 := 100.0          # batiment ; l'enclos passe plus tot (LOD1_ENCLOS)
@@ -659,101 +658,13 @@ static func _calvaire(m: Kit.Maille, p: Vector3) -> void:
 		for s in [-1.0, 1.0]:
 			m.tube(ct, [Vector3(s * 0.07, 5.55, 0.02), Vector3(s * 0.28, 5.57, 0.02), Vector3(s * 0.50, 5.66, 0.0), Vector3(s * 0.57, 5.68, 0.0)], [0.04, 0.034, 0.027, 0.02], 6, fut)
 
-# ------------------------------------------------------------------ enclos
-
-const TRACE := [Vector2(-1.9, -17.4), Vector2(-6.5, -17.0), Vector2(-10.2, -15.8), Vector2(-11.6, -12.6), Vector2(-12.0, -6.0), Vector2(-11.8, 1.0), Vector2(-11.4, 7.5), Vector2(-9.6, 11.6), Vector2(-5.0, 13.4), Vector2(2.0, 13.6), Vector2(8.6, 12.8), Vector2(12.0, 9.8), Vector2(12.8, 3.0), Vector2(12.6, -5.0), Vector2(12.0, -12.2), Vector2(9.8, -15.9), Vector2(6.0, -17.2), Vector2(1.9, -17.4)]
-
-static func _trace(pas: float) -> Array:
-	var o := []
-	var c := Curve2D.new()
-	for i in TRACE.size():
-		var a: Vector2 = TRACE[maxi(i - 1, 0)]
-		var b: Vector2 = TRACE[mini(i + 1, TRACE.size() - 1)]
-		var tg := (b - a) / 6.0
-		c.add_point(TRACE[i], -tg, tg)
-	var L := c.get_baked_length()
-	var n := roundi(L / pas)
-	for i in n + 1:
-		o.append(c.sample_baked(L * i / n))
-	return o
-
-static func _normale(pts: Array, i: int) -> Vector3:
-	var d: Vector2 = (pts[mini(i + 1, pts.size() - 1)] - pts[maxi(i - 1, 0)]).normalized()
-	return Vector3(d.y, 0, -d.x)
+# ------------------------------------------------------------------ allee (plus de muret autour : remi 25 dec.)
 
 static func _enclos(m: Kit.Maille, sol: Callable) -> void:
-	var pts := _trace([1.55, 4.6, 9.0][m.q])
-	var ep := 0.29
 	m.dessous = false
-	var bruit := FastNoiseLite.new()
-	bruit.seed = 9
-	bruit.frequency = 0.16
-	var hpt := func(p: Vector2) -> float:
-		var br := 1.0 - 0.62 * exp(-pow(p.distance_to(Vector2(-11.9, -3.0)) / 1.7, 2.0)) - 0.45 * exp(-pow(p.distance_to(Vector2(12.4, 8.0)) / 1.3, 2.0))
-		return (1.12 + 0.16 * bruit.get_noise_2dv(p)) * br
-	for i in pts.size() - 1:
-		var a: Vector2 = pts[i]
-		var b: Vector2 = pts[i + 1]
-		var ya := _y(sol, a.x, a.y)
-		var yb := _y(sol, b.x, b.y)
-		var L := a.distance_to(b)
-		var ux := Vector3(b.x - a.x, yb - ya, b.y - a.y) / L
-		var na := _normale(pts, i)
-		var nb := _normale(pts, i + 1)
-		var nz := Vector3(ux.z, 0, -ux.x).normalized()
-		var ha: float = hpt.call(a)
-		var hb: float = hpt.call(b)
-		var hm := (ha + hb) * 0.5
-		for s in [-1.0, 1.0]:
-			var pa: Vector3 = Vector3(a.x, ya, a.y) + na * s * ep
-			var pb: Vector3 = Vector3(b.x, yb, b.y) + nb * s * ep
-			var Ls := Vector2(pb.x - pa.x, pb.z - pa.z).length()
-			var f := Transform3D(Basis((pb - pa) / Ls, Vector3.UP + nz * s * -0.09, nz * s), pa)
-			# joints decales d'un rang a l'autre : pas de couture verticale entre troncons
-			var bord := func(v: float, k: int, x0: float) -> float:
-				return x0 + (0.17 * sin(v * 6.0 + k * 2.4 + s) if m.q == 0 and k > 0 and k < pts.size() - 1 else 0.0)
-			# rangs propres a ce troncon, pierres de lande plus grosses au pied
-			var ass := PackedFloat32Array([-1.6, -0.12])
-			if m.q == 2:
-				ass = PackedFloat32Array([-1.6, hm])
-			else:
-				for y in [0.21, 0.50, 0.76, 1.0]:
-					if y < hm - 0.09:
-						ass.append(y)
-				ass.append(hm)
-			var q0 := m.q
-			m.mur(f, ass, -1.6, hm, bord.bind(i, 0.0), bord.bind(i + 1, Ls), [], {"l": [0.66, 0.9, 5.0][q0], "s": 0.06})
-		# couronnement : pierres posees de chant ou a plat
-		var x := 0.0
-		while x < L - 0.05:
-			var w: float = minf(m.r(0.5, 1.0) if m.q == 0 else L, L - x)
-			var yy := lerpf(ha, hb, (x + w * 0.5) / L)
-			var pc := Vector3(a.x, ya, a.y) + ux * (x + w * 0.5) + Vector3.UP * (hm * 0.6 + yy * 0.4 + 0.045)
-			var bb := Basis(ux.normalized(), Vector3.UP, ux.normalized().cross(Vector3.UP).normalized())
-			bb = bb * Basis.from_euler(Vector3(m.r(-0.08, 0.08), m.r(-0.10, 0.10), m.r(-0.05, 0.05)) * (1.0 if m.q == 0 else 0.0))
-			m.bloc(Transform3D(bb, pc), Vector3(w * 0.5, m.r(0.07, 0.12), ep + m.r(-0.02, 0.05)), 0.04, m.teinte(), 1.0, 0.94, 0.022 if m.q == 0 else 0.0)
-			x += w
-	# piliers de l'entree, face au large
-	for s in [-1.0, 1.0]:
-		var o := Vector3(s * 1.62, _y(sol, s * 1.62, -17.4), -17.4)
-		var n := 6 if m.q == 0 else 1
-		for k in n:
-			var h := 2.0 / n
-			m.bloc(Transform3D(Basis(Vector3.UP, m.r(-0.02, 0.02)), o + Vector3.UP * (h * (k + 0.5) - 0.15)), Vector3(0.31, h * 0.5 - 0.004, 0.31), 0.035, m.taille(), 1.0, 1.0, 0.008)
-		m.bloc(Transform3D(Basis.IDENTITY, o + Vector3.UP * -0.9), Vector3(0.3, 0.8, 0.3), 0.0, m.teinte())
-		m.bloc(Transform3D(Basis.IDENTITY, o + Vector3.UP * 1.92), Vector3(0.38, 0.07, 0.38), 0.03, m.taille())
-		m.bloc(Transform3D(Basis.IDENTITY, o + Vector3.UP * 2.14), Vector3(0.33, 0.15, 0.33), 0.03, m.taille(), 1.0, 0.45)
-		if m.q == 0:
-			m.anneaux(Transform3D(Basis.IDENTITY, o + Vector3.UP * 2.28), [m.cercle(0, 0.08, 0.08, 9), m.cercle(0.06, 0.16, 0.16, 9), m.cercle(0.17, 0.19, 0.19, 9), m.cercle(0.28, 0.13, 0.13, 9), m.cercle(0.33, 0.04, 0.04, 9)], m.taille())
 	if m.q > 0:
 		return
-	# pierres tombees des breches
-	for e in [[Vector2(-12.7, -3.0), 13, 1.3], [Vector2(13.2, 8.0), 8, 1.0], [Vector2(-11.2, -3.2), 7, 1.0]]:
-		for i in e[1]:
-			var p: Vector2 = e[0] + Vector2(m.rng.randfn(0, 0.45), m.rng.randfn(0, 0.8)) * e[2]
-			var s := m.r(0.10, 0.24)
-			m.bloc(Transform3D(Basis.from_euler(Vector3(m.r(-0.5, 0.5), m.r(0, TAU), m.r(-0.5, 0.5))), Vector3(p.x, _y(sol, p.x, p.y) + s * 0.35, p.y)), Vector3(s * m.r(1.0, 1.7), s * m.r(0.6, 0.9), s), s * 0.25, m.teinte(), 1.0, 0.88, s * 0.12)
-	# allee de dalles usees, du portail a la porte
+	# allee de dalles usees, jusqu'a la porte
 	var z := -17.3
 	while z < ZF - 1.5:
 		var h := m.r(0.45, 0.8)
@@ -764,24 +675,12 @@ static func _enclos(m: Kit.Maille, sol: Callable) -> void:
 			m.bloc(Transform3D(Basis.from_euler(Vector3(m.r(-0.02, 0.02), m.r(-0.05, 0.05), m.r(-0.02, 0.02))), Vector3(px, _y(sol, px, z) - 0.03 + m.r(-0.012, 0.012), z + h * 0.5)), Vector3(w * 0.5 - 0.03, 0.07, h * 0.5 - 0.03), 0.03, m.teinte(), 1.0, 1.0, 0.03)
 			x += w
 		z += h
-	# trois vieilles stèles penchees contre le muret
-	for e in [[Vector2(9.6, -11.0), 0.95, 0.10], [Vector2(9.9, -8.6), 0.75, -0.14], [Vector2(9.5, -6.4), 1.15, 0.06]]:
-		var p: Vector2 = e[0]
-		var h: float = e[1]
-		var t := Transform3D(Basis.from_euler(Vector3(e[2], 1.5 + e[2], e[2] * 0.8)), Vector3(p.x, _y(sol, p.x, p.y), p.y))
-		m.bloc(t * Transform3D(Basis.IDENTITY, Vector3(0, h * 0.3, 0)), Vector3(0.12, h * 0.75, 0.085), 0.03, m.taille(), 1.0, 0.85, 0.012)
-		m.bloc(t * Transform3D(Basis.IDENTITY, Vector3(0, h * 0.72, 0)), Vector3(0.33, 0.10, 0.08), 0.03, m.taille(), 1.0, 1.0, 0.012)
 
 static func _pieds(sol: Callable, sd: int) -> Array:
 	var g := RandomNumberGenerator.new()
 	g.seed = 40 + sd
 	var o := []
 	var pose := func(x: float, z: float) -> void: o.append(Vector3(x, _y(sol, x, z) - 0.02, z))
-	for p in _trace(0.42):
-		for s in [-1.0, 1.0]:
-			if g.randf() < 0.75:
-				var d: Vector2 = (p as Vector2).normalized() * s * g.randf_range(0.36, 0.60)
-				pose.call(p.x + d.x, p.y + d.y)
 	for i in 150:
 		var s := -1.0 if g.randf() < 0.55 else 1.0
 		var z := g.randf_range(ZF, ZR)

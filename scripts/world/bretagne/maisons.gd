@@ -1141,6 +1141,14 @@ static func hameau_chateau(sol := Callable()) -> Node3D:
 	r.add_child(p)
 	return r
 
+## manoir seul avec son puits, sans muret ni massif de fleurs (île verte de l'ouest, remi 25 déc.)
+static func manoir_isole(sol := Callable()) -> Node3D:
+	var r := placer([{"nom": "manoir", "pos": Vector2.ZERO, "style": style(0.9, 0.0, "bois", 0.12)}], sol)
+	var p := puits(0.9)
+	p.position = _pos(Vector2(5.5, -11.5), sol)
+	r.add_child(p)
+	return r
+
 static func ensemble(l: Array, murs: Array, sol := Callable(), g := 0.3, graine := 1) -> Node3D:
 	var r := placer(l, sol)
 	r.add_child(jardin(l, sol, graine))

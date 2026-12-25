@@ -80,7 +80,8 @@ const MARKS := {"danger_isole": 0, "cardinale_nord": 1, "cardinale_est": 2, "car
 	"babord_rouge": 5, "tribord_vert": 6, "eaux_saines": 7, "speciale": 8}
 ## Tête de roche émergée la plus proche : une balise du plan tombée à moins de 14 m d'un caillou est poussée au large.
 const DEPLACE := {Vector2(-109.2, -121.1): Vector2(-150.0, -128.0), Vector2(-680.0, -304.0): Vector2(-694.0, -330.0),
-	Vector2(-888.0, 104.0): Vector2(-878.0, 130.0)}
+	Vector2(-888.0, 104.0): Vector2(-878.0, 130.0),
+	Vector2(0.0, 17.6): Vector2(-20.0, 80.0)}     # cardinale sud, au sud de l'épave
 
 ## Bouées spéciales ajoutées à celles du plan (remi, 25 déc.), coordonnées monde : elles délimitent des
 ## zones existantes. Toujours des bouées flottantes, à garder hors des chenaux et à plus de 2,5 m de fond.
@@ -140,8 +141,8 @@ static func lighthouse() -> Vector2:
 ## Phares et repères dessinés sur la carte : [nom, position].
 const REPERES := [["Phare à damier", Vector2(128, -800)], ["Phare de pierre", Vector2(-1160, -962)], ["Phare carré", Vector2(-2000, -640)],
 	["Phare rouge", Vector2(2016, -704)], ["Phare vert", Vector2(1684, 360)]]
-const SEMAPHORE := Vector2(-8.0, -160.0)
-const EPAVE := Vector3(-1600.0, -1024.0, -30.0)      # x, z, cap (deg)
+const SEMAPHORE := Vector2(-14.0, -128.0)
+const EPAVE := Vector3(-20.0, 5.0, -95.0)      # x, z, cap (deg)
 const PORT := Vector2(-400.0, 1000.0)                 # origine de digue_ports.gd
 const PORT_ILE := Vector2(1740.0, 540.0)              # centre du port de l'île (PORT2 de digue_ports.gd)
 
@@ -162,10 +163,10 @@ static func obstacles() -> Array:
 static func places() -> Array:
 	return [["le port", Vector2(-400, 1010)], ["île du port", Vector2(1880, 440)], ["la grande plage", Vector2(1240, 960)],
 		["le parc à huîtres", Vector2(330, 1040)], ["les bancs de sable", Vector2(1150, 500)], ["les bouchots", Vector2(2060, 800)],
-		["la mer intérieure", Vector2(-1420, 860)], ["le château", Vector2(-716, -160)], ["le sémaphore", SEMAPHORE + Vector2(0, 60)],
+		["la mer intérieure", Vector2(-1420, 860)], ["le château", Vector2(-713, -160)], ["le sémaphore", SEMAPHORE + Vector2(0, 60)],
 		["île aux menhirs", Vector2(-985, 90)], ["la grotte", Vector2(1945, -190)], ["les arches", Vector2(1610, -330)],
-		["le fort", Vector2(672, -1060)], ["l'épave", Vector2(-1600, -970)], ["la réserve", Vector2(-2032, -30)],
-		["basse du large", Vector2(-800, -1150)], ["parc éolien", Vector2(1500, -1030)], ["la chapelle", Vector2(-2140, 420)],
+		["le fort", Vector2(672, -1060)], ["l'épave", Vector2(-20, 5)], ["la réserve", Vector2(-2032, -30)],
+		["basse du large", Vector2(-800, -1150)], ["parc éolien", Vector2(1500, -1030)], ["la chapelle", Vector2(800, -14)], ["le manoir", Vector2(-1312, -354)],
 		["au large", Vector2(-150, -1700)]]
 
 ## Page matériel (setup_stage) : sur la grande plage, au sec.

@@ -1,16 +1,30 @@
 extends RefCounted
-## Ile aux Menhirs : alignement de 3 rangs de 7 (pas 16 m), cromlech, deux menhirs couches et un grand menhir de 7,8 m.
+## Ile aux Menhirs : cinq rangs serres de pierres qui grandissent vers le cromlech, comme a Carnac.
+## Granit gris a lichen, tailles de 0,8 a 4,5 m, pieds enterres ; un grand menhir de 6,5 m garde l'entree du cercle.
 ## Chaque pierre est taillee a part : plans de clivage, cannelures d'erosion depuis le sommet, cupules.
 
 const Kit := preload("res://scripts/world/bretagne/pierre_kit.gd")
 
-const FOOTPRINT := Vector2(134.0, 88.0)     # centree sur l'origine
-const FOUNDATION := 1.2          # partie enterree
-const AXE := 0.34                # l'alignement suit le grand axe de la lande de l'ile (rad)
-const CENTRE := Vector2(-20.0, -6.0)
-const PAS := Vector2(16.0, 13.0)
-const CROM := Vector2(16.0, 33.0)
+const FOUNDATION := 1.6          # partie enterree
+const AXE := 0.55                # l'alignement suit le grand axe de la lande de l'ile (rad)
+const DEPART := Vector2(-33.0, -5.0)     # tete du rang central, cote cromlech
+const RANGS := 5
+const PAR_RANG := 11
+const PAS := Vector2(6.6, 5.6)
 const CROM_R := 10.5
+const CROM := DEPART - Vector2(cos(AXE), sin(AXE)) * 18.0
+
+static var _mat_pierre: ShaderMaterial
+
+## Meme pierre que les autres lieux, lichen plus sombre et moins etale : du granit gris, pas de la craie.
+static func matiere() -> ShaderMaterial:
+	if _mat_pierre == null:
+		_mat_pierre = Kit.material().duplicate()
+		_mat_pierre.set_shader_parameter("lichen_k", 0.85)
+		_mat_pierre.set_shader_parameter("lichen_gris", Color(0.56, 0.57, 0.52))
+		_mat_pierre.set_shader_parameter("lichen_vert", Color(0.40, 0.44, 0.32))
+		_mat_pierre.set_shader_parameter("lichen_or", Color(0.66, 0.47, 0.15))
+	return _mat_pierre
 
 ## [position, hauteur, largeur, epaisseur, cap, penche, couche]
 static func pierres(sd := 0) -> Array:
@@ -19,21 +33,36 @@ static func pierres(sd := 0) -> Array:
 	var o := []
 	var ax := Vector2(cos(AXE), sin(AXE))
 	var ay := Vector2(-ax.y, ax.x)
-	for i in 7:
-		for j in 3:
-			var p := CENTRE + ax * ((i - 3) * PAS.x + g.randf_range(-1.3, 1.3)) + ay * ((j - 1) * PAS.y + g.randf_range(-0.9, 0.9))
-			# les pierres grandissent vers l'ouest, comme a Carnac
-			var h := lerpf(5.6, 2.7, i / 6.0) * g.randf_range(0.78, 1.18)
-			var couche := (i == 4 and j == 0) or (i == 2 and j == 2)
-			o.append([p, h, h * g.randf_range(0.42, 0.60) + 0.4, h * g.randf_range(0.26, 0.36) + 0.3, AXE + g.randf_range(-0.5, 0.5), g.randf_range(-0.10, 0.10), couche])
-	for i in 21:
-		if i == 4 or i == 5:
+	for i in PAR_RANG:
+		for j in RANGS:
+			var u := float(i) / (PAR_RANG - 1)
+			# les rangs s'ouvrent un peu vers le cromlech ; quelques pierres manquent en queue
+			var e := g.randf_range(-0.5, 0.5)
+			var f := g.randf_range(-0.35, 0.35)
+			var h := lerpf(4.4, 1.2, pow(u, 0.8)) * g.randf_range(0.80, 1.16)
+			var l := g.randf_range(0.48, 0.74)
+			var ep := g.randf_range(0.32, 0.46)
+			var cap := AXE + g.randf_range(-0.30, 0.30)
+			var pe := g.randf_range(-0.09, 0.09)
+			if (i == 8 and j == 0) or (i == 10 and j == 3) or (i == 6 and j == 4):
+				continue
+			var couche := (i == 5 and j == 0) or (i == 3 and j == 4)
+			var p := DEPART + ax * (i * PAS.x + e) + ay * ((j - (RANGS - 1) * 0.5) * PAS.y * lerpf(1.08, 0.88, u) + f)
+			o.append([p, h, h * l + 0.35, h * ep + 0.3, cap, pe, couche])
+	# cromlech : pierres trapues presque jointives, ouvert vers les rangs
+	for i in 20:
+		var a := AXE + TAU * i / 20.0
+		var h := g.randf_range(1.5, 2.3)
+		var l := g.randf_range(0.85, 1.15)
+		var pe := g.randf_range(-0.05, 0.05)
+		if i == 0 or i == 1 or i == 19:
 			continue     # l'entree du cercle
-		var a := TAU * i / 21.0
-		var h := g.randf_range(1.9, 3.2) if i != 14 else 4.6
-		o.append([CROM + Vector2(cos(a) * CROM_R * 1.12, sin(a) * CROM_R * 0.92) + Vector2(g.randf_range(-0.3, 0.3), g.randf_range(-0.3, 0.3)), h, h * g.randf_range(0.45, 0.62) + 0.5, h * 0.2 + 0.4, -a + PI * 0.5, g.randf_range(-0.08, 0.08), i == 9])
-	# le grand menhir, en tete du rang central (ouest)
-	o[1] = [o[1][0], 7.8, 3.1, 2.1, 0.7, 0.05, false]
+		if i == 10:
+			h = 3.4      # la pierre du fond, face a l'entree
+			l = 0.75
+		o.append([CROM + Vector2.from_angle(a) * CROM_R, h, h * l, h * 0.22 + 0.4, a + PI * 0.5, pe, false])
+	# le grand menhir, devant l'entree, decale pour laisser le passage
+	o.append([DEPART - ax * 5.0 - ay * 10.5, 6.5, 2.5, 1.8, AXE + 0.2, 0.04, false])
 	return o
 
 static func build(sd := 0, sol := Callable()) -> Node3D:
@@ -45,7 +74,7 @@ static func build(sd := 0, sol := Callable()) -> Node3D:
 	var touffes := []
 	var cale := Kit.Maille.new(0, 5 + sd)
 	cale.sol = sol
-	cale.teintes = [Kit.s2l(0.60, 0.58, 0.54), Kit.s2l(0.53, 0.51, 0.48), Kit.s2l(0.63, 0.57, 0.50)]
+	cale.teintes = [Kit.s2l(0.46, 0.45, 0.43), Kit.s2l(0.40, 0.40, 0.38), Kit.s2l(0.49, 0.45, 0.40)]
 	for i in ps.size():
 		var p: Array = ps[i]
 		var c: Vector2 = p[0]
@@ -79,7 +108,7 @@ static func build(sd := 0, sol := Callable()) -> Node3D:
 			touffes.append(Vector3(q.x, (sol.call(q.x, q.y) if sol.is_valid() else 0.0) - 0.02, q.y))
 	var ca := MeshInstance3D.new()
 	ca.name = "calage"
-	ca.mesh = cale.mesh(Kit.material())
+	ca.mesh = cale.mesh(matiere())
 	ca.visibility_range_end = 220.0
 	root.add_child(ca)
 	root.add_child(Kit.herbes(touffes, 9 + sd))
@@ -106,8 +135,8 @@ static func _taille(sd: int, h: float, a: float, b: float, t: Transform3D, ysol:
 	n2.frequency = 0.9
 	n2.fractal_type = FastNoiseLite.FRACTAL_RIDGED
 	n2.fractal_octaves = 3
-	var M := 32
-	var N := 30
+	var M := 32 if h > 2.2 else 22
+	var N := 30 if h > 2.2 else 20
 	var bas := -FOUNDATION if not couche else 0.0
 	var H := h - bas
 	# plans de clivage : la pierre est debitee, pas tournee
@@ -175,7 +204,7 @@ static func _taille(sd: int, h: float, a: float, b: float, t: Transform3D, ysol:
 				for w in tr:
 					pn[w] -= nn
 				ix.append_array(tr)
-	var teintes := [Color(0.63, 0.60, 0.55), Color(0.57, 0.55, 0.52), Color(0.66, 0.60, 0.52), Color(0.60, 0.54, 0.50)]
+	var teintes := [Color(0.47, 0.46, 0.44), Color(0.41, 0.41, 0.40), Color(0.50, 0.47, 0.42), Color(0.44, 0.43, 0.40)]
 	var col: Color = teintes[g.randi() % 4].srgb_to_linear() * g.randf_range(0.82, 1.12)
 	col.a = Kit.K_GRANIT
 	var pc := PackedColorArray()
@@ -197,6 +226,6 @@ static func _taille(sd: int, h: float, a: float, b: float, t: Transform3D, ysol:
 	ar[Mesh.ARRAY_TEX_UV2] = pu2
 	ar[Mesh.ARRAY_INDEX] = ix
 	var im := ImporterMesh.new()
-	im.add_surface(Mesh.PRIMITIVE_TRIANGLES, ar, [], {}, Kit.material())
+	im.add_surface(Mesh.PRIMITIVE_TRIANGLES, ar, [], {}, matiere())
 	im.generate_lods(60.0, 60.0, [])
 	return im.get_mesh()
