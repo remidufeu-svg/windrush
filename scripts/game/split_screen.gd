@@ -409,8 +409,9 @@ func notify(who: int, text: String, kind: String) -> void:
 		m.pop_front()
 
 func _p2_sound(snd: String) -> void:
-	if main.sfx:
-		main.sfx.play(snd, -4.0)
+	var heard: String = p2.rock_sound(snd)
+	if main.sfx and heard != "":
+		main.sfx.play(heard, -4.0)
 	if snd == "land":
 		rig2.impulse(0.7)
 	elif snd == "catapult" or snd == "splash_big":
@@ -422,7 +423,7 @@ func p1_died(reason: String) -> void:
 		return
 	notify(0, reason, "bad")
 	if main.sfx:
-		main.sfx.play("splash_big")
+		main.sfx.play("rock_hit" if Windsurfer.is_rock(reason) else "splash_big")
 	main.camera.impulse(1.2)
 	_p1_dead_t = 0.0
 
