@@ -27,3 +27,7 @@ data/reglages_avant_pose_v4.json
 assets/decals/_anciens/
 assets/ui/_anciennes_miniatures/*
 !assets/ui/_anciennes_miniatures/.gdignore
+
+# lanceur de la branche de test
+godot_chemin.txt
+import_fait.txt
