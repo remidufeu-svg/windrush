@@ -1369,9 +1369,16 @@ func _step(dt: float) -> void:
 		jump_charge = 0.0
 
 	# --- Hauteur, vagues, sol ------------------------------------------------
+	var p_prev := pos
 	pos += vh * dt
 	var ws: Vector4 = main.waves.sample(pos.x, pos.z, t)
 	_last_ws = ws
+	# tremplin de l'épave (Bretagne) : la lèvre franchie lance toujours la planche
+	if state == S.SAILING and Terrain.is_bretagne():
+		var kick: float = Terrain.PG_BRETAGNE.tremplin(Vector2(p_prev.x, p_prev.z), Vector2(pos.x, pos.z), dt)
+		if kick > 0.0 and pos.y > 1.0:
+			vy = maxf(vy, kick)
+			_take_off()
 	water_h = ws.x
 	# vitesse verticale de la surface : bornée, et nulle si la surface a sauté d'un coup (changement
 	# de météo/houle, téléportation) : un saut de surface de 1 m en un pas valait 40+ m/s de catapulte
