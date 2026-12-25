@@ -1,6 +1,7 @@
 extends Control
 ## Atelier de MY RACK (remi 19 déc.) : tout le matériel possédé en 3D, les planches sur une
-## ligne, les voiles sur une autre, posés sur un râtelier. Cliquer un objet l'équipe ; sous
+## ligne, les voiles sur une autre, posés sur un râtelier. Cliquer un objet ouvre sa fiche
+## détail, celle du SURF SHOP (shop_popup.gd), d'où on l'équipe ; sous
 ## chaque objet personnalisable, un bouton CUSTOMISER ouvre l'espace de personnalisation.
 ## Le fond est celui de CUSTOM : la scène d'accueil floutée, vue 3D transparente par dessus.
 ## Pas de class_name : const RackWorkshop := preload("res://scripts/ui/rack_workshop.gd").
@@ -12,6 +13,8 @@ signal studio
 
 const Shop := preload("res://scripts/core/shop.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
+const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
+const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 
 ## Onglet de CUSTOMISER par modèle (ids de CustomPage : 0 voile, 2 foil, 3 planche de vague).
 const BOARD_TAB := {"wave": 3, "foil": 2}
@@ -43,6 +46,8 @@ var _t := 0.0
 var _layout_dirty := true
 var _shop_btn: Button
 var _studio_btn: Button
+var _pop: Control               # fiche détail (shop_popup.gd)
+var _pop_tile: Dictionary = {}
 
 
 func build(s: float, sp: String) -> void:
@@ -77,6 +82,16 @@ func build(s: float, sp: String) -> void:
 	_studio_btn.custom_minimum_size = Vector2(0, _p(42))
 	_studio_btn.pressed.connect(func() -> void: studio.emit())
 	add_child(_studio_btn)
+	# fiche détail par-dessus tout l'écran (top_level : l'atelier n'est qu'une partie de la page)
+	_pop = ShopPopup.new()
+	_pop.top_level = true
+	_pop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_pop.visible = false
+	_pop.connect("closed", _on_pop_closed)
+	_pop.connect("customize", func() -> void:
+		picked.emit(_pop_tile.kind, _pop_tile.model)
+		customize.emit(int(_pop_tile.tab), str(_pop_tile.name)))
+	add_child(_pop)
 	resized.connect(func() -> void: _layout_dirty = true)
 	_layout_dirty = true
 	_apply_buttons()
@@ -126,11 +141,16 @@ func refresh() -> void:
 func _spec(kind: String, model: String, sel: bool) -> String:
 	# rack_rangees_a : taille affichée aussi dans MY RACK (maquette v3)
 	if kind == "board":
-		var vol := float(UITheme.sget("board_l", 0.0)) if sel else 0.0
-		var v := Gear.snap_volume(model, vol)
-		return "%d L" % roundi(v)
-	var a: float = float(UITheme.sget("sail_m2", 7.8)) if sel else float(SAIL_SHOW.get(model, 6.3))
-	return "%s m²" % UITheme.fr(a)
+		return "%d L" % roundi(_board_vol(model, sel))
+	return "%s m²" % UITheme.fr(_sail_area(model, sel))
+
+
+func _board_vol(model: String, sel: bool) -> float:
+	return Gear.snap_volume(model, float(UITheme.sget("board_l", 0.0)) if sel else 0.0)
+
+
+func _sail_area(model: String, sel: bool) -> float:
+	return float(UITheme.sget("sail_m2", 7.8)) if sel else float(SAIL_SHOW.get(model, 6.3))
 
 
 # --- Monde 3D ---------------------------------------------------------------------
@@ -209,6 +229,39 @@ func _item_name(kind: String, model: String) -> String:
 	return model.to_upper()
 
 
+func _item_id(kind: String, model: String) -> String:
+	var key := "board_model" if kind == "board" else "sail_model"
+	for it in Shop.items(kind):
+		if (it.set as Dictionary).get(key, "") == model:
+			return str(it.id)
+	return ""
+
+
+## Fiche détail de l'objet cliqué, avec la taille et le décor du joueur. Hors catalogue : on l'équipe directement.
+func _open_detail(t: Dictionary) -> void:
+	var kind := str(t.kind)
+	var model := str(t.model)
+	var id := _item_id(kind, model)
+	if id == "":
+		picked.emit(kind, model)
+		return
+	_pop_tile = t
+	var sel: bool = model == str(UITheme.sget("board_model" if kind == "board" else "sail_model", "slalom"))
+	var opts := {"mine": true, "custom": customizable and int(t.tab) >= 0,
+		"equip": func() -> void: picked.emit(kind, model)}
+	if kind == "board":
+		opts["vol"] = _board_vol(model, sel)
+	else:
+		opts["area"] = _sail_area(model, sel)
+	UI_SFX.play("click")
+	_pop.call("open", id, opts)
+
+
+func _on_pop_closed() -> void:
+	if is_visible_in_tree() and not _pop_tile.is_empty():
+		(_pop_tile.tag as Control).grab_focus()
+
+
 func _add_tile(kind: String, model: String) -> void:
 	var t := {"kind": kind, "model": model, "name": _item_name(kind, model), "rig": null}
 	var root := Node3D.new()
@@ -241,7 +294,7 @@ func _add_tile(kind: String, model: String) -> void:
 	var tag := _Tag.new()
 	tag.sc = _s
 	tag.title = str(t.name)
-	tag.pressed.connect(func() -> void: picked.emit(kind, model))
+	tag.pressed.connect(_open_detail.bind(t))
 	add_child(tag)
 	t["tag"] = tag
 	var btn: Button = null
@@ -260,8 +313,7 @@ func _add_tile(kind: String, model: String) -> void:
 
 
 func _configure_sail(rig: SailRig, model: String, sel: bool) -> void:
-	var a: float = float(UITheme.sget("sail_m2", 7.8)) if sel else float(SAIL_SHOW.get(model, 6.3))
-	rig.configure(a, float(UITheme.sget("outhaul", 0.5)), model, float(UITheme.sget("boom_h", 0.5)))
+	rig.configure(_sail_area(model, sel), float(UITheme.sget("outhaul", 0.5)), model, float(UITheme.sget("boom_h", 0.5)))
 
 
 ## Boîte englobante d'un objet 3D, dans le repère de son parent (maillages visibles).
