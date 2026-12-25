@@ -3024,6 +3024,10 @@ var _rock_crashed := false    # le gros choc a déjà été joué pour cette chu
 static func is_rock(msg: String) -> bool:
 	return msg.contains("rocher") or msg.contains("roche ")
 
+func _on_rocky_ground() -> bool:
+	var gh: float = main.terrain.height_fast(pos.x, pos.z)
+	return gh > water_h - Gear.WFOIL_MAST - 0.05 and (gh > water_h + 0.3 or main.terrain.slope_at(pos.x, pos.z) > 0.3)
+
 ## Nouveau choc : contre de la roche ou non.
 func rock_hit_start(rock: bool) -> void:
 	_rock_snd = rock
@@ -3032,6 +3036,10 @@ func rock_hit_start(rock: bool) -> void:
 ## Son à jouer à la place de celui émis : pendant une chute dans les rochers, la roche remplace
 ## l'eau. "" = rien (le gros choc ne se répète pas).
 func rock_sound(snd: String) -> String:
+	if wing_ctl != null:
+		# wingfoil : _ground ne tourne pas, on regarde le fond sous le foil au moment de la chute
+		if state != S.FALL or fall_t <= 0.0:
+			rock_hit_start(state == S.FALL and _on_rocky_ground())
 	if not _rock_snd:
 		return snd
 	match snd:

@@ -88,6 +88,16 @@ func _ready() -> void:
 				sfx.play(r))
 	for c in CASES:
 		await _run(c, wav)
+	w.set_wing(true)
+	for rocky: bool in [true, false]:
+		w.respawn({"pos": Vector3(0.0, 0.0, -10.0), "yaw": 0.0})
+		w.state = Windsurfer.S.SAILING
+		m.terrain.h = -0.3 if rocky else -20.0
+		m.terrain.slope = 0.6 if rocky else 0.0
+		m.props.obs = []
+		heard.clear()
+		w.wing_ctl.call("_crash", "", "test")
+		_check("wing_rochers" if rocky else "wing_eau", rocky)
 	print("RESULTAT ", "OK" if _ko == 0 else "%d KO" % _ko)
 	get_tree().quit(1 if _ko > 0 else 0)
 
@@ -130,9 +140,12 @@ func _run(c: Array, wav: bool) -> void:
 		rec.set_recording_active(false)
 		rec.get_recording().save_to_wav("user://rock_%s.wav" % c[0])
 		AudioServer.remove_bus_effect(0, AudioServer.get_bus_effect_count(0) - 1)
+	_check(c[0], c[5])
+
+func _check(nm: String, want_rock: bool) -> void:
 	var rock := heard.any(func(s): return s in ROCK)
 	var water := heard.any(func(s): return s in WATER)
-	var ok: bool = (rock and not water) if c[5] else (water and not rock)
+	var ok: bool = (rock and not water) if want_rock else (water and not rock)
 	if not ok:
 		_ko += 1
-	print("%s %-20s %s" % ["ok" if ok else "KO", c[0], heard])
+	print("%s %-20s %s" % ["ok" if ok else "KO", nm, heard])

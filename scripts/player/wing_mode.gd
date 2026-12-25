@@ -548,7 +548,7 @@ func _step(dt: float) -> void:
 		var gnd: float = main.terrain.height_fast(w.pos.x, w.pos.z)
 		if gnd > w.water_h - (Gear.WFOIL_MAST - maxf(h, 0.0)) - 0.05:
 			if fly:
-				_crash("", "Le foil a touché le fond", gnd > w.water_h + 0.3 or main.terrain.slope_at(w.pos.x, w.pos.z) > 0.3)
+				_crash("", "Le foil a touché le fond")
 				return
 			w.vf = move_toward(w.vf, 0.0, dt * 4.0)
 			if drop_msg_cd <= 0.0:
@@ -581,8 +581,7 @@ func _touchdown(v: float) -> void:
 		w.notify.emit("Retour sur la coque", "warn")
 		drop_msg_cd = 2.5
 
-func _crash(kind: String, msg: String, rock := false) -> void:
-	w.rock_hit_start(rock)
+func _crash(kind: String, msg: String) -> void:
 	if fig != "":
 		_fig_end(false)
 	toe = false
@@ -598,7 +597,6 @@ func _crash(kind: String, msg: String, rock := false) -> void:
 	w._fall(kind, msg)
 
 func _after_fall() -> void:
-	w.rock_hit_start(false)
 	w._fall_reset()
 	h = FLOAT_H
 	hv = 0.0
