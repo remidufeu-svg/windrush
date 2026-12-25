@@ -228,10 +228,17 @@ func _build() -> void:
 	hint.modulate = Color(1, 1, 1, 0.6)
 	v.add_child(hint)
 
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", roundi(6 * s))
+	var tdefs := [["cam", "CAMÉRA"], ["sail", "WING" if _is_wing() else "VOILE"], ["rider", "PERSONNAGE"]]
+	if _is_wing():
+		tdefs.insert(2, ["board", "PLANCHE"])
+	elif _tab == "board":
+		_tab = "sail"
+	var tabs := GridContainer.new()
+	tabs.columns = 2 if tdefs.size() > 3 else 3   # à 4 sur une ligne PERSONNAGE était coupé
+	tabs.add_theme_constant_override("h_separation", roundi(6 * s))
+	tabs.add_theme_constant_override("v_separation", roundi(4 * s))
 	v.add_child(tabs)
-	for tdef in [["cam", "CAMÉRA"], ["sail", "WING" if _is_wing() else "VOILE"], ["rider", "PERSONNAGE"]]:
+	for tdef in tdefs:
 		var b := _toggle(tdef[1], _tab == tdef[0])
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(_set_tab.bind(tdef[0]))
@@ -463,6 +470,8 @@ func _set_tab(t: String) -> void:
 			_init_orbit()
 			if t == "sail":
 				_init_orbit_sail()
+			elif t == "board":
+				_init_orbit_board()
 	_refresh_rider()
 	_fill()
 
@@ -477,6 +486,8 @@ func _fill() -> void:
 		_fill_cam()
 	elif _tab == "sail":
 		_fill_sail()
+	elif _tab == "board":
+		_fill_board()
 	else:
 		_fill_rider()
 
@@ -511,8 +522,20 @@ func _is_wing() -> bool:
 ## Wingfoil : l'onglet WING règle la wing (position, angles) et la posture du corps.
 func _fill_wing() -> void:
 	_small("Wingfoil : position de la wing par rapport au rider et posture du corps. Tout bouge tout de suite, même en pause. Les valeurs « avec la vitesse » se voient jeu EN MARCHE.")
+	_wing_rows(Tuning.WING_PARAMS)
+	_button_row([["REMETTRE LA WING AU CODE", false, _reset_wing.bind(Tuning.WING_PARAMS)]])
+
+
+## Wingfoil (remi 25 déc.) : onglet PLANCHE, position et angle de la planche sous le rider.
+func _fill_board() -> void:
+	_small("Position et angle de la planche sous le rider. Les pieds restent dessus, la wing ne bouge pas. Les valeurs « avec la vitesse » se voient jeu EN MARCHE. Clic droit : tourner autour, molette : zoom.")
+	_wing_rows(Tuning.BOARD_PARAMS)
+	_button_row([["REMETTRE LA PLANCHE AU CODE", false, _reset_wing.bind(Tuning.BOARD_PARAMS)]])
+
+
+func _wing_rows(params: Array) -> void:
 	var vals := Tuning.wing_of()
-	for p in Tuning.WING_PARAMS:
+	for p in params:
 		if p[0] == "__":
 			_header(p[1])
 			continue
@@ -525,11 +548,10 @@ func _fill_wing() -> void:
 	var sp := Control.new()
 	sp.custom_minimum_size = Vector2(0, 8 * _s)
 	_body.add_child(sp)
-	_button_row([["REMETTRE LA WING AU CODE", false, _reset_wing]])
 
 
-func _reset_wing() -> void:
-	Tuning.reset_wing()
+func _reset_wing(params: Array) -> void:
+	Tuning.reset_wing(params)
 	_changed()
 	_fill()
 
@@ -1147,7 +1169,7 @@ func _process(delta: float) -> void:
 		_toast_t -= delta
 		if _toast_t <= 0.0 and _toast_lbl:
 			_toast_lbl.text = ""
-	if _tab == "rider" or _tab == "sail":
+	if _tab != "cam":
 		_place_orbit()
 	if _rig_refresh_t > 0.0:
 		_rig_refresh_t -= delta
@@ -1215,6 +1237,18 @@ func _init_orbit_sail() -> void:
 	_oyaw = atan2(d.x, d.z)
 	_opitch = 0.2
 	_odist = 7.5
+
+
+func _init_orbit_board() -> void:
+	var r := _rider()
+	var ax := Basis.IDENTITY
+	if r != null and r.has_method("tune_axes_global"):
+		ax = r.call("tune_axes_global")
+	# trois quarts arrière au vent, assez loin pour voir la planche, le foil et le rider
+	var d: Vector3 = (ax.x * 0.8 - ax.z * 0.6).normalized()
+	_oyaw = atan2(d.x, d.z)
+	_opitch = 0.15
+	_odist = 4.5
 
 
 func _place_orbit() -> void:

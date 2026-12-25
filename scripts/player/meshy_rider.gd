@@ -1280,8 +1280,13 @@ func _drive() -> void:
 	var fdirs: Array[Vector3] = []
 	var fys: Array[Vector3] = []
 	if on_board:
+		# repère de la planche : elle peut être déplacée et inclinée sous le rider (wingfoil, F4 > PLANCHE)
+		var deck_moved := _deck != Transform3D.IDENTITY
+		var deck_inv := _deck.affine_inverse()
 		for i in 2:
 			var sole: Vector3 = _ff if i == 0 else _bf
+			if deck_moved:
+				sole = deck_inv * sole
 			var fv := FRONT_FOOT_DIR if i == 0 else BACK_FOOT_DIR
 			var fd := Vector3(-s * fv.x, 0.0, -fv.y).normalized()
 			if _tuck_d < 0.05:
@@ -1298,6 +1303,11 @@ func _drive() -> void:
 				var fix := (FEET_MIN_GAP - gap) * 0.5
 				ank[0].z -= fix
 				ank[1].z += fix
+		if deck_moved:
+			for i in 2:
+				ank[i] = _deck * ank[i]
+				fdirs[i] = _deck.basis * fdirs[i]
+				fys[i] = _deck.basis.y
 	else:
 		for i in 2:
 			var ft := _rx(_foot[i])
@@ -1936,6 +1946,15 @@ func _drive() -> void:
 
 	for i in 2:
 		ank[i] += foot_off[i]
+	# planche écartée du rider (wingfoil, F4 > PLANCHE) : si une jambe est trop courte, c'est le
+	# bassin qui vient, les pieds ne quittent pas le pont
+	if on_board and _deck != Transform3D.IDENTITY:
+		for _i in 6:
+			for i in 2:
+				var dl_d := pelvis + r_hips * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var ln_d := dl_d.length()
+				if ln_d > legs * 0.995:
+					pelvis -= dl_d / ln_d * (ln_d - legs * 0.995)
 	# --- pôles fixes : genoux vers l'avant du bassin, coudes vers le bas et l'extérieur --------
 	var face_h := r_hips.z
 	var fr_h := _hflat(-s * r_hips.x, nose)          # côté de la hanche avant

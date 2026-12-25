@@ -58,6 +58,7 @@ var _hooked := false
 var _crouch := 0.0
 var _back := 0.0  # saut : buste penché vers l'arrière de la planche (0..1)
 var _tuck_d := 0.0  # saut : genoux groupés, la planche remonte de cette hauteur sous le bassin
+var _deck := Transform3D.IDENTITY   # planche déplacée / inclinée sous les pieds (repère rider)
 var _absorb := 0.0  # tangage de la planche (rad) que la jambe arrière amortit
 var _ha := Vector3.ZERO
 var _hb := Vector3.ZERO
@@ -327,6 +328,7 @@ func update_pose(p: Dictionary) -> void:
 	_back = clampf(float(p.get("back_lean", 0.0)), 0.0, 1.0)
 	_absorb = clampf(float(p.get("absorb", 0.0)), -0.1, 0.1)
 	_tuck_d = clampf(float(p.get("tuck", 0.0)), 0.0, 0.5)
+	_deck = p.get("deck", Transform3D.IDENTITY)
 	var h: Array = p.get("harness", EMPTY)
 	if h.size() >= 2:
 		_ha = h[0]
@@ -370,10 +372,17 @@ func _solve() -> void:
 	var fdir_b := Vector3(-s * 0.97, 0.0, -0.25).normalized()
 	var body_xf := Transform3D.IDENTITY
 
+	# planche inclinée sous le rider (wingfoil, F4 > PLANCHE) : les pieds suivent le pont
+	var dup := up
+	if kind == "":
+		dup = _deck.basis.y
+		fdir_f = _deck.basis * fdir_f
+		fdir_b = _deck.basis * fdir_b
+
 	# Pose normale. P = sortie au rappel (0 droit au-dessus de la planche, 1 planing au harnais).
 	var P := _hip_out
-	var af0 := ff + up * FOOT_H - fdir_f * FOOT_FWD
-	var ab0 := bf + up * FOOT_H - fdir_b * FOOT_FWD
+	var af0 := ff + dup * FOOT_H - fdir_f * FOOT_FWD
+	var ab0 := bf + dup * FOOT_H - fdir_b * FOOT_FWD
 	var latn := af0 - ab0
 	latn.y = 0.0
 	latn = latn.normalized() if latn.length_squared() > 1e-6 else Vector3(0.0, 0.0, -1.0)
@@ -469,8 +478,8 @@ func _solve() -> void:
 	_body.transform = body_xf
 
 	# Chevilles cibles.
-	var af := ff + up * (FOOT_H * flat_f) - fdir_f * FOOT_FWD
-	var ab := bf + up * (FOOT_H * flat_b) - fdir_b * FOOT_FWD
+	var af := ff + dup * (FOOT_H * flat_f) - fdir_f * FOOT_FWD
+	var ab := bf + dup * (FOOT_H * flat_b) - fdir_b * FOOT_FWD
 	var lat_p := af - ab
 	lat_p.y = 0.0
 	if lat_p.length_squared() < 1e-6:
@@ -610,7 +619,7 @@ func _leg(i: int, hip: Vector3, ankle_t: Vector3, fdir: Vector3, flat: float, po
 	_place(_thigh[i], hip, knee, pole)
 	_place(_shin[i], knee, ankle, pole)
 	var shin_up := (knee - ankle).normalized()
-	var fy := shin_up.lerp(Vector3.UP, flat).normalized()
+	var fy := shin_up.lerp(_deck.basis.y if _fall_kind == "" else Vector3.UP, flat).normalized()
 	_place_dir(_foot[i], ankle, fy, fdir)
 
 
