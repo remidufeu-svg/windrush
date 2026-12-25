@@ -31,14 +31,14 @@ uniform vec4 gp_a[8];
 uniform vec4 gp_b[8];
 uniform sampler2D micro_a : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D micro_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+// dauphins (Ocean.add_ring_splash) : impacts x, z, instant, force ; boîte = centre x, z, rayon, nombre (0 = aucun calcul)
+uniform vec4 ring_sp[8];
+uniform vec4 ring_box = vec4(0.0);
 uniform sampler2D foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D lace_tex : filter_linear_mipmap_anisotropic, repeat_enable;     // réseau de bulles
 uniform sampler2D smooth_tex : filter_linear_mipmap, repeat_enable;   // bruit doux
 uniform sampler2D bub_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;   // écume : bulles (couleur seulement)
 uniform vec4 splashes[2];   // chutes du rider : x, z, instant, force
-// dauphins (Ocean.add_ring_splash) : impacts x, z, instant, force ; boîte = centre x, z, rayon, nombre (0 = aucun calcul)
-uniform vec4 ring_sp[8];
-uniform vec4 ring_box = vec4(0.0);
 uniform vec4 wake_pts[24];  // sillage : x, z, âge (s), force ; le plus récent en premier
 uniform int wake_n = 0;
 uniform float wake_r0 = 0.0;   // rayon du disque de départ du sillage (80 % de la largeur de la planche / 2)

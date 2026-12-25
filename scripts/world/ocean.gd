@@ -174,16 +174,6 @@ func _smooth_noise() -> NoiseTexture2D:
 	t.noise = n
 	return t
 
-## Chute du rider : l'écume apparaît dans la mer elle-même (pas de gerbe en particules).
-var _splashes := PackedVector4Array([Vector4(0, 0, -100, 0), Vector4(0, 0, -100, 0)])
-var _splash_i := 0
-var _t := 0.0
-
-func add_splash(x: float, z: float, force: float) -> void:
-	_splashes[_splash_i] = Vector4(x, z, _t, clampf(force, 0.0, 1.0))
-	_splash_i = (_splash_i + 1) % _splashes.size()
-	mat.set_shader_parameter("splashes", _splashes)
-
 ## Impact d'un dauphin : cratère, ronds dans l'eau (relief) et tache d'écume. 8 à la fois, à part des
 ## deux taches du rider ; ring_box évite tout calcul dans le shader loin des impacts ou sans impact.
 const RING_LIFE := 9.0
@@ -193,10 +183,6 @@ func add_ring_splash(x: float, z: float, force: float) -> void:
 	_rings.append(Vector4(x, z, _t, clampf(force, 0.0, 1.0)))
 	if _rings.size() > 8:
 		_rings.pop_front()
-	_write_rings()
-
-func clear_rings() -> void:
-	_rings.clear()
 	_write_rings()
 
 func _write_rings() -> void:
@@ -212,6 +198,16 @@ func _write_rings() -> void:
 		a.append(Vector4.ZERO)
 	mat.set_shader_parameter("ring_sp", a)
 	mat.set_shader_parameter("ring_box", Vector4(c.x, c.y, rad, _rings.size()))
+
+## Chute du rider : l'écume apparaît dans la mer elle-même (pas de gerbe en particules).
+var _splashes := PackedVector4Array([Vector4(0, 0, -100, 0), Vector4(0, 0, -100, 0)])
+var _splash_i := 0
+var _t := 0.0
+
+func add_splash(x: float, z: float, force: float) -> void:
+	_splashes[_splash_i] = Vector4(x, z, _t, clampf(force, 0.0, 1.0))
+	_splash_i = (_splash_i + 1) % _splashes.size()
+	mat.set_shader_parameter("splashes", _splashes)
 
 ## Sillage de la planche : points de la trace (x, z, âge, force), le plus récent en premier.
 func set_wake(pts: PackedVector4Array) -> void:
