@@ -538,6 +538,7 @@ const D := {
 	"Aileron dans les rochers !": "Fin in the rocks!",
 	"Aileron dans le sable !": "Fin in the sand!",
 	"Trop au large : revenez": "Too far out: come back",
+	"Coincé contre la côte : retour au large": "Stuck against the shore: back to open water",
 	"Ventilation : foil trop haut": "Ventilation: foil too high",
 	"Foil dans les rochers !": "Foil in the rocks!",
 	"Foil sur le fond !": "Foil hit the bottom!",

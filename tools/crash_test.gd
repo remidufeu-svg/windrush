@@ -20,8 +20,8 @@ class FakeProps:
 class FakeMain extends Node:
 	var waves: WaveField
 	var wind: Wind
-	var terrain := FakeTerrain.new()
-	var props := FakeProps.new()
+	var terrain = FakeTerrain.new()
+	var props = FakeProps.new()
 	var time_s := 20.0
 	var camera: CameraRig
 	var resets := 0

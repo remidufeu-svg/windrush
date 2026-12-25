@@ -554,6 +554,7 @@ func _step(dt: float) -> void:
 			if drop_msg_cd <= 0.0:
 				w.notify.emit("Pas assez de fond : au large", "warn")
 				drop_msg_cd = 4.0
+	w._coast_watch(dt)
 
 ## Côté de la wing : sur la coque, passer face au vent ou vent arrière sans manœuvre fait
 ## simplement changer de main (lentement) ; en vol, c'est la chute.

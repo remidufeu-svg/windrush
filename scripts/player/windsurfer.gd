@@ -232,6 +232,11 @@ var _cata_pre := 0.0          # risque de catapulte 0..1 (surtoilé + rafale + b
 var under_t := 0.0
 var back_t := 0.0
 var beach_t := 0.0
+var _coast_t := 0.0         # s passées coincé contre la côte
+var _coast_near := false    # terre à moins de COAST_NEAR (relu toutes les 0,3 s)
+var _coast_cd := 0.0
+var _coast_armed := false   # a déjà navigué loin du bord depuis la mise à l'eau
+var _coast_busy := false    # fondu vers le large en cours
 var _ride_s := 0.0          # hauteur d'eau lissée sous la planche (le clapot rapide ne secoue plus)
 var _ride_sv := 0.0
 var _sp_s := 0.0
@@ -832,6 +837,9 @@ func respawn(spawn: Dictionary) -> void:
 	stamina = 1.0
 	beach_t = 0.0
 	out_t = 0.0
+	_coast_t = 0.0
+	_coast_busy = false
+	_coast_armed = false
 	over_t = 0.0
 	_cata_pre = 0.0
 	under_t = 0.0
@@ -1564,6 +1572,7 @@ func _step(dt: float) -> void:
 	if ai == null:
 		_wind_farm_check()
 	_bounds(dt)
+	_coast_watch(dt)
 	# nouveau record de vitesse de la session : on le fait sentir
 	var spd := vh.length()
 	_spd_rec_cd -= dt
@@ -2558,7 +2567,7 @@ func _patch_feedback(dt: float) -> void:
 		_patch_in = false
 
 ## Après un accident (rochers, plage, large) : on réapparaît debout, voile en drapeau, comme après une chute,
-## là où on naviguait quelques secondes plus tôt.
+## là où on naviguait quelques secondes plus tôt, ou au large si c'était contre la côte.
 func recover() -> void:
 	var p := pos
 	var y := yaw
@@ -2566,8 +2575,17 @@ func recover() -> void:
 		var e: Array = _safe_hist[maxi(0, _safe_hist.size() - 6)]
 		p = e[0]
 		y = e[1]
+	var off := _offshore_point(pos) if _against_coast() else {}
 	pos = p
 	yaw = y
+	if not off.is_empty():
+		pos = off["pos"]
+		twa = _offshore_tack(pos)
+		_safe_hist.clear()
+		_safe_hist.append([pos, yaw])
+	_coast_t = 0.0
+	_coast_busy = false
+	_coast_near = false
 	vh = Vector3.ZERO
 	vf = 0.0
 	vy = 0.0
@@ -3401,6 +3419,165 @@ func _bounds(dt: float) -> void:
 			died.emit("Perdu au large")
 	else:
 		out_t = 0.0
+
+# --- Coincé contre la côte (remi 25 déc.) -------------------------------------
+## Presque arrêté trop longtemps à moins de 10 m d'une côte (ou posé sur le fond) : fondu, puis on repart
+## debout, voile en drapeau, entre 70 et 100 m du bord.
+const COAST_NEAR := 10.0
+const COAST_CLEAR := 70.0
+const COAST_WAIT := 5.0          # s presque arrêté avant le retour au large
+const COAST_WAIT_START := 20.0   # s tant qu'on n'a pas quitté le bord depuis la mise à l'eau
+const COAST_STOP := 1.2          # m/s
+
+func _coast_watch(dt: float) -> void:
+	if _coast_busy or _crash_t >= 0.0 or beach_t > 0.0 or state == S.FALL or state == S.AIR:
+		return
+	_coast_cd -= dt
+	if _coast_cd <= 0.0:
+		_coast_cd = 0.3
+		# à bonne allure on n'est pas coincé : inutile de sonder le fond
+		_coast_near = vh.length() < 3.0 and _against_coast()
+		if not _coast_near and not _coast_armed:
+			_coast_armed = not _land_within(pos.x, pos.z, COAST_NEAR * 2.5)
+	if not _coast_near or _coast_hold():
+		_coast_t = 0.0
+		return
+	if vh.length() > COAST_STOP:
+		_coast_t = maxf(_coast_t - dt, 0.0)
+		return
+	_coast_t += dt
+	if _coast_t < (COAST_WAIT if _coast_armed else COAST_WAIT_START):
+		return
+	_coast_t = 0.0
+	if ai == null and main.has_method("fall_fade"):
+		_coast_busy = true
+		notify.emit("Coincé contre la côte : retour au large", "warn")
+		main.fall_fade(recover)
+	else:
+		recover()
+
+## Départ à pied depuis la plage, tutoriel, compte à rebours de course : on attend normalement sur place.
+func _coast_hold() -> bool:
+	if main.get("_beach_walk") == true:
+		return true
+	var tu = main.get("tuto")
+	if tu != null and tu.active:
+		return true
+	var ra = main.get("race")
+	return ra != null and str(main.get("mode")) == "race" and ra.phase == "prep"
+
+## Le fond touche la planche (ou le foil de la wing, qui bloque sur les plages en pente douce).
+func _aground() -> bool:
+	var draft := Gear.WFOIL_MAST + 0.05 if wing_ctl != null else 0.25
+	return main.terrain.height_fast(pos.x, pos.z) > water_h - draft
+
+## Terre à moins de 10 m, fond qui touche, ou calé contre un quai, un rocher ou un bateau tout près du bord.
+func _against_coast() -> bool:
+	if _aground() or _land_within(pos.x, pos.z, COAST_NEAR, 2.5):
+		return true
+	var p := Vector2(pos.x, pos.z)
+	for o: Array in main.props.obstacles_near(pos.x, pos.z) + main.props.dyn_obstacles:
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, o[0], o[1])) < float(o[2]) + 1.5:
+			return _land_within(pos.x, pos.z, 40.0)
+	return false
+
+## Terre = moins de 50 cm d'eau. step : écart entre les sondes (m), sous la maille du fond (8 m) pour qu'un îlot isolé ne passe pas entre deux.
+func _land_within(x: float, z: float, dist: float, step := 7.0) -> bool:
+	var rings := maxi(2, ceili(dist / step))
+	for r in range(rings, 0, -1):
+		var d := dist * float(r) / float(rings)
+		var n := maxi(8, ceili(TAU * d / step))
+		for i in n:
+			var a := float(i) * TAU / float(n)
+			if main.terrain.height_fast(x + cos(a) * d, z + sin(a) * d) > -0.5:
+				return true
+	return false
+
+## Point d'eau libre le plus proche à COAST_CLEAR de toute terre : assez de fond, dans la zone navigable, sans
+## obstacle. De préférence sans traverser de terre depuis « from ». Crique fermée : on se contente de moins.
+func _offshore_point(from: Vector3) -> Dictionary:
+	for clear: float in [COAST_CLEAR, COAST_CLEAR * 0.6, COAST_CLEAR * 0.35]:
+		var o := _offshore_at(from, clear)
+		if not o.is_empty():
+			return o
+	return {}
+
+func _offshore_at(from: Vector3, clear: float) -> Dictionary:
+	var pb := Terrain.play_bounds().grow(-60.0)
+	var across := {}
+	for ri in 17:
+		var r := clear - 10.0 + 15.0 * float(ri)
+		var best := {}
+		var deep := 0.0
+		for i in 24:
+			var a := float(i) * TAU / 24.0
+			var dir := Vector3(cos(a), 0.0, sin(a))
+			var q := from + dir * r
+			var dep: float = -main.terrain.height_fast(q.x, q.z)
+			if dep < 2.0 or dep <= deep or not pb.has_point(Vector2(q.x, q.z)):
+				continue
+			if _land_within(q.x, q.z, clear, 7.0 if ai == null else 12.0) or not _free_water(q):
+				continue
+			if _land_between(from, dir, r):
+				if across.is_empty():
+					across = {"pos": q}
+				continue
+			deep = dep
+			best = {"pos": q}
+		if not best.is_empty():
+			return best
+	return across
+
+## Terre retrouvée après avoir quitté le bord (îlot, pointe, digue).
+func _land_between(from: Vector3, dir: Vector3, r: float) -> bool:
+	var wet := false
+	var d := 0.0
+	while d < r:
+		var land: bool = main.terrain.height_fast(from.x + dir.x * d, from.z + dir.z * d) > -0.2
+		if land and (wet or d > 45.0):
+			return true
+		wet = wet or not land
+		d += 6.0
+	return false
+
+## Ni rocher, ni ponton, ni bateau à moins de 20 m, ni autre rider à moins de 15 m.
+func _free_water(q: Vector3) -> bool:
+	var p := Vector2(q.x, q.z)
+	var obs: Array = main.props.dyn_obstacles.duplicate()
+	for c: Vector2 in [Vector2(-20, -20), Vector2(20, -20), Vector2(-20, 20), Vector2(20, 20)]:
+		obs.append_array(main.props.obstacles_near(p.x + c.x, p.y + c.y))
+	for o: Array in obs:
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, o[0], o[1])) < float(o[2]) + 20.0:
+			return false
+	var others: Array = []
+	var cr = main.get("crowd")
+	if cr != null:
+		others.append_array(cr.riders)
+	others.append(main.get("player"))
+	var sp = main.get("split")
+	if sp != null and sp.active:
+		others.append(sp.p2)
+	for o in others:
+		if o != null and o != self and p.distance_to(Vector2(o.pos.x, o.pos.z)) < 15.0:
+			return false
+	return true
+
+## Amure (signe de twa, lu par _fall_reset qui met la planche au travers) : on garde la même, sauf si elle ramène
+## sur la terre et que l'autre est dégagée.
+func _offshore_tack(q: Vector3) -> float:
+	var keep := 1.0 if twa >= 0.0 else -1.0
+	var wd: Vector2 = main.wind.at(q.x, q.z)
+	var from_a := atan2(wd.x, wd.y)
+	for s: float in [keep, -keep]:
+		var y := from_a + s * deg_to_rad(95.0)
+		var free := true
+		for d in range(20, 201, 15):
+			if main.terrain.height_fast(q.x - sin(y) * d, q.z - cos(y) * d) > -1.0:
+				free = false
+				break
+		if free:
+			return s
+	return keep
 
 # --- Visuel -----------------------------------------------------------------
 
