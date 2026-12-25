@@ -1,7 +1,7 @@
 extends CanvasLayer
 ## Réglage des matériaux de la map (remi 19 déc.) : Ctrl+M en jeu, ou Réglages > Debug > Réglage des
 ## matériaux. Le jeu se met en pause, une caméra libre (clic droit maintenu + ZQSD) permet d'aller voir la côte
-## de près, et le panneau règle EN DIRECT les matériaux de Port Gwen à trois niveaux :
+## de près, et le panneau règle EN DIRECT les matériaux de la map en cours à trois niveaux :
 ##  - GLOBAL    : luminosité, contraste, saturation, teinte, chaleur, rugosité, reflets de TOUTE la map ;
 ##  - un onglet par famille (SOL ET FALAISES, ROCHERS, ARBRES, PLANTES, BÂTI) : mêmes réglages pour la famille ;
 ##  - chaque matériau (une ligne dépliable) : mêmes réglages + tous ses paramètres propres (couleur du sable,
@@ -10,11 +10,14 @@ extends CanvasLayer
 ## réappliqué au lancement du jeu ; EXPORTER écrit un texte (data/map_tune_export.txt + presse-papiers) avec
 ## les valeurs à figer dans les .tres. Les shaders de la map lisent les uniforms tune_* (shaders/map_tune.gdshaderinc),
 ## sans effet tant qu'ils restent à leur valeur neutre. Inactif, ce script ne coûte rien.
+## Les réglages sont propres à CHAQUE map (25 déc., remi : sable rose en Bretagne) : ceux de Port Gwen étaient
+## réappliqués partout. Un ancien fichier sans la clé "maps" ne contient que des réglages de Port Gwen.
 ## Script sans class_name : preload dans main.gd.
 
 signal closed
 
 const SAVE_PATH := "user://map_tune.json"
+const LEGACY_MAP := "porz_gwenn"   # seule map réglable à l'époque du fichier commun
 const EXPORT_PATH := "res://data/map_tune_export.txt"
 const PANEL_W := 540.0
 const BLUE := Color(0.08, 0.47, 1.0)
@@ -46,6 +49,7 @@ static var _orig_store := {}
 
 var main                       # main.gd (accès dynamique)
 var active := false
+var _map := ""                 # map dont les réglages sont chargés
 var G := {}                    # réglages globaux (clés de GRADE_DEF modifiées seulement)
 var C := {}                    # famille -> réglages
 var M := {}                    # clé matériau -> {"g": réglages, "p": {paramètre: valeur}}
@@ -382,6 +386,8 @@ func _is_identity() -> bool:
 
 ## Au lancement du jeu (appelé par main après la construction du relief) : réapplique les réglages enregistrés.
 func apply_saved() -> void:
+	if _map != _map_key():
+		_load()
 	if _is_identity():
 		return
 	_scan()
@@ -523,7 +529,7 @@ func _build_ui() -> void:
 	v.add_theme_constant_override("separation", 6)
 	_panel.add_child(v)
 	var title := Label.new()
-	title.text = "RÉGLAGE DES MATÉRIAUX"
+	title.text = "%s : %s" % [tr("RÉGLAGE DES MATÉRIAUX"), Terrain.map_name()]
 	title.add_theme_font_size_override("font_size", 22)
 	v.add_child(title)
 	var hint := Label.new()
@@ -850,16 +856,31 @@ static func _dec(v):
 		return Color(float(v[0]), float(v[1]), float(v[2]), float(v[3]))
 	return v
 
+static func _map_key() -> String:
+	if Terrain.map_id == "":
+		Terrain.load_choice()
+	return Terrain.map_id
+
+## Fichier de réglages : map -> {"G", "C", "M"}. L'ancien format (un seul réglage) devient celui de Port Gwen.
+static func _read_maps() -> Dictionary:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return {}
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return {}
+	var data = JSON.parse_string(f.get_as_text())
+	if not (data is Dictionary):
+		return {}
+	if data.get("maps") is Dictionary:
+		return data["maps"]
+	return {LEGACY_MAP: data}
+
 func _load() -> void:
 	G.clear()
 	C.clear()
 	M.clear()
-	if not FileAccess.file_exists(SAVE_PATH):
-		return
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
-		return
-	var data = JSON.parse_string(f.get_as_text())
+	_map = _map_key()
+	var data = _read_maps().get(_map, {})
 	if not (data is Dictionary):
 		return
 	for k in data.get("G", {}):
@@ -893,9 +914,11 @@ func _flush_save() -> void:
 		for k in st["p"]:
 			pe[k] = _enc(st["p"][k])
 		out["M"][key] = {"g": st["g"], "p": pe}
+	var maps := _read_maps()   # les réglages des autres maps sont gardés
+	maps[_map] = out
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify(out, "\t"))
+		f.store_string(JSON.stringify({"maps": maps}, "\t"))
 
 func _fmt(v) -> String:
 	if v is Color:
@@ -909,6 +932,7 @@ func _fmt(v) -> String:
 func _export() -> void:
 	var lines: Array[String] = []
 	lines.append("RÉGLAGE DES MATÉRIAUX : valeurs effectives des matériaux modifiés (le reste est d'origine)")
+	lines.append("Map : %s" % _map)
 	lines.append("Global : %s" % JSON.stringify(G))
 	for cat in C:
 		if not (C[cat] as Dictionary).is_empty():

@@ -20,9 +20,9 @@ uniform float big_k = 1.0;          // 0 = ancien rendu du granit (comparaison)
 uniform float far_uv = 0.037;       // 2e échelle de la photo (anti-répétition)
 uniform float grain_uv = 0.9;       // grain fin
 uniform float grain_nk = 0.55;
-uniform vec3 roc_rose : source_color = vec3(0.79, 0.61, 0.51);
+uniform vec3 roc_rose : source_color = vec3(0.75, 0.62, 0.55);
 uniform vec3 roc_penhir : source_color = vec3(0.66, 0.64, 0.60);
-uniform vec3 roc_raz : source_color = vec3(0.52, 0.43, 0.34);
+uniform vec3 roc_raz : source_color = vec3(0.53, 0.465, 0.405);
 uniform vec3 roc_gris : source_color = vec3(0.52, 0.51, 0.49);
 uniform vec3 roc_beige : source_color = vec3(0.62, 0.55, 0.46);
 uniform vec3 rust_col : source_color = vec3(0.36, 0.2, 0.1);
