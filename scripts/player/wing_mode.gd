@@ -277,6 +277,27 @@ func tick(dt: float) -> void:
 	w._fall_vib_tick(dt)
 	_visuals(dt)
 
+## Planche réglée en F4 (onglet PLANCHE), dans le repère du rider : décalage puis rotation autour
+## du pont, au-dessus du mât (l'aile du foil garde sa profondeur à très peu près). Visuel seulement :
+## la physique (hauteur de vol, foil) ne la connaît pas. Effacée en douceur en chute et à l'eau.
+var _pl_off := Vector3.ZERO      # décalage seul : retiré du bassin, qui sinon suivrait les pieds
+func _board_offset(dt: float, tw: Dictionary, body_k: float) -> Transform3D:
+	var down := w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER
+	var k_t := 0.0 if down else 1.0
+	if not _init_vis:
+		_pl_side = w.side
+		_pl_k = k_t
+	else:
+		_pl_side = lerpf(_pl_side, w.side, 1.0 - exp(-6.0 * dt))
+		_pl_k = lerpf(_pl_k, k_t, 1.0 - exp(-6.0 * dt))
+	_pl_off = Vector3(_pl_side * float(tw["p_out"]), float(tw["p_up"]), -float(tw["p_fwd"])) * _pl_k
+	var roll := deg_to_rad(float(tw["p_roll"]) + float(tw["p_roll_speed"]) * body_k) * _pl_k
+	var pit := deg_to_rad(float(tw["p_pitch"]) + float(tw["p_pitch_speed"]) * body_k) * _pl_k
+	var yw := deg_to_rad(float(tw["p_yaw"])) * _pl_k
+	var b := Basis(Vector3.UP, -_pl_side * yw) * Basis(Vector3.RIGHT, pit) * Basis(Vector3.BACK, -_pl_side * roll)
+	var piv := Vector3(0.0, Gear.deck_y(0.0, Gear.WFOIL_Z), Gear.WFOIL_Z)
+	return Transform3D(b, _pl_off + piv - b * piv)
+
 func _step(dt: float) -> void:
 	var t: float = main.time_s
 	var yaw := w.yaw
@@ -1332,27 +1353,6 @@ func _visuals(dt: float) -> void:
 		var on: bool = emb and not fly and w.vh.length() > 2.0 and (st == Windsurfer.S.SAILING or st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK)
 		w.spray_fx.tick(dt, on, false, w.vh.length(), 0.3, -s, 0.5, 0.0, 0.0, w.lod)
 		w.spray_fx.sync_env(w.ocean_over if w.ocean_over != null else main.get("ocean"), dt)
-
-## Planche réglée en F4 (onglet PLANCHE), dans le repère du rider : décalage puis rotation autour
-## du pont, au-dessus du mât (l'aile du foil garde sa profondeur à très peu près). Visuel seulement :
-## la physique (hauteur de vol, foil) ne la connaît pas. Effacée en douceur en chute et à l'eau.
-var _pl_off := Vector3.ZERO      # décalage seul : retiré du bassin, qui sinon suivrait les pieds
-func _board_offset(dt: float, tw: Dictionary, body_k: float) -> Transform3D:
-	var down := w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER
-	var k_t := 0.0 if down else 1.0
-	if not _init_vis:
-		_pl_side = w.side
-		_pl_k = k_t
-	else:
-		_pl_side = lerpf(_pl_side, w.side, 1.0 - exp(-6.0 * dt))
-		_pl_k = lerpf(_pl_k, k_t, 1.0 - exp(-6.0 * dt))
-	_pl_off = Vector3(_pl_side * float(tw["p_out"]), float(tw["p_up"]), -float(tw["p_fwd"])) * _pl_k
-	var roll := deg_to_rad(float(tw["p_roll"]) + float(tw["p_roll_speed"]) * body_k) * _pl_k
-	var pit := deg_to_rad(float(tw["p_pitch"]) + float(tw["p_pitch_speed"]) * body_k) * _pl_k
-	var yw := deg_to_rad(float(tw["p_yaw"])) * _pl_k
-	var b := Basis(Vector3.UP, -_pl_side * yw) * Basis(Vector3.RIGHT, pit) * Basis(Vector3.BACK, -_pl_side * roll)
-	var piv := Vector3(0.0, Gear.deck_y(0.0, Gear.WFOIL_Z), Gear.WFOIL_Z)
-	return Transform3D(b, _pl_off + piv - b * piv)
 
 # --- Aide à l'écran -------------------------------------------------------------------
 
