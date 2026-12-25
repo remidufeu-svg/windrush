@@ -1699,7 +1699,8 @@ func _paint_marks_bretagne(ci: CanvasItem) -> void:
 	var z := _view_z()
 	var isz := clampf(0.6 + z * 0.9, 0.55, 1.25) * 64.0 * _s * 0.62
 	for b: Vector4 in Terrain.beacons():
-		var tx := _porz_icon(int(b.z))
+		# b8 est le point des bouées de baignade de Porz : la marque spéciale a son picto (b9)
+		var tx := _porz_icon(9 if int(b.z) == 8 else int(b.z))
 		if tx != null:
 			ci.draw_texture_rect(tx, Rect2(_to_px(Vector2(b.x, b.y)) - Vector2(32.0, 54.0) / 64.0 * isz, Vector2(isz, isz)), false, Color(0.78, 0.82, 0.88))
 	_paint_wind_farm(ci, z)
