@@ -258,6 +258,7 @@ func _add_dev(list: VBoxContainer) -> void:
 	row.add_theme_constant_override("v_separation", roundi(_p(6)))
 	list.add_child(row)
 	var acts: Array = [
+		["Caméra libre (Ctrl+T)", _free_cam],
 		["Partir au planing", func() -> void: _player_call("dbg_plane")],
 		["Se relever", func() -> void: _player_call("dbg_up")],
 		["TP départ libre", func() -> void: _tp("free")],
@@ -278,6 +279,14 @@ func _add_dev(list: VBoxContainer) -> void:
 
 func _main() -> Node:
 	return get_tree().current_scene if is_inside_tree() else null
+
+## Caméra libre : ce menu se ferme et la souris passe à la caméra.
+func _free_cam() -> void:
+	var m := _main()
+	if m == null or not m.has_method("open_free_cam"):
+		return
+	toggle()
+	m.open_free_cam(m.paused)
 
 func _player_call(fn: String) -> void:
 	var m := _main()

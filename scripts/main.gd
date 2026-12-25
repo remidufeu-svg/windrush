@@ -45,11 +45,14 @@ const HomeDebugScript := preload("res://scripts/ui/home_debug.gd")
 var home_dbg: CanvasLayer
 ## Réglage des matériaux de la map (Ctrl+M, ou Réglages > Debug) : voir scripts/ui/map_tune.gd
 const MapTuneScript := preload("res://scripts/ui/map_tune.gd")
+const FreeCamScript := preload("res://scripts/player/free_cam.gd")
 var mapt: CanvasLayer
 var _maptune_from_pause := false
 var home_dbg_k := -1.0   # >= 0 : le debug impose l'avancement du travelling de l'accueil (0 = page 1, 1 = page 2)
 var studio: Control   # Ciné Studio (F6) : keypoints, orbite, caméra libre, flou, export TikTok
 var _studio_from_pause := false
+var free_cam: Control   # caméra libre de debug (Ctrl+T, F7) : toute la map
+var _free_cam_from_pause := false
 const VideoRecScript := preload("res://scripts/player/video_rec.gd")
 var rec: Control   # enregistrement vidéo (touche B), scripts/player/video_rec.gd
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
@@ -503,6 +506,12 @@ func _build() -> void:
 	studio.camera = camera
 	photo_layer.add_child(studio)
 	studio.closed.connect(_on_studio_closed)
+	# caméra libre de debug (Ctrl+T / F7) : même calque, inactive elle ne tourne pas
+	free_cam = FreeCamScript.new()
+	free_cam.main = self
+	free_cam.camera = camera
+	photo_layer.add_child(free_cam)
+	free_cam.closed.connect(_on_free_cam_closed)
 	# debug de l'accueil : inactif il ne tourne pas
 	home_dbg = HomeDebugScript.new()
 	home_dbg.main = self
@@ -1670,6 +1679,21 @@ func open_studio(from_pause: bool) -> void:
 	menu.hide_all()
 	studio.open()
 
+## Caméra libre de debug (Ctrl+T, F7, menu F3, Réglages > Debug) : on se balade dans toute la map.
+func open_free_cam(from_pause: bool) -> void:
+	if free_cam == null or free_cam.active or photo.active or tune.active or studio.active or mapt.active \
+			or _respawn_t >= 0.0 or not (mode == "free" or mode == "race") or split.active or ScreenTransition.busy():
+		return
+	_free_cam_from_pause = from_pause
+	paused = true
+	menu.hide_all()
+	free_cam.open()
+
+func _on_free_cam_closed() -> void:
+	paused = _free_cam_from_pause
+	if _free_cam_from_pause:
+		menu.show_pause()
+
 ## Debug de l'accueil : caméra, ciel, mer, bord de l'eau, planchiste et matériel en direct.
 func open_home_debug() -> void:
 	if home_dbg == null or home_dbg.active or mode != "menu" or HOME_SEA:
@@ -1791,6 +1815,9 @@ func _on_notify(text: String, kind: String) -> void:
 var _fade_layer: CanvasLayer
 var _fade_rect: ColorRect
 func fall_fade(change: Callable) -> void:
+	if free_cam != null and free_cam.active:
+		change.call()   # pas de fondu au noir devant la caméra libre
+		return
 	# écran partagé : fondu sur la moitié du joueur qui est tombé
 	if split != null and split.fall_fade(change):
 		return
@@ -1939,13 +1966,15 @@ func _sync_pause() -> void:
 			and not (tune != null and tune.active) \
 			and not (mapt != null and mapt.active) \
 			and not (studio != null and studio.active) \
+			and not (free_cam != null and free_cam.active) \
 			and not (forecast != null and forecast.visible) and not ScreenTransition.busy()
 	if img_want != _img_frozen:
 		_img_frozen = img_want
 		_freeze_frame(img_want)
 	var want := paused and mode != "menu" and mode != "setup"
 	# filtre gris de la pause : jamais en mode photo, Ciné Studio ou mode réglage (remi 19 déc.)
-	var look_free: bool = (photo != null and photo.active) or (tune != null and tune.active) or (studio != null and studio.active) or (mapt != null and mapt.active)
+	var look_free: bool = (photo != null and photo.active) or (tune != null and tune.active) or (studio != null and studio.active) or (mapt != null and mapt.active) \
+			or (free_cam != null and free_cam.active)
 	post_mat.set_shader_parameter("freeze", 1.0 if ((want and not look_free) or _tuto_hold) else 0.0)
 	if want == _sim_frozen:
 		return
@@ -2098,6 +2127,18 @@ func _input(e: InputEvent) -> void:
 	var ke := e as InputEventKey
 	if not ke.pressed or ke.echo:
 		return
+	# Ctrl+T / F7 : caméra libre de debug (ouvre / ferme), en jeu comme en pause
+	if ke.physical_keycode == KEY_F7 or (ke.ctrl_pressed and ke.physical_keycode == KEY_T):
+		if free_cam.active:
+			free_cam.close()
+		else:
+			if forecast.visible:
+				forecast.close()
+			open_free_cam(paused)
+		get_viewport().set_input_as_handled()
+		return
+	if free_cam.active:
+		return   # les autres modes de caméra attendent qu'on en sorte
 	# Ctrl+M : réglage des matériaux de la map (ouvre / ferme), en jeu comme en pause
 	if ke.ctrl_pressed and ke.physical_keycode == KEY_M:
 		if mapt != null and mode != "menu" and mode != "setup":
@@ -2177,6 +2218,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if tune and tune.active:
 		return
 	if studio and studio.active:
+		return
+	if free_cam and free_cam.active:
 		return
 	# (17 déc. : plus de raccourci F8 pour les effets photoréalistes, l'interrupteur est dans
 	# Réglages > Graphismes > Image et dans le menu F3)
@@ -2293,6 +2336,8 @@ func _process(delta: float) -> void:
 				tuto.update(dt)
 		if studio != null and studio.active:
 			pass   # le Ciné Studio place la caméra lui-même (studio._process)
+		elif free_cam != null and free_cam.active:
+			pass   # idem pour la caméra libre (free_cam._process)
 		elif victory != null and victory.cam_on and not photo.active and not (tune != null and tune.active):
 			victory.camera_tick(dt)
 		elif not tuto_hold and not photo.active and not (tune != null and tune.active and camera.tune_free) \
