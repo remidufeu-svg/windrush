@@ -88,8 +88,8 @@ const DEPLACE := {Vector2(-109.2, -121.1): Vector2(-150.0, -128.0), Vector2(-680
 const SPECIALES := [
 	# la réserve (complète les trois du plan)
 	Vector2(-2215.0, -40.0), Vector2(-2165.0, -150.0), Vector2(-1900.0, -150.0), Vector2(-1900.0, 60.0), Vector2(-2165.0, 75.0),
-	# l'épave : quatre coins, l'axe du tremplin (ouest-est) reste libre
-	Vector2(-110.0, -25.0), Vector2(90.0, -25.0), Vector2(-110.0, 55.0), Vector2(90.0, 55.0),
+	# l'épave, au sud du sémaphore : l'axe du tremplin (d'ouest en est, z de 0 à 10) reste libre
+	Vector2(-108.0, -25.0), Vector2(-75.0, 45.0), Vector2(40.0, 45.0),
 	# les bouchots
 	Vector2(1870.0, 705.0), Vector2(2050.0, 695.0), Vector2(2240.0, 705.0), Vector2(1870.0, 905.0),
 	# le parc à huîtres, entre les deux passes
