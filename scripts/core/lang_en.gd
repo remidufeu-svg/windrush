@@ -1347,6 +1347,7 @@ const D := {
 	"Nuages": "Clouds",
 	"Brume": "Haze",
 	"Brouillard volumétrique": "Volumetric fog",
+	"Distance du brouillard volumétrique": "Volumetric fog distance",
 	"Ombres": "Shadows",
 	"Occlusion ambiante (SSAO)": "Ambient occlusion (SSAO)",
 	"Halo lumineux": "Glow",

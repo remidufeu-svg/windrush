@@ -1418,7 +1418,7 @@ const GFX_EXTRA := {"render_auto": "Résolution dynamique", "cloud_shadows": "Om
 	"img_brightness": "Luminosité", "img_contrast": "Contraste", "img_saturation": "Saturation"}
 const GFX_GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "breakers_3d", "ocean_ssr", "rig_reflect"]],
-	["Ciel et lumière", ["shadows", "ssao", "glow", "auto_exposure", "sun_rays", "clouds", "clouds_hq", "cloud_shadows", "fog", "volumetric_fog"]],
+	["Ciel et lumière", ["shadows", "ssao", "glow", "auto_exposure", "sun_rays", "clouds", "clouds_hq", "cloud_shadows", "fog", "volumetric_fog", "volfog_dist"]],
 	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "msaa", "fxaa", "taa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
 	["Vitesse", ["speed_feel", "speed_fov", "speed_shake", "speed_zoom", "speed_wind"]],
 	["Décor", ["props", "rocks_detail", "veg_trees", "veg_mass", "veg_bush", "veg_oyat", "veg_debris", "rocks_coast", "shore_blocks"]],
@@ -1803,6 +1803,16 @@ func _tab_graphismes(c: VBoxContainer) -> void:
 					_syncers.append(func() -> void:
 						if is_instance_valid(dl):
 							dl.text = tr(Looks.DESCS[clampi(int(_getv("look", 0)), 0, Looks.DESCS.size() - 1)]))
+				"volfog_dist":
+					var fs := _slider(c, lbl, k, 20.0, 220.0, 10.0, func(x: float) -> String: return "%d m" % roundi(x))
+					# grisé tant que le brouillard volumétrique est coupé
+					var gray := func() -> void:
+						if is_instance_valid(fs):
+							var on := bool(_getv("volumetric_fog", false))
+							fs.editable = on
+							fs.modulate.a = 1.0 if on else 0.35
+					gray.call()
+					_syncers.append(gray)
 				"img_brightness":
 					_slider(c, lbl, k, 0.7, 1.4, 0.05, _pct)
 				"img_contrast":

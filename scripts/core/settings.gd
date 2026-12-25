@@ -103,6 +103,7 @@ var q := {
 	"rig_reflect": true,        # reflet de la voile et du rider dans l'eau
 	"fog": true,
 	"volumetric_fog": false,
+	"volfog_dist": 220.0,       # distance couverte par le brouillard volumétrique (m), 20 à 220
 	"shadows": true,
 	"ssao": false,
 	"glow": true,
