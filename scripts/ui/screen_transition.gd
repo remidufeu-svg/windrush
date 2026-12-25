@@ -1,12 +1,13 @@
 class_name ScreenTransition
 extends CanvasLayer
 ## Transition d'écran commune, dans le langage de l'ouverture de la carte : l'écran se floute,
-## se désature et passe au bleu nuit en reculant légèrement, le changement se fait à couvert,
+## se désature et passe au bleu du chargement en reculant légèrement, le changement se fait à couvert,
 ## puis le nouvel écran est découvert par un balayage diagonal lumineux ; aberration très
 ## légère au plus fort. Les éléments du nouvel écran peuvent glisser en décalé (stagger).
 ##
 ## ScreenTransition.run(func(): ..., {"light": true})  # light : sous-panneaux, pause
 ## ScreenTransition.stagger([boutons...])
+## Lancement d'un mode : l'écran reste couvert tant que hold (posé par main.gd) n'a pas répondu 1.
 ## Au repos : calque caché, aucun traitement par image.
 
 ## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
@@ -19,11 +20,22 @@ const LIGHT_IN_S := 0.32
 const OPEN_S := 0.55       # carte : ouverture
 const CLOSE_S := 0.36      # carte : fermeture
 
+## remi 25 déc. : l'écran couvert était blanc pendant le chargement d'un mode ; même bleu que LoadingScreen
+const TINT := LoadingScreen.BLUE
+const TINT_LIGHT := Color(0.93, 0.94, 0.95)
+const GLOW := Color(0.45, 0.66, 1.0)
+const LOAD_AFTER_S := 0.25   # la barre n'apparaît que si l'attente dure
+
+## Avancement 0..1 de ce qui se prépare à couvert, 1 = prêt. Appelé à chaque image de l'attente.
+static var hold := Callable()
+
 static var _inst: ScreenTransition = null
 
 var _rect: ColorRect
 var _mat: ShaderMaterial
-var _phase := 0            # 0 repos, 1 sortie, 2 entrée
+var _phase := 0            # 0 repos, 1 sortie, 2 entrée, 3 attente à couvert
+var _hold_t := 0.0
+var _load: LoadingScreen
 var _cover := 0.0
 var _reveal := 0.0
 var _light := false
@@ -38,6 +50,10 @@ static func ease_out(x: float) -> float:
 
 static func busy() -> bool:
 	return _inst != null and is_instance_valid(_inst) and _inst._phase != 0
+
+## Vrai pendant l'attente à couvert : la partie est posée mais ne doit pas encore tourner.
+static func holding() -> bool:
+	return _inst != null and is_instance_valid(_inst) and _inst._phase == 3
 
 ## Joue la sortie, appelle change à couvert, puis joue l'entrée. Sans transition disponible,
 ## ou appelé pendant un changement déjà à couvert, change est appelé tout de suite.
@@ -85,9 +101,12 @@ func _start(change: Callable, opts: Dictionary) -> void:
 	if _phase == 2:
 		# pendant l'entrée : on recouvre à partir de ce qui est déjà découvert
 		_cover = clampf(1.0 - ease_out(_reveal), 0.0, 1.0)
+	elif _phase == 3:
+		_cover = 1.0   # déjà couvert
+		_hide_load()
 	else:
 		_cover = 0.0
-	_light = bool(opts.get("light", false))
+	_light = bool(opts.get("light", false)) and _phase != 3
 	_changes = [change]
 	_reveal = 0.0
 	_phase = 1
@@ -104,8 +123,17 @@ func _process(delta: float) -> void:
 			if not _light:
 				UI_SFX.play("open")
 			_do_changes()
-			_phase = 2
+			_phase = 3 if not _light and hold.is_valid() else 2
+			_hold_t = 0.0
 			_reveal = 0.0
+	elif _phase == 3:
+		_hold_t += dt
+		var k: float = hold.call() if hold.is_valid() else 1.0
+		if k >= 1.0:
+			_hide_load()
+			_phase = 2
+		elif _hold_t > LOAD_AFTER_S:
+			_show_load(k)
 	elif _phase == 2:
 		_reveal = minf(1.0, _reveal + dt / (LIGHT_IN_S if _light else IN_S))
 		if _reveal >= 1.0:
@@ -115,6 +143,24 @@ func _process(delta: float) -> void:
 			set_process(false)
 			return
 	_push()
+
+func _show_load(k: float) -> void:
+	if _load == null:
+		_load = LoadingScreen.new()
+		_load.quiet = true
+		_load.modulate.a = 0.0
+		add_child(_load)
+		_load.create_tween().tween_property(_load, "modulate:a", 1.0, 0.15)
+	_load.set_step(k, "")
+
+func _hide_load() -> void:
+	if _load == null:
+		return
+	var l := _load
+	_load = null
+	var tw := l.create_tween()
+	tw.tween_property(l, "modulate:a", 0.0, 0.15)
+	tw.tween_callback(l.queue_free)
 
 func _do_changes() -> void:
 	var list := _changes.duplicate()
@@ -131,7 +177,9 @@ func _push() -> void:
 		c = smoothstep(0.0, 1.0, _cover)
 	_mat.set_shader_parameter("cover", c)
 	_mat.set_shader_parameter("reveal", ease_out(_reveal) if _phase == 2 else 0.0)
-	_mat.set_shader_parameter("darken", 0.4 if _light else 0.72)
+	_mat.set_shader_parameter("darken", 0.4 if _light else 1.0)
+	_mat.set_shader_parameter("tint", TINT_LIGHT if _light else TINT)
+	_mat.set_shader_parameter("glow_col", Color.WHITE if _light else GLOW)
 	_mat.set_shader_parameter("zoom", 0.0 if _light else 0.035)
 	_mat.set_shader_parameter("time", _time)
 
