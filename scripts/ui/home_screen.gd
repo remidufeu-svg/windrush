@@ -608,11 +608,11 @@ class _MosaicTile extends Button:
 				var sh := PackedVector2Array([Vector2(x0 + band * 0.5, 0), Vector2(x0 + band * 1.5, 0), Vector2(x0 + band, h), Vector2(x0, h)])
 				for poly in Geometry2D.intersect_polygons(sh, pts):
 					draw_colored_polygon(poly, Color(1, 1, 1, 0.16 * _hot))
-			# voiles qui filent vers la droite au survol : une en SOLO, trois en MULTIJOUEUR
-			var n := 1 if label == "Solo" else 3
+			# voiles qui filent vers la droite au survol : une en SOLO, deux en MULTIJOUEUR
+			var n := 1 if label == "Solo" else 2
 			for i in n:
 				var sh2 := h * (0.74 - 0.13 * float(i))
-				var sx := _edge(h * 0.5) + w - 156.0 * sc - float(i) * 62.0 * sc + _hot * (16.0 - 4.0 * float(i)) * sc
+				var sx := _edge(h * 0.5) + w - 156.0 * sc - float(i) * 76.0 * sc + _hot * (16.0 - 4.0 * float(i)) * sc
 				draw_texture_rect(SAIL, Rect2(sx, h * 0.87 - sh2, sh2, sh2), false, Color(1, 1, 1, 0.34 - 0.09 * float(i) + 0.2 * _hot))
 			var fs := int(h * 0.5)
 			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 34.0 * sc, h * 0.5), tr(label).to_upper(), fs, Color.WHITE)
