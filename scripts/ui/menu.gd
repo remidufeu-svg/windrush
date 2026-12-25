@@ -1263,6 +1263,12 @@ func _open_map_tune() -> void:
 	if m != null and m.has_method("open_map_tune"):
 		m.call("open_map_tune", true)
 
+## Caméra libre de debug, aussi sur Ctrl+T ou F7 en jeu.
+func _open_free_cam() -> void:
+	var m := _main()
+	if m != null and m.has_method("open_free_cam"):
+		m.call("open_free_cam", true)
+
 func _start_tuto() -> void:
 	var m := _main()
 	if m == null or not m.has_method("start_tutorial"):
@@ -1704,6 +1710,15 @@ func _tab_debug(c: VBoxContainer) -> void:
 		if is_instance_valid(_tune_btn):
 			var m := _main()
 			_tune_btn.disabled = m == null or str(m.get("mode")) in ["menu", "setup"])
+	_sec(c, "Caméra libre")
+	_note(c, "Se balader dans toute la map, jeu en pause ou en marche (Ctrl+T ou F7 en jeu).")
+	var fc_btn := _button("Ouvrir la caméra libre", _open_free_cam)
+	fc_btn.custom_minimum_size.x = _p(380)
+	c.add_child(fc_btn)
+	_syncers.append(func() -> void:
+		if is_instance_valid(fc_btn):
+			var m := _main()
+			fc_btn.disabled = m == null or str(m.get("mode")) in ["menu", "setup"])
 	_sec(c, "Réglage des matériaux de la map")
 	_note(c, "Couleur, luminosité, rugosité et reflets du sable, des rochers, de chaque arbre et de chaque plante, avec une caméra libre (Ctrl+M en jeu).")
 	var mt_btn := _button("Ouvrir le réglage des matériaux", _open_map_tune)

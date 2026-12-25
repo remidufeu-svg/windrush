@@ -39,6 +39,7 @@ const FIXED := [
 	["Ctrl + K  /  F6", "Ciné Studio"],
 	["Ctrl + J  /  F4", "Mode réglage"],
 	["Ctrl + P", "Mode photo"],
+	["Ctrl + T  /  F7", "Caméra libre (debug)"],
 	["Ctrl + M", "Réglage des matériaux de la map"],
 	["F11  /  Alt + Entrée", "Plein écran"],
 	["Entrée (maintenir)", "Passer une étape du tutoriel"],
