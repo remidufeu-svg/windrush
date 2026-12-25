@@ -913,23 +913,22 @@ func _draw_wind(vp: Vector2) -> void:
 	_t(c + Vector2(0, R * 0.62 + _p(6)), "%d nds" % roundi(tw0), 13, WHITE_DIM, 0, 2)
 	_wind_bottom = c.y - R - _p(56)
 
-## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « OCS ».
-func _draw_flag_x(c: Vector2) -> void:
+## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « DÉPART VOLÉ ».
+## Bref (FALSE_START_S) : la consigne et la distance sont portées par le repère de la ligne.
+func _draw_flag_x(c: Vector2, fade: float) -> void:
 	var w := _p(62)
 	var h := _p(42)
 	var wav := sin(_time * 9.0) * _p(2.5)
 	var r := Rect2(c - Vector2(w * 0.5, h * 0.5), Vector2(w, h))
-	var a := 0.75 + 0.25 * sin(_time * 6.0)
-	draw_rect(r.grow(_p(2)), Color(SHADE, 0.6))
+	var a := (0.75 + 0.25 * sin(_time * 6.0)) * fade
+	draw_rect(r.grow(_p(2)), Color(SHADE, 0.6 * fade))
 	var pts := PackedVector2Array([r.position, r.position + Vector2(w, wav), r.end + Vector2(0, wav), r.position + Vector2(0, h)])
 	draw_colored_polygon(pts, Color(1, 1, 1, a))
 	var bw := h * 0.22
 	draw_rect(Rect2(Vector2(c.x - bw * 0.5, r.position.y + wav * 0.5), Vector2(bw, h)), Color(0.08, 0.2, 0.62, a))
 	draw_rect(Rect2(Vector2(r.position.x, c.y - bw * 0.5 + wav * 0.5), Vector2(w, bw)), Color(0.08, 0.2, 0.62, a))
-	_ln(Vector2(r.position.x - _p(4), r.position.y - _p(6)), Vector2(r.position.x - _p(4), r.end.y + _p(16)), WHITE_DIM, 2.0)
-	# départ volé : on doit repasser derrière la ligne avant de pouvoir partir
-	_t(Vector2(c.x, r.end.y + _p(36)), "DÉPART VOLÉ", 30, WHITE, 0, 3, true)
-	_t(Vector2(c.x, r.end.y + _p(60)), "REPASSEZ LA LIGNE", 16, Color(WHITE, 0.6 + 0.4 * absf(sin(_time * 4.0))), 0, 1)
+	_ln(Vector2(r.position.x - _p(4), r.position.y - _p(6)), Vector2(r.position.x - _p(4), r.end.y + _p(16)), Color(WHITE_DIM, WHITE_DIM.a * fade), 2.0)
+	_t(Vector2(c.x, r.end.y + _p(36)), "DÉPART VOLÉ", 30, Color(WHITE, fade), 0, 3, true)
 
 # --- Cercle d'action : ce qu'il faut faire maintenant ---------------------------
 
@@ -953,14 +952,11 @@ func _race_prompt() -> Dictionary:
 		return {}
 	var ph := str(race.get("phase", ""))
 	var ls := float(race.get("line_side", -1.0))
-	if ph == "ocs":
-		return {"id": "ocs", "action": "", "text": "Repassez la ligne : %d m" % ceili(maxf(ls, 0.0)),
-				"fill": clampf(1.0 - ls / 40.0, 0.0, 1.0), "urgent": true}
 	if ph == "prep" and ls > 0.0:
 		var cd := float(race.get("countdown_s", 0.0))
 		return {"id": "over", "action": "", "text": "Au-delà de la ligne : %d m" % ceili(ls),
 				"fill": clampf(1.0 - cd / 45.0, 0.0, 1.0), "urgent": cd < 15.0}
-	if ph == "finished" or ph == "prep":
+	if ph == "finished" or ph == "prep" or ph == "ocs":
 		return {}
 	var pos3 = _d.get("pos", null)
 	if not (pos3 is Vector3):
@@ -981,7 +977,7 @@ func _race_prompt() -> Dictionary:
 func _draw_prompt(vp: Vector2) -> void:
 	var pr = _d.get("prompt", {})
 	var rp := _race_prompt()
-	if not (pr is Dictionary) or pr.is_empty() or str(rp.get("id", "")) in ["ocs", "over", "mark_wrong"]:
+	if not (pr is Dictionary) or pr.is_empty() or str(rp.get("id", "")) in ["over", "mark_wrong"]:
 		pr = rp
 	if not hold_override.is_empty():
 		pr = hold_override
@@ -1308,8 +1304,6 @@ func _draw_race(pos: Vector2, race: Dictionary) -> float:
 	if field > 1 and phase != "prep":
 		var rk := int(race.get("rank", 0))
 		_t(Vector2(x + bw + _p(18), y), ("1er" if rk == 1 else "%de" % rk) + " / %d" % field, 22, WHITE_DIM, -1, 1)
-	if phase == "ocs":
-		_draw_flag_x(Vector2(get_viewport_rect().size.x * 0.5, _p(MARGIN) + _p(96)))
 	var st := ""
 	var scol := WHITE_DIM
 	var legs := int(race.get("legs", 0))
@@ -1320,9 +1314,6 @@ func _draw_race(pos: Vector2, race: Dictionary) -> float:
 			if float(race.get("line_side", -1.0)) > 0.0:
 				st = "au-delà de la ligne"
 				scol = Color(WHITE, 0.55 + 0.45 * absf(sin(_time * 6.0)))
-		"ocs":
-			st = "repassez la ligne"
-			scol = Color(WHITE, 0.55 + 0.45 * absf(sin(_time * 6.0)))
 		"racing":
 			if legs > 0 and leg >= 1:
 				st = "bord %d / %d" % [mini(leg, legs), legs]
@@ -1736,7 +1727,11 @@ func _draw_fall_msg(vp: Vector2) -> void:
 
 func _draw_notifs(vp: Vector2) -> void:
 	var y := _p(MARGIN) + _p(20)
+	var race = _d.get("race", {})
+	var false_start: bool = race is Dictionary and str(race.get("phase", "")) == "ocs"
 	for n in _notifs:
+		if false_start and str(n.text) == "DÉPART VOLÉ":
+			continue   # déjà écrit sous le pavillon
 		var t: float = n.t
 		var kind: String = n.kind
 		var appear := clampf(t / 0.2, 0.0, 1.0)
@@ -1855,6 +1850,7 @@ func _hud_camera() -> Camera3D:
 ## Texte de la prochaine marque : affiché MARK_TEXT_S secondes à chaque changement de marque,
 ## puis seul un petit triangle reste au-dessus de la bouée.
 const MARK_TEXT_S := 4.0
+const FALSE_START_S := 2.5   # pavillon « DÉPART VOLÉ », puis seul le repère de la ligne reste
 var _mark_key := ""
 var _mark_t0 := -100.0
 var _tag_a := 1.0
@@ -1876,6 +1872,9 @@ func _draw_mark_pointer() -> void:
 	_tag_a = 1.0 - clampf((age - MARK_TEXT_S) / 0.6, 0.0, 1.0)
 	if str(race.get("phase", "")) == "ocs":
 		_tag_a = 1.0   # départ anticipé : le message reste tant qu'il n'est pas réglé
+		var fade := 1.0 - clampf((age - FALSE_START_S) / 0.5, 0.0, 1.0)
+		if fade > 0.01:
+			_draw_flag_x(Vector2(size.x * 0.5, _p(MARGIN) + _p(96)), fade)
 	var vp := size
 	if str(race.get("phase", "")) == "finished":
 		_draw_race_end(vp, race)
@@ -1907,7 +1906,8 @@ func _draw_mark_pointer() -> void:
 			var ph := str(race.get("phase", ""))
 			var l2 := "DÉPART · " + dtxt
 			if ph == "ocs":
-				l2 = "REPASSEZ LA LIGNE"
+				# seule consigne du départ volé : distance à remonter jusqu'à la ligne
+				l2 = "REPASSEZ LA LIGNE · %d M" % ceili(maxf(float(race.get("line_side", 0.0)), 0.0))
 			_draw_mark_tag(cam, vp, race.next_xz, l2, 0, true, false)
 
 ## Point écran d'un point du monde ; hors champ ou derrière : null.

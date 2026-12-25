@@ -602,7 +602,7 @@ const D := {
 	"TOUS LES DÉFIS · +%d FINS": "ALL CHALLENGES · +%d FINS",
 	"choquez": "sheet out",
 	"REPASSEZ LA LIGNE": "RECROSS THE LINE",
-	"Repassez la ligne : %d m": "Recross the line: %d m",
+	"REPASSEZ LA LIGNE · %d M": "RECROSS THE LINE · %d M",
 	"Au-delà de la ligne : %d m": "Over the line: %d m",
 	"Mauvais côté : bouée à droite": "Wrong side: buoy to starboard",
 	"Mauvais côté : bouée à gauche": "Wrong side: buoy to port",
