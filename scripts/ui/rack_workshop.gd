@@ -13,8 +13,9 @@ signal studio
 const Shop := preload("res://scripts/core/shop.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 
-## Onglet de CUSTOMISER par modèle (ids de CustomPage : 0 voile, 2 foil, 3 planche de vague).
-const BOARD_TAB := {"wave": 3, "foil": 2}
+## Onglet de CUSTOMISER par modèle (ids de CustomPage : 0 voile, 2 foil, 3 planche de vague, 6 à 8
+## planches de slalom et freeride, voir CustomPage.DECK_TABS).
+const BOARD_TAB := {"wave": 3, "foil": 2, "slalom": 6, "rocket": 7, "bernard": 8}
 const SAIL_TAB := 0
 ## Taille d'affichage de chaque voile quand ce n'est pas la voile équipée (m²).
 const SAIL_SHOW := {"slalom": 6.3, "race": 7.8, "rafale": 7.3, "foil": 6.8, "wave": 4.7}

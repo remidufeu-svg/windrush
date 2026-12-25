@@ -1948,6 +1948,18 @@ const D := {
 	"Aléatoire": "Random",
 	# atelier CUSTOM, onglet WAVE (planche de vague TRIOTONE TRIDENT)
 	"PLANCHE DE VAGUE": "WAVE BOARD",
+	# atelier CUSTOM, onglet PLANCHE (slalom et freeride, deck_design.gd)
+	"NEZ": "NOSE",
+	"BANDE DU MILIEU": "MIDDLE BAND",
+	"ARRIÈRE": "REAR",
+	"BANDES": "STRIPES",
+	"PEINTURE CLAIRE": "LIGHT PAINT",
+	"PEINTURE FONCÉE": "DARK PAINT",
+	"LISERÉS ET HEXAGONES": "PINSTRIPES AND HEXAGONS",
+	"LISERÉS ET COURBES": "PINSTRIPES AND CONTOUR LINES",
+	"LETTRAGE DE LA CARÈNE": "BOTTOM LETTERING",
+	"PADS AVANT": "FRONT PADS",
+	"PATCH DES STRAPS": "STRAP PATCHES",
 	"Carène": "Bottom",
 	"Pads et straps": "Pads & straps",
 	"COULEUR DU PONT": "DECK COLOUR",
