@@ -184,6 +184,35 @@ func add_splash(x: float, z: float, force: float) -> void:
 	_splash_i = (_splash_i + 1) % _splashes.size()
 	mat.set_shader_parameter("splashes", _splashes)
 
+## Impact d'un dauphin : cratère, ronds dans l'eau (relief) et tache d'écume. 8 à la fois, à part des
+## deux taches du rider ; ring_box évite tout calcul dans le shader loin des impacts ou sans impact.
+const RING_LIFE := 9.0
+var _rings: Array[Vector4] = []
+
+func add_ring_splash(x: float, z: float, force: float) -> void:
+	_rings.append(Vector4(x, z, _t, clampf(force, 0.0, 1.0)))
+	if _rings.size() > 8:
+		_rings.pop_front()
+	_write_rings()
+
+func clear_rings() -> void:
+	_rings.clear()
+	_write_rings()
+
+func _write_rings() -> void:
+	var c := Vector2.ZERO
+	var a := PackedVector4Array()
+	for r in _rings:
+		c += Vector2(r.x, r.y) / float(_rings.size())
+		a.append(r)
+	var rad := 0.0
+	for r in _rings:
+		rad = maxf(rad, c.distance_to(Vector2(r.x, r.y)) + 22.0)   # 22 m : portée du train de vagues
+	while a.size() < 8:
+		a.append(Vector4.ZERO)
+	mat.set_shader_parameter("ring_sp", a)
+	mat.set_shader_parameter("ring_box", Vector4(c.x, c.y, rad, _rings.size()))
+
 ## Sillage de la planche : points de la trace (x, z, âge, force), le plus récent en premier.
 func set_wake(pts: PackedVector4Array) -> void:
 	var a := pts.duplicate()
@@ -311,6 +340,9 @@ func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 	# des vagues, chaque saut de 2 m faisait sauter toute la mer (impression de mer à 2 fps)
 	global_position = Vector3(cam_pos.x, 0.0, cam_pos.z)
 	_t = t
+	if not _rings.is_empty() and (t - _rings[0].z > RING_LIFE or t < _rings[0].z):
+		_rings.pop_front()
+		_write_rings()
 	mat.set_shader_parameter("time_s", t)
 	mat.set_shader_parameter("cam_center", cam_pos)
 	mat.set_shader_parameter("gust_offset", wind.offset())
