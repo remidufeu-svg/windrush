@@ -9,6 +9,7 @@ extends RefCounted
 ##   plusieurs figures de style dans le même saut : 150 par figure
 ##   passage en saut entre les pales d'une éolienne : 400, pale frôlée (< 1,5 m) : 600
 ##   combo (figures enchaînées) : +50 % par cran, jusqu'à x3
+##   chute ordinaire : -50 (Windsurfer.FALL_FINS)
 
 const SAVE_PATH := "user://wallet.cfg"
 const BASE := 150
@@ -69,7 +70,7 @@ static func add(n: int) -> void:
 	total += n
 	_save()
 
-## Perte (mort sur impact violent) : jamais en dessous de 0. Renvoie ce qui a vraiment été retiré.
+## Perte (chute, ou mort sur impact violent) : jamais en dessous de 0. Renvoie ce qui a vraiment été retiré.
 static func lose(n: int) -> int:
 	if suspended:
 		return 0

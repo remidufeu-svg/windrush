@@ -17,6 +17,7 @@ signal notify(text: String, kind: String)
 signal sound(name: String)
 signal died(reason: String)
 signal killed(reason: String, lost: int, gear: int)  # mort sur impact violent (joueur) : gear 0 rien, 1 casque, 2 gilet, 3 les deux
+signal fell_fins(lost: int)  # chute ordinaire (joueur) : FINS vraiment retirés
 signal surge(amount: float)  # coup d'accélérateur : FOV qui s'ouvre, vibration
 signal feel(amount: float)   # à-coup ressenti (voile qui se tend) : petite secousse caméra
 
@@ -1854,6 +1855,7 @@ const HELMET_K := 0.78      # le casque encaisse : l'impact compte 22 % de moins
 const VEST_K := 0.85        # le gilet impact : 15 % de moins
 const DEATH_FINS_MIN := 1500
 const DEATH_FINS_PCT := 0.35
+const FALL_FINS := 50        # FINS perdus à chaque chute ordinaire (une figure simple en rapporte 150)
 var _dead := false
 
 ## Vrai si ce choc tue le joueur : chute en catapulte, perte de FINS (réduite par le casque et
@@ -1886,6 +1888,21 @@ func _lethal(impact: float, msg: String) -> bool:
 	_fall("catapult", msg)
 	killed.emit(msg, lost, (1 if helmet else 0) + (2 if vest else 0))
 	return true
+
+## Chute ordinaire du joueur : petite perte de FINS, jamais sous 0. Rien pendant un tutoriel, en écran
+## partagé (solde non affiché) ni en plus de la perte d'une mort.
+func _fall_fee() -> void:
+	if ai != null or _dead or main == null:
+		return
+	var sp = main.get("split")
+	if sp != null and sp.active:
+		return
+	var tu = main.get("tuto")
+	if tu != null and tu.active:
+		return
+	var lost := Wallet.lose(FALL_FINS)
+	if lost > 0:
+		fell_fins.emit(lost)
 
 func hit_obstacle(msg: String, kind := "catapult") -> void:
 	if state == S.FALL or state == S.WATER:
@@ -2600,6 +2617,7 @@ func _fall(kind: String, msg: String) -> void:
 		fly_v = Vector3(-side * 0.15, 0.0, -1.0).normalized() * pre_speed * 0.35 + Vector3(0.0, 1.1 + pre_speed * 0.04, 0.0)
 		_fly_landed = false
 	notify.emit(msg, "bad")
+	_fall_fee()
 	_fall_vib_start(kind, pre_speed)
 	sound.emit("catapult" if kind == "catapult" else "splash_big")
 	_splash_at(pos, clampf(pre_speed / 9.0, 0.3, 1.0) * (1.0 if kind == "catapult" else 0.85))
