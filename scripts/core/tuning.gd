@@ -260,7 +260,25 @@ const WING_PARAMS := [
 	["b_lean", "Buste penché au vent", -30.0, 60.0, 0.5, "°"],
 	["b_lean_speed", "En plus avec la vitesse et la puissance", 0.0, 50.0, 0.5, "°"],
 ]
-const WING_DEFAULTS := {"w_up": 0.0, "w_fwd": 0.0, "w_out": 0.0, "w_tilt": 0.0, "w_rake": 0.0, "w_open": 0.0,
+## Wingfoil (remi 25 déc.) : position et angle de la planche sous le rider (onglet PLANCHE). Les
+## pieds restent dessus, la wing et le corps ne bougent pas ; la hauteur de vol ne change pas.
+const BOARD_PARAMS := [
+	["__", "Position de la planche", 0, 0, 0, ""],
+	["p_fwd", "Planche vers l'avant (+) / l'arrière (-)", -0.6, 0.6, 0.01, "m"],
+	["p_out", "Planche au vent (+) / sous le vent (-)", -0.5, 0.5, 0.01, "m"],
+	["p_up", "Planche plus haute (+) / plus basse (-)", -0.3, 0.3, 0.01, "m"],
+	["__", "Angle de la planche", 0, 0, 0, ""],
+	["p_roll", "Couchée au vent (+) / sous le vent (-)", -45.0, 45.0, 0.5, "°"],
+	["p_pitch", "Nez relevé (+) / baissé (-)", -30.0, 30.0, 0.5, "°"],
+	["p_yaw", "Nez tourné au vent (+) / sous le vent (-)", -45.0, 45.0, 0.5, "°"],
+	["__", "En plus avec la vitesse et la puissance", 0, 0, 0, ""],
+	["p_roll_speed", "Couchée au vent en plus", -30.0, 30.0, 0.5, "°"],
+	["p_pitch_speed", "Nez relevé en plus", -20.0, 20.0, 0.5, "°"],
+]
+## La planche est rangée avec la wing (même bloc « wing » du fichier, clés p_*).
+const WING_DEFAULTS := {"p_fwd": 0.0, "p_out": 0.0, "p_up": 0.0, "p_roll": 0.0, "p_pitch": 0.0, "p_yaw": 0.0,
+	"p_roll_speed": 0.0, "p_pitch_speed": 0.0,
+	"w_up": 0.0, "w_fwd": 0.0, "w_out": 0.0, "w_tilt": 0.0, "w_rake": 0.0, "w_open": 0.0,
 	"f_back": 0.0, "f_out": 0.0, "b_out": 0.15, "b_out_speed": 0.15, "b_back": 0.05, "b_low": 0.16, "b_lean": 4.0, "b_lean_speed": 10.0}
 static var wing := {}
 ## Deux poses : à basse vitesse (debout) et au planing (au harnais). Le jeu passe de l'une à
@@ -740,9 +758,12 @@ static func set_wing(key: String, v: float) -> void:
 		wing[key] = v
 		revision += 1
 
-static func reset_wing() -> void:
+## Remet au code les réglages de la liste donnée (WING_PARAMS ou BOARD_PARAMS).
+static func reset_wing(params: Array = WING_PARAMS) -> void:
 	ensure()
-	wing = WING_DEFAULTS.duplicate()
+	for p in params:
+		if p[0] != "__":
+			wing[p[0]] = WING_DEFAULTS[p[0]]
 	revision += 1
 
 static func sail_of() -> Dictionary:
@@ -1167,8 +1188,8 @@ static func export_text() -> String:
 	lines.append("")
 	_export_bank(lines, "WINDSURF", cam, body, body_g, pose)
 	lines.append("")
-	lines.append("[WINGFOIL : WING]  (wing_mode.gd, position de la wing et posture)")
-	for p in WING_PARAMS:
+	lines.append("[WINGFOIL : WING ET PLANCHE]  (wing_mode.gd, position de la wing, posture, planche)")
+	for p in WING_PARAMS + BOARD_PARAMS:
 		if p[0] == "__":
 			continue
 		var v: float = wing[p[0]]

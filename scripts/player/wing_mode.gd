@@ -89,6 +89,8 @@ var _wb := Basis.IDENTITY        # orientation lissée de la wing (repère planc
 var _fh := Vector3.ZERO          # mains lissées
 var _bh := Vector3.ZERO
 var _init_vis := false
+var _pl_side := 0.0              # planche réglée en F4 : bord lissé (-1..1) et part appliquée (0..1)
+var _pl_k := 0.0
 var _snap := false   # mode réglage en pause : visuels recalés d'un coup, sans sillage ni embruns
 var _pitch_v := 0.0
 
@@ -274,6 +276,27 @@ func tick(dt: float) -> void:
 		_step(dt / n)
 	w._fall_vib_tick(dt)
 	_visuals(dt)
+
+## Planche réglée en F4 (onglet PLANCHE), dans le repère du rider : décalage puis rotation autour
+## du pont, au-dessus du mât (l'aile du foil garde sa profondeur à très peu près). Visuel seulement :
+## la physique (hauteur de vol, foil) ne la connaît pas. Effacée en douceur en chute et à l'eau.
+var _pl_off := Vector3.ZERO      # décalage seul : retiré du bassin, qui sinon suivrait les pieds
+func _board_offset(dt: float, tw: Dictionary, body_k: float) -> Transform3D:
+	var down := w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER
+	var k_t := 0.0 if down else 1.0
+	if not _init_vis:
+		_pl_side = w.side
+		_pl_k = k_t
+	else:
+		_pl_side = lerpf(_pl_side, w.side, 1.0 - exp(-6.0 * dt))
+		_pl_k = lerpf(_pl_k, k_t, 1.0 - exp(-6.0 * dt))
+	_pl_off = Vector3(_pl_side * float(tw["p_out"]), float(tw["p_up"]), -float(tw["p_fwd"])) * _pl_k
+	var roll := deg_to_rad(float(tw["p_roll"]) + float(tw["p_roll_speed"]) * body_k) * _pl_k
+	var pit := deg_to_rad(float(tw["p_pitch"]) + float(tw["p_pitch_speed"]) * body_k) * _pl_k
+	var yw := deg_to_rad(float(tw["p_yaw"])) * _pl_k
+	var b := Basis(Vector3.UP, -_pl_side * yw) * Basis(Vector3.RIGHT, pit) * Basis(Vector3.BACK, -_pl_side * roll)
+	var piv := Vector3(0.0, Gear.deck_y(0.0, Gear.WFOIL_Z), Gear.WFOIL_Z)
+	return Transform3D(b, _pl_off + piv - b * piv)
 
 func _step(dt: float) -> void:
 	var t: float = main.time_s
@@ -1168,6 +1191,11 @@ func _visuals(dt: float) -> void:
 	var ff := Vector3(fx, Gear.deck_y(fx, FRONT_Z + fz) + Gear.PAD_H, FRONT_Z + fz)
 	var bf := Vector3(fx, Gear.deck_y(fx, BACK_Z + fz) + Gear.PAD_H, BACK_Z + fz)
 	var pw := clampf(pwr, 0.0, 1.0)
+	var body_k := clampf(0.5 * spd_k + 0.5 * pw, 0.0, 1.0) * (0.5 if st == Windsurfer.S.AIR else 1.0)
+	# réglages F4 (onglet PLANCHE) : planche déplacée et inclinée, pieds dessus
+	var deck := _board_offset(dt, tw, body_k)
+	ff = deck * ff
+	bf = deck * bf
 	var aa := absf(w.awa)
 	var alpha := minf(w.sheet * 0.42, maxf(aa - 0.12, 0.0))
 	var beta := clampf(aa - alpha - 0.18, 0.05, 1.35)
@@ -1249,6 +1277,8 @@ func _visuals(dt: float) -> void:
 	# --- rider ---
 	if not _snap:
 		w._fly_update(dt)
+	if w.board != null and not w._tb_on:
+		w.board.transform = deck
 	if fig == "nohands360":
 		# le rider lâche la wing (leash au poignet) et fait un tour sur lui-même
 		var rph := -s * TAU * smoothstep(0.1, 0.9, fig_t)
@@ -1273,7 +1303,7 @@ func _visuals(dt: float) -> void:
 		if st == Windsurfer.S.AIR:
 			crouch = lerpf(0.55, 0.95, grab)
 			# grab : la main arrière lâche la wing et attrape le rail au vent
-			bh_pose = _bh.lerp(Vector3(s * 0.2, Gear.deck_y(0.0, 0.62) + 0.06, 0.62), grab)
+			bh_pose = _bh.lerp(deck * Vector3(s * 0.2, Gear.deck_y(0.0, 0.62) + 0.06, 0.62), grab)
 		var front := ff
 		var back := bf
 		var fh_pose := _fh
@@ -1295,11 +1325,11 @@ func _visuals(dt: float) -> void:
 			# changement de pieds : le pied arrière passe devant
 			var k := clampf(man_t / 0.8, 0.0, 1.0) if not man_done else 1.0
 			front = ff.lerp(bf, 0.5 * sin(k * PI))
-		var body_k := clampf(0.5 * spd_k + 0.5 * pw, 0.0, 1.0) * (0.5 if st == Windsurfer.S.AIR else 1.0)
 		w.rider.update_pose({
 			"side": s,
 			"front_foot": front,
 			"back_foot": back,
+			"deck": deck,
 			"front_hand": fh_pose,
 			"back_hand": bh_pose,
 			"man": "",
@@ -1314,7 +1344,7 @@ func _visuals(dt: float) -> void:
 			"crouch": crouch,
 			"back_lean": 0.18 * pw,
 			# corps sorti au vent avec la vitesse et la puissance (remi 14 déc.), réglable en F4
-			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k), -float(tw.get("b_low", 0.0)), float(tw["b_back"])) * (1.0 - 0.7 * flag),
+			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k), -float(tw.get("b_low", 0.0)), float(tw["b_back"])) * (1.0 - 0.7 * flag) - _pl_off,
 			"torso_add": deg_to_rad(float(tw["b_lean"]) + float(tw["b_lean_speed"]) * body_k) * (1.0 - 0.7 * flag),
 			"absorb": 0.0,
 			"shake_y": 0.0,
