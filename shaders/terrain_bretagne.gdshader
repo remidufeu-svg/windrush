@@ -40,13 +40,6 @@ uniform sampler2D tex_wet : source_color, filter_linear_mipmap_anisotropic, repe
 
 uniform sampler2D bio_tex : filter_linear_mipmap, repeat_disable;
 uniform float vol = 0.0;
-// chemins et cours des hameaux (scripts/world/bretagne/hameaux.gd) : r proximité de l'axe, g sol foulé
-uniform bool chem_on = false;
-uniform sampler2D chem_tex : filter_linear_mipmap, repeat_disable;
-uniform vec4 chem_vue0 = vec4(0.0, 0.0, 1.0, 1.0);
-uniform vec4 chem_vue1 = vec4(0.0, 0.0, 1.0, 1.0);
-uniform vec4 chem_uv0 = vec4(0.0);
-uniform vec4 chem_uv1 = vec4(0.0);
 uniform vec3 roc_rose : source_color = vec3(0.79, 0.61, 0.51);
 uniform vec3 roc_penhir : source_color = vec3(0.66, 0.64, 0.60);
 uniform vec3 roc_raz : source_color = vec3(0.52, 0.43, 0.34);
@@ -62,6 +55,13 @@ uniform vec3 lan_penhir = vec3(1.42, 1.28, 0.98);   // herbe rase jaunie
 uniform vec3 lan_raz = vec3(1.04, 0.90, 0.80);      // bruyère
 uniform vec3 lan_gris = vec3(0.82, 0.96, 1.06);     // lande gris-vert
 uniform float time_s = 0.0;
+// chemins et cours des hameaux (scripts/world/bretagne/hameaux.gd) : r proximité de l'axe, g sol foulé
+uniform bool chem_on = false;
+uniform sampler2D chem_tex : filter_linear_mipmap, repeat_disable;
+uniform vec4 chem_vue0 = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec4 chem_vue1 = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec4 chem_uv0 = vec4(0.0);
+uniform vec4 chem_uv1 = vec4(0.0);
 uniform float caustics_on = 1.0;
 uniform vec3 sun_dir = vec3(0.4, 0.7, 0.5);
 uniform float deep_cut = -1000.0;
