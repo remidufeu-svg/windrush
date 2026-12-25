@@ -327,10 +327,22 @@ func apply_audio() -> void:
 	var mu := AudioServer.get_bus_index("Musique")
 	if mu != -1:
 		AudioServer.set_bus_volume_db(mu, -2.0 + linear_to_db(maxf(vol_music, 0.0001)))
-	for b in ["Effets", "Vent", "Interface"]:
+	for b in ["Effets", "Interface"]:
 		var i := AudioServer.get_bus_index(b)
 		if i != -1:
 			AudioServer.set_bus_volume_db(i, linear_to_db(maxf(vol_sfx, 0.0001)))
+	# mer et vent (le bus Vent passe par Ambiance) : sfx.gd repose le volume de ce bus à chaque image, le curseur agit
+	# donc par un gain à part
+	var am := AudioServer.get_bus_index("Ambiance")
+	if am != -1:
+		var amp: AudioEffectAmplify = null
+		for k in AudioServer.get_bus_effect_count(am):
+			if AudioServer.get_bus_effect(am, k) is AudioEffectAmplify:
+				amp = AudioServer.get_bus_effect(am, k)
+		if amp == null:
+			amp = AudioEffectAmplify.new()
+			AudioServer.add_bus_effect(am, amp)
+		amp.volume_db = linear_to_db(maxf(vol_sfx, 0.0001))
 
 ## Debug : coupe tout ce qui coûte (vsync aussi, pour voir les vrais fps).
 func cut_all() -> void:

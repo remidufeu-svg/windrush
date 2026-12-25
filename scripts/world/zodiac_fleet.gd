@@ -13,8 +13,7 @@ extends Node3D
 ##    s'élargissent et s'éteignent avec l'âge. ZodiacFleet.bump(x, z) renvoie (hauteur, pente x, pente z) : WaveField.sample()
 ##    l'ajoute, donc le joueur, la caméra et les IA flottent sur ce relief. Le ruban visuel (zodiac_wake.gdshader) recalcule
 ##    les mêmes gaussiennes dans son vertex shader.
-##  - Son : moteur (boucle synthétisée, régime selon la vitesse, monte en l'air), clapotis de coque, claquements et réceptions,
-##    tout en 3D avec un Doppler léger.
+##  - Son : scripts/audio/zodiac_sound.gd (moteur selon le régime, eau sous la coque, claquements), en 3D sur le bus Effets.
 ##  - Apparition : menu debug (spawn_ahead) et en naturel (patrouilles aléatoires loin de la côte, des rochers et du joueur).
 
 const RibPath := "res://scripts/world/rib_zodiac.gd"
@@ -55,7 +54,6 @@ const Z_BOW := -2.2
 const Z_MID := 0.2
 const Z_STERN := 2.0
 const SEA_RIDE := 0.07          # m : la coque touche l'eau quand elle passe sous mer + 0,07
-const ENGINE_SR := 22050
 
 ## Réglages à la main (tests) : multiplient la hauteur du sillage et la vitesse de croisière.
 static var wake_gain := 1.0
@@ -135,10 +133,7 @@ class ZBoat extends RefCounted:
 	var bz0 := 0.0
 	var bz1 := 0.0
 	# sons
-	var a_eng: AudioStreamPlayer3D
-	var a_hiss: AudioStreamPlayer3D
-	var a_slap: Array = []
-	var a_i := 0
+	var snd: ZodiacSound
 	# embruns
 	var em_sheet: Array = []     # GPUParticles3D en continu (nappes)
 	var em_drop: Array = []
@@ -157,10 +152,6 @@ var _noise: Texture2D = null
 var _wake_shader: Shader = null
 var _rng := RandomNumberGenerator.new()
 var _fx: Node3D = null            # fabrique de particules (SprayFX)
-var _slaps: Array = []
-var _eng_stream: AudioStreamWAV = null
-var _hiss_stream: AudioStreamWAV = null
-var _bus := "Master"
 var _enabled := true
 var _rib_script: Script = null
 var _shown := true
@@ -179,8 +170,6 @@ func setup(m) -> void:
 		_wake_shader = load(WakeShader)
 	if ResourceLoader.exists(NoisePath):
 		_noise = load(NoisePath)
-	if AudioServer.get_bus_index("Effets") >= 0:
-		_bus = "Effets"
 	_fx = SprayScript.new()
 	add_child(_fx)
 
@@ -574,143 +563,18 @@ func _build_spray(b: ZBoat) -> void:
 # --- audio ----------------------------------------------------------------------------------------------------------------
 
 func _build_audio(b: ZBoat) -> void:
-	if _eng_stream == null:
-		_eng_stream = _make_engine()
-		_hiss_stream = _make_hiss()
-		for k in 4:
-			_slaps.append(_make_slap(k, k >= 2))
-	b.a_eng = _player3d(_eng_stream, 16.0, -3.0)
-	b.a_eng.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_IDLE_STEP
-	b.a_eng.position = Vector3(0.0, 0.8, 2.3)
-	b.root.add_child(b.a_eng)
-	b.a_eng.play()
-	b.a_hiss = _player3d(_hiss_stream, 9.0, -9.0)
-	b.a_hiss.position = Vector3(0.0, 0.0, 0.5)
-	b.root.add_child(b.a_hiss)
-	b.a_hiss.play()
-	for k in 3:
-		var s := _player3d(_slaps[0], 12.0, -2.0)
-		s.position = Vector3(0.0, 0.0, -0.8)
-		b.root.add_child(s)
-		b.a_slap.append(s)
-
-func _player3d(st: AudioStream, unit: float, db: float) -> AudioStreamPlayer3D:
-	var p := AudioStreamPlayer3D.new()
-	p.stream = st
-	p.bus = _bus
-	p.unit_size = unit
-	p.max_distance = 520.0
-	p.volume_db = db
-	p.attenuation_filter_cutoff_hz = 9000.0
-	p.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_IDLE_STEP
-	return p
-
-func _wav(data: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
-	var n := data.size()
-	var bytes := PackedByteArray()
-	bytes.resize(n * 2)
-	for i in n:
-		bytes.encode_s16(i * 2, int(clampf(data[i], -1.0, 1.0) * 32000.0))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = ENGINE_SR
-	w.stereo = false
-	w.data = bytes
-	if loop:
-		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		w.loop_begin = 0
-		w.loop_end = n
-	return w
-
-## Bruit périodique (boucle sans raccord) : bruit blanc filtré deux fois en cercle.
-func _noise_loop(n: int, lp: float, hp: float, seed_v: int) -> PackedFloat32Array:
-	var r := RandomNumberGenerator.new()
-	r.seed = seed_v
-	var a := PackedFloat32Array()
-	a.resize(n)
-	for i in n:
-		a[i] = r.randf() * 2.0 - 1.0
-	var y := 0.0
-	for pass_i in 2:
-		for i in n:
-			y += (a[i] - y) * lp
-			a[i] = y
-	var z := 0.0
-	for pass_i in 2:
-		for i in n:
-			z += (a[i] - z) * hp
-			a[i] = a[i] - z
-	var mx := 0.0001
-	for i in n:
-		mx = maxf(mx, absf(a[i]))
-	for i in n:
-		a[i] /= mx
-	return a
-
-## Hors-bord : 1 s en boucle, fondamentale 100 Hz (explosions), sous-harmonique, harmoniques, raclement de l'échappement
-## modulé au rythme des cylindres. pitch_scale 0,6 (ralenti) à 2,2 (plein régime).
-func _make_engine() -> AudioStreamWAV:
-	var n := ENGINE_SR
-	var r := RandomNumberGenerator.new()
-	r.seed = 4242
-	var ph: Array = []
-	for h in 14:
-		ph.append(r.randf() * TAU)
-	var nz := _noise_loop(n, 0.35, 0.02, 11)
-	var rasp := _noise_loop(n, 0.6, 0.15, 12)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	for i in n:
-		var t := float(i) / float(n)
-		var f := 0.0
-		for h in 14:
-			var k := float(h + 1)
-			f += sin(TAU * 100.0 * k * t + ph[h]) / pow(k, 0.85) * (1.0 if h < 9 else 0.5)
-		var sub := sin(TAU * 50.0 * t + 0.7) * 0.8
-		var firing := 0.62 + 0.38 * pow(0.5 + 0.5 * cos(TAU * 100.0 * t), 2.0)
-		var wob := 1.0 + 0.10 * sin(TAU * 7.0 * t) + 0.05 * sin(TAU * 13.0 * t + 1.1)
-		out[i] = ((f * 0.38 + sub * 0.55) * wob + (nz[i] * 0.4 + rasp[i] * 0.35) * firing) * 0.33
-	return _wav(out, true)
-
-## Eau qui glisse sous la coque : bruit large, boucle de 2 s.
-func _make_hiss() -> AudioStreamWAV:
-	var a := _noise_loop(ENGINE_SR * 2, 0.55, 0.01, 21)
-	for i in a.size():
-		a[i] *= 0.55
-	return _wav(a, true)
-
-## Claquement de coque : poum grave qui glisse de 150 à 55 Hz + gerbe de bruit ; big = réception plus longue.
-func _make_slap(seed_v: int, big: bool) -> AudioStreamWAV:
-	var r := RandomNumberGenerator.new()
-	r.seed = 900 + seed_v
-	var dur := 0.7 if big else 0.4
-	var n := int(ENGINE_SR * dur)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var f0 := 150.0 + r.randf() * 30.0
-	var phase := 0.0
-	var lp := 0.0
-	for i in n:
-		var t := float(i) / ENGINE_SR
-		var f := lerpf(f0, 52.0, 1.0 - exp(-t * 18.0))
-		phase += TAU * f / ENGINE_SR
-		var thump := sin(phase) * exp(-t / (0.09 if big else 0.055))
-		var w := r.randf() * 2.0 - 1.0
-		lp += (w - lp) * (0.5 if t < 0.03 else 0.28)
-		var splash := lp * exp(-t / (0.22 if big else 0.1)) * (0.9 if big else 0.7)
-		var click := w * exp(-t / 0.004) * 0.7
-		out[i] = (thump * 0.95 + splash + click) * 0.7
-	return _wav(out, false)
+	b.snd = ZodiacSound.new()
+	b.snd.name = "Son"
+	b.root.add_child(b.snd)
 
 func _slap(b: ZBoat, force: float, big: bool) -> void:
-	if b.a_slap.is_empty():
-		return
-	var s: AudioStreamPlayer3D = b.a_slap[b.a_i % b.a_slap.size()]
-	b.a_i += 1
-	s.stream = _slaps[(2 if big else 0) + _rng.randi() % 2]
-	s.volume_db = lerpf(-12.0, 2.0, clampf(force, 0.0, 1.0))
-	s.pitch_scale = _rng.randf_range(0.88, 1.12)
-	s.play()
+	if b.snd != null:
+		b.snd.slap(force, big)
+
+func _hold_audio(dt: float) -> void:
+	for b in boats:
+		if b.snd != null:
+			b.snd.hold(dt)
 
 
 # --- boucle principale --------------------------------------------------------------------------------------------------
@@ -723,14 +587,15 @@ func _process(delta: float) -> void:
 	if show != _shown:
 		_shown = show
 		visible = show
-		for b in boats:
-			_set_audio(b, show)
 	if not show:
 		if mode == "menu" or mode == "setup":
 			if not boats.is_empty():
 				clear_all()
+		_hold_audio(delta)
 		return
-	if main.get("paused") == true:
+	# pause, carte, arrêt sur image du tutoriel : les bateaux s'arrêtent et se taisent
+	if main.get("paused") == true or main.get("_tuto_hold") == true:
+		_hold_audio(delta)
 		return
 	var dt := minf(delta, 0.05)
 	var now: float = main.time_s
@@ -775,11 +640,6 @@ func _process(delta: float) -> void:
 		_update_audio(b, dt)
 	for b in to_remove:
 		_remove(b)
-
-func _set_audio(b: ZBoat, on: bool) -> void:
-	for a in [b.a_eng, b.a_hiss]:
-		if a != null:
-			a.stream_paused = not on
 
 func _spawn_natural(ppos: Vector2) -> void:
 	for tries in 14:
@@ -1261,10 +1121,13 @@ func _burst(b: ZBoat, force: float) -> void:
 		e.emitting = true
 
 func _update_audio(b: ZBoat, dt: float) -> void:
-	if b.a_eng == null:
+	if b.snd == null:
 		return
-	b.a_eng.pitch_scale = lerpf(0.62, 2.1, clampf(b.rpm, 0.0, 1.0))
-	b.a_eng.volume_db = lerpf(-8.0, 1.0, clampf(b.rpm, 0.0, 1.0)) + (2.0 if b.air else 0.0)
-	var k := clampf((b.spd - 2.0) / 12.0, 0.0, 1.0) * b.wet
-	b.a_hiss.volume_db = lerpf(-40.0, -4.0, k)
-	b.a_hiss.pitch_scale = lerpf(0.8, 1.3, k)
+	var pl = main.player
+	var cv := get_viewport().get_camera_3d()
+	var cam: Vector3 = cv.global_position if cv != null else pl.pos
+	# caméra accrochée au planchiste : elle avance avec lui ; caméra libre ou plan fixe : à l'arrêt
+	var lv: Vector3 = pl.vh if cam.distance_to(pl.pos) < 40.0 else Vector3.ZERO
+	var fwd := Vector3(-sin(b.yaw), 0.0, -cos(b.yaw))
+	var at := Vector3(b.p.x, b.y + 0.6, b.p.y) - fwd * 1.8
+	b.snd.tick(dt, at, fwd * b.spd, fwd, cam, lv, b.rpm, b.spd, b.wet)
