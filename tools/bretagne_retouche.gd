@@ -15,6 +15,7 @@ const Chapelle := preload("res://scripts/world/bretagne/chapelle_menhirs.gd")
 const LieuSemaphore := preload("res://scripts/world/bretagne/semaphore.gd")
 const Chateau := preload("res://scripts/world/bretagne/chateau.gd")
 const PierresLevees := preload("res://scripts/world/bretagne/menhirs.gd")
+const Epave := preload("res://scripts/world/bretagne/epave.gd")
 const VERSION := 1
 
 # --- Île du château : plus petite, contour et dessus irréguliers -------------------------
@@ -49,6 +50,9 @@ const PLAGE := [[1690.0, 1842.0, 25.0], [820.0, 673.0, 36.0]]
 # --- Lieux déplacés ----------------------------------------------------------------------
 const CHAPELLE_POS := Vector2(800.0, -14.0)
 const CHAPELLE_ROT := 0.0
+# épave échouée sur le haut-fond au sud du sémaphore, étrave vers l'île ; tremplin d'ouest en est
+const EPAVE_POS := Vector2(-20.0, 5.0)       # mêmes valeurs que EPAVE dans bretagne.gd
+const EPAVE_CAP := -95.0
 const MANOIR_POS := Vector2(-1312.0, -354.0)
 const MANOIR_ROT := 0.35 + PI
 
@@ -677,6 +681,10 @@ func lieux() -> Array:
 	ma.rotation.y = MANOIR_ROT
 	r.add_child(ma)
 	ob.append_array(_obst(Maisons.obstacles_liste([{"nom": "manoir", "pos": Vector2.ZERO}]), pm, MANOIR_ROT))
+	var ep := r.get_node("Epave") as Node3D
+	ep.position = Vector3(EPAVE_POS.x, 0.0, EPAVE_POS.y)
+	ep.rotation.y = deg_to_rad(EPAVE_CAP)
+	ob.append_array(_obst(Epave.obstacles(), ep.position, ep.rotation.y))
 	# menhirs retaillés, plantés dans la lande
 	var sm := func(x: float, z: float) -> float: return sol(Vector2(x + ME_POS.x, z + ME_POS.z))
 	var me := PierresLevees.build(0, sm)
@@ -703,7 +711,7 @@ func obstacles(l: Array, ajout: Array) -> Array:
 	for e in l:
 		var m: String = e[4]
 		var a: Vector2 = e[0]
-		if m in ["Touché le château", "Touché le sémaphore", "la chapelle", "le clocher", "le calvaire", "un menhir"]:
+		if m in ["Touché le château", "Touché le sémaphore", "la chapelle", "le clocher", "le calvaire", "un menhir", "Dans l'épave !"]:
 			continue
 		if m in ["Maison", "Touché le muret"] and (_pres(e, Vector2(-759.8, -150.6), 60.0) or _pres(e, Vector2(900, 1080), 90.0) or _pres(e, Vector2(1450, 1080), 90.0)):
 			continue
@@ -788,6 +796,7 @@ func _init() -> void:
 	rp.chateau = {"pos": [CH_POS.x, CH_POS.y]}
 	rp.chapelle = {"pos": [CHAPELLE_POS.x, CHAPELLE_POS.y]}
 	rp.manoir = {"pos": [MANOIR_POS.x, MANOIR_POS.y]}
+	rp.epave = [EPAVE_POS.x, EPAVE_POS.y]
 	rp.menhirs = {"centre": [ME_POS.x, ME_POS.z]}
 	d.set_meta("obj", obj)
 	d.set_meta("retouche", VERSION)
