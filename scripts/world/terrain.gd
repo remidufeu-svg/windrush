@@ -239,6 +239,10 @@ static func race_area(prefer: Vector2, bay_min: Vector2, bay_max: Vector2) -> Ar
 		return [Vector2(0.0, -880.0), Vector2(-1100.0, -1350.0), Vector2(1100.0, -580.0)]
 	return [prefer, bay_min, bay_max]
 
+## Zone où le lieu de course est tiré au hasard ; vide : on reste dans race_area.
+static func race_zone() -> Rect2:
+	return PG_BRETAGNE.race_zone() if _br else Rect2()
+
 ## Zone navigable (x, z) : au-delà, « Trop au large » (windsurfer._bounds, sondes des IA).
 static func play_bounds() -> Rect2:
 	if _pg:

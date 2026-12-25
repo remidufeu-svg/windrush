@@ -2,8 +2,8 @@ class_name Race
 extends Node3D
 ## Régate en SLALOM : tous les bords au largue de planing (TWA 100° à 115°), jamais plus
 ## près que 90° du vent. Départ au travers, bouées d'empannage qui descendent sous le vent en
-## zigzag, ligne d'arrivée. Le parcours est posé selon le vent actuel au lancement, dans la
-## baie, loin des falaises et à plus de 80 m des récifs.
+## zigzag, ligne d'arrivée. Le parcours est posé selon le vent actuel au lancement, à un endroit
+## tiré au hasard sur la map à chaque départ (_place_course), en eau libre et loin des récifs.
 ##
 ## Phases : "prep" (compte à rebours 20 s), "ocs" (départ anticipé), "racing", "finished".
 ## `best_s` vaut 0 tant qu'aucun temps n'est enregistré pour ce parcours.
@@ -18,6 +18,9 @@ signal sound(name: String)
 const BoatFleet := preload("res://scripts/world/boat_fleet.gd")   # lot bateaux_c
 const CommitteeRig := preload("res://scripts/world/committee_rig.gd")   # lot comite_a : portique et pavillons du bateau comité
 const RibZodiac := preload("res://scripts/world/rib_zodiac.gd")         # lot comite_a : zodiac de sécurité (modèle réutilisable : RibZodiac.build)
+
+const Bouchots := preload("res://scripts/world/bretagne/bouchots_huitres.gd")
+const TideBullPark := preload("res://scripts/world/bretagne/tide_bull_parcours.gd")
 
 const PREP_S := 20.0
 ## Mise à l'eau loin derrière la ligne (remi 12 déc.) : ~150 m, réduite si le fond manque.
@@ -91,6 +94,12 @@ var course_len := 0.0
 var _t := Vector2(1.0, 0.0)            # direction vers où souffle le vent
 var _placed := false
 var spawn_back := START_BACK          # recul réel de la mise à l'eau (m)
+## Tirage du lieu de course : -1 = au hasard ; en réseau, net_game pose la même graine sur tous
+## les postes avant start_race (elle ne sert qu'une fois).
+var spot_seed := -1
+var spot_name := ""                   # lieu de la carte le plus proche du parcours ("" = aucun)
+## Milieux des derniers parcours : on ne recourt pas tout de suite au même endroit.
+static var _recent: Array = []
 
 var _buoys: Array = []                 # [{node, pos: Vector2, draft, up: Vector3, spin}]
 var _prev_side := 0.0
@@ -124,6 +133,7 @@ func start(fmt: String = "") -> void:
 		format = fmt
 	_placed = false
 	_place_course()
+	spot_seed = -1
 	_load_best()
 	active = true
 	phase = "prep"
@@ -149,7 +159,10 @@ func start(fmt: String = "") -> void:
 		how = "au vent, porte, au vent, arrivée"
 	elif format == "foil":
 		how = "jibez en vol à chaque bouée"
-	message.emit("%s  ·  départ dans %d s  ·  %s" % [FORMATS[format], int(PREP_S), how], "info")
+	var title := str(FORMATS[format])
+	if spot_name != "":
+		title += "  ·  " + spot_name
+	message.emit("%s  ·  départ dans %d s  ·  %s" % [title, int(PREP_S), how], "info")
 
 
 func stop() -> void:
@@ -347,6 +360,14 @@ static func _heading(t: Vector2, twa_deg: float, s: float) -> Vector2:
 	return (-t * cos(a) + p * s * sin(a)).normalized()
 
 
+const SPOT_R := 450.0          # le milieu du parcours tombe à moins de 450 m du lieu tiré
+const SPOT_GAP := 600.0        # écart mini avec les derniers parcours (m)
+const SPOT_MEMORY := 3
+const CAND_STEP := 40
+
+## Tire le lieu de la course : les lieux de la carte dans un ordre au hasard, puis un départ au
+## hasard autour du lieu, le premier où tout le parcours tient en eau libre. La taille du parcours
+## reste la même partout tant qu'un lieu convient (les records se comparent par longueur).
 func _place_course() -> void:
 	var st = _settings()
 	if st != null:
@@ -355,39 +376,145 @@ func _place_course() -> void:
 	PREFER = ra[0]
 	BAY_MIN = ra[1]
 	BAY_MAX = ra[2]
+	var zone := Terrain.race_zone()
+	if zone.has_area():
+		BAY_MIN = zone.position
+		BAY_MAX = zone.end
+	var rng := RandomNumberGenerator.new()
+	if spot_seed >= 0:
+		rng.seed = spot_seed
+	else:
+		rng.randomize()
+	# en réseau, les derniers lieux diffèrent d'un poste à l'autre : on n'en tient pas compte
+	var recent: Array = [] if spot_seed >= 0 else _recent
 	var reefs := _reefs()
-	var cands: Array = []
-	for ix in range(int(BAY_MIN.x) + 30, int(BAY_MAX.x) - 29, 40):
-		for iz in range(int(BAY_MIN.y) + 50, int(BAY_MAX.y) - 58, 40):
-			cands.append(Vector2(ix, iz))
-	var found := false
+	_find_hazards()
+	var places := _spot_places(rng)
+	spot_name = ""
+	var pick: Array = []
 	for sc in SCALES:
-		for s0 in [1.0, -1.0]:
-			var shp := _shape(sc, s0)
-			var hs: Array = shp[0]
-			var ls: Array = shp[1]
-			var offs: Array = shp[2]
-			var centroid := Vector2.ZERO
-			for o in offs:
-				centroid += o
-			centroid /= offs.size()
-			var sorted := cands.duplicate()
-			sorted.sort_custom(func(a, b):
-				return (a + centroid).distance_squared_to(PREFER) < (b + centroid).distance_squared_to(PREFER))
-			for s in sorted:
-				if _course_ok(s, hs, offs, reefs):
-					_apply_course(s, hs, ls, offs)
-					found = true
-					break
-			if found:
-				break
-		if found:
+		var shapes: Array = [_shape(sc, 1.0), _shape(sc, -1.0)]
+		pick = _pick_spot(places, shapes, reefs, rng, recent)
+		if pick.is_empty() and not recent.is_empty():
+			pick = _pick_spot(places, shapes, reefs, rng, [])
+		if not pick.is_empty():
 			break
-	if not found:
+	if pick.is_empty():
 		var shp := _shape(0.5, 1.0)
-		_apply_course(Vector2(0.0, -600.0), shp[0], shp[1], shp[2])
+		_apply_course(PREFER, shp[0], shp[1], shp[2])
 		push_warning("Race : aucun parcours de slalom sûr trouvé, placement par défaut")
+	else:
+		var shp: Array = pick[1]
+		_apply_course(pick[0], shp[0], shp[1], shp[2])
+		spot_name = pick[2]
+		if spot_seed < 0:
+			_recent.append(pick[0] + _centroid(shp[2]))
+			if _recent.size() > SPOT_MEMORY:
+				_recent.pop_front()
 	_placed = true
+
+
+## Lieux de la carte [nom, position] dans un ordre au hasard. Le dernier, sans nom, couvre toute la
+## zone : il sert si aucun lieu ne convient.
+func _spot_places(rng: RandomNumberGenerator) -> Array:
+	var out: Array = []
+	var bay := Rect2(BAY_MIN, BAY_MAX - BAY_MIN)
+	for pl in Terrain.places():
+		if bay.has_point(pl[1]):
+			out.append([str(pl[0]), pl[1], SPOT_R])
+	_shuffle(out, rng)
+	out.append(["", bay.get_center(), bay.size.length()])
+	return out
+
+
+## Premier départ qui convient : [départ, forme, nom du lieu], ou [] si rien ne tient.
+func _pick_spot(places: Array, shapes: Array, reefs: Array, rng: RandomNumberGenerator, recent: Array) -> Array:
+	for pl in places:
+		var c: Vector2 = pl[1]
+		var r: float = pl[2]
+		var x0 := maxf(c.x - r, BAY_MIN.x)
+		var x1 := minf(c.x + r, BAY_MAX.x)
+		var z0 := maxf(c.y - r, BAY_MIN.y)
+		var z1 := minf(c.y + r, BAY_MAX.y)
+		var mids: Array = []
+		for x in range(int(x0), int(x1) + 1, CAND_STEP):
+			for z in range(int(z0), int(z1) + 1, CAND_STEP):
+				var m := Vector2(x, z)
+				if m.distance_to(c) <= r and not _near_any(recent, m, SPOT_GAP):
+					mids.append(m)
+		_shuffle(mids, rng)
+		var first := rng.randi() % 2
+		for m: Vector2 in mids:
+			for k in 2:
+				var shp: Array = shapes[(first + k) % 2]
+				var s: Vector2 = m - _centroid(shp[2])
+				if _course_ok(s, shp[0], shp[2], reefs):
+					return [s, shp, pl[0]]
+	return []
+
+
+static func _centroid(offs: Array) -> Vector2:
+	var c := Vector2.ZERO
+	for o: Vector2 in offs:
+		c += o
+	return c / offs.size()
+
+
+## Mélange avec le tirage de la course (Array.shuffle() prendrait le hasard global, différent sur
+## chaque poste en réseau).
+static func _shuffle(a: Array, rng: RandomNumberGenerator) -> void:
+	for i in range(a.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var v = a[i]
+		a[i] = a[j]
+		a[j] = v
+
+
+const OBS_CLEAR := 25.0        # distance mini entre la route et un obstacle fixe (m)
+var _hazards: Array = []       # Vector2 : balises et bateaux au mouillage à éviter
+
+func _find_hazards() -> void:
+	_hazards = []
+	for b: Vector4 in Terrain.beacons():
+		_hazards.append(Vector2(b.x, b.y))
+	if Terrain.is_bretagne():
+		for e: Array in Bouchots.MOOR:
+			_hazards.append(Vector2(e[0], e[1]))
+
+
+## Vrai si rien de dur ne se trouve à moins de OBS_CLEAR du point : rochers, bâti, éoliennes,
+## balises, mouillages, et le parc TIDE BULL (rampes, anneaux, bouées géantes).
+func _free_water(c: Vector2) -> bool:
+	if _near_any(_hazards, c, OBS_CLEAR):
+		return false
+	if Terrain.is_bretagne() and TideBullPark.in_zone(c, -60.0):
+		return false
+	# grosse houle régulière au large (WaveField.zone_def) : trop creusée pour une régate
+	var zd := WaveField.zone_def()
+	if zd.z > 0.0 and absf(c.x - zd.x) < zd.w * 0.7 and absf(c.y - zd.y) < zd.z * 0.7:
+		return false
+	var props = main.get("props") if main != null else null
+	if props == null:
+		return true
+	for d: Vector2 in [Vector2.ZERO, Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
+		var q := c + d * OBS_CLEAR
+		for o: Array in props.obstacles_near(q.x, q.y):
+			if Geometry2D.get_closest_point_to_segment(c, o[0], o[1]).distance_to(c) < OBS_CLEAR + float(o[2]):
+				return false
+	return true
+
+
+## Couloir de lancement derrière la ligne : assez d'eau et rien de dur sur START_BACK mètres (le
+## joueur y est mis à l'eau, les IA y attendent le départ).
+func _run_up_ok(s: Vector2, h0: Vector2) -> bool:
+	var p := Vector2(-h0.y, h0.x) * 30.0
+	var x := 25.0
+	while x <= START_BACK:
+		var c := s - h0 * x
+		if _depth(c) <= 2.5 or _depth(c + p) <= 2.5 or _depth(c - p) <= 2.5 or not _free_water(c):
+			return false
+		x += 25.0
+	return true
 
 
 ## Forme du parcours selon le format : [caps des bords, longueurs, décalages des points depuis
@@ -551,7 +678,7 @@ func _course_ok(s: Vector2, hs: Array, offs: Array, reefs: Array) -> bool:
 			if _depth(c) <= MIN_DEPTH:
 				return false
 	for m in line_pts:
-		if _depth(m) <= MIN_DEPTH:
+		if _depth(m) <= MIN_DEPTH or not _free_water(m):
 			return false
 	# Bords : eau profonde sur la route et à 30 m de part et d'autre, pas de récif à < 40 m.
 	for k in hs.size():
@@ -564,7 +691,7 @@ func _course_ok(s: Vector2, hs: Array, offs: Array, reefs: Array) -> bool:
 			var c := a.lerp(b, float(i) / steps)
 			if _depth(c) <= MIN_DEPTH or _depth(c + p) <= MIN_DEPTH or _depth(c - p) <= MIN_DEPTH:
 				return false
-			if not _clear_of_reefs(c, reefs, 40.0):
+			if not _clear_of_reefs(c, reefs, 40.0) or not _free_water(c):
 				return false
 	# Bouées bien espacées (pas de bouées collées qui se touchent).
 	var bp := _buoy_points(s, hs, offs)
@@ -573,7 +700,7 @@ func _course_ok(s: Vector2, hs: Array, offs: Array, reefs: Array) -> bool:
 			if (bp[i] as Vector2).distance_to(bp[j]) < MIN_BUOY_GAP:
 				return false
 	# Mise à l'eau derrière la ligne de départ.
-	return _depth(s - h0 * 60.0) > 2.0
+	return _run_up_ok(s, h0)
 
 
 static func _near_any(pts: Array, v: Vector2, r: float) -> bool:
