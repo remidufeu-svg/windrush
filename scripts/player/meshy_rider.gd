@@ -486,10 +486,18 @@ func _tube_k(k: int, chord: Vector3) -> Vector3:
 	return chord.normalized() if chord.length_squared() > 1e-6 else Vector3.ZERO
 
 
+## Corps dans la courbe du jibe (mêmes clés que F4 > CORPS), remplace la posture de navigation.
+const CARVE_POSE := {"arm_ext": 0.88, "leg_ext": 0.84, "hip_out": 0.05, "hip_back": 0.35,
+	"torso_lean": 4.0, "seat_torso": 0.0, "seat_aft": 0.0, "seat_reach": 1.0, "body_line": 0.3}
+const CARVE_ARM_MAX := 0.96     # bras le plus tendu dans la courbe avant que le corps suive la voile
+const CARVE_LEG_MAX := 0.92     # jambe la plus tendue dans la courbe (1 = droite) : genou vers 135°
+
+
 func update_pose(p: Dictionary) -> void:
 	_sheet_pose = float(p.get("sheet_pose", _sheet_pose))
 	_man = String(p.get("man", ""))
 	_man_k = float(p.get("man_k", 0.0))
+	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_kf = String(p.get("kf", _man))
 	_kf_k = float(p.get("kf_k", _man_k))
 	_pump = float(p.get("pump", 0.0))
@@ -620,6 +628,8 @@ var _kf_k := 0.0
 var _kf_fwd := 0.0           # keyframe : buste penché vers le nez (rad)
 var _kf_lean := 0.0          # keyframe : buste penché au vent (rad), pour le calcul v2
 var _man_k := 0.0            # phase 0..1
+var _carve := 0.0            # 0..1 : courbe du jibe planant, avant le passage de la voile
+var _wr_prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # poignet - prise, image d'avant
 var _mw := {}                # poids lissés des étapes de manœuvre
 const MW_RATE := 4.0
 var _tk := 0.0
@@ -645,6 +655,10 @@ func _tb(pt: String) -> Dictionary:
 	if _tw_base > 0.0:
 		var b := Tuning.blended(pt, _tk, _tune_w)
 		t = b["t"] * _tw_base
+		# courbe du jibe : le recul du corps réglé pour la navigation s'efface ; les retouches des
+		# étapes du jibe (plus bas) restent entières
+		if _carve > 0.0 and (pt == "bassin" or pt == "buste"):
+			t *= 1.0 - _carve
 		r = b["r"] * _tw_base
 		q = Quaternion.IDENTITY.slerp(Tuning.blended_q(pt, _tk, _tune_w), _tw_base)
 	for st in _mw:
@@ -1252,6 +1266,11 @@ func _drive() -> void:
 			_bp[sk] = clampf(float(_bp.get(sk, 1.0)) * float(_style[sk]), 0.0, 1.0)
 		else:
 			_bp[sk] = float(_bp.get(sk, 0.0)) + float(_style[sk])
+	# courbe du jibe : le corps ne pend plus au vent, bras et jambes tendus, comme en navigation ;
+	# il s'assied au-dessus de la planche, genoux et bras fléchis, buste presque droit
+	if _carve > 0.001:
+		for ck in CARVE_POSE:
+			_bp[ck] = lerpf(float(_bp.get(ck, CARVE_POSE[ck])), float(CARVE_POSE[ck]), _carve)
 	# keyframes des manœuvres (F4 > KEYFRAMES) : écarts ajoutés aux règles du corps, mélangés
 	# par les poids lissés des keyframes ; le calcul de pose fait le reste
 	_kf_fwd = 0.0
@@ -1646,6 +1665,17 @@ func _drive() -> void:
 				var dd_a := to_a.length()
 				if dd_a > 1e-4:
 					t_cur = t_cur.slerp(_torso_reach(to_a / dd_a, dd_a, r_s, t_cur), sa_k).normalized()
+		# courbe du jibe : genoux toujours fléchis ; le bassin revient vers les pieds, le buste et les
+		# bras prennent le reste de la distance (juste après)
+		if _carve > 0.001:
+			var rh_c := _basis_lu(Vector3.UP.slerp(t_cur, 0.5).normalized(), lft)
+			var l_max := legs * lerpf(0.995, CARVE_LEG_MAX, _carve)
+			for _i in 2:
+				for i in 2:
+					var dl_c := p_cur + rh_c * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+					var ln_c := dl_c.length()
+					if ln_c > l_max:
+						p_cur -= dl_c / ln_c * (ln_c - l_max)
 		# retouche F4 du buste : après l'assise (elle ne déplace pas le bassin) et AVANT la portée
 		# des bras : une retouche extrême ne peut plus arracher les mains du wishbone
 		if _tw > 0.0:
@@ -1855,7 +1885,7 @@ func _drive() -> void:
 		if gk2 > 0.0:
 			var fb2 := "Right" if s > 0.0 else "Left"
 			var bb2 := "Left" if s > 0.0 else "Right"
-			var reach2 := arm * 0.985
+			var reach2 := arm * lerpf(0.985, CARVE_ARM_MAX, _carve)
 			var tn_g := (grip[0] - grip[1]).normalized()
 			var ml_g := _rp("LeftHandMiddle1").distance_to(_rp("LeftHand"))
 			for _p2 in 3:
@@ -1868,7 +1898,10 @@ func _drive() -> void:
 					# portée comptée au POIGNET réel de la prise (pas au centre du tube) : la main ferme le tube
 					var sh2 := _fk_origin(_idx[bn2], pelvis, r_hips, rot)
 					var gw2: Array = _grip_wrist(k, grip[k], tn_g, _fa_k(k, (grip[k] - sh2).normalized()), _ch_k(k, pelvis + tup * TORSO_LEN - grip[k]), ml_g)
-					var d2 := (gw2[0] as Vector3) - sh2
+					# courbe du jibe : poignet de l'image d'avant. L'estimation ci-dessus suppose le bras
+					# droit ; bras plié elle le voyait 10 cm trop loin et collait le corps au wishbone
+					var wr2: Vector3 = (gw2[0] as Vector3).lerp(grip[k] + _wr_prev[k], _carve if _wr_prev[k] != Vector3.ZERO else 0.0)
+					var d2 := wr2 - sh2
 					var dl2 := d2.length()
 					if dl2 - reach2 > worst2:
 						worst2 = dl2 - reach2
@@ -2146,6 +2179,7 @@ func _drive() -> void:
 							if nf2.length_squared() > 1e-6:
 								fa = nf2.normalized()
 						_pn_prev[k] = hpalm[k]
+						_wr_prev[k] = wt[k] - grip[k]
 						# v2 : prise hors de portée = main décrochée (le corps ne vient pas la chercher)
 						# 22 déc. 21h51 (« les mains font que clignoter ») : seuil sec = main qui s'ouvre et
 						# se referme à chaque image à la limite de portée. Plus d'état : poids continu selon

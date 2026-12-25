@@ -91,7 +91,7 @@ func _auto(host: bool, ip: String) -> void:
 # --- identité envoyée aux autres ---------------------------------------------------------------
 func gear_dict() -> Dictionary:
 	var g := {}
-	for k in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "rider_kg", "boom_h"]:
+	for k in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "rider_kg", "boom_h"] + Windsurfer.JibeTune.KEYS:
 		g[k] = Settings.get(k)
 	var fc = Settings.get("foil_cm2")
 	g["foil_cm2"] = fc if fc != null else 1750.0
@@ -284,7 +284,7 @@ func _make_avatar(id: int) -> Windsurfer:
 func _gear_for(g: Dictionary) -> Dictionary:
 	var o := g.duplicate()
 	o.erase("sail_design")
-	for k in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_l", "rider_kg", "boom_h", "foil_cm2"]:
+	for k in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_l", "rider_kg", "boom_h", "foil_cm2"] + Windsurfer.JibeTune.KEYS:
 		if o.has(k):
 			o[k] = float(o[k])
 	return o

@@ -369,9 +369,13 @@ const JB_FLIP_EXT := 0.40       # distance au centre où la qualité tombe à 0
 const JB_FLIP_AUTO := 0.45     # racing jibe sans appui : la voile passe toute seule, en retard
 const JB_CARRY_DEC := 0.7       # m/s² : freinage max par la physique en sortie de jibe
 const JB_A_FREE := 5.2         # accélération latérale (m/s²) tenue sans perte en jibe
-const JB_TILT_IN := 0.5         # racing : gréement couché vers l'intérieur du virage (rad)
-const JB_RAKE_IN := -0.38       # ... et vers l'avant (haut du mât = centre du virage)
-const JB_SA_FLAT := 0.45        # wishbone près de l'axe : toile à plat
+## Réglages du jibe choisis par le joueur (Réglages fins), 0 à 1, 0,5 = jibe d'origine.
+const JibeTune := preload("res://scripts/player/jibe_tune.gd")
+var _jt_edge := 0.5            # angle de la planche
+var _jt_open := 0.5            # ouverture de la voile
+var _jt_rig := 0.5             # position de la voile (redressée / couchée)
+var _jt_flip := 0.5            # vitesse de passage de la voile
+var _jt_exit := 0.5            # cap de sortie
 var _jb_kind := JK_CARVE
 var _jb_yacc := 0.0            # dérivée de la vitesse de rotation (ressort du 2e ordre)
 var _jb_out := 2.2             # |twa| visé à la sortie (rad)
@@ -393,6 +397,7 @@ var _man_k := 0.0              # manœuvre en cours (lissé) : vitesse de glisse
 var _jb_carry_t := 0.0         # après un jibe carvé : décélération physique bornée (s restantes)
 var _jb_fill := 1.0            # 0 = vitesse pilotée par le jibe, 1 = physique normale (fondu)
 var _jb_lean := 0.0            # engagement visuel du jibe (gîte, gréement couché, accroupi), lissé
+var _jb_carve := 0.0         # 0..1 : courbe du jibe planant avant le passage (pose du corps : genoux fléchis, voile près)
 var _jb_rig := 0.0             # gréement poussé vers l'intérieur du virage avant le flip (0..1), lissé
 var _jb_up := 0.0              # fin de courbe : gréement redressé (relance) avant le flip (0..1)
 var _jb_rel := 0.0             # main arrière lâchée avant le flip (0..1)
@@ -564,8 +569,20 @@ func setup(p_main: Node) -> void:
 	apply_gear()
 	_build_particles()
 
+## Relit les réglages du jibe (Settings.jibe_*). IA, ou joueur distant sans ces clés : jibe d'origine.
+func apply_jibe() -> void:
+	var own := ai == null and gear_over.is_empty()
+	var g := func(k: String) -> float:
+		return clampf(float(Settings.get(k) if own else gear_over.get(k, 0.5)), 0.0, 1.0)
+	_jt_edge = g.call("jibe_edge")
+	_jt_open = g.call("jibe_open")
+	_jt_rig = g.call("jibe_rig")
+	_jt_flip = g.call("jibe_flip")
+	_jt_exit = g.call("jibe_exit")
+
 ## Relit le matériel dans Settings : effets physiques et reconstruction visuelle.
 func apply_gear() -> void:
+	apply_jibe()
 	area = float(_gs("sail_m2"))
 	var o: float = float(_gs("outhaul"))
 	var fin_cm: float = float(_gs("fin_cm"))
@@ -1027,7 +1044,7 @@ func _step(dt: float) -> void:
 			sheet = move_toward(sheet, sheet_max, dt * 1.5)
 		if state == S.JIBE:
 			# jibe : on choque en abattant, on reborde quand la voile se remplit de l'autre côté
-			var sh_t := 0.3 if not jibe_flipped else (0.75 if flip_anim < 0.5 else 0.45)
+			var sh_t := JibeTune.sheet_target(_jt_open) if not jibe_flipped else (0.75 if flip_anim < 0.5 else 0.45)
 			sheet = move_toward(sheet, minf(sh_t, sheet_max), dt * 1.1)
 
 	# --- Voile -------------------------------------------------------------
@@ -1739,7 +1756,7 @@ func _jibe_flip() -> void:
 	# remi : seule manœuvre animée, la voile passe devant le rider en tournant autour du mât
 	# lent : elle tourne posément par l'avant ; racing : flip sec, elle claque de l'autre côté
 	# remi 23 déc. : la voile passait trop vite de l'autre côté. Durée = 1 / taux : lent 2,0 s, carve 1,4 s, racing 1,0 s
-	_flip_rate = float(JB_FLIP_RATE[_jb_kind])
+	_flip_rate = float(JB_FLIP_RATE[_jb_kind]) * JibeTune.flip_rate_mult(_jt_flip)
 	flip_anim = 1.0
 	_jibe_armed = false
 	_jibe_win = -1.0
@@ -1755,7 +1772,7 @@ func _jibe_flip() -> void:
 		_jb_flip_q = q
 		if q >= 0.8:
 			# flip parfait : la voile se remplit d'un coup, la planche est relancée
-			_jb_kick = 3.2 * q
+			_jb_kick = 3.2 * q * JibeTune.kick_mult(_jt_rig)
 			_jb_kick_t = JB_KICK_T
 			feel.emit(0.45)
 			_vib(0.3, 0.55, 0.2)
@@ -2312,7 +2329,7 @@ func _jibe_start() -> void:
 	var hw := lerpf(0.19, 0.12, smoothstep(RACE_JIBE_V, 13.0, v))
 	_jb_band = Vector2(0.64 - hw, 0.64 + hw)
 	# sortie : lent au largue, planant au grand largue, racing un peu plus haut pour relancer
-	_jb_out = deg_to_rad(float([120.0, 128.0, 122.0][_jb_kind]))
+	_jb_out = deg_to_rad(float([120.0, 128.0, 122.0][_jb_kind]) + JibeTune.exit_offset(_jt_exit))
 	var same := signf(twa) == jibe_side
 	jibe_phi = (PI - absf(twa)) * (-1.0 if same else 1.0)
 	_jb_phi0 = minf(jibe_phi, (PI - _jb_out) - 0.2)
@@ -2352,7 +2369,8 @@ func _jibe_steer(dt: float) -> void:
 					_jb_in_band += dt
 	# planche : la vague tourne serré, la slalom large ; rotation = accélération latérale / vitesse
 	# (rayon d'arc constant : plus on va vite, plus l'arc est grand)
-	w_t *= _b_jibe
+	# réglage du joueur : planche plus sur la tranche = courbe plus serrée
+	w_t *= _b_jibe * (JibeTune.turn_mult(_jt_edge) if _jb_kind != JK_SLOW else 1.0)
 	# fin de courbe : décélération bornée vers le cap de sortie (rem = angle restant)
 	var rem := (PI - _jb_out) - jibe_phi
 	# anticipe le retard du ressort (~0,3 s) pour s'arrêter pile, sans dépasser le cap
@@ -2369,7 +2387,8 @@ func _jb_loss() -> float:
 	if _jb_kind == JK_SLOW:
 		return 0.0
 	var a_lat := maxf(vf, 0.0) * absf(yaw_rate)
-	var l := 0.004 + 0.05 * maxf(a_lat - JB_A_FREE, 0.0)
+	# voile couchée : le rail tient un virage plus serré ; voile ouverte : elle traîne
+	var l := (0.004 + 0.05 * maxf(a_lat - JB_A_FREE * JibeTune.grip_mult(_jt_rig), 0.0)) * JibeTune.loss_mult(_jt_open)
 	if _jb_kind == JK_RACE:
 		var p := _jb_press
 		if p >= _jb_band.x and p <= _jb_band.y:
@@ -2403,7 +2422,7 @@ func jibe_progress() -> float:
 ## Racing jibe pour le HUD : pression de carre, bande idéale, position du flip.
 ## Qualité du flip 0..1 : 1 au moment idéal, décroît en douceur de chaque côté.
 func _flip_quality(ph: float) -> float:
-	return 1.0 - smoothstep(JB_FLIP_CORE, JB_FLIP_EXT, absf(ph - JB_FLIP_C))
+	return 1.0 - smoothstep(JB_FLIP_CORE, JB_FLIP_EXT * JibeTune.flip_tol_mult(_jt_open), absf(ph - JB_FLIP_C))
 
 func jibe_race_gauge() -> Dictionary:
 	if state != S.JIBE or _jb_kind != JK_RACE:
@@ -3658,6 +3677,10 @@ func _update_visuals(dt: float) -> void:
 		# intérieure, 25-30° en carve, 35-40° en racing (avant ~16° et ~25°, pieds tordus)
 		var ck: float = 0.32 + _jb_lean * [0.0, 0.38, 0.6 + 0.25 * _jb_press][_jb_kind]
 		var c_max: float = 0.6 + _jb_lean * [0.0, 0.15, 0.22][_jb_kind]
+		# angle de la planche réglé par le joueur, engagé et relâché avec la courbe
+		var jh := lerpf(1.0, JibeTune.heel_mult(_jt_edge), _jb_lean)
+		ck *= jh
+		c_max *= jh
 		var carve: float = yaw_rate * ck * clampf(vf / 8.0, 0.0, 1.0)
 		carve = c_max * tanh(carve / c_max)
 		if state == S.FALL or state == S.WATER:
@@ -3808,7 +3831,7 @@ func _update_visuals(dt: float) -> void:
 	sa_t = minf(sa_t, deg_to_rad(float(tv["open_max"])))
 	# jibe planant / racing : wishbone tenu près de l'axe pendant que le gréement se couche
 	# vers l'intérieur du virage (la toile s'ouvre à plat au-dessus de l'eau)
-	sa_t = lerpf(sa_t, JB_SA_FLAT, _jb_rig)
+	sa_t = lerpf(sa_t, JibeTune.sheet_angle(_jt_open), _jb_rig)
 	# waterstart (remi 18 déc.) : la voile ne s'ouvre pas en sortant de l'eau, elle reste bordée
 	# pendant la sortie puis se desserre doucement quand la planche a pris de la vitesse
 	if state == S.WATERSTART:
@@ -3901,11 +3924,14 @@ func _update_visuals(dt: float) -> void:
 		_jb_rel = lerpf(_jb_rel, smoothstep(0.55, 1.0, up_t), 1.0 - exp(-6.0 * dt))
 	elif flip_anim <= 0.0:
 		_jb_rel = 0.0
+	var jc_t := 1.0 if state == S.JIBE and not jibe_flipped and _jb_kind != JK_SLOW else 0.0
+	_jb_carve = lerpf(_jb_carve, jc_t, 1.0 - exp(-5.0 * dt))
 	var jl_t := 1.0 if (state == S.JIBE and (PI - _jb_out) - jibe_phi > 0.35) else 0.0
 	_jb_lean = lerpf(_jb_lean, jl_t, 1.0 - exp(-3.0 * dt))
 	if _jb_rig > 0.001:
-		tilt_target = lerpf(tilt_target, -JB_TILT_IN, _jb_rig)
-		rake = lerpf(rake, JB_RAKE_IN, _jb_rig)
+		# ramené vers le rider si ses mains n'atteignent plus le wishbone (curseurs extrêmes)
+		tilt_target = lerpf(tilt_target, -JibeTune.TILT_IN * JibeTune.rig_mult(_jt_rig) + minf(_reach_tilt, 0.12), _jb_rig)
+		rake = lerpf(rake, JibeTune.RAKE_IN * JibeTune.rig_mult(_jt_rig), _jb_rig)
 	if _jb_up > 0.001:
 		# redressé : mât droit, un peu au vent, toile bordée = elle tire
 		tilt_target = lerpf(tilt_target, 0.12, _jb_up * (1.0 - _jb_rig))
@@ -3980,6 +4006,9 @@ func _update_visuals(dt: float) -> void:
 	_rl_pt = pt
 	_rl_rake = rake
 	var spo := _sail_pose_target() if (state == S.SAILING or state == S.JIBE) else Vector2.ZERO
+	# dans la courbe du jibe, la pose de voile de navigation (lente : 16° sous le vent, 15° vers
+	# l'avant) s'ajoutait à l'inclinaison du jibe : la voile partait hors de portée des bras
+	spo *= 1.0 - _jb_carve
 	_sp_off = _sp_off.lerp(spo, 1.0 - exp(-6.0 * dt))
 	pt += _sp_off.x
 	rake += _sp_off.y
@@ -4428,6 +4457,7 @@ func _pose_rider(vis_side: float) -> void:
 		"pump": maxf(-_pump_door(), 0.0) * 1.4,
 		"hooked": hooked,
 		"crouch": crouch,
+		"carve": _jb_carve,
 		"air_twist": clampf(air_spin_rate / 4.2, -1.0, 1.0) if state == S.AIR else 0.0,
 		"back_lean": air_back if state == S.AIR else _hang_back,
 		"absorb": _shk_p,
