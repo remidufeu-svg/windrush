@@ -487,7 +487,7 @@ func _jump_logic(dt: float) -> void:
 
 ## Temps de vol restant (s) estimé sur une chute balistique.
 func _t_land() -> float:
-	var g := Windsurfer.G * 0.9
+	var g := Windsurfer.G * 0.9 * w.air_grav
 	var h := maxf(w.pos.y - w.water_h, 0.0)
 	return (w.vy + sqrt(maxf(w.vy * w.vy + 2.0 * g * h, 0.0))) / g
 
