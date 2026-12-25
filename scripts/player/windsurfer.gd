@@ -33,10 +33,17 @@ const G := 9.81
 ## intensite du vent porteur : 0 = saut d'avant, 1 = reglage de base, 1,5 = plane beaucoup
 @export var jump_wind_lift := 1.0
 ## portance de la voile (fraction de la gravite compensee au maximum)
-@export var jump_sail_lift := 1.0
+@export var jump_sail_lift := 0.6
+## hauteur des sauts à l'appel (remi 25 déc. : longueur bien, mais « pas assez haut, pas fun »).
+## Impulsion plus forte, vol moins flottant et vitesse avant en partie changée en hauteur : le
+## saut monte 2 à 3 fois plus haut sans aller beaucoup plus loin. 1 = impulsion d'avant.
+@export var jump_pop := 1.75
 ## bornes dures : hauteur max au-dessus du depart (m), vitesse verticale montante max (m/s), vitesse avant max (m/s)
 const AIR_LIFT_H_MAX := 7.0
-const AIR_LIFT_VY_MAX := 6.5
+const AIR_LIFT_VY_MAX := 11.5
+const JUMP_VY_MAX := 11.5      # impulsion max de l'appel (m/s), rampe de vague comprise
+const JUMP_GRAV := 1.12        # gravité pendant un saut à l'appel : vol nerveux, pas flottant
+const JUMP_FWD_DRAG := 0.45    # vitesse avant changée en hauteur (1/s, pendant la montée)
 const AIR_LIFT_VF_MAX := 15.5
 const AIR_LIFT_DIST := Vector2(10.0, 32.0)   # portance eteinte entre ces distances (m) depuis le decollage
 const MS_TO_KTS := 1.0 / 0.514444
@@ -222,6 +229,8 @@ var _chop_p := 0.0         # tangage visuel du clapot à grande vitesse
 var _hang_back := 0.0       # planchiste couché en arrière avec la vitesse
 var _speed_hang := 0.0   # 0..1 : rappel sévère avec la vitesse et le vent apparent
 var air_time := 0.0
+var _pop_vf := 0.0            # vitesse avant prise par la montée, rendue à une bonne réception
+var air_grav := 1.0           # 1 = décollage sur une rampe, JUMP_GRAV = saut à l'appel
 var air_rot := 0.0
 var air_start_y := 0.0
 var _air_p0 := Vector3.ZERO   # position au decollage (portance bornee en portee)
@@ -1356,11 +1365,14 @@ func _step(dt: float) -> void:
 				_jump_wk = smoothstep(7.5, 16.0, true_wind.length())
 				jv += _jump_wk * (0.35 + 1.1 * pw * clampf(vf / 12.0, 0.4, 1.2) + face * 0.3)
 				if foil:
-					jv *= 1.3
-				vy = jv * _b_jump * energy.jump_k()
+					jv *= 1.7
+				# écart entre planches resserré : la vague saute toujours le plus haut
+				vy = minf(jv * jump_pop * pow(_b_jump, 0.75) * energy.jump_k(), JUMP_VY_MAX)
 				var foil_h := maxf(pos.y - water_h, 0.0) if (foil and foil_fly > 0.5) else 0.0
 				_take_off()
 				_foil_air_h = clampf(foil_h, 0.0, Gear.FOIL_MAST * 0.9)
+				air_grav = JUMP_GRAV
+				_air_drift *= 0.7   # vol plus long : même dérive totale qu'avant à la réception
 				if perfect:
 					notify.emit("Appel parfait !", "good")
 					sound.emit("pump")
@@ -1386,7 +1398,11 @@ func _step(dt: float) -> void:
 		# (nez levé ou plongé, flip) : la poussée n'est plus dans le bon sens
 		var lift_k := clampf(cos(wrapf(pitch, -PI, PI)) * 1.2, 0.0, 1.0)
 		var lift := (clampf(0.07 * sheet * force_ratio, 0.0, 0.07) + 0.04 * _jump_wk * clampf(sheet, 0.3, 1.0) * clampf(1.0 - air_time / 1.8, 0.0, 1.0)) * lift_k
-		vy -= G * (1.0 - lift) * dt
+		vy -= G * air_grav * (1.0 - lift) * dt
+		if air_grav > 1.0 and vy > 0.0:
+			var vf_up := vf
+			vf *= exp(-JUMP_FWD_DRAG * dt)
+			_pop_vf += vf_up - vf
 		# sauts_c : vecteurs en vol = gravite + portance de la voile (selon le vent relatif, l'angle
 		# de la voile / du materiel et le drap) + trainee verticale. Effet croissant avec le vent :
 		# ~15 nds saut normal, 30+ nds grands sauts planes. Inertie : la portance monte en 0,7 s,
@@ -2791,6 +2807,8 @@ func _sea_top() -> float:
 
 func _take_off() -> void:
 	state = S.AIR
+	air_grav = 1.0
+	_pop_vf = 0.0
 	_foil_air_h = 0.0
 	air_time = 0.0
 	air_rot = 0.0
@@ -2948,6 +2966,8 @@ func _land(ws: Vector4) -> void:
 			notify.emit("Saut de %.1f m" % h, "good")
 		score += pts * combo
 		# réception dure : on perd de la vitesse et la planche claque, sans jamais en mourir
+		if not soft_off:
+			vf += _pop_vf
 		var hard := clampf((impact - 4.0) / 8.0, 0.0, 1.0)
 		vf *= (0.98 if absf(e) < 0.35 else 0.9) - hard * 0.05
 		# contact avec l'eau (sauts_a) : planche en travers elle frotte et freine ; nez d'abord
