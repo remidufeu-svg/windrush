@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 #include "res://shaders/map_tune.gdshaderinc"
+#include "res://shaders/veg_lod.gdshaderinc"
 // Feuillage/aiguilles en cartes alpha. COLOR.rgb = teinte x ombrage d'amas, COLOR.a = poids du vent.
 // NORMAL = normale "de couronne" (arrondie) pour un éclairage doux malgré les cartes plates.
 uniform sampler2D tex : source_color, filter_linear_mipmap, repeat_disable;
@@ -24,9 +25,16 @@ void vertex() {
 	float flut = sin(t * 5.1 + wp.x * 2.3 + wp.y * 1.7) * 0.25;
 	VERTEX += normalize(wind_dir) * (g * wind_amp * COLOR.a);
 	VERTEX.y += flut * wind_amp * 0.5 * COLOR.a;
+	lod_k = lod_weights(INSTANCE_CUSTOM, MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+	if (lod_k.x <= 0.0 || lod_k.y >= 1.0) {
+		VERTEX = vec3(0.0);   // niveau caché : triangles réduits à un point, rien à remplir
+	}
 }
 
 void fragment() {
+	if (lod_hidden(lod_k, FRAGCOORD.xy)) {
+		discard;
+	}
 	vec4 c = texture(tex, UV);
 	vec3 al = c.rgb * vtint * tone;
 	float lu = dot(al, vec3(0.299, 0.587, 0.114));
