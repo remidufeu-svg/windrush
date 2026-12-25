@@ -117,7 +117,7 @@ static func lighthouse() -> Vector2:
 ## Phares et repères dessinés sur la carte : [nom, position].
 const REPERES := [["Phare à damier", Vector2(128, -800)], ["Phare de pierre", Vector2(-1160, -962)], ["Phare carré", Vector2(-2000, -640)],
 	["Phare rouge", Vector2(2016, -704)], ["Phare vert", Vector2(1684, 360)]]
-const SEMAPHORE := Vector2(-8.0, -160.0)
+const SEMAPHORE := Vector2(-14.0, -128.0)
 const EPAVE := Vector3(-1600.0, -1024.0, -30.0)      # x, z, cap (deg)
 const PORT := Vector2(-400.0, 1000.0)                 # origine de digue_ports.gd
 
@@ -134,10 +134,10 @@ static func obstacles() -> Array:
 static func places() -> Array:
 	return [["le port", Vector2(-400, 1010)], ["île du port", Vector2(1880, 440)], ["la grande plage", Vector2(1240, 960)],
 		["le parc à huîtres", Vector2(330, 1040)], ["les bancs de sable", Vector2(1150, 500)], ["les bouchots", Vector2(2060, 800)],
-		["la mer intérieure", Vector2(-1420, 860)], ["le château", Vector2(-716, -160)], ["le sémaphore", SEMAPHORE + Vector2(0, 60)],
+		["la mer intérieure", Vector2(-1420, 860)], ["le château", Vector2(-713, -160)], ["le sémaphore", SEMAPHORE + Vector2(0, 60)],
 		["île aux menhirs", Vector2(-985, 90)], ["la grotte", Vector2(1945, -190)], ["les arches", Vector2(1610, -330)],
 		["le fort", Vector2(672, -1060)], ["l'épave", Vector2(-1600, -970)], ["la réserve", Vector2(-2032, -30)],
-		["basse du large", Vector2(-800, -1150)], ["parc éolien", Vector2(1500, -1030)], ["la chapelle", Vector2(-2140, 420)],
+		["basse du large", Vector2(-800, -1150)], ["parc éolien", Vector2(1500, -1030)], ["la chapelle", Vector2(800, -14)], ["le manoir", Vector2(-1312, -354)],
 		["au large", Vector2(-150, -1700)]]
 
 ## Page matériel (setup_stage) : sur la grande plage, au sec.
