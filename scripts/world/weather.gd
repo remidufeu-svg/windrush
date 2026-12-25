@@ -10,16 +10,20 @@ extends Node3D
 ## Effets : pluie autour de la caméra, gouttes sur l'objectif, embruns arrachés aux crêtes.
 
 const LEVELS := [
-	{"name": "Pétole", "bf": "0-1", "kts": 3.0, "gust": 35.0, "swell": 0.3, "cover": 0.3, "dark": 0.0, "rain": 0.0},
-	{"name": "Temps calme", "bf": "2", "kts": 6.0, "gust": 34.0, "swell": 0.4, "cover": 0.42, "dark": 0.04, "rain": 0.0},
-	{"name": "Petit temps", "bf": "3", "kts": 9.5, "gust": 33.0, "swell": 0.6, "cover": 0.52, "dark": 0.1, "rain": 0.0},
-	{"name": "Temps moyen", "bf": "4", "kts": 13.5, "gust": 30.0, "swell": 0.8, "cover": 0.62, "dark": 0.2, "rain": 0.0},
-	{"name": "Brise", "bf": "5", "kts": 18.0, "gust": 25.0, "swell": 1.1, "cover": 0.72, "dark": 0.3, "rain": 0.0},
-	{"name": "Forte brise", "bf": "6", "kts": 24.0, "gust": 28.0, "swell": 1.6, "cover": 0.82, "dark": 0.45, "rain": 0.12},
-	{"name": "Grand frais", "bf": "7", "kts": 30.0, "gust": 30.0, "swell": 2.2, "cover": 0.9, "dark": 0.6, "rain": 0.3},
-	{"name": "Coup de vent", "bf": "8-9", "kts": 38.0, "gust": 32.0, "swell": 3.0, "cover": 0.96, "dark": 0.75, "rain": 0.55},
+	{"name": "Pétole", "bf": "0-1", "kts": 3.0, "gust": 35.0, "swell": 0.3, "cover": 0.1, "dark": 0.0, "rain": 0.0},
+	{"name": "Temps calme", "bf": "2", "kts": 6.0, "gust": 34.0, "swell": 0.4, "cover": 0.2, "dark": 0.0, "rain": 0.0},
+	{"name": "Petit temps", "bf": "3", "kts": 9.5, "gust": 33.0, "swell": 0.6, "cover": 0.25, "dark": 0.0, "rain": 0.0},
+	{"name": "Temps moyen", "bf": "4", "kts": 13.5, "gust": 30.0, "swell": 0.8, "cover": 0.32, "dark": 0.04, "rain": 0.0},
+	{"name": "Brise", "bf": "5", "kts": 18.0, "gust": 25.0, "swell": 1.1, "cover": 0.42, "dark": 0.1, "rain": 0.0},
+	{"name": "Forte brise", "bf": "6", "kts": 24.0, "gust": 28.0, "swell": 1.6, "cover": 0.55, "dark": 0.25, "rain": 0.0},
+	{"name": "Grand frais", "bf": "7", "kts": 30.0, "gust": 30.0, "swell": 2.2, "cover": 0.75, "dark": 0.5, "rain": 0.3},
+	{"name": "Coup de vent", "bf": "8-9", "kts": 38.0, "gust": 32.0, "swell": 3.0, "cover": 0.92, "dark": 0.75, "rain": 0.55},
 	{"name": "Tempête", "bf": "10+", "kts": 50.0, "gust": 35.0, "swell": 4.2, "cover": 1.0, "dark": 0.9, "rain": 0.85},
 ]
+
+## Part du ciel couverte (0..1) -> couverture des shaders (cover). Points relevés sur des rendus :
+## sous 0 plus un seul nuage, 0,4 = un quart du ciel, 0,7 = trois quarts, 0,9 = couvert.
+const COVER_PTS := [[0.0, -0.4], [0.05, 0.12], [0.1, 0.22], [0.25, 0.38], [0.5, 0.58], [0.75, 0.7], [1.0, 0.92]]
 
 var main: Node
 var level := 4
@@ -31,7 +35,7 @@ var grain_t := -1.0               # temps écoulé dans le grain en cours (-1 : 
 var grain_len := 90.0
 var grain_k := 0.0                # 0..1 : force du grain
 var storm := 0.0                  # 0..1 : tempête forcée (grosse houle) : ciel bas, pluie, rafales
-var cur := {"kts": 18.0, "gust": 25.0, "swell": 1.1, "cover": 0.72, "dark": 0.3, "rain": 0.0}
+var cur := {"kts": 18.0, "gust": 25.0, "swell": 1.1, "cover": 0.42, "dark": 0.1, "rain": 0.0}
 var wet := 0.0                    # eau sur l'objectif (pluie + gerbes)
 var _wet_burst := 0.0
 var _push_t := 0.0
@@ -116,6 +120,81 @@ func _nearest(kts: float) -> int:
 			best = i
 	return best
 
+static func cover_from_part(u: float) -> float:
+	for i in range(1, COVER_PTS.size()):
+		if u <= COVER_PTS[i][0]:
+			return remap(u, COVER_PTS[i - 1][0], COVER_PTS[i][0], COVER_PTS[i - 1][1], COVER_PTS[i][1])
+	return COVER_PTS[-1][1]
+
+static func part_from_cover(c: float) -> float:
+	for i in range(1, COVER_PTS.size()):
+		if c <= COVER_PTS[i][1]:
+			return maxf(remap(c, COVER_PTS[i - 1][1], COVER_PTS[i][1], COVER_PTS[i - 1][0], COVER_PTS[i][0]), 0.0)
+	return 1.0
+
+## Quantité de nuages en % : celle du joueur, sinon celle que donne le ciel choisi (hors grain).
+func nuages_pct() -> float:
+	if Settings.nuages >= 0.0:
+		return Settings.nuages
+	return 100.0 * part_from_cover(_sky_target(LEVELS[_lvl()], 0.0).x)
+
+## Quantité de nuages imposée par le joueur (la tempête forcée du STORM CHALLENGE passe outre).
+func _nuages_fixes() -> bool:
+	return Settings.nuages >= 0.0 and storm <= 0.0
+
+## 0..1 : beau temps, le vent fort ne charge plus le ciel, la brume ni la lumière (SkyEnv.fair).
+func _fair() -> float:
+	if storm > 0.0:
+		return 0.0
+	if _nuages_fixes():
+		return 1.0 - smoothstep(0.4, 0.8, Settings.nuages * 0.01)
+	match int(Settings.ciel):
+		0: return 1.0 - smoothstep(0.3, 0.55, float(cur.cover))
+		1: return 1.0
+	return 0.0
+
+## Ciel visé (couverture, assombrissement, pluie) pour le niveau L et une force de grain gk.
+func _sky_target(L: Dictionary, gk: float) -> Vector3:
+	var g := maxf(gk, storm)
+	var cover: float = lerpf(L.cover, 1.0, g)
+	var dark: float = lerpf(L.dark, maxf(L.dark, 0.72) + 0.12, g)
+	var rn: float = maxf(L.rain, 0.85 * smoothstep(0.35, 0.8, g))
+	if storm > 0.0:
+		return Vector3(cover, dark, rn)
+	# ciel choisi dans les réglages : il remplace celui du niveau de vent (les grains restent,
+	# sauf par beau temps : ils n'apportent que du vent et quelques cumulus)
+	match int(Settings.ciel):
+		1:
+			cover = lerpf(0.2, 0.36, gk)
+			dark = 0.0
+			rn = 0.0
+		2:
+			cover = lerpf(0.58, 1.0, gk * 0.6)
+			dark = lerpf(0.15, 0.6, gk * 0.6)
+			rn = 0.6 * smoothstep(0.35, 0.8, gk)
+		3:
+			cover = lerpf(0.95, 1.0, gk * 0.6)
+			dark = 0.6
+			rn = maxf(0.35, 0.6 * smoothstep(0.35, 0.8, gk))
+		_:
+			if Terrain.is_hookoka():
+				# Hookoka : alizé sous ciel bleu, cumulus blancs ; la mer est grosse mais il fait beau
+				cover = lerpf(0.25, 0.7, gk)
+				dark = lerpf(0.0, 0.25, gk)
+				rn = 0.0
+			elif Terrain.is_dakala():
+				# Dakala : alizé du désert, grand soleil même à 30 nds ; ciel voilé seulement sous un grain
+				cover = lerpf(0.12, 0.75, gk)
+				dark = lerpf(0.0, 0.35, gk)
+				rn = 0.0
+	if _nuages_fixes():
+		# la lumière et la pluie suivent : ciel dégagé = plein soleil et pas de pluie, ciel plein = gris
+		var u := clampf(Settings.nuages * 0.01, 0.0, 1.0)
+		cover = cover_from_part(u)
+		dark = clampf(dark, 0.45 * smoothstep(0.6, 1.0, u), smoothstep(0.35, 0.9, u))
+		rn *= smoothstep(0.5, 0.85, u)
+	return Vector3(cover, dark, rn)
+
 func _target() -> Dictionary:
 	var L: Dictionary = LEVELS[_lvl()]
 	var base_kts: float = _custom.get("kts", L.kts)
@@ -125,33 +204,14 @@ func _target() -> Dictionary:
 	var off := _offset if (_offset > 0 or level > min_level) else 0
 	base_kts *= 1.0 + 0.08 * float(off)
 	var g := maxf(grain_k, storm)
-	var cover: float = lerpf(L.cover, 1.0, g)
-	var dark: float = lerpf(L.dark, maxf(L.dark, 0.72) + 0.12, g)
-	var rn: float = maxf(L.rain, 0.85 * smoothstep(0.35, 0.8, g))
-	# ciel choisi dans les réglages : il remplace celui du niveau de vent (les grains restent)
-	var ciel := int(Settings.get("ciel")) if Settings.get("ciel") != null else 0
-	if ciel > 0 and storm <= 0.0:
-		var sk: Array = [[0.0, 0.0, 0.0], [0.28, 0.0, 0.0], [0.66, 0.22, 0.0], [0.95, 0.6, 0.35]][ciel]
-		cover = lerpf(sk[0], 1.0, grain_k * 0.6)
-		dark = lerpf(sk[1], maxf(sk[1], 0.6), grain_k * 0.6)
-		rn = maxf(sk[2], 0.6 * smoothstep(0.35, 0.8, grain_k)) if ciel > 1 else 0.0
-	elif ciel == 0 and storm <= 0.0 and Terrain.is_hookoka():
-		# Hookoka : alizé sous ciel bleu, cumulus blancs ; la mer est grosse mais il fait beau
-		cover = lerpf(0.32, 0.7, grain_k)
-		dark = lerpf(0.0, 0.25, grain_k)
-		rn = 0.0
-	elif ciel == 0 and storm <= 0.0 and Terrain.is_dakala():
-		# Dakala : alizé du désert, grand soleil même à 30 nds ; ciel voilé seulement sous un grain
-		cover = lerpf(0.2, 0.75, grain_k)
-		dark = lerpf(0.0, 0.35, grain_k)
-		rn = 0.0
+	var sk := _sky_target(L, grain_k)
 	return {
 		"kts": base_kts * (1.0 + 0.15 * g),     # grain : +15 % (avant +35 %)
 		"gust": minf(base_gust + 6.0 * g, 35.0),
 		"swell": base_swell,
-		"cover": cover,
-		"dark": dark,
-		"rain": rn,
+		"cover": sk.x,
+		"dark": sk.y,
+		"rain": sk.z,
 	}
 
 ## Gerbe dans la figure : l'objectif se couvre d'eau.
@@ -229,6 +289,8 @@ func _push_sky(force: bool) -> void:
 	if force or sky_moved:
 		_sky_sent = Vector3(cur.cover, cur.dark, cur.rain)
 		_sk_sent = sk_now
+		main.sky.fair = _fair()
+		main.sky.nuages_fixes = _nuages_fixes()
 		main.sky.apply_weather(cur.cover, cur.dark, cur.rain)
 		if main.ocean:
 			main.ocean.mat.set_shader_parameter("rain", cur.rain)

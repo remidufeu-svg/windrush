@@ -1569,6 +1569,8 @@ const D := {
 	"Planchistes IA en balade libre": "AI windsurfers in free ride",
 	"SCHÉMA DE TOUCHES": "KEY LAYOUT",
 	"CIEL": "SKY",
+	"QUANTITÉ DE NUAGES": "CLOUD AMOUNT",
+	"Nuages : %d %%": "Clouds: %d %%",
 	"MOMENT DE LA JOURNÉE": "TIME OF DAY",
 	"Après-midi": "Afternoon",
 	"Lever du soleil": "Sunrise",

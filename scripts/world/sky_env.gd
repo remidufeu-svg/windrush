@@ -329,6 +329,14 @@ func set_mist(m: float) -> void:
 	mist = m
 	apply_weather(_last_w.x, _last_w.y, _last_w.z)
 
+## Posés par Weather : beau temps 0..1 (le vent fort ne charge plus le ciel), et quantité de
+## nuages choisie par le joueur (jamais relevée par le vent).
+var fair := 0.0
+var nuages_fixes := false
+
+func _storm_look() -> float:
+	return Settings.storm_look() * (1.0 - fair)
+
 func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	_last_w = Vector3(cover, p_dark, rain)
 	_look = MapLook.of(Terrain.map_id)
@@ -338,9 +346,9 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 		p_dark = float(menu_dbg.get("dark", minf(p_dark, 0.04)))
 		rain = float(menu_dbg.get("rain", 0.0))
 	# 23 déc. : intensité de gros temps continue (15 -> 35 nds) : le ciel se charge même sans palier de météo
-	var sk := 0.0 if menu_mood else Settings.storm_look()
-	if sk > 0.0:
-		cover = maxf(cover, 0.45 + 0.55 * sk)
+	var sk := 0.0 if menu_mood else _storm_look()
+	if sk > 0.0 and not nuages_fixes:
+		cover = maxf(cover, 0.95 * sk)
 		p_dark = maxf(p_dark, 0.6 * sk)
 	dark = p_dark
 	# même par tempête le ciel reste lisible : on n'assombrit qu'aux trois quarts
@@ -351,6 +359,8 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	# gros temps (16 déc., photoréalisme) : comme sur une vraie photo de tempête, le ciel reste
 	# plus clair que la mer à l'horizon (brume lumineuse), le zénith seul est plombé
 	var zen: Color = mo.zen
+	if not menu_mood:
+		zen = zen.lerp(_bluer(zen), fair)   # beau temps : bleu plus franc
 	var lk_: Dictionary = _look
 	sky_mat.set_shader_parameter("zenith", zen.lerp(Color(0.23, 0.25, 0.28) * lowk, d) * (lk_.zen_mul as Color))
 	var hor: Color = (mo.hor as Color) * (lk_.hor_mul as Color)
@@ -412,6 +422,11 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 		_glow_base *= float(menu_dbg.get("glow_k", 1.0))
 	env.glow_intensity = _glow_base * float(Looks.cur().glow)
 
+## Même teinte, plus saturée, sans changer la luminance (l'exposition ne bouge pas).
+static func _bluer(c: Color) -> Color:
+	var l := c.get_luminance()
+	return Color(maxf(l + (c.r - l) * 1.5, 0.0), maxf(l + (c.g - l) * 1.5, 0.0), l + (c.b - l) * 1.5)
+
 var _clear := 1.0
 ## Halo de base selon la météo, avant le multiplicateur du style d'image.
 var _glow_base := 0.35
@@ -470,7 +485,7 @@ func _apply_light() -> void:
 	# gros temps : couleurs posées (voiles moins criardes), pas de sursaturation
 	env.adjustment_saturation = lerpf(0.98, 1.02, clear) * clampf(float(Settings.q.get("img_saturation", 1.0)), 0.0, 1.8) * float(lk.e_s) * float(lk_.sat)
 	# 23 déc. gros temps : lumière plus grise et plus contrastée (jusqu'à -12 % de saturation, +10 % de contraste à 35 nds)
-	var stk := Settings.storm_look()
+	var stk := _storm_look()
 	if stk > 0.0:
 		env.adjustment_saturation *= 1.0 - 0.12 * stk
 		env.adjustment_contrast *= 1.0 + 0.10 * stk
