@@ -2,6 +2,7 @@ extends Node
 ## Banc des sauts (sans carte ni menu, moins d'une minute) : hauteur, longueur et durée des sauts
 ## lancés avec un appel parfait, planche par planche et vent par vent.
 ##   godot --headless --path . res://tools/jump_bench.tscn -- vent=20 planche=slalom
+##   puis enfoncement à la réception : profondeur max sous l'eau, moment du creux, retour en surface.
 ##   vent et planche facultatifs ; appel=0.4 pour un appui court ; houle=2 (m)
 
 class FakeTerrain:
@@ -87,6 +88,9 @@ func _measure(kts: int, b: String, hold: float) -> void:
 	var ts := []
 	var vis := []
 	var falls := 0
+	var sink := []
+	var t_low := []
+	var t_up := []
 	var v_out := 0.0
 	for r in REPS:
 		seed(100 + r)
@@ -125,12 +129,33 @@ func _measure(kts: int, b: String, hold: float) -> void:
 			_frame()
 		if w.state != Windsurfer.S.SAILING:
 			falls += 1
-		v_out += w.vf / REPS
 		vis.append(w.max_height)
+		v_out += w.vf / REPS
+		# 2,5 s après le contact
+		var low := 0.0
+		var tl := 0.0
+		var tu := 0.0
+		if w.state == Windsurfer.S.SAILING:
+			for k in 150:
+				var d := w.water_h - w.pos.y
+				if d > low:
+					low = d
+					tl = k * DT
+				if d > 0.08:
+					tu = k * DT
+				_frame()
+				if w.state != Windsurfer.S.SAILING:
+					if w.state != Windsurfer.S.AIR:
+						falls += 1
+					break
+			sink.append(low)
+			t_low.append(tl)
+			t_up.append(tu)
 		ds.append(Vector2(w.pos.x - p0.x, w.pos.z - p0.z).length())
 		ts.append(t)
-	print("vent %2d nds %-7s vitesse %2.0f nds : hauteur %.2f m (max %.2f), longueur %4.1f m, duree %.2f s, chutes %d/%d, vitesse apres %2.0f nds" % [
-			kts, b, v / 0.514444, _avg(vis), vis.max(), _avg(ds), _avg(ts), falls, REPS, v_out / 0.514444])
+	print("vent %2d nds %-7s vitesse %2.0f nds : hauteur %.2f m (max %.2f), longueur %4.1f m, duree %.2f s, chutes %d/%d, vitesse apres %2.0f nds, enfonce %.2f m (max %.2f) creux %.2f s surface %.2f s" % [
+			kts, b, v / 0.514444, _avg(vis), vis.max(), _avg(ds), _avg(ts), falls, REPS, v_out / 0.514444,
+			_avg(sink), sink.max() if not sink.is_empty() else 0.0, _avg(t_low), _avg(t_up)])
 
 func _avg(a: Array) -> float:
 	var s := 0.0
