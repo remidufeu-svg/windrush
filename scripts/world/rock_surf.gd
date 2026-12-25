@@ -106,15 +106,6 @@ func _collect() -> void:
 	if par != null:
 		for r: Vector4 in par.foam_rocks():
 			_add(r)
-	# roche posée dans l'eau par le décor (fort, phares, digues) : absente du relief et de Terrain.rocks()
-	if props and Terrain.is_porz():
-		for o in props.obstacles:
-			var nm := str(o[4]).to_lower() if o.size() >= 5 else ""
-			if nm == "dans les rochers !" or not (nm.contains("roche") or nm.contains("digue")):
-				continue
-			var c: Vector2 = o[0]
-			if _ground(c.x, c.y) < 0.0:
-				_ring_sites(Vector4(c.x, c.y, float(o[2]), float(o[3])))
 	# Porz Gwenn : les obstacles « rochers » sont les mêmes blocs que Terrain.rocks()
 	if props and not Terrain.is_porz():
 		for o in props.obstacles:
@@ -130,6 +121,15 @@ func _collect() -> void:
 				# dans l'eau (fond entre -3 m et la laisse) et assez gros pour faire face aux vagues
 				if s >= 1.6 and h < 0.2 and h > -3.5:
 					_add(Vector4(tr.origin.x, tr.origin.z, s * 0.7, tr.origin.y + tr.basis.y.length()))
+	# roche posée dans l'eau par le décor (fort, phares, digues) : absente du relief et de Terrain.rocks()
+	if props and Terrain.is_porz():
+		for o in props.obstacles:
+			var nm := str(o[4]).to_lower() if o.size() >= 5 else ""
+			if nm == "dans les rochers !" or not (nm.contains("roche") or nm.contains("digue")):
+				continue
+			var c: Vector2 = o[0]
+			if _ground(c.x, c.y) < 0.0:
+				_ring_sites(Vector4(c.x, c.y, float(o[2]), float(o[3])))
 
 func _add(r: Vector4) -> void:
 	_rocks.append(r)
