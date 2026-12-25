@@ -62,7 +62,7 @@ var r2 := {}
 
 func setup(p_main: Node) -> void:
 	main = p_main
-	for k in ["cam_center", "wake_pts", "wake_n", "board_fx", "board_spd", "sh_on", "sh_tri", "sh_board", "sh_body",
+	for k in ["cam_center", "wake_pts", "wake_s", "wake_n", "board_fx", "board_spd", "sh_on", "sh_tri", "sh_board", "sh_body",
 			"rf_on", "rf_tri", "rf_tex", "rf_feet", "rf_head", "rf_lit"]:
 		_skip[k] = true
 	Input.joy_connection_changed.connect(func(_d: int, _c: bool) -> void:

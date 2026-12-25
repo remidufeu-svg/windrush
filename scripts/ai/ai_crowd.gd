@@ -19,9 +19,7 @@ const MAX_AI := 12
 const CIRCUIT_LEN := 430.0
 const RIDER_RANGE := 120.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
 const FULL_RANGE := 110.0      # au-delà (ou hors écran), déplacement simplifié seulement
-const TRAIL_STEP := 5.0        # sillage peint par la mer (même forme que le joueur) : un point tous les 5 m
-const TRAIL_N := 9             # + la tête (poupe) = 10 points (ocean.gdshader ai_tr, ai_wake)
-const TRAIL_RANGE := 350.0
+const Trails := preload("res://scripts/world/rider_trails.gd")
 const GEAR_RANGE := 900.0
 
 var main: Node
@@ -45,7 +43,7 @@ func spot_clear() -> void:
 		w.visible = false
 	for b in _buoys:
 		b.node.visible = false
-	_trail_clear()
+	trails.clear(main.ocean if main != null else null)
 
 func spot_marks(a: Vector2, b: Vector2, show: bool) -> void:
 	mark_a = a
@@ -137,9 +135,7 @@ var _kin_roll: Array = []      # gîte affichée (rad), lissée
 var _kin_pitch: Array = []     # tangage affiché (rad), lissé
 var _rb_cd := 0.0
 var _duel_cd := 6.0            # course : délai avant la prochaine IA qui vient chercher le joueur
-var _trails: Array = []        # PackedVector4Array par IA (x, z, instant, force), le plus récent en dernier
-var _trail_on := false
-var _trail_gap: Array = []     # vol/chute depuis le dernier point : la trace reprend à la réception
+var trails := Trails.new()   # traînées peintes par la mer (même forme que le sillage du joueur)
 
 # course
 var race_order: Array = []     # indices d'IA arrivées, dans l'ordre
@@ -216,8 +212,6 @@ func build(n: int) -> void:
 		_kin_drop.append(0.0)
 		_kin_roll.append(0.0)
 		_kin_pitch.append(0.0)
-		_trails.append(PackedVector4Array())
-		_trail_gap.append(false)
 		_sail_material(w, {})
 		_built += 1
 
@@ -242,9 +236,7 @@ func stop() -> void:
 	for b in _buoys:
 		b.node.visible = false
 	race_order.clear()
-	for i in _trails.size():
-		_trails[i] = PackedVector4Array()
-	_trail_clear()
+	trails.clear(main.ocean if main != null else null)
 	for i in _rb.size():
 		_rb[i] = 0.0
 		_rb_t[i] = 0.0
@@ -478,7 +470,7 @@ func _spawn(i: int, p: Vector2, dir: Vector2) -> void:
 	w.respawn({"pos": Vector3(p.x, 0.0, p.y), "yaw": y})
 	_kin_clear_fall(w)
 	w.visible = true
-	_trails[i] = PackedVector4Array()
+	trails.reset(i)
 	_kin[i] = false
 	_tier[i] = -1
 	# départ lancé quand il y a du vent : pas douze planchistes plantés à l'arrêt
@@ -839,86 +831,6 @@ func _kin_errors(i: int, dt: float) -> void:
 func _lvl_err() -> float:
 	return [1.0, 1.5, 1.0, 0.55][level]
 
-# --- Traînées blanches à plat (tracé des IA, lisible de loin) -------------------------------
-
-func _trail_drop(i: int) -> void:
-	var w: Windsurfer = riders[i]
-	if w.state == Windsurfer.S.AIR or w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER:
-		_trail_gap[i] = true
-		return
-	var trk: PackedVector4Array = _trails[i]
-	var p := _trail_tail(w)
-	var dl := INF if trk.is_empty() else Vector2(trk[trk.size() - 1].x, trk[trk.size() - 1].y).distance_to(p)
-	if dl >= TRAIL_STEP:
-		# même intensité que le sillage du joueur (wake.gd), avec la même respiration le long de la trace
-		var f := _trail_force(w) * (0.75 + 0.25 * sin(p.x * 0.37 + p.y * 0.11))
-		# force négative = pas de trace entre ce point et le précédent (saut, chute, téléport)
-		if not trk.is_empty() and (_trail_gap[i] or dl > TRAIL_STEP * 3.0):
-			f = -maxf(f, 0.01)
-		_trail_gap[i] = false
-		trk.append(Vector4(p.x, p.y, main.time_s, f))
-		if trk.size() > TRAIL_N:
-			trk.remove_at(0)
-		_trails[i] = trk
-
-## Tête du sillage (comme wake.gd : point fixe au tiers avant de la planche).
-func _trail_tail(w: Windsurfer) -> Vector2:
-	var k := Gear.LENGTH / 3.0 - Gear.TAIL_Z   # 2/3 de la planche depuis le nez
-	return Vector2(w.pos.x - sin(w.yaw) * k, w.pos.z - cos(w.yaw) * k)
-
-func _trail_force(w: Windsurfer) -> float:
-	return clampf((w.vh.length() - 0.5) / 6.0, 0.0, 1.0)
-
-func _trail_clear() -> void:
-	if _trail_on and main != null and main.ocean != null:
-		_trail_on = false
-		var pts := PackedVector4Array()
-		pts.resize(MAX_AI * 10)
-		var box := PackedVector4Array()
-		box.resize(MAX_AI)
-		main.ocean.set_ai_trails(pts, box)
-
-## Envoie les traînées au shader de la mer (écume peinte dans la surface, suit les vagues).
-func _trail_build(cp: Vector3) -> void:
-	if main.ocean == null or not main.ocean.has_method("set_ai_trails"):
-		return
-	var pts := PackedVector4Array()
-	pts.resize(MAX_AI * 10)
-	var box := PackedVector4Array()
-	box.resize(MAX_AI)
-	var now: float = main.time_s
-	for i in mini(_active, MAX_AI):
-		var trk: PackedVector4Array = _trails[i]
-		var w: Windsurfer = riders[i]
-		if trk.size() < 1 or cp.distance_to(w.pos) > TRAIL_RANGE + 60.0:
-			continue
-		# le plus récent en premier, comme wake_pts : tête (poupe, âge 0) puis les points posés
-		var c := Vector2.ZERO
-		var n := 0
-		var head_ok := w.state != Windsurfer.S.AIR and w.state != Windsurfer.S.FALL and w.state != Windsurfer.S.WATER
-		if head_ok:
-			var hp := _trail_tail(w)
-			pts[i * 10] = Vector4(hp.x, hp.y, 0.0, _trail_force(w))
-			c += hp
-			n = 1
-		for k in range(trk.size() - 1, -1, -1):
-			var q: Vector4 = trk[k]
-			if now - q.z > 9.0:
-				break  # même durée de vie que le sillage du joueur (Wake.LIFE)
-			pts[i * 10 + n] = Vector4(q.x, q.y, now - q.z, q.w)
-			c += Vector2(q.x, q.y)
-			n += 1
-		if n < 2:
-			continue
-		c /= float(n)
-		var r := 0.0
-		for k in n:
-			r = maxf(r, c.distance_to(Vector2(pts[i * 10 + k].x, pts[i * 10 + k].y)))
-		# marge : le V s'ouvre jusqu'à ~7 m de la trace en vieillissant
-		box[i] = Vector4(c.x, c.y, r + 9.0, float(n))
-	main.ocean.set_ai_trails(pts, box)
-	_trail_on = true
-
 ## Point d'eau profonde le plus proche (évite d'apparaître sur un haut-fond).
 func _wet_point(p: Vector2) -> Vector2:
 	var t = main.terrain
@@ -1204,13 +1116,13 @@ func tick(dt: float) -> void:
 			us_step += t2 - t1
 			us_vis += Time.get_ticks_usec() - t2
 		PerfLog.b()
-		_trail_drop(i)
+		trails.track(i, w, main.time_s)
 		_stuck_check(i, dt)
 		PerfLog.e("ia_trainee")
 	if mode == "race":
 		_player_shadow(dt)
 	PerfLog.b()
-	_trail_build(cp)
+	trails.send(riders, _active, cp, main.time_s, main.ocean)
 	PerfLog.e("ia_trail_build")
 	PerfLog.b()
 	_collisions(dt)
