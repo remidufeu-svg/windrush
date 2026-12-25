@@ -76,6 +76,29 @@ const TideDeck := preload("res://scripts/world/bretagne/tide_deck.gd")
 
 var _br_ramp := false
 
+## Bassins des deux ports de la Bretagne, derrière leurs digues : la houle n'y entre presque pas et le
+## clapot y reste court. Rectangles à bord doux (bretagne.gd, port_basins) ; identique au shader (port_k).
+static var ports: Array[Vector4] = Terrain.PG_BRETAGNE.port_basins()
+const PORT_FADE := 40.0          # m entre le bassin et la pleine mer
+const PORT_SWELL := 0.9          # part de la houle et des vagues de bord arrêtée
+const PORT_CHOP := 0.75          # part du clapot arrêtée
+
+## 1 dans un bassin, 0 en mer.
+static func port_k(x: float, z: float) -> float:
+	var k := 0.0
+	for r: Vector4 in ports:
+		var dx := maxf(absf(x - r.x) - r.z, 0.0)
+		var dz := maxf(absf(z - r.y) - r.w, 0.0)
+		if dx < PORT_FADE and dz < PORT_FADE:
+			k = maxf(k, 1.0 - smoothstep(0.0, PORT_FADE, sqrt(dx * dx + dz * dz)))
+	return k
+
+## Part gardée d'une famille de vagues au point (identique au shader).
+func _port_damp(kind: float, x: float, z: float) -> float:
+	if not _br_ramp:
+		return 1.0
+	return 1.0 - (PORT_CHOP if kind > 0.5 and kind < 1.5 else PORT_SWELL) * port_k(x, z)
+
 func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	a_list.clear()
 	b_list.clear()
@@ -407,6 +430,11 @@ func sample(x: float, z: float, t: float) -> Vector4:
 	if zm > 0.0:
 		km0 *= 1.0 - 0.85 * zm
 		km1 *= 1.0 - 0.45 * zm
+	var pk := port_k(p.x, p.y) if _br_ramp else 0.0
+	if pk > 0.0:
+		km0 *= 1.0 - PORT_SWELL * pk
+		km1 *= 1.0 - PORT_CHOP * pk
+		km2 *= 1.0 - PORT_SWELL * pk
 	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, dep)
 	var sdx := cos(co.y)
 	var sdz := sin(co.y)
@@ -558,6 +586,11 @@ func _sum(p: Vector2, t: float, disp_only: bool) -> Vector4:
 	if zm > 0.0:
 		km0 *= 1.0 - 0.85 * zm
 		km1 *= 1.0 - 0.45 * zm
+	var pk := port_k(p.x, p.y) if _br_ramp else 0.0
+	if pk > 0.0:
+		km0 *= 1.0 - PORT_SWELL * pk
+		km1 *= 1.0 - PORT_CHOP * pk
+		km2 *= 1.0 - PORT_SWELL * pk
 	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, dep)
 	var shore_dir := Vector2(cos(co.y), sin(co.y))
 	var h := 0.0
@@ -659,7 +692,7 @@ func phase_of(kind: int, x: float, z: float, t: float) -> Vector4:
 	var th := k * (_ph(a, b2.z, p, co) + se.y) - b2.w * k * t + b2.y
 	var g := grp(p, a, b2, t, zone(p, t)) * se.x
 	var dp := _depth(x, z)
-	var amp := a.w * kind_mask(b2.z, dp, co.z) * _lag_k(b2.z, _lagoon(x, z)) * g * _deep_k(a, b2, dp)
+	var amp := a.w * kind_mask(b2.z, dp, co.z) * _lag_k(b2.z, _lagoon(x, z)) * _port_damp(b2.z, x, z) * g * _deep_k(a, b2, dp)
 	if kind == 1:
 		amp = sat_amp(amp, k)
 	elif kind == 2:
@@ -681,7 +714,7 @@ func shore_break(x: float, z: float, t: float) -> float:
 	var co := _coast(x, z)
 	var dp := _depth(x, z)
 	var se := _shore_env(a, b_list[best], Vector2(x, z), co, t)
-	return shore_ratio(a.w * kind_mask(2.0, dp, co.z) * _lag_k(2.0, _lagoon(x, z)) * se.x, dp)
+	return shore_ratio(a.w * kind_mask(2.0, dp, co.z) * _lag_k(2.0, _lagoon(x, z)) * _port_damp(2.0, x, z) * se.x, dp)
 
 ## Sens de déplacement de la plus grande vague d'une famille. Pour les vagues de bord,
 ## donner le point (x, z) : elles arrivent face à la côte, leur sens dépend de l'endroit.
