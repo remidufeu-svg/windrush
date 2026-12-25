@@ -8,6 +8,9 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# carte : position du joueur (25 déc.)
+	"TOI": "YOU",
+	"Revenir sur toi": "Back to you",
 	"Studio mode": "Studio mode",
 	# atelier MY RACK (19 déc.)
 	"CUSTOMISER": "CUSTOMIZE",
