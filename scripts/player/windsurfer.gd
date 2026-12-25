@@ -317,6 +317,15 @@ var _vbh := Vector3.ZERO
 var _v_side := 0.0
 # waterstart : équilibre de la voile au-dessus de l'eau (-1 trop bas .. +1 écrasé), puis poussée finale
 var ws_bal := 0.0
+# enfoncement à la réception (remi 25 déc.) : la planche et le rider plongent selon la vitesse de
+# chute, puis la flottabilité les remonte (creux à ~0,2 s, retour à la surface en ~1 s)
+@export var land_dunk := 1.0  # 0 = la planche reste au ras de l'eau, comme avant
+const DUNK_VMIN := 3.2        # m/s : en dessous (clapot, petit saut) rien ne s'enfonce
+const DUNK_MAX := 0.65        # m
+const DUNK_W := 5.0           # raideur de la remontée (1/s)
+var _dunk := 0.0              # m sous la ligne d'eau normale
+var _dunk_v := 0.0
+var _dunk_out := false        # gerbe à faire quand la carène ressort
 const RIDE_UP := 0.07         # cible du ressort de flottaison au-dessus de la ligne d'eau
 const TUCK_LIFT := 0.62       # remontée de la planche quand le rider groupe les jambes
 const LOOP_PIVOT := Vector3(0.0, 1.6, 0.25)   # centre de rotation des loopings (repère planche)
@@ -823,6 +832,7 @@ func respawn(spawn: Dictionary) -> void:
 	yaw = spawn.get("yaw", 0.0)
 	vh = Vector3.ZERO
 	vy = 0.0
+	_dunk_reset()
 	yaw_rate = 0.0
 	pitch = 0.0
 	roll = 0.0
@@ -950,6 +960,7 @@ func _hitch_reset() -> void:
 	var h: float = main.waves.sample(pos.x, pos.z, main.time_s).x
 	_prev_surface = h
 	_ride_s = h
+	_dunk_reset()
 	_ride_sv = 0.0
 	vy = clampf(vy, -8.0, 8.0)
 
@@ -1538,6 +1549,11 @@ func _step(dt: float) -> void:
 		# jamais la cible plus de 3 cm sous la vraie surface quand l'eau monte
 		rt = maxf(rt, ride - 0.03)
 		var sv := clampf(lerpf(surf_vy, _ride_sv, sm_k), -6.0, 6.0)
+		_dunk_step(dt)
+		var ride_d := ride - _dunk
+		var sink_v := _dunk_v if _dunk > 0.0 else 0.0
+		rt -= _dunk
+		sv -= sink_v
 		if foil and (state == S.SAILING or state == S.JIBE or state == S.TACK):
 			_foil_vertical(dt, rt, sv)
 		else:
@@ -1546,7 +1562,7 @@ func _step(dt: float) -> void:
 				# +3 cm : compense le poids avec ce ressort plus souple (équilibre inchangé)
 				vy += ((rt + RIDE_UP + 0.03 - pos.y) * 110.0 - (vy - sv) * 20.0) * dt
 			else:
-				var above := pos.y - (ride + RIDE_UP)
+				var above := pos.y - (ride_d + RIDE_UP)
 				vy -= (above * 38.0 + maxf(vy - sv, 0.0) * 3.5) * dt
 			vy -= G * dt
 			pos.y += vy * dt
@@ -1557,10 +1573,10 @@ func _step(dt: float) -> void:
 			var ramp := vy > 2.3 / _b_lift and vy - surf_vy > 1.7 / _b_lift and vh.length() > 6.0 and pos.y > ride + RIDE_UP + 0.05 / _b_lift
 			if state == S.SAILING and (ramp or (pos.y > ride + 0.6 and vy > 2.8)):
 				_take_off()
-		# la carène reste à la surface : au plus 10 cm sous l'eau (avant 40 cm)
-		if pos.y < ride - 0.1:
-			pos.y = ride - 0.1
-			vy = maxf(vy, surf_vy)
+		# la carène reste à la surface : au plus 10 cm sous l'eau (avant 40 cm), plus l'enfoncement
+		if pos.y < ride_d - 0.1:
+			pos.y = ride_d - 0.1
+			vy = maxf(vy, surf_vy - sink_v)
 
 	# foil en vol : la planche est haute mais l'aile et le mât sont dans l'eau
 	on_water = state != S.AIR and (pos.y < water_h + 0.3 or (foil and foil_depth > 0.0))
@@ -2805,8 +2821,36 @@ func _sea_top() -> float:
 			s += a.w * (1.6 if kz < 0.5 else 1.35)
 	return s + 0.05
 
+## Violence du contact -> élan vers le bas ; profondeur atteinte = élan / (e * DUNK_W).
+func _dunk_hit(impact: float) -> void:
+	var depth := minf(DUNK_MAX, 0.08 * maxf(impact - DUNK_VMIN, 0.0)) * land_dunk
+	_dunk_v = maxf(_dunk_v, depth * exp(1.0) * DUNK_W)
+	_dunk_out = depth > 0.2
+	vy = minf(vy, -minf(_dunk_v, impact))   # la chute continue dans l'eau, sans arrêt net
+
+## Remontée : ressort amorti juste ce qu'il faut (pas de rebond hors de l'eau).
+func _dunk_step(dt: float) -> void:
+	if _dunk == 0.0 and _dunk_v == 0.0:
+		return
+	# solution exacte : même profondeur quel que soit le nombre d'images par seconde
+	var b := _dunk_v + DUNK_W * _dunk
+	var k := exp(-DUNK_W * dt)
+	_dunk = (_dunk + b * dt) * k
+	_dunk_v = b * k - DUNK_W * _dunk
+	if _dunk_out and _dunk_v < 0.0 and _dunk < 0.12:
+		_dunk_out = false
+		_splash_at(pos, 0.3)
+	if _dunk < 0.002 and _dunk_v <= 0.0:
+		_dunk_reset()
+
+func _dunk_reset() -> void:
+	_dunk = 0.0
+	_dunk_v = 0.0
+	_dunk_out = false
+
 func _take_off() -> void:
 	state = S.AIR
+	_dunk_reset()
 	air_grav = 1.0
 	_pop_vf = 0.0
 	_foil_air_h = 0.0
@@ -3006,6 +3050,7 @@ func _land(ws: Vector4) -> void:
 		# réception : la carène claque à plat, l'eau gicle des deux rails sur toute la planche
 		if not on_foil:
 			_splash_at(pos, clampf(0.25 + impact / 7.0 + h * 0.08, 0.55, 1.0))
+			_dunk_hit(impact)   # foil : l'aile porte, la planche reste au-dessus de l'eau
 		_land_boost = clampf(0.6 + impact / 10.0, 0.6, 1.0)
 		# sauts_b : arrivée pas droite = la planche ripe, roule d'un côté puis se rattrape (ressort
 		# de roulis), les genoux encaissent ; plus c'est de travers, plus ça bouge et ça freine
@@ -3383,7 +3428,8 @@ func _update_visuals(dt: float) -> void:
 		# haut) : la planche est relevée pour que le dessous reste à moins de 4 cm sous l'eau
 		# aux deux bouts ; un peu d'eau peut passer sur le pont, jamais la moitié de la planche
 		var by := pos.y + bounce_y
-		var dip := maxf(hn - 0.04 - (by + sin(pitch) * 1.05), ht - 0.04 - (by - sin(pitch) * 1.0))
+		# sauf pendant l'enfoncement d'une réception, voulu
+		var dip := -_dunk + maxf(hn - 0.04 - (by + sin(pitch) * 1.05), ht - 0.04 - (by - sin(pitch) * 1.0))
 		bounce_y += clampf(dip, 0.0, 0.4)
 		# au planing la planche « sautille » : 1 à 2° de tangage rapide que les jambes amortissent,
 		# la voile et le haut du corps restent stables (le gréement compense, voir plus bas)
