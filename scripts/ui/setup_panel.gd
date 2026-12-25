@@ -14,6 +14,7 @@ signal studio
 signal customize(tab: int, title: String)
 
 # remi 20h57 : plus de tailles, petites voiles comprises (sur deux rangées de 7)
+const SailSizes := preload("res://scripts/core/sail_sizes.gd")
 const SAIL_SIZES := [3.3, 3.7, 4.0, 4.2, 4.5, 4.7, 5.0, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
 const ShopData := preload("res://scripts/core/shop.gd")   # BOUTIQUE
@@ -964,7 +965,10 @@ func _sync() -> void:
 		var b := _sail_btns[i] as Button
 		b.set_pressed_no_signal(absf(SAIL_SIZES[i] - sail) < 0.05)
 		b.disabled = _sail_lock > 0.0
-		b.visible = _sail_lock <= 0.0
+		b.visible = _sail_lock <= 0.0 and SailSizes.fits(sm, SAIL_SIZES[i])
+	for b2 in _sail_btns:
+		var line := (b2 as Button).get_parent() as Control
+		line.visible = line.get_children().any(func(c: Node) -> bool: return (c as Control).visible)
 	for i in _fin_btns.size():
 		(_fin_btns[i] as Button).set_pressed_no_signal(absf(FIN_SIZES[i] - fin) < 0.5)
 	var wg := float(UITheme.sget("foil_cm2", 1750.0))
@@ -1061,7 +1065,7 @@ func _update_texts() -> void:
 	_set_value("sail", UITheme.fr(sail) + " m²" + ("  ·  IMPOSÉE" if _sail_lock > 0.0 else ""))
 	var adv: Label = _stats.get("advised_sail")
 	if adv != null:
-		adv.text = UITheme.fr(advised_sail(kg, w)) + " m²"
+		adv.text = UITheme.fr(SailSizes.clamp_to(str(UITheme.sget("sail_model", "slalom")), advised_sail(kg, w))) + " m²"
 	_set_value("outhaul", "%d %%" % roundi(oh * 100.0))
 	_set_value("fin", "%d cm" % roundi(fin))
 	_set_value("mastfoot", "%d %%" % roundi(mf * 100.0))

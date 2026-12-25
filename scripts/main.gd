@@ -781,10 +781,7 @@ func start_tutorial() -> void:
 	weather._next_drift = 1e9
 	var kts := float(Weather.LEVELS[TUTO_LEVEL].kts)
 	var want := AiGear.ideal_m2(70.0, kts)
-	var sail: float = AiGear.SIZES[0]
-	for sz in AiGear.SIZES:
-		if absf(float(sz) - want) < absf(sail - want):
-			sail = float(sz)
+	var sail: float = Settings.SailSizes.nearest(Settings.sail_model, want, AiGear.SIZES)
 	player.area = sail
 	player.rig.configure(sail, Settings.outhaul, Settings.sail_model)
 	player.respawn(free_spawn())

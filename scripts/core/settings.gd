@@ -6,6 +6,7 @@ signal changed(key: String)
 
 const KTS := 0.514444
 const Keybinds := preload("res://scripts/core/keybinds.gd")
+const SailSizes := preload("res://scripts/core/sail_sizes.gd")
 const CFG_PATH := "user://reglages.cfg"
 ## Version des réglages graphiques : quand elle monte, les clés de PERF_KEYS reprennent
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
@@ -18,6 +19,7 @@ const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
 
 ## Matériel
 var sail_m2 := 7.8
+var _sail_mem := {}           # dernière taille choisie par modèle de voile (le temps de la partie)
 ## Bordure : 0 = molle (voile creuse, puissante), 1 = dure (voile plate, rapide, contrôlable).
 var outhaul := 0.5
 var fin_cm := 44.0
@@ -220,6 +222,12 @@ func wind_from_dir() -> Vector2:
 	return -wind_to_dir()
 
 func set_value(key: String, v) -> void:
+	# la taille reste dans la gamme du modèle de voile ; en changeant de modèle, on retrouve sa dernière taille
+	if key == "sail_m2":
+		v = SailSizes.clamp_to(sail_model, float(v))
+	elif key == "sail_model" and str(v) != sail_model:
+		_sail_mem[sail_model] = sail_m2
+		sail_m2 = SailSizes.clamp_to(str(v), float(_sail_mem.get(str(v), sail_m2)))
 	if q.has(key):
 		q[key] = v
 	else:
@@ -353,6 +361,7 @@ func load_cfg() -> void:
 	for k in GAME_KEYS:
 		if c.has_section_key("jeu", k):
 			set(k, c.get_value("jeu", k))
+	sail_m2 = SailSizes.clamp_to(sail_model, sail_m2)   # ancienne taille sortie de la gamme du modèle
 	var old_q: bool = int(c.get_value("meta", "q_version", 1)) < Q_VERSION
 	for k in q.keys():
 		if old_q and k in PERF_KEYS:

@@ -632,6 +632,12 @@ func _clew_attach() -> Vector3:
 	return _clew_point() + Vector3(0.0, -0.02 * _k, -_notch_k * _boom_len)
 
 
+## Les petites voiles ont un fourreau bien plus fin que l'échelle seule (remi 25 déc.) :
+## moitié moins large à 4,5 m² et en dessous, pleine largeur à partir de 7,3 m².
+func _sleeve_k() -> float:
+	return remap(clampf(area_m2, 4.5, 7.3), 4.5, 7.3, 0.5, 1.0)
+
+
 ## Corde du fourreau (large à 4 cambers sur la voile course).
 ## Fourreau large (cambers), qui s'élargit encore dans le haut comme sur les voiles de slalom
 ## et de course actuelles, puis se referme sous la têtière.
@@ -650,7 +656,7 @@ func _sleeve_chord(s: float) -> float:
 		f = lerpf(0.55, 1.0, smoothstep(0.0, 1.0, s / sb))
 	else:
 		f = lerpf(1.0, 0.32, pow((s - sb) / (1.0 - sb), 0.85))
-	return peak * f * (1.0 - 0.3 * smoothstep(0.95, 1.0, s)) * _k
+	return maxf(peak * f * (1.0 - 0.3 * smoothstep(0.95, 1.0, s)) * _k * _sleeve_k(), 0.045)
 
 
 func _sleeve_half(y: float, s: float) -> float:
@@ -658,7 +664,9 @@ func _sleeve_half(y: float, s: float) -> float:
 		return mast_r(y) + 0.005   # fourreau très fin des voiles de vague
 	var sb := clampf((BOOM_H - TACK_Y) / (_head_y - TACK_Y), 0.05, 0.6)
 	var bulge := exp(-pow((s - sb) / 0.22, 2.0))
-	return mast_r(y) + lerpf(0.022, 0.014, s) + 0.026 * bulge
+	# épaisseur gardée tout en bas : la rallonge et son taquet ne percent pas le tissu
+	var k := lerpf(1.0, _sleeve_k(), smoothstep(0.03, 0.12, s))
+	return mast_r(y) + (lerpf(0.022, 0.014, s) + 0.026 * bulge) * k
 
 
 ## Petite découpe en creux dans la bordure, aux 2/3 depuis le pied de mât (bas de voile seulement).
@@ -1579,7 +1587,7 @@ func _place_brand(belly: float) -> void:
 		lb.text = "SHOT WAVE" if _wave else "SHOTSAIL"
 		lb.modulate = Color(0.93, 0.94, 0.97) if _wave else Color(1, 1, 1)
 		lb.font_size = 64
-		lb.pixel_size = 0.0026 * _k
+		lb.pixel_size = 0.0026 * _k * _sleeve_k()   # le mot tient dans la largeur du fourreau
 		if _wave:
 			# lettrage moderne : penché, lettres espacées, plus petit (fourreau fin)
 			if _wave_font == null and lb.font != null:
