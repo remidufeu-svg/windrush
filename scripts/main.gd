@@ -1989,6 +1989,9 @@ func _on_setting_changed(key: String) -> void:
 		hud.notify("Ciel : " + ["selon le vent", "beau temps", "temps moyen", "mauvais temps"][clampi(Settings.ciel, 0, 3)], "info")
 		if weather != null:
 			weather.snap()   # tout de suite (avant : 40 s de lissage par à-coups)
+	if key == "couche" and weather != null:
+		weather.snap()
+		hud.notify("Couche de nuages : " + str(Weather.COUCHES[clampi(Settings.couche, 0, Weather.COUCHES.size() - 1)].name).to_lower(), "info")
 	if key == "nuages" and weather != null:
 		weather.snap()
 		hud.notify("Nuages : %d %%" % roundi(weather.nuages_pct()), "info")

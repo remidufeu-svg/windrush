@@ -23,7 +23,7 @@ const LEVELS := [
 
 ## Part du ciel couverte (0..1) -> couverture des shaders (cover). Points relevés sur des rendus :
 ## sous 0 plus un seul nuage, 0,4 = un quart du ciel, 0,7 = trois quarts, 0,9 = couvert.
-const COVER_PTS := [[0.0, -0.4], [0.05, 0.12], [0.1, 0.22], [0.25, 0.38], [0.5, 0.58], [0.75, 0.7], [1.0, 0.92]]
+const COVER_PTS := [[0.0, -0.9], [0.05, 0.12], [0.1, 0.22], [0.25, 0.38], [0.5, 0.58], [0.75, 0.7], [1.0, 0.92]]
 
 var main: Node
 var level := 4
@@ -120,6 +120,28 @@ func _nearest(kts: float) -> int:
 			best = i
 	return best
 
+## Couches au choix du joueur (Réglages > Conditions). type : nuages bas (0 auto, 1 cumulus,
+## 2 stratus, -1 aucun) ; haut : nappes hautes (cirrus, altocumulus, voile) ; pct : quantité de
+## départ (-1 = celle du ciel choisi) ; dark : assombrissement à 100 % sans nuages bas.
+const COUCHES := [
+	{"name": "Auto", "type": 0, "haut": Vector3.ZERO, "pct": -1.0, "dark": 0.0},
+	{"name": "Cumulus", "type": 1, "haut": Vector3.ZERO, "pct": -1.0, "dark": 0.0},
+	{"name": "Cumulus et cirrus", "type": 1, "haut": Vector3(1, 0, 0), "pct": -1.0, "dark": 0.0},
+	{"name": "Cirrus", "type": -1, "haut": Vector3(1, 0, 0), "pct": 50.0, "dark": 0.0},
+	{"name": "Ciel pommelé", "type": -1, "haut": Vector3(0, 1, 0), "pct": 60.0, "dark": 0.1},
+	{"name": "Voile d'altitude", "type": -1, "haut": Vector3(0, 0, 1), "pct": 60.0, "dark": 0.2},
+	{"name": "Couche grise", "type": 2, "haut": Vector3.ZERO, "pct": 90.0, "dark": 0.0},
+]
+
+## Couche en cours (Auto pendant la tempête forcée du STORM CHALLENGE).
+func _couche() -> Dictionary:
+	return COUCHES[clampi(int(Settings.couche), 0, COUCHES.size() - 1) if storm <= 0.0 else 0]
+
+## Opacités des nappes hautes de la couche choisie, selon la quantité.
+func _couche_haut() -> Vector3:
+	var u := nuages_pct() * 0.01
+	return (_couche().haut as Vector3) * (lerpf(0.35, 1.0, clampf(u / 0.6, 0.0, 1.0)) * smoothstep(0.0, 0.05, u))
+
 static func cover_from_part(u: float) -> float:
 	for i in range(1, COVER_PTS.size()):
 		if u <= COVER_PTS[i][0]:
@@ -136,18 +158,23 @@ static func part_from_cover(c: float) -> float:
 func nuages_pct() -> float:
 	if Settings.nuages >= 0.0:
 		return Settings.nuages
-	return 100.0 * part_from_cover(_sky_target(LEVELS[_lvl()], 0.0).x)
+	if float(_couche().pct) >= 0.0:
+		return float(_couche().pct)
+	return 100.0 * part_from_cover(_sky_base(LEVELS[_lvl()], 0.0).x)
 
-## Quantité de nuages imposée par le joueur (la tempête forcée du STORM CHALLENGE passe outre).
+## Quantité de nuages imposée par le joueur ou par la couche choisie (la tempête forcée du STORM CHALLENGE passe outre).
 func _nuages_fixes() -> bool:
-	return Settings.nuages >= 0.0 and storm <= 0.0
+	return storm <= 0.0 and (Settings.nuages >= 0.0 or float(_couche().pct) >= 0.0)
 
 ## 0..1 : beau temps, le vent fort ne charge plus le ciel, la brume ni la lumière (SkyEnv.fair).
 func _fair() -> float:
 	if storm > 0.0:
 		return 0.0
 	if _nuages_fixes():
-		return 1.0 - smoothstep(0.4, 0.8, Settings.nuages * 0.01)
+		var u := nuages_pct() * 0.01
+		if int(_couche().type) < 0:
+			return 1.0 - 4.0 * float(_couche().dark) * u   # nappes hautes : le soleil reste là
+		return 1.0 - smoothstep(0.4, 0.8, u)
 	match int(Settings.ciel):
 		0: return 1.0 - smoothstep(0.3, 0.55, float(cur.cover))
 		1: return 1.0
@@ -155,6 +182,19 @@ func _fair() -> float:
 
 ## Ciel visé (couverture, assombrissement, pluie) pour le niveau L et une force de grain gk.
 func _sky_target(L: Dictionary, gk: float) -> Vector3:
+	var s := _sky_base(L, gk)
+	if not _nuages_fixes():
+		return s
+	var u := clampf(nuages_pct() * 0.01, 0.0, 1.0)
+	if int(_couche().type) < 0:
+		return Vector3(cover_from_part(0.0), float(_couche().dark) * u, 0.0)
+	# la lumière et la pluie suivent : ciel dégagé = plein soleil et pas de pluie, ciel plein = gris
+	return Vector3(cover_from_part(u),
+		clampf(s.y, 0.45 * smoothstep(0.6, 1.0, u), smoothstep(0.35, 0.9, u)),
+		s.z * smoothstep(0.5, 0.85, u))
+
+## Même chose avant le choix du joueur (couche et quantité) : ciel et niveau de vent seulement.
+func _sky_base(L: Dictionary, gk: float) -> Vector3:
 	var g := maxf(gk, storm)
 	var cover: float = lerpf(L.cover, 1.0, g)
 	var dark: float = lerpf(L.dark, maxf(L.dark, 0.72) + 0.12, g)
@@ -187,12 +227,6 @@ func _sky_target(L: Dictionary, gk: float) -> Vector3:
 				cover = lerpf(0.12, 0.75, gk)
 				dark = lerpf(0.0, 0.35, gk)
 				rn = 0.0
-	if _nuages_fixes():
-		# la lumière et la pluie suivent : ciel dégagé = plein soleil et pas de pluie, ciel plein = gris
-		var u := clampf(Settings.nuages * 0.01, 0.0, 1.0)
-		cover = cover_from_part(u)
-		dark = clampf(dark, 0.45 * smoothstep(0.6, 1.0, u), smoothstep(0.35, 0.9, u))
-		rn *= smoothstep(0.5, 0.85, u)
 	return Vector3(cover, dark, rn)
 
 func _target() -> Dictionary:
@@ -291,6 +325,10 @@ func _push_sky(force: bool) -> void:
 		_sk_sent = sk_now
 		main.sky.fair = _fair()
 		main.sky.nuages_fixes = _nuages_fixes()
+		var co := _couche()
+		main.sky.couche_on = co != COUCHES[0]
+		main.sky.couche_type = maxi(int(co.type), 0)
+		main.sky.couche_haut = _couche_haut()
 		main.sky.apply_weather(cur.cover, cur.dark, cur.rain)
 		if main.ocean:
 			main.ocean.mat.set_shader_parameter("rain", cur.rain)

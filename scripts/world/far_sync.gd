@@ -49,7 +49,7 @@ func _sync() -> void:
 	var mt: Dictionary = MapLook.of(Terrain.map_id).get("mount", {})
 	if _sky_mat != null:
 		var keys := ["cloud_lit", "cloud_shade", "cover", "clouds_on", "wind_dir", "cloud_speed", "cloud_base", "cloud_top",
-			"cloud_dark", "cloud_seed", "cloud_scale", "zenith", "sun_vis"]
+			"cloud_dark", "cloud_seed", "cloud_scale", "cloud_type", "zenith", "sun_vis"]
 		for k in keys:
 			var v: Variant = _sky_mat.get_shader_parameter(k)
 			if v != null:

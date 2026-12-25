@@ -333,6 +333,11 @@ func set_mist(m: float) -> void:
 ## nuages choisie par le joueur (jamais relevée par le vent).
 var fair := 0.0
 var nuages_fixes := false
+## Couche choisie par le joueur : opacités des nappes hautes (cirrus, altocumulus, voile),
+## lues par CloudShadow ; couche_type pilote les nuages bas (uniform cloud_type), 0 = auto.
+var couche_type := 0
+var couche_haut := Vector3.ZERO
+var couche_on := false
 
 func _storm_look() -> float:
 	return Settings.storm_look() * (1.0 - fair)
@@ -354,6 +359,7 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	# même par tempête le ciel reste lisible : on n'assombrit qu'aux trois quarts
 	var d := p_dark * 0.72
 	sky_mat.set_shader_parameter("cover", cover)
+	sky_mat.set_shader_parameter("cloud_type", 0.0 if menu_mood else float(couche_type))
 	# gros temps : mêmes gris qu'avant, assombris aux heures basses
 	var lowk := clampf(float(mo.amb), 0.4, 1.0)
 	# gros temps (16 déc., photoréalisme) : comme sur une vraie photo de tempête, le ciel reste

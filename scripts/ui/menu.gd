@@ -1943,6 +1943,21 @@ func _make_weather(v: VBoxContainer) -> void:
 		_sync_sliders())
 	v.add_child(ciel_ob)
 	v.add_child(_spacer(4))
+	# couche de nuages (cumulus, cirrus, voile...) : en changer remet la quantité sur « Auto »
+	v.add_child(_label("COUCHE DE NUAGES", "CapsLabel"))
+	var co_ob := OptionButton.new()
+	for i in Weather.COUCHES.size():
+		co_ob.add_item(str(Weather.COUCHES[i].name), i)
+	co_ob.custom_minimum_size = Vector2(0, _p(40))
+	co_ob.select(clampi(int(UITheme.sget("couche", 0)), 0, co_ob.item_count - 1))
+	co_ob.item_selected.connect(func(i: int) -> void:
+		UITheme.sset("couche", i)
+		_sync_sliders())
+	_syncers.append(func() -> void:
+		if is_instance_valid(co_ob):
+			co_ob.select(clampi(int(UITheme.sget("couche", 0)), 0, co_ob.item_count - 1)))
+	v.add_child(co_ob)
+	v.add_child(_spacer(4))
 	# quantité de nuages : suit le ciel (« Auto ») tant qu'on n'y touche pas
 	_slider(v, "Quantité de nuages", "nuages", 0.0, 100.0, 5.0, _nuages_fmt, Callable(),
 		func(raw: float) -> float: return raw if raw >= 0.0 else _nuages_auto())

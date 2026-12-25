@@ -135,9 +135,11 @@ func _process(dt: float) -> void:
 	var hk := Vector3(_high.x * (1.0 - smoothstep(0.2, 0.7, dk)) * smoothstep(0.0, 0.4, cv),
 		_high.y * (1.0 - smoothstep(0.4, 0.8, dk)) * few,
 		clampf(_high.z * few + smoothstep(0.55, 0.95, cv) * 0.6, 0.0, 0.9) * (1.0 - 0.4 * smoothstep(0.5, 0.9, dk)))
+	if sky.couche_on and not sky.menu_mood:
+		hk = sky.couche_haut
 	sm.set_shader_parameter("high_k", Vector4(hk.x, hk.y, hk.z, 0.0))
 	# couverture, vent, dérive : recopiés du ciel (posés par SkyEnv.apply_weather / apply_settings)
-	for k in ["cover", "wind_dir", "cloud_speed"]:
+	for k in ["cover", "cloud_type", "wind_dir", "cloud_speed"]:
 		_mat.set_shader_parameter(k, sm.get_shader_parameter(k))
 	var cam := get_viewport().get_camera_3d()
 	var cp := Vector3.ZERO
