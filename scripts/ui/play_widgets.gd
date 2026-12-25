@@ -6,8 +6,7 @@ extends RefCounted
 const FlatButton := preload("res://scripts/ui/gear_widgets.gd").FlatButton
 const SAIL := preload("res://assets/ui/sports/windsurf.png")
 const BLUE := UITheme.TURQ
-const PANEL := Color(0.03, 0.07, 0.15, 0.55)
-const PANEL_HOT := Color(0.1, 0.2, 0.36, 0.8)
+const DarkCard := preload("res://scripts/ui/dark_card.gd")
 const ORANGE := Color(1.0, 0.54, 0.12)
 
 
@@ -51,7 +50,10 @@ class Choice extends FlatButton:
 	func _draw() -> void:
 		var h := size.y
 		var pts := Draw.para(Rect2(Vector2.ZERO, size), Draw.skew(h))
-		draw_colored_polygon(pts, BLUE if selected else PANEL.lerp(PANEL_HOT, hot))
+		if selected:
+			draw_colored_polygon(pts, BLUE)
+		else:
+			DarkCard.paint(self, pts, hot)
 		var f := UITheme.font_title()
 		var w := size.x - Draw.skew(h) - 8.0 * sc
 		var t := tr(label)
@@ -71,7 +73,11 @@ class Tab extends FlatButton:
 
 	func _draw() -> void:
 		var h := size.y
-		draw_colored_polygon(Draw.para(Rect2(Vector2.ZERO, size), Draw.skew(h)), Color(1, 1, 1, 0.95) if selected else PANEL.lerp(PANEL_HOT, hot))
+		var pts := Draw.para(Rect2(Vector2.ZERO, size), Draw.skew(h))
+		if selected:
+			draw_colored_polygon(pts, Color(1, 1, 1, 0.95))
+		else:
+			DarkCard.paint(self, pts, hot)
 		var ink := Color(0.04, 0.07, 0.13) if selected else Color.WHITE
 		var f := UITheme.font_title()
 		var x := Draw.skew(h) + 14.0 * sc
@@ -119,7 +125,7 @@ class LobbyRow extends FlatButton:
 	func _draw() -> void:
 		var h := size.y
 		var k := Draw.skew(h)
-		draw_colored_polygon(Draw.para(Rect2(Vector2.ZERO, size), k), PANEL.lerp(PANEL_HOT, hot))
+		DarkCard.paint(self, Draw.para(Rect2(Vector2.ZERO, size), k), hot)
 		var tw := 150.0 * sc
 		var dim := 0.45 if disabled else 0.85 + 0.15 * hot
 		if thumb != null:
@@ -162,7 +168,7 @@ class EmptySea extends Control:
 		return (sin(x / (74.0 * sc) + _t * (1.1 - 0.25 * float(i)) + float(i) * 1.9) * 9.0 + sin(x / (31.0 * sc) - _t * 0.7) * 3.0) * sc
 
 	func _draw() -> void:
-		draw_colored_polygon(Draw.para(Rect2(Vector2.ZERO, size), 0.0), Color(PANEL, 0.38))
+		DarkCard.paint(self, Draw.para(Rect2(Vector2.ZERO, size), 0.0), 0.0, 0.75)
 		var y0 := size.y * 0.42
 		var x := size.x * (0.5 + 0.32 * sin(_t * 0.22))
 		var way := signf(cos(_t * 0.22))
@@ -242,7 +248,10 @@ class WindDial extends Control:
 	func _draw() -> void:
 		var c := size * 0.5
 		var r := minf(size.x, size.y) * 0.5
-		draw_circle(c, r, PANEL, true, -1.0, true)
+		var disc := PackedVector2Array()
+		for i in 64:
+			disc.append(c + Vector2.from_angle(TAU * float(i) / 64.0) * (r - 1.0 * sc))
+		DarkCard.paint(self, disc)
 		draw_arc(c, r - 1.5 * sc, 0.0, TAU, 64, Color(1, 1, 1, 0.8 if has_focus() else 0.25), 2.5 * sc, true)
 		for i in 8:
 			var d := Vector2.from_angle(float(i) * PI * 0.25 - PI * 0.5)
@@ -274,7 +283,7 @@ class Dice extends FlatButton:
 
 	func _draw() -> void:
 		var h := size.y
-		draw_colored_polygon(Draw.para(Rect2(Vector2.ZERO, size), Draw.skew(h)), PANEL.lerp(PANEL_HOT, hot))
+		DarkCard.paint(self, Draw.para(Rect2(Vector2.ZERO, size), Draw.skew(h)), hot)
 		var a := 40.0 * sc
 		for i in 2:
 			var c := Vector2(size.x * 0.5 + (float(i) - 0.5) * 56.0 * sc, h * 0.37 - absf(sin(_roll * 9.0 + float(i))) * _roll * 16.0 * sc)

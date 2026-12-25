@@ -123,7 +123,7 @@ func _draw() -> void:
 			tint = Color(0.3, 0.31, 0.33)
 		draw_polygon(pts, PackedColorArray([tint, tint, tint, tint]), uvs, preview)
 	else:
-		draw_colored_polygon(pts, Color(0.1, 0.13, 0.17))
+		preload("res://scripts/ui/dark_card.gd").paint(self, pts, _hot)
 	if diagram != "":
 		_draw_diagram(s, lift)
 	# dégradé sombre en bas pour lire le texte
@@ -134,7 +134,7 @@ func _draw() -> void:
 	var shade := PackedVector2Array([
 		Vector2(xa, ya), Vector2(xa + size.x - k, ya), pts[2], pts[3]])
 	var c0 := Color(0.02, 0.03, 0.05, 0.0)
-	var c1 := Color(0.02, 0.03, 0.05, 0.86)
+	var c1 := Color(0.02, 0.03, 0.05, 0.86 if preview != null else 0.2)
 	draw_polygon(shade, PackedColorArray([c0, c0, c1, c1]))
 	if selected and blue_select:
 		var b0 := Color(UITheme.TURQ, 0.0)

@@ -5,8 +5,7 @@ extends RefCounted
 
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const INK := Color(0.04, 0.07, 0.13)
-const CARD := Color(0.03, 0.07, 0.15, 0.5)
-const CARD_HOT := Color(0.1, 0.2, 0.36, 0.7)
+const DarkCard := preload("res://scripts/ui/dark_card.gd")
 const ADVICE := Color(0.45, 0.76, 1.0)      # bleu clair : tout ce qui est « conseillé »
 
 
@@ -115,7 +114,10 @@ class PartTab extends FlatButton:
 
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
-		draw_rect(r, Color(1, 1, 1, 0.95) if selected else CARD.lerp(CARD_HOT, hot))
+		if selected:
+			draw_rect(r, Color(1, 1, 1, 0.95))
+		else:
+			DarkCard.paint(self, PackedVector2Array([r.position, Vector2(r.end.x, 0), r.end, Vector2(0, r.end.y)]), hot)
 		var ink := INK if selected else Color.WHITE
 		var box := Rect2(Vector2(10, 9) * sc, Vector2(size.x - 20.0 * sc, 44.0 * sc))
 		if thumb != null:
@@ -157,7 +159,10 @@ class ModelCard extends FlatButton:
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
 		var a := 0.35 if disabled else 1.0
-		draw_rect(r, Color(1, 1, 1, 0.2) if selected else CARD.lerp(CARD_HOT, hot))
+		if selected:
+			draw_rect(r, Color(1, 1, 1, 0.2))
+		else:
+			DarkCard.paint(self, PackedVector2Array([r.position, Vector2(r.end.x, 0), r.end, Vector2(0, r.end.y)]), hot)
 		var box := Rect2(Vector2(8, 8) * sc, Vector2(size.x - 16.0 * sc, size.y - 46.0 * sc))
 		if plus:
 			var c := box.get_center()

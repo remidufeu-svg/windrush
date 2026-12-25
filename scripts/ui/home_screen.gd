@@ -626,9 +626,7 @@ class _MosaicTile extends Button:
 			draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), Color.WHITE, 4.0 * sc, true)
 			return
 		if kind == "settings":
-			var s0 := Color(0.10, 0.24, 0.41).lightened(0.10 * _hot)
-			var s1 := Color(0.05, 0.14, 0.26).lightened(0.06 * _hot)
-			draw_polygon(pts, PackedColorArray([s0, s0, s1, s1]))
+			preload("res://scripts/ui/dark_card.gd").paint(self, pts, _hot)
 			var gc := Vector2(_edge(h * 0.5) + 52.0 * sc, h * 0.5)
 			var gr := minf(h * 0.2, 20.0 * sc)
 			for i in 8:

@@ -463,8 +463,7 @@ func _build_right() -> void:
 
 func _build_perf() -> Control:
 	var card := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.02, 0.05, 0.11, 0.6)
+	var sb := preload("res://scripts/ui/dark_card.gd").new()
 	sb.set_content_margin_all(_p(20))
 	card.add_theme_stylebox_override("panel", sb)
 	var v := _vbox(10)
