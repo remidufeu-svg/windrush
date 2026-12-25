@@ -1710,12 +1710,12 @@ func _paint_marks_bretagne(ci: CanvasItem) -> void:
 	for sp in preload("res://scripts/ai/ai_spots.gd").SPOTS:
 		if sp.nom != "":
 			_caps_text(ci, _to_px(sp.c), str(sp.nom).to_upper(), 15.0, Color(0.62, 0.80, 0.95), 0)
-	_paint_ruines_bretagne(ci)
 	k = 1.4 * _s
 	for r in Terrain.PG_BRETAGNE.REPERES:
 		var c := _to_px_h(r[1])
 		ci.draw_colored_polygon(PackedVector2Array([c, c + Vector2(10, -22) * k, c + Vector2(3, -26) * k, c + Vector2(-2, -20) * k]), Color(0.80, 0.55, 0.50))
 		ci.draw_circle(c, 4.0 * k, Color(0.05, 0.05, 0.06), true, -1.0, true)
+	_paint_ruines_bretagne(ci)
 	var s := _to_px_h(Terrain.PG_BRETAGNE.SEMAPHORE)
 	ci.draw_rect(Rect2(s - Vector2(4, 4) * k, Vector2(8, 8) * k), Color(0.05, 0.05, 0.06))
 	ci.draw_rect(Rect2(s - Vector2(2.6, 2.6) * k, Vector2(5.2, 5.2) * k), Color(1, 1, 1))
