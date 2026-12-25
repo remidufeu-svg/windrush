@@ -625,7 +625,7 @@ func apply_gear() -> void:
 	if key != _board_key:
 		if board:
 			board.queue_free()
-		board = Gear.build_board(Color(1.0, 0.42, 0.18), fin_cm, board_model, board_vol, foil_cm2)
+		board = Gear.build_board(Color(1.0, 0.42, 0.18), fin_cm, board_model, board_vol, foil_cm2, ai == null)
 		_foil_mi = board.get_node_or_null("Foil") as MeshInstance3D
 		hull.add_child(board)
 		hull.move_child(board, 0)

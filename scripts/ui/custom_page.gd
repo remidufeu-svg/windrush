@@ -14,6 +14,9 @@ const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 const RIDER_PATH := "res://scripts/ui/custom_rider.gd"
 const BOARD_PATH := "res://scripts/ui/custom_board.gd"   # onglet PLANCHE (fil planche de vague)
 const FOIL_PATH := "res://scripts/ui/custom_foil.gd"
+const DECK_PATH := "res://scripts/ui/custom_deck.gd"     # onglet PLANCHE (slalom et freeride)
+## Espaces de MY RACK des planches de slalom et freeride : id -> modèle. Un seul onglet (6) pour les trois.
+const DECK_TABS := {6: "slalom", 7: "rocket", 8: "bernard"}
 const SHOP_PATH := "res://scripts/ui/custom_shop.gd"     # onglet BOUTIQUE (niveau, FINS, achats) # BOUTIQUE
 const Shop := preload("res://scripts/core/shop.gd")
 const WING_PATH := "res://scripts/ui/custom_wing.gd"     # onglet WING (wing SHOTSAIL du mode WINGFOIL)
@@ -45,6 +48,7 @@ var _sub_boxes: Array[Control] = []
 var _rider: Control
 var _rider_prev: Control   # aperçu 3D du perso (onglet RIDER)
 var _board: Control   # onglet WAVE (fil planche de vague)
+var _deck: Control    # onglet PLANCHE (slalom, starships, bernard)
 var _wing: Control
 var _shop: Control
 var _wing_prev: Control
@@ -135,6 +139,10 @@ func build(s: float) -> void:
 	if board_ok:
 		_tab_btns.append(_toggle(tabs, "Wave", func() -> void: _set_tab(3), "BigButton"))
 		_tab_ids.append(3)
+	var deck_ok := ResourceLoader.exists(DECK_PATH)
+	if deck_ok:
+		_tab_btns.append(_toggle(tabs, "Planche", func() -> void: _set_tab(6), "BigButton"))
+		_tab_ids.append(6)
 	var wing_ok := ResourceLoader.exists(WING_PATH)
 	if wing_ok:
 		_tab_btns.append(_toggle(tabs, "Wing", func() -> void: _set_tab(4), "BigButton"))
@@ -236,6 +244,14 @@ func build(s: float) -> void:
 			if _board.has_method("build"):
 				_board.call("build", s)
 
+	# --- PLANCHE (slalom et freeride : BABOU SLALOM, STARSHIPS, BERNARD) ---
+	_deck = null
+	if deck_ok:
+		_deck = (load(DECK_PATH) as Script).new() as Control
+		_deck.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		col.add_child(_deck)
+		_deck.call("build", s)
+
 	# --- WING (wing SHOTSAIL du mode WINGFOIL) ---
 	if wing_ok:
 		var wscr: Script = load(WING_PATH)
@@ -304,7 +320,7 @@ func _apply_advanced() -> void:
 	_walk_adv(self)
 	if not advanced:
 		_set_sub(0)
-	for t in [_rider, _foil, _board, _wing]:
+	for t in [_rider, _foil, _board, _deck, _wing]:
 		if t != null and is_instance_valid(t) and t.has_method("set_advanced"):
 			t.call("set_advanced", advanced)
 
@@ -318,7 +334,7 @@ func _walk_adv(n: Node) -> void:
 
 ## Espace de personnalisation (remi 19 déc.) : depuis un objet de MY RACK (bouton CUSTOMISER), la page
 ## n'est plus une barre d'onglets mais l'espace d'un seul objet. tab = id d'onglet (0 voile, 2 foil,
-## 3 planche de vague, 4 wing), -1 = page CUSTOM complète de l'accueil (tous les onglets).
+## 3 planche de vague, 4 wing, 6 à 8 planches de DECK_TABS), -1 = page CUSTOM complète de l'accueil (tous les onglets).
 var _space_title := ""
 
 func set_space(tab: int, title: String = "") -> void:
@@ -328,6 +344,10 @@ func set_space(tab: int, title: String = "") -> void:
 		return
 	_tabs_box.visible = tab < 0
 	_title_lbl.text = "CUSTOM" if tab < 0 else tr("CUSTOMISER") + "  ·  " + title
+	if _deck != null:
+		_deck.call("set_space", str(DECK_TABS.get(tab, "")))
+	if DECK_TABS.has(tab):
+		tab = 6
 	if tab >= 0 and _tab_ids.has(tab):
 		_set_tab(tab)
 
@@ -342,6 +362,8 @@ func refresh() -> void:
 		_foil.call("refresh")
 	if _board != null and _board.has_method("refresh"):
 		_board.call("refresh")
+	if _deck != null:
+		_deck.call("refresh")
 	if _wing != null:
 		_wing.call("refresh")
 	if _shop != null:
@@ -482,6 +504,8 @@ func _set_tab(i: int) -> void:
 		_foil_prev.visible = i == 2
 	if _board != null:
 		_board.visible = i == 3
+	if _deck != null:
+		_deck.visible = i == 6
 	if _wing != null:
 		_wing.visible = i == 4
 	if _wing_prev != null:
