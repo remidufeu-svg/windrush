@@ -85,11 +85,88 @@ func _ready() -> void:
 		await get_tree().process_frame
 	for c in CASES:
 		await _run(c, args.has("log"), args.has("shots"))
+	for c in INERTIA:
+		await _inertia(c, args.has("shots"))
+	w.set_wing(false)
 	await _restart(false, args.has("shots"))
 	w.set_wing(true)
 	await _restart(true, args.has("shots"))
 	print("RESULTAT ", "OK" if _ko == 0 else "%d cas avec un saut visible" % _ko)
 	get_tree().quit(1 if _ko > 0 else 0)
+
+## nom, cause, vitesse (m/s), virage (rad/s), wingfoil
+const INERTIA := [
+	["catapulte_12", "catapult", 12.0, 0.0, false],
+	["catapulte_5", "catapult", 5.0, 0.0, false],
+	["devent_9", "back", 9.0, 0.0, false],
+	["simple_8", "normal", 8.0, 0.0, false],
+	["virage_9", "normal", 9.0, 0.9, false],
+	["choc_11", "choc", 11.0, 0.0, false],
+	["wing_8", "", 8.0, 0.0, true],
+	["wing_dos_7", "back", 7.0, 0.0, true],
+]
+
+## Chute lancée : juste après, le rider et le gréement doivent garder la vitesse et le cap d'avant.
+func _inertia(c: Array, shots: bool) -> void:
+	w.set_wing(c[4])
+	var wd: Vector2 = m.wind.at(0.0, 0.0)
+	w.respawn({"pos": Vector3.ZERO, "yaw": atan2(-wd.x, -wd.y) + deg_to_rad(80.0)})
+	w._fall_reset()
+	w.state = Windsurfer.S.SAILING
+	w.planing = 1.0
+	var v: float = c[2]
+	for i in 60:
+		w.yaw_rate = c[3]
+		w.vh = Vector3(-sin(w.yaw), 0.0, -cos(w.yaw)) * v
+		w.vf = v
+		_frame()
+	var pv := func() -> Vector3: return w.rider.global_transform * (w.rider.fall_body()[0] as Vector3)
+	var v0 := Vector3(w.vh.x, 0.0, w.vh.z)
+	var dir := v0.normalized()
+	var a: Vector3 = pv.call()
+	var h0: Vector3 = w.rider.head_global()
+	var h1 := h0
+	if c[1] == "choc":
+		w._violent_hit(v, "test", true, 0.0)
+	elif c[4]:
+		w.wing_ctl.call("_crash", c[1], "test")
+	else:
+		w._fall(c[1], "test")
+	var start := a
+	var early := Vector3.ZERO
+	var lp0: Vector3 = Vector3.ZERO
+	var worst := 0.0
+	var res0 := m.resets
+	var t := 0.0
+	var land := Vector3.INF
+	var arms := 0.0
+	var mast := []
+	while m.resets == res0 and t < 8.0:
+		if shots and int(round(t / DT)) % 7 == 1:
+			await _shot("elan_%s_%03d" % [c[0], int(round(t * 100.0))])
+		OS.delay_msec(8)
+		_frame()
+		t += DT
+		if m.resets != res0:
+			break
+		var hd: Vector3 = w.rider.head_global()
+		worst = maxf(worst, (hd - h1 - (h1 - h0)).length() if t > DT * 1.5 else 0.0)
+		h0 = h1
+		h1 = hd
+		var b: Vector3 = pv.call()
+		if t < 0.2:
+			early = (b - start) / t
+		if land == Vector3.INF and w._fly_landed:
+			land = b - start
+		if not c[4] and t > 0.55 and mast.is_empty():
+			mast = [(w.hull.global_transform * w.rig.transform).basis.y.normalized().dot(dir)]
+	early.y = 0.0
+	var keep := early.dot(dir) / v
+	var ang := rad_to_deg(early.angle_to(dir))
+	var ok: bool = keep > 0.75 and keep < 1.35 and ang < 22.0 and worst < 0.25 and t < 5.0
+	if not ok:
+		_ko += 1
+	print("%s elan %-13s garde=%d%% ecart_cap=%d deg vol=%.1fm mat_vers_avant=%s saut_tete=%.2fm duree=%.1fs" % ["OK  " if ok else "FAIL", c[0], int(keep * 100.0), int(ang), Vector2(land.x, land.z).length() if land != Vector3.INF else -1.0, "%.2f" % mast[0] if not mast.is_empty() else "-", worst, t])
 
 ## Chute, réapparition, 3 s sans rien toucher, puis 5 s en bordant.
 func _restart(wing: bool, shots: bool) -> void:

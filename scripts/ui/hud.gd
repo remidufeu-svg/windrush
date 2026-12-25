@@ -173,6 +173,11 @@ func notify(text: String, kind: String = "info") -> void:
 		_notifs.pop_back()
 	queue_redraw()
 
+## Écran noir après une chute : la cause ne doit plus être là quand l'image revient.
+func clear_fall() -> void:
+	_fall_msg = {}
+	queue_redraw()
+
 func set_map(tex: Texture2D, rect: Rect2) -> void:
 	_map_tex = tex
 	_map_rect = rect
