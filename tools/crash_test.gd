@@ -1,0 +1,220 @@
+extends Node
+## Banc des réceptions ratées (sans carte ni menu, quelques secondes) :
+##   godot --headless --path . res://tools/crash_test.tscn
+##   options après « -- » : log (une ligne par image), shots (captures shots/crash/, écran requis)
+## Lâche le rider au-dessus de l'eau de travers, à l'envers, etc., puis mesure image par image les
+## sauts de position et de rotation : une chute naturelle n'en a aucun.
+
+class FakeTerrain:
+	func height_fast(_x: float, _z: float) -> float:
+		return -20.0
+	func slope_at(_x: float, _z: float) -> float:
+		return 0.0
+
+class FakeProps:
+	var dyn_obstacles := []
+	func obstacles_near(_x: float, _z: float) -> Array:
+		return []
+
+class FakeMain extends Node:
+	var waves: WaveField
+	var wind: Wind
+	var terrain := FakeTerrain.new()
+	var props := FakeProps.new()
+	var time_s := 20.0
+	var camera: CameraRig
+	var resets := 0
+	func fall_fade(change: Callable) -> void:
+		resets += 1
+		change.call()
+		camera.reset()
+
+class FakeIn:
+	var pad := -1
+	func strength(_a: String) -> float:
+		return 0.0
+	func held(_a: String) -> bool:
+		return false
+	func tapped(_a: String) -> bool:
+		return false
+
+const DT := 1.0 / 60.0
+## nom, lacet (deg), tangage (deg), vitesse (m/s), rotations en cours lacet / tangage (rad/s)
+const CASES := [
+	["droit", 0.0, 6.0, 10.0, 0.0, 0.0],
+	["travers_70", 70.0, 5.0, 10.0, 2.5, 0.0],
+	["travers_110", -110.0, 5.0, 12.0, -3.0, 0.0],
+	["arriere_180", 180.0, 5.0, 11.0, 3.0, 0.0],
+	["nez_80", 0.0, -80.0, 10.0, 0.0, -3.0],
+	["envers_150", 0.0, 150.0, 10.0, 0.0, 4.0],
+	["mixte", 80.0, 100.0, 9.0, 2.0, 3.0],
+	["lent_travers", 90.0, 5.0, 3.5, 2.0, 0.0],
+]
+## Au-delà, l'œil voit une téléportation (par image, à 60 images/s).
+const MAX_JUMP := 0.25      # m, écart à la position prévue par la vitesse de l'image d'avant (un choc à 6 m/s en donne déjà 0,1)
+const MAX_ROT := 16.0       # degrés
+
+var m: FakeMain
+var w: Windsurfer
+var _ko := 0
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	seed(7)
+	Settings.wind_kts = 20.0
+	m = FakeMain.new()
+	add_child(m)
+	m.wind = Wind.new()
+	m.waves = WaveField.new()
+	m.waves.wind = m.wind
+	m.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), 0.5)
+	w = Windsurfer.new()
+	m.add_child(w)
+	w.setup(m)
+	w.inp = FakeIn.new()
+	m.camera = CameraRig.new()
+	m.camera.player = w
+	m.camera.waves = m.waves
+	m.camera.main = m
+	m.add_child(m.camera)
+	if args.has("shots"):
+		_stage()
+	for i in 3:
+		await get_tree().process_frame
+	for c in CASES:
+		await _run(c, args.has("log"), args.has("shots"))
+	print("RESULTAT ", "OK" if _ko == 0 else "%d cas avec un saut visible" % _ko)
+	get_tree().quit(1 if _ko > 0 else 0)
+
+func _points() -> Array[Vector3]:
+	var h: Transform3D = w.hull.global_transform
+	return [w.rider.head_global(), w.rider.global_transform * Vector3(0.0, 0.95, 0.0),
+			w.hull.global_transform * w.board.transform * Vector3(0.0, 0.1, -1.1),
+			h * w.rig.transform * Vector3(0.0, 4.0, 0.0), m.camera.global_position]
+
+func _frame() -> void:
+	m.time_s += DT
+	# même cadence que le jeu, quel que soit le temps réel du banc
+	w.rider._sm_us = Time.get_ticks_usec() - int(DT * 1e6)
+	w.tick(DT)
+	m.camera.follow(DT)
+
+func _run(c: Array, verbose: bool, shots: bool) -> void:
+	var wd: Vector2 = m.wind.at(0.0, 0.0)
+	w.respawn({"pos": Vector3.ZERO, "yaw": atan2(-wd.x, -wd.y) + deg_to_rad(80.0)})
+	w._fall_reset()
+	w.state = Windsurfer.S.SAILING
+	w.planing = 1.0
+	w.in_straps = 1.0
+	w._flat_k = 0.0
+	w._rig_tilt = 0.3
+	var v: float = c[3]
+	for i in 40:
+		w.vh = Vector3(-sin(w.yaw), 0.0, -cos(w.yaw)) * v
+		w.vf = v
+		_frame()
+	w._take_off()
+	w._air_drift = Vector2.ZERO
+	w.vy = 2.5
+	w.pos.y += 1.4
+	# mise en rotation progressive jusqu'à l'orientation voulue au contact
+	var n := 0
+	var p0 := _points()
+	var p1 := p0
+	var p2 := p0
+	var b0: Array[Basis] = [w.hull.global_basis, w.rider.global_basis]
+	while w.state == Windsurfer.S.AIR and n < 200:
+		n += 1
+		p0 = p1
+		p1 = p2
+		b0 = [w.hull.global_basis, w.rider.global_basis]
+		var k := minf(float(n) / 50.0, 1.0)
+		w.air_spin = deg_to_rad(c[1]) * k
+		w.pitch = deg_to_rad(c[2]) * k
+		w.air_spin_rate = c[4]
+		w.air_pitch_rate = c[5]
+		if n > 45:
+			w.vy = minf(w.vy, -3.5)
+		_frame()
+		p2 = _points()
+	var names := ["tete", "bassin", "nez", "mat", "camera"]
+	var worst := [0.0, 0.0, 0.0, 0.0, 0.0]
+	var when := [0.0, 0.0, 0.0, 0.0, 0.0]
+	var rot := [0.0, 0.0]
+	var ms := 0.0
+	var res0 := m.resets
+	var fell := w.state == Windsurfer.S.FALL
+	var t := 0.0
+	# première mesure : l'image du contact elle-même, comparée au vol
+	while t < 7.0:
+		for i in 5:
+			var d: float = (p2[i] - p1[i] * 2.0 + p0[i]).length() 
+			if d > worst[i]:
+				worst[i] = d
+				when[i] = t
+		var b1: Array[Basis] = [w.hull.global_basis, w.rider.global_basis]
+		for i in 2:
+			rot[i] = maxf(rot[i], rad_to_deg(Quaternion(b0[i].orthonormalized()).angle_to(Quaternion(b1[i].orthonormalized()))))
+		if verbose:
+			print("%s %.2f etat=%s tete=%.2v bassin=%.2v nez=%.2v pitch=%.2f vf=%.1f eau=%.2f" % [c[0], t, w.state_name(), p2[0] - w.pos, p2[1] - w.pos, p2[2] - w.pos, w.pitch, w.vf, w.water_h])
+		if shots and int(round(t / DT)) % 9 == 1:
+			await _shot("%s_%03d" % [c[0], int(round(t * 100.0))])
+		p0 = p1
+		p1 = p2
+		b0 = b1
+		if not fell and t > 2.0:
+			break
+		t += DT
+		var us := Time.get_ticks_usec()
+		_frame()
+		ms = maxf(ms, (Time.get_ticks_usec() - us) / 1000.0)
+		if m.resets != res0:
+			break
+		p2 = _points()
+	var bad: bool = rot[0] > MAX_ROT or rot[1] > MAX_ROT
+	var s := ""
+	for i in 5:
+		s += " %s=%.2f(%.2fs)" % [names[i], worst[i], when[i]]
+		bad = bad or worst[i] > MAX_JUMP
+	if bad:
+		_ko += 1
+	print("%s %-13s chute=%s duree=%.1fs%s rot_planche=%.0f rot_rider=%.0f image_max=%.1fms" % ["FAIL" if bad else "OK  ", c[0], fell, t, s, rot[0], rot[1], ms])
+
+# --- Captures : ciel uni, eau plate translucide, caméra fixe de côté --------------------------
+var _cam: Camera3D
+func _stage() -> void:
+	var we := WorldEnvironment.new()
+	we.environment = Environment.new()
+	we.environment.background_mode = Environment.BG_COLOR
+	we.environment.background_color = Color(0.62, 0.74, 0.84)
+	we.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	we.environment.ambient_light_color = Color.WHITE
+	we.environment.ambient_light_energy = 0.6
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50.0, 40.0, 0.0)
+	add_child(sun)
+	var sea := MeshInstance3D.new()
+	sea.name = "Mer"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(300.0, 300.0)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.08, 0.32, 0.42, 0.72)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pm.material = mat
+	sea.mesh = pm
+	add_child(sea)
+	_cam = Camera3D.new()
+	_cam.fov = 45.0
+	add_child(_cam)
+
+func _shot(n: String) -> void:
+	(get_node("Mer") as Node3D).position = Vector3(w.pos.x, w.water_h, w.pos.z)
+	var c := w.pos + Vector3(-sin(w.yaw), 0.0, -cos(w.yaw)) * 0.5
+	_cam.global_position = c + Vector3(5.5, 3.2, 8.0)
+	_cam.look_at(c + Vector3(0.0, 0.6, 0.0))
+	_cam.current = true
+	await RenderingServer.frame_post_draw
+	var dir := ProjectSettings.globalize_path("res://shots/crash")
+	DirAccess.make_dir_recursive_absolute(dir)
+	get_viewport().get_texture().get_image().save_jpg(dir.path_join(n + ".jpg"))

@@ -452,6 +452,19 @@ func _solve() -> void:
 			var sc0 := pelvis + tup * TORSO
 			fh = fh.lerp(sc0 + m * 0.35 + up * 0.45 + Vector3(0.0, 0.0, -0.15), rel)
 			bh = bh.lerp(sc0 + m * 0.35 + up * 0.45 + Vector3(0.0, 0.0, 0.15), rel)
+		"crash":
+			# saut raté : corps libre (déplacé et tourné par Windsurfer._crash_update). Il lâche le
+			# wishbone, bras écartés, jambes qui pendent à demi fléchies et battent dans l'eau.
+			var rel := smoothstep(0.0, 0.08, t)
+			var sc0 := pelvis + Vector3.UP * TORSO
+			tup = tup.lerp(Vector3(0.0, 1.0, -0.12).normalized(), rel).normalized()
+			fh = fh.lerp(sc0 + Vector3(-s * 0.18, -0.05, -0.5), rel)
+			bh = bh.lerp(sc0 + Vector3(s * 0.18, -0.05, 0.5), rel)
+			var kick := sin(t * 14.0) * 0.12
+			ff = ff.lerp(pelvis + Vector3(-s * 0.12, -0.72, -0.2 + kick), rel)
+			bf = bf.lerp(pelvis + Vector3(s * 0.12, -0.7, 0.22 - kick), rel)
+			flat_f = 1.0 - rel
+			flat_b = 1.0 - rel
 		"back":
 			var e := t
 			var wdir := Vector3(s, 0.0, 0.2).normalized()

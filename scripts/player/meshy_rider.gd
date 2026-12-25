@@ -542,7 +542,14 @@ func set_fall(kind: String, t: float) -> void:
 		# à l'eau : trempé (le séchage commence à la remontée)
 		_wet = 1.0
 	if changed:
+		if kind != "":
+			# en chute, update_pose n'est plus appelé : sans ce pas de temps, la pose sautait d'un
+			# coup de la planche à la chute, et les moulinets des bras ne démarraient jamais
+			var now := Time.get_ticks_usec()
+			_sm_dt = clampf(float(now - _sm_us) / 1e6, 0.0, 0.1) if _sm_us > 0 else 0.0
+			_sm_us = now
 		_drive()
+		_sm_dt = 0.0
 
 
 func head_global() -> Vector3:
