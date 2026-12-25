@@ -209,7 +209,7 @@ func _home_wanted() -> bool:
 	return true
 
 func _home_prebuild() -> void:
-	if home != null or not _home_wanted() or not HOME_SEA:
+	if not HOME_3D or home != null or not _home_wanted() or not HOME_SEA:
 		return
 	home = HomeSeaScript.new()
 	home.visible = false
@@ -1294,6 +1294,11 @@ const HomeSceneScript := preload("res://scripts/world/home_scene.gd")
 ## planchistes au fond, sans le perso (scripts/world/home_sea.gd). false = ancienne crique.
 const HOME_SEA := true
 const HomeSeaScript := preload("res://scripts/world/home_sea.gd")
+## remi 25 déc. : l'accueil et les menus ont un fond bleu opaque, l'ancienne scène (mer, bouée, planchistes)
+## tournait encore derrière. Elle n'est plus construite ni rendue dès que toutes les pages sont en bleu ;
+## "home" reste un simple repère (caméra, place du matériel de MY SETUP).
+const HOME_3D := not (GameMenu.ALL_BLUE and GameMenu.HomeScreen.HOME_MOSAIC and GameMenu.HomeScreen.HOME_BLUE)
+const SetupBgScript := preload("res://scripts/ui/setup_bg.gd")
 var home: Node3D
 var _menu_demo := false
 var _menu_cam_t := 0.0
@@ -1307,6 +1312,37 @@ func _menu_scene(dt: float) -> void:
 	if home != null:
 		home.tick(dt)
 	_menu_camera(0, dt)
+
+## Menus : fond bleu posé sous toutes les pages (aussi pendant les transitions et l'ouverture de la carte)
+## et rendu 3D principal coupé. Appelé en différé, après tous les _process : au départ d'une session la 3D
+## revient dans la même image que le changement de mode, sous la transition.
+var _menu_3d_off := false
+var _menu_fond: TextureRect
+
+func _menu_3d_sync() -> void:
+	# sous l'écran de chargement la 3D reste active : elle y compile ses shaders
+	var loading := is_instance_valid(_loading) and not _loading.is_queued_for_deletion()
+	var off := not HOME_3D and built and not loading and (mode == "menu" or (mode == "setup" and _setup_on_beach and not _setup_needs_3d()))
+	if off:
+		if _menu_fond == null:
+			_menu_fond = TextureRect.new()
+			_menu_fond.texture = SetupBgScript.blue_tex()
+			_menu_fond.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			_menu_fond.stretch_mode = TextureRect.STRETCH_SCALE
+			_menu_fond.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_menu_fond.set_anchors_preset(Control.PRESET_FULL_RECT)
+			_ui_layer.add_child(_menu_fond)
+			_ui_layer.move_child(_menu_fond, 0)
+		get_viewport().disable_3d = true
+	elif _menu_3d_off:
+		get_viewport().disable_3d = false
+	if _menu_fond != null:
+		_menu_fond.visible = off
+	_menu_3d_off = off
+
+## MY SETUP montre le matériel monté dans la 3D principale ; MY RACK a son propre atelier.
+func _setup_needs_3d() -> bool:
+	return setup_panel.has_method("uses_stage") and bool(setup_panel.call("uses_stage"))
 
 ## Mer plate pour la scène de l'accueil (remi 16h40) : houle presque nulle, léger clapot, pas de
 ## vagues de bord. Les réglages de la mer sont rendus en quittant l'accueil.
@@ -1343,10 +1379,11 @@ func _menu_demo_start() -> void:
 	var spot := _menu_cove(sp.get("pos", player.global_position))
 	_menu_anchor = spot[0]
 	if home == null:
-		home = HomeSeaScript.new() if HOME_SEA else HomeSceneScript.new()
+		home = HomeSeaScript.new() if HOME_SEA or not HOME_3D else HomeSceneScript.new()
 		add_child(home)
-		home.setup(self)
-	if HOME_SEA:
+		if HOME_3D:
+			home.setup(self)
+	if HOME_SEA or not HOME_3D:
 		# regard vers le large le plus riche (îles, côte au loin), soleil bas en face
 		var face0: Vector3 = spot[1]
 		home.place(_menu_anchor, -face0.rotated(Vector3.UP, -0.3))
@@ -2336,6 +2373,7 @@ func _process(delta: float) -> void:
 		_menu_demo_stop()
 	if (mode == "menu" or mode == "setup") and camera.streaks != null and camera.streaks.emitting:
 		camera.streaks.emitting = false   # rack_centre_a : plus de traits de vent dans les menus
+	_menu_3d_sync.call_deferred()
 	if mode == "menu":
 		_menu_scene(dt)
 	elif mode == "setup":
