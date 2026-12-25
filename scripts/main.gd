@@ -2397,7 +2397,7 @@ func _process(delta: float) -> void:
 		Engine.time_scale = lerpf(1.0, 0.3, smoothstep(0.0, 0.25, _respawn_t)) if _respawn_t < 1.0 else 1.0
 		_fade = smoothstep(0.9, 1.45, _respawn_t) if _respawn_t < 1.55 else clampf(1.0 - (_respawn_t - 1.6) / 0.6, 0.0, 1.0)
 		if _respawn_t >= 1.55 and _respawn_t - rd < 1.55:
-			# fondu au noir puis retour en position de waterstart, pas au départ
+			# fondu au noir puis retour debout, voile en drapeau, pas au départ
 			player.recover()
 			camera.reset()
 		if _respawn_t > 2.2:
