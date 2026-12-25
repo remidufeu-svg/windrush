@@ -453,6 +453,7 @@ const LOGO_MARGIN := 80.0      # marge gauche commune au logo et aux liens du ba
 const LOGO_H := 190.0          # hauteur d'une ligne du logo en 16:9
 const LOGO_CLEAR := 70.0       # espace net entre le logo et le bord (penché) de la mosaïque
 const LINKS_GAP := 64.0        # espace entre le logo et les liens
+const LINKS_INK := 29.4        # du haut de la rangée de liens au bas visible des lettres (_TextButton)
 var _lg1: TextureRect
 var _lg2: TextureRect
 var _lg_box: Control
@@ -482,8 +483,8 @@ func _build_big_logo(_s2: float) -> void:
 	_layout_left()
 
 
-## Logo + liens du bas sur une grille commune : même marge gauche, logo centré en hauteur avec le bloc
-## tuiles + JOUER, liens juste sous le logo, logo jamais sous la mosaïque quelle que soit la largeur d'écran.
+## Logo + liens du bas sur une grille commune : même marge gauche, liens juste sous le logo, l'ensemble logo + liens
+## centré en hauteur avec le bloc tuiles + JOUER, logo jamais sous la mosaïque quelle que soit la largeur d'écran.
 func _layout_left() -> void:
 	if _lg_box == null or _lg1 == null or size.x <= 0.0 or _s <= 0.0:
 		return
@@ -499,10 +500,11 @@ func _layout_left() -> void:
 	var h2 := float(t2.get_height()) * k
 	var gap := _p(20.0) * (k * float(t2.get_height()) / _p(LOGO_H))
 	var tot := h1 + gap + h2
+	var top := -(tot + _p(LINKS_GAP + LINKS_INK)) * 0.5
 	_lg_box.offset_left = m
 	_lg_box.offset_right = m + maxf(w1, w2)
-	_lg_box.offset_top = -tot * 0.5
-	_lg_box.offset_bottom = tot * 0.5
+	_lg_box.offset_top = top
+	_lg_box.offset_bottom = top + tot
 	_lg1.position = Vector2.ZERO
 	_lg1.size = Vector2(w1, h1)
 	_lg2.position = Vector2(0.0, h1 + gap)
@@ -512,7 +514,7 @@ func _layout_left() -> void:
 		_links_row.anchor_bottom = 0.5
 		_links_row.offset_left = m
 		_links_row.offset_right = m + _p(760.0)
-		_links_row.offset_top = tot * 0.5 + _p(LINKS_GAP)
+		_links_row.offset_top = top + tot + _p(LINKS_GAP)
 		_links_row.offset_bottom = _links_row.offset_top + _p(44.0)
 
 
@@ -528,6 +530,8 @@ func _mosaic_refresh() -> void:
 class _MosaicTile extends Button:
 	const SAIL := preload("res://assets/ui/sports/windsurf.png")
 	const PREVIEW_EXTS := ["png", "jpg", "jpeg", "webp"]
+	## text_mid centre la ligne entière (jambages compris) : des capitales y tombent trop bas de 5 % du corps.
+	const CAPS_UP := 0.05
 	var sc := 1.0
 	var kind := "art"
 	var label := ""
@@ -615,7 +619,7 @@ class _MosaicTile extends Button:
 				var sx := _edge(h * 0.5) + w - 156.0 * sc - float(i) * 76.0 * sc + _hot * (16.0 - 4.0 * float(i)) * sc
 				draw_texture_rect(SAIL, Rect2(sx, h * 0.87 - sh2, sh2, sh2), false, Color(1, 1, 1, 0.34 - 0.09 * float(i) + 0.2 * _hot))
 			var fs := int(h * 0.5)
-			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 34.0 * sc, h * 0.5), tr(label).to_upper(), fs, Color.WHITE)
+			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 34.0 * sc, h * 0.5 - float(fs) * CAPS_UP), tr(label).to_upper(), fs, Color.WHITE)
 			var ax := _edge(h * 0.5) + w - 44.0 * sc + 8.0 * sc * _hot
 			var ay := h * 0.5
 			var a := 14.0 * sc
@@ -633,7 +637,8 @@ class _MosaicTile extends Button:
 				draw_line(gc + dv * gr * 0.82, gc + dv * gr * 1.18, Color.WHITE, 3.2 * sc, true)
 			draw_arc(gc, gr, 0.0, TAU, 28, Color.WHITE, 2.4 * sc, true)
 			draw_arc(gc, gr * 0.5, 0.0, TAU, 20, Color.WHITE, 2.4 * sc, true)
-			UITheme.text_mid(self, UITheme.font_title(2), Vector2(gc.x + gr + 22.0 * sc, h * 0.5), tr(label).to_upper(), int(minf(h * 0.38, 34.0 * sc)), Color.WHITE)
+			var fs1 := int(minf(h * 0.38, 34.0 * sc))
+			UITheme.text_mid(self, UITheme.font_title(2), Vector2(gc.x + gr + 22.0 * sc, h * 0.5 - float(fs1) * CAPS_UP), tr(label).to_upper(), fs1, Color.WHITE)
 			return
 		# genre "art" : image plein cadre (couvre le parallélogramme), voile sombre en bas, titre
 		if tex != null:
@@ -676,7 +681,7 @@ class _MosaicTile extends Button:
 			var bl := br - btw - 32.0 * sc
 			var sk := bh * 0.12
 			draw_colored_polygon(PackedVector2Array([Vector2(bl + sk, by), Vector2(br + sk, by), Vector2(br - sk, by + bh), Vector2(bl - sk, by + bh)]), Color(1.0, 0.54, 0.12))
-			UITheme.text_mid(self, bf, Vector2(bl + 16.0 * sc, by + bh * 0.5), bt, bs, Color(0.04, 0.1, 0.19))
+			UITheme.text_mid(self, bf, Vector2(bl + 16.0 * sc, by + bh * 0.5 - float(bs) * CAPS_UP), bt, bs, Color(0.04, 0.1, 0.19))
 
 
 ## Bouton JOUER (remi 13 déc. : plus sobre) : aplat bleu penché sans liseré, texte blanc,
