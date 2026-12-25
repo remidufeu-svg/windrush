@@ -5,6 +5,8 @@ extends RefCounted
 
 const DATA := "res://maps/bretagne/bretagne_data.res"
 const OffshoreWind := preload("res://scripts/world/offshore_wind.gd")
+const BaseSousMarine := preload("res://scripts/world/bretagne/base_sous_marine.gd")
+const EpavesBois := preload("res://scripts/world/bretagne/epaves_bois.gd")
 const MATS := ["bretagne_terrain", "bretagne_falaises", "bretagne_rock"]   # laisse de mer, flaques, caustiques
 const DIR := "res://maps/bretagne/"
 const SCENE := "res://maps/bretagne/bretagne.tscn"
@@ -138,7 +140,8 @@ static func places() -> Array:
 		["la mer intérieure", Vector2(-1420, 860)], ["le château", Vector2(-713, -160)], ["le sémaphore", SEMAPHORE + Vector2(0, 60)],
 		["île aux menhirs", Vector2(-985, 90)], ["la grotte", Vector2(1945, -190)], ["les arches", Vector2(1610, -330)],
 		["le fort", Vector2(672, -1060)], ["l'épave", Vector2(-20, 5)], ["la réserve", Vector2(-2032, -30)],
-		["basse du large", Vector2(-800, -1150)], ["parc éolien", Vector2(1500, -1030)], ["la chapelle", Vector2(800, -14)], ["le manoir", Vector2(-1312, -354)],
+		["basse du large", Vector2(-800, -1150)], ["parc éolien", Vector2(1500, -1030)], ["la chapelle", Vector2(800, -14)],
+		[BaseSousMarine.NOM, BaseSousMarine.POS], [EpavesBois.NOM, EpavesBois.CENTRE], ["le manoir", Vector2(-1312, -354)],
 		["au large", Vector2(-150, -1700)]]
 
 ## Page matériel (setup_stage) : sur la grande plage, au sec.

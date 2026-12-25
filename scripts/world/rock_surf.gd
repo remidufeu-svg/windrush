@@ -44,6 +44,9 @@ func setup(p_main: Node) -> void:
 ## du décor posés dans l'eau (granit de Frénétrat, lave de Hookoka).
 func _collect() -> void:
 	var terrain: Terrain = main.terrain
+	if Terrain.is_bretagne():
+		for r: Vector4 in Terrain.PG_BRETAGNE.BaseSousMarine.foam_rocks():
+			_add(r)
 	for r: Vector4 in Terrain.rocks():
 		if r.w > -0.8:
 			_add(Vector4(r.x, r.y, r.z * 0.55, r.w))

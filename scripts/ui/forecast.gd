@@ -1710,6 +1710,7 @@ func _paint_marks_bretagne(ci: CanvasItem) -> void:
 	for sp in preload("res://scripts/ai/ai_spots.gd").SPOTS:
 		if sp.nom != "":
 			_caps_text(ci, _to_px(sp.c), str(sp.nom).to_upper(), 15.0, Color(0.62, 0.80, 0.95), 0)
+	_paint_ruines_bretagne(ci)
 	k = 1.4 * _s
 	for r in Terrain.PG_BRETAGNE.REPERES:
 		var c := _to_px_h(r[1])
@@ -1718,6 +1719,21 @@ func _paint_marks_bretagne(ci: CanvasItem) -> void:
 	var s := _to_px_h(Terrain.PG_BRETAGNE.SEMAPHORE)
 	ci.draw_rect(Rect2(s - Vector2(4, 4) * k, Vector2(8, 8) * k), Color(0.05, 0.05, 0.06))
 	ci.draw_rect(Rect2(s - Vector2(2.6, 2.6) * k, Vector2(5.2, 5.2) * k), Color(1, 1, 1))
+
+## Base sous-marine (ses murs, à l'échelle) et coques du cimetière de bateaux.
+func _paint_ruines_bretagne(ci: CanvasItem) -> void:
+	var bs := Terrain.PG_BRETAGNE.BaseSousMarine
+	var w := bs.demi_large()
+	var coin := PackedVector2Array()
+	for q: Vector2 in [Vector2(-w, -bs.DEMI_L), Vector2(w, -bs.DEMI_L), Vector2(w, bs.DEMI_L), Vector2(-w, bs.DEMI_L)]:
+		coin.append(_to_px(bs.vers_monde(q)))
+	ci.draw_colored_polygon(coin, Color(0.20, 0.21, 0.24))
+	for o: Array in bs.obstacles():
+		ci.draw_line(_to_px(o[0]), _to_px(o[1]), Color(0.84, 0.89, 0.91), maxf(1.2, 1.4 * _s), true)
+	for e: Array in Terrain.PG_BRETAGNE.EpavesBois.EPAVES:
+		var c: Vector2 = Terrain.PG_BRETAGNE.EpavesBois.CENTRE + (e[1] as Vector2)
+		var d := Vector2(0.0, -9.0).rotated(deg_to_rad(e[2]))
+		ci.draw_line(_to_px(c - d), _to_px(c + d), Color(0.80, 0.72, 0.60), maxf(1.5, 2.2 * _s), true)
 
 func _paint_marks_porz(ci: CanvasItem) -> void:
 	if Terrain.is_bretagne():

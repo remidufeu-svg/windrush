@@ -115,6 +115,7 @@ func build(p_terrain: Terrain) -> void:
 		_wind_farm()
 		if Terrain.is_bretagne():
 			_bretagne()
+			_bretagne_ruines()
 		else:
 			TideBuoy.spots_override = []
 			_moored_boats()
@@ -177,6 +178,15 @@ func _bretagne() -> void:
 		var f := Vector2(-sin(float(b[1])), -cos(float(b[1]))) * maxf(float(md.L) * 0.5 - hb, 0.05)
 		obstacles.append([p - f, p + f, hb, 0.8 + float(md.B) * 0.2, "Dans un bateau !"])
 		i += 1
+
+## Bretagne : base sous-marine à traverser et cimetière de bateaux.
+func _bretagne_ruines() -> void:
+	var bs := Terrain.PG_BRETAGNE.BaseSousMarine
+	add_child(bs.build())
+	obstacles.append_array(bs.obstacles())
+	var ep := Terrain.PG_BRETAGNE.EpavesBois
+	add_child(ep.build(terrain.height))
+	obstacles.append_array(ep.obstacles())
 
 func _moored_boats() -> void:
 	var list: Array = Terrain.PG.boat_shadows()
