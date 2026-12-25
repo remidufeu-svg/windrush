@@ -354,6 +354,7 @@ func _build() -> void:
 	player.surge.connect(func(a: float) -> void: camera.surge(a))
 	player.died.connect(_on_died)
 	player.killed.connect(_on_killed)
+	player.fell_fins.connect(func(lost: int) -> void: hud.add_fins_loss(lost))
 
 	camera = CameraRig.new()
 	camera.player = player

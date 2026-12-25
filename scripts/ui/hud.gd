@@ -77,6 +77,10 @@ const FINS_FLY := 0.8
 const FINS_MERGE := 1.15
 const FINS_BLUE := Color(0.3, 0.62, 1.0)
 var _fins_bank := -1.0          # solde autorisé à l'affichage (gain en vol retenu)
+## Perte (chute) : le solde tremble et rougit, « -X » s'en décroche et tombe avec quelques pièces.
+const FINS_LOSS_LIFE := 1.7
+var _fins_loss := 0
+var _fins_loss_t := 9.0
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -130,6 +134,14 @@ func add_fins_gain(n: int) -> void:
 		return
 	_fins_gain = (_fins_gain if _fins_gain_t < FINS_MERGE else 0) + n
 	_fins_gain_t = 0.0
+	queue_redraw()
+
+## Perte de FINS (chute). Deux pertes très proches s'additionnent.
+func add_fins_loss(n: int) -> void:
+	if n <= 0:
+		return
+	_fins_loss = (_fins_loss if _fins_loss_t < 0.5 else 0) + n
+	_fins_loss_t = 0.0
 	queue_redraw()
 
 func notify(text: String, kind: String = "info") -> void:
@@ -315,6 +327,9 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if _fins_gain_t < 2.0:
 		_fins_gain_t += delta
+		queue_redraw()
+	if _fins_loss_t < FINS_LOSS_LIFE:
+		_fins_loss_t += delta
 		queue_redraw()
 	_shade_process(delta)
 	_energy_process(delta)
@@ -1605,6 +1620,8 @@ func _draw_fps(vp: Vector2) -> void:
 		col = WHITE_DIM
 	if _fins_gain > 0 and _fins_gain_t < FINS_MERGE + 0.1:
 		return   # le « +X » des FINS passe sur cette ligne pendant sa fusion
+	if _fins_loss_t < FINS_LOSS_LIFE:
+		return   # le « -X » d'une chute tombe par ici
 	var x := vp.x - _p(MARGIN)
 	var y := _p(MARGIN) + _p(24) + _p(34)   # sous le solde FINS (remi 12 déc.)
 	var lw := _t(Vector2(x, y), "fps", 11, WHITE_DIM, 1, 2)
@@ -1618,11 +1635,18 @@ func _draw_fins(vp: Vector2) -> void:
 	var y := _p(MARGIN) + _p(24)   # FINS en haut à droite, FPS en dessous (remi 12 déc.)
 	# éclat de la pièce et du total au moment où le « +X » s'y fond
 	var g := clampf(1.0 - absf(_fins_gain_t - FINS_MERGE) / 0.35, 0.0, 1.0) if _fins_gain > 0 else 0.0
+	# perte : secousse amortie et teinte corail du total
+	var lt := _fins_loss_t
+	var hurt := clampf(1.0 - lt / 0.9, 0.0, 1.0)
+	var shake := _p(5.0) * sin(lt * 48.0) * pow(clampf(1.0 - lt / 0.45, 0.0, 1.0), 2.0)
 	var lw := _t(Vector2(x, y), "fins", 11, WHITE_DIM, 1, 2)
-	var nw := _t(Vector2(x - lw - _p(6), y), _thousands(roundi(maxf(_fins_shown, 0.0))), 24, WHITE.lerp(FINS_BLUE, 0.6 * g), 1, 1)
+	var num_col := WHITE.lerp(FINS_BLUE, 0.6 * g).lerp(UITheme.CORAL, 0.85 * hurt)
+	var nw := _t(Vector2(x - lw - _p(6) + shake, y), _thousands(roundi(maxf(_fins_shown, 0.0))), 24, num_col, 1, 1)
 	var r := _p(13.0) * (1.0 + 0.18 * g)
 	var c := Vector2(x - lw - nw - _p(12) - r, y - _p(11))   # remontée de 3 px (remi 12 déc.)
-	fin_coin(self, c, r, g)
+	fin_coin(self, c + Vector2(shake, 0.0), r, g)
+	if lt < FINS_LOSS_LIFE:
+		_draw_fins_loss(c, Vector2(x - lw - _p(6), y), r)
 	if _fins_gain > 0 and _fins_gain_t < FINS_MERGE:
 		# « +X » bleu : entre avec un petit rebond sous le solde, attend, puis monte et rétrécit
 		# jusqu'au chiffre du total où il disparaît
@@ -1638,19 +1662,44 @@ func _draw_fins(vp: Vector2) -> void:
 		_t(Vector2.ZERO, "+" + _thousands(_fins_gain), 20, Color(FINS_BLUE, a), 1, 1, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-## Dessine la pièce FINS (réutilisable ailleurs : menu, futur magasin). flash 0..1 = remplissage.
-static func fin_coin(ci: CanvasItem, c: Vector2, r: float, flash: float = 0.0) -> void:
+## « -X » corail qui se décroche du total (anchor = bas droite du chiffre) et trois petites pièces qui
+## sautent de la pièce du solde (c, rayon r) puis tombent en tournant.
+func _draw_fins_loss(c: Vector2, anchor: Vector2, r: float) -> void:
+	var t := _fins_loss_t
+	for i in 3:
+		var ct := t - 0.07 * float(i)
+		var a := 1.0 - smoothstep(0.75, 1.15, ct)
+		if ct <= 0.0 or a <= 0.0:
+			continue
+		var v := Vector2(_p(-70.0 + 48.0 * float(i)), _p(-95.0 - 22.0 * float(i % 2)))
+		var at := c + v * ct + Vector2(0.0, _p(420.0) * ct * ct * 0.5)
+		# rotation sur la tranche : la pièce s'aplatit puis se rouvre
+		var flip := maxf(absf(cos(ct * (9.0 + 2.0 * float(i)))), 0.12)
+		draw_set_transform(at, 0.25 * v.x / _p(70.0) * ct, Vector2(flip, 1.0))
+		fin_coin(self, Vector2.ZERO, r * 0.62, 0.0, a)
+	# le montant : petit rebond, lisible 0,9 s, puis il tombe et s'efface
+	var k_in := clampf(t / 0.16, 0.0, 1.0)
+	var drop := clampf((t - 1.05) / (FINS_LOSS_LIFE - 1.05), 0.0, 1.0)
+	var sc := 0.6 + 0.4 * k_in + 0.3 * sin(k_in * PI)
+	var pos_t := anchor + Vector2(0.0, lerpf(_p(8.0), _p(30.0), 1.0 - pow(1.0 - k_in, 2.0)) + _p(46.0) * drop * drop)
+	draw_set_transform(pos_t, 0.0, Vector2(sc, sc))
+	_t(Vector2.ZERO, "-" + _thousands(_fins_loss), 22, Color(UITheme.CORAL.lerp(WHITE, 0.12), k_in * (1.0 - drop)), 1, 1, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## Dessine la pièce FINS (réutilisable ailleurs : menu, futur magasin). flash 0..1 = remplissage,
+## alpha = opacité.
+static func fin_coin(ci: CanvasItem, c: Vector2, r: float, flash: float = 0.0, alpha: float = 1.0) -> void:
 	var hexa := PackedVector2Array()
 	for i in 6:
 		var ang := PI / 6.0 + TAU * float(i) / 6.0
 		hexa.append(c + Vector2(cos(ang), sin(ang)) * r)
-	var shade := Color(0.0, 0.03, 0.08, 0.55)
+	var shade := Color(0.0, 0.03, 0.08, 0.55 * alpha)
 	var ring := hexa.duplicate()
 	ring.append(hexa[0])
 	var w := maxf(1.5, r * 0.13)
 	ci.draw_polyline(ring, shade, w + maxf(1.5, r * 0.12), true)
-	ci.draw_colored_polygon(hexa, Color(1.0, 0.99, 0.97, 0.1 + 0.55 * flash))
-	ci.draw_polyline(ring, Color(1.0, 0.99, 0.97), w, true)
+	ci.draw_colored_polygon(hexa, Color(1.0, 0.99, 0.97, (0.1 + 0.55 * flash) * alpha))
+	ci.draw_polyline(ring, Color(1.0, 0.99, 0.97, alpha), w, true)
 	# aileron : base plate en bas, bord d'attaque courbe qui file vers la pointe en arrière
 	var fin := PackedVector2Array()
 	var b0 := Vector2(-0.42, 0.42)
@@ -1667,6 +1716,7 @@ static func fin_coin(ci: CanvasItem, c: Vector2, r: float, flash: float = 0.0) -
 		fin.append(c + q * r)
 	fin.append(c + b1 * r)
 	var col := Color(1.0, 0.99, 0.97).lerp(Color(0.0, 0.03, 0.08), 0.85 * flash)
+	col.a = alpha
 	ci.draw_colored_polygon(fin, col)
 
 # --- Notifications (haut, texte seul) -------------------------------------------
