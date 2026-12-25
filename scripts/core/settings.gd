@@ -184,6 +184,15 @@ func qv(key: String, default = null):
 		return FX_OFF[key]
 	return q.get(key, default)
 
+## Molette : elle fait défiler la page et ne change jamais la valeur du curseur survolé (remi 25 déc.).
+## Branché ici une seule fois pour tous les curseurs du jeu, y compris ceux créés plus tard.
+func _enter_tree() -> void:
+	get_tree().node_added.connect(_slider_no_wheel)
+
+func _slider_no_wheel(n: Node) -> void:
+	if n is Slider:
+		(n as Slider).scrollable = false
+
 func _ready() -> void:
 	q_defaults = q.duplicate()
 	load_cfg()
