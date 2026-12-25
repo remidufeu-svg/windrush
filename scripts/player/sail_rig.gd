@@ -276,10 +276,13 @@ func _init() -> void:
 	_rebuild()
 	_refresh_boom_extras()
 	Custom.bus().changed.connect(_on_custom_changed)
+	Settings.changed.connect(func(key: String) -> void:
+		if key == "boom_model":
+			_on_custom_changed("sail"))
 
 
 func _on_custom_changed(section: String) -> void:
-	if section == "sail" and follow_player and is_instance_valid(self):
+	if (section == "sail" or section.begins_with("boom_")) and follow_player and is_instance_valid(self):
 		set_design(SailDesign.player())
 
 

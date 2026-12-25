@@ -18,6 +18,9 @@ const FOIL_PATH := "res://scripts/ui/custom_foil.gd"
 const DECK_PATH := "res://scripts/ui/custom_deck.gd"     # onglet PLANCHE (slalom et freeride)
 ## Espaces de MY RACK des planches de slalom et freeride : id -> modèle. Un seul onglet (6) pour les trois.
 const DECK_TABS := {6: "slalom", 7: "rocket", 8: "bernard"}
+const BOOM_PATH := "res://scripts/ui/custom_boom.gd"     # onglet WISHBONE (objet à part de la voile)
+## Espaces de MY RACK des wishbones : id -> modèle. Un seul onglet (9) pour les trois.
+const BOOM_TABS := {9: "alu", 10: "carbon", 11: "pro"}
 const SHOP_PATH := "res://scripts/ui/custom_shop.gd"     # onglet BOUTIQUE (niveau, FINS, achats) # BOUTIQUE
 const Shop := preload("res://scripts/core/shop.gd")
 const WING_PATH := "res://scripts/ui/custom_wing.gd"     # onglet WING (wing SHOTSAIL du mode WINGFOIL)
@@ -49,6 +52,7 @@ var _sub_boxes: Array[Control] = []
 var _rider: Control
 var _rider_prev: Control   # aperçu 3D du perso (onglet RIDER)
 var _board: Control   # onglet WAVE (fil planche de vague)
+var _boom: Control    # onglet WISHBONE
 var _deck: Control    # onglet PLANCHE (slalom, starships, bernard)
 var _wing: Control
 var _shop: Control
@@ -146,6 +150,8 @@ func build(s: float) -> void:
 	if deck_ok:
 		_tab_btns.append(_toggle(tabs, "Planche", func() -> void: _set_tab(6), "BigButton"))
 		_tab_ids.append(6)
+	_tab_btns.append(_toggle(tabs, "Wishbone", func() -> void: _set_tab(9), "BigButton"))
+	_tab_ids.append(9)
 	var wing_ok := ResourceLoader.exists(WING_PATH)
 	if wing_ok:
 		_tab_btns.append(_toggle(tabs, "Wing", func() -> void: _set_tab(4), "BigButton"))
@@ -255,6 +261,12 @@ func build(s: float) -> void:
 		col.add_child(_deck)
 		_deck.call("build", s)
 
+	# --- WISHBONE (KORRIG ALU, CARBONE, PRO) ---
+	_boom = (load(BOOM_PATH) as Script).new() as Control
+	_boom.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(_boom)
+	_boom.call("build", s)
+
 	# --- WING (wing SHOTSAIL du mode WINGFOIL) ---
 	if wing_ok:
 		var wscr: Script = load(WING_PATH)
@@ -329,7 +341,7 @@ func _walk_adv(n: Node) -> void:
 
 ## Espace de personnalisation (remi 19 déc.) : depuis un objet de MY RACK (bouton CUSTOMISER), la page
 ## n'est plus une barre d'onglets mais l'espace d'un seul objet. tab = id d'onglet (0 voile, 2 foil,
-## 3 planche de vague, 4 wing, 6 à 8 planches de DECK_TABS), -1 = page CUSTOM complète de l'accueil (tous les onglets).
+## 3 planche de vague, 4 wing, 6 à 8 planches de DECK_TABS, 9 à 11 wishbones de BOOM_TABS), -1 = page CUSTOM complète de l'accueil (tous les onglets).
 var _space_title := ""
 
 func set_space(tab: int, title: String = "") -> void:
@@ -343,6 +355,10 @@ func set_space(tab: int, title: String = "") -> void:
 		_deck.call("set_space", str(DECK_TABS.get(tab, "")))
 	if DECK_TABS.has(tab):
 		tab = 6
+	if _boom != null:
+		_boom.call("set_space", str(BOOM_TABS.get(tab, "")))
+	if BOOM_TABS.has(tab):
+		tab = 9
 	if tab >= 0 and _tab_ids.has(tab):
 		_set_tab(tab)
 
@@ -359,6 +375,8 @@ func refresh() -> void:
 		_board.call("refresh")
 	if _deck != null:
 		_deck.call("refresh")
+	if _boom != null:
+		_boom.call("refresh")
 	if _wing != null:
 		_wing.call("refresh")
 	if _shop != null:
@@ -400,10 +418,6 @@ func _make_colors() -> Control:
 func _make_rig() -> Control:
 	var v := _vbox()
 	_swatch_row(v, "FOURREAU", "sleeve", false)
-	_seg_row(v, "MODÈLE DE WISHBONE", "boom_model", SailDesign.BOOM_MODELS)
-	_swatch_row(v, "WISHBONE", "boom", true)
-	_swatch_row(v, "POIGNÉES DU WISHBONE", "boom_grip", false)
-	_swatch_row(v, "MARQUAGES DU WISHBONE", "boom_print", false)
 	_swatch_row(v, "MÂT", "mast", true)
 	return v
 
@@ -501,6 +515,8 @@ func _set_tab(i: int) -> void:
 		_board.visible = i == 3
 	if _deck != null:
 		_deck.visible = i == 6
+	if _boom != null:
+		_boom.visible = i == 9
 	if _wing != null:
 		_wing.visible = i == 4
 	if _wing_prev != null:
@@ -524,7 +540,7 @@ func _set_key(key: String, val: Variant) -> void:
 
 func _set_all(d: Dictionary) -> void:
 	for k in d:
-		if k != "name" and k != "boom_model":
+		if k != "name" and k != "boom_model" and not SailDesign.BOOM_KEYS.has(k):
 			_d[k] = d[k]
 	SailDesign.save_player(_d)
 	_sync()

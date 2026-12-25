@@ -211,6 +211,16 @@ static func _info_of(id: String) -> Dictionary:
 			out["model"] = "wingfoil"
 			out["vol"] = float(it.vol)
 			out["rows"] = [["VOLUMES", _join(it.get("sizes", [it.vol])) + " L"]]
+		"boom":
+			out["nowheel"] = true
+			var bid := str(it.set.boom_model)
+			out["rows"] = [["MATIÈRE", "ALUMINIUM" if bid == "alu" else "CARBONE"],
+				["BORDURE", "RÉGLABLE EN NAVIGATION" if bid == "pro" else "RÉGLÉE À TERRE"]]
+			return out
+		"fin":
+			out["nowheel"] = true
+			out["rows"] = [["TAILLES", _join(it.sizes) + " CM"]]
+			return out
 		_:
 			out["nowheel"] = true
 			if kind == "helmet" or kind == "vest":   # casquette et lunettes : aucun effet en jeu
@@ -279,7 +289,7 @@ func _stage(vp: SubViewport) -> void:
 func _build_item(id: String, holder: Node3D, info: Dictionary) -> Node3D:
 	var it: Dictionary = Shop.item(id)
 	if ShopModels.is_model(it):
-		return ShopModels.build(it, holder)
+		return ShopModels.build(it, holder, bool(_opts.get("mine", false)), float(_opts.get("size", 0.0)))
 	if str(it.cat) == "sail":
 		var rig: Node3D = SailRigS.new()
 		holder.add_child(rig)
@@ -886,7 +896,7 @@ func _draw_buttons(it: Dictionary, t: float) -> void:
 			if Shop.equipped(_id):
 				fill = Color(0.47, 0.9, 0.67, 0.25)
 				tc = ShopStyle.OWNED_GREEN
-				label = "ÉQUIPÉE"
+				label = Shop.equipped_text(_id)
 			else:
 				label = "ÉQUIPER"
 		"buyable":

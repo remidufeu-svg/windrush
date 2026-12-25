@@ -27,9 +27,11 @@ const IMAGES := {
 		"wboard_skywing": "board_skywing_105", "foil_babou": "foil_1750", "foil_speed": "foil_1250",
 		"wfoil_skywing": "wfoil_1900", "wfoil_speed": "wfoil_1100", "wing_shotsail": "wing_5", "wing_pro": "wing_7",
 		"acc_helmet": "acc_helmet", "acc_vest": "acc_vest", "acc_cap": "acc_cap", "acc_glasses": "acc_glasses",
+		"boom_alu": "boom_alu", "boom_carbon": "boom_carbon", "boom_pro": "boom_pro",
+		"fin_babou": "fin_babou", "fin_brise": "fin_brise", "fin_large": "fin_large",
 }
 ## Onglets de catégories : clé, texte. Les catégories sans objet affichent BIENTÔT.
-const TABS := [["all", "Tout"], ["board", "Planches"], ["sail", "Voiles"], ["foil", "Foils"], ["wing", "Wings"],
+const TABS := [["all", "Tout"], ["board", "Planches"], ["fin", "Ailerons"], ["sail", "Voiles"], ["boom", "Wishbones"], ["foil", "Foils"], ["wing", "Wings"],
 	["acc", "Accessoires"], ["sticker", "Stickers"]]
 
 # Mise en page en pixels de conception (1920 x 1080), mise à l'échelle au dessin.
@@ -181,19 +183,19 @@ func _featured() -> Array:
 	var big: Array = []
 	var small: Array = []
 	for id in out:
-		if str(Shop.item(id).cat) in ["acc", "sticker"]:
+		if str(Shop.item(id).cat) in ["acc", "sticker", "boom", "fin"]:
 			small.append(id)
 		else:
 			big.append(id)
 	return big + small
 
 
-## Matériel phare (planche, voile, foil, wing) avant les accessoires et stickers, ordre du jour conservé.
+## Matériel phare (planche, voile, foil, wing) avant les wishbones, ailerons, accessoires et stickers, ordre du jour conservé.
 func _flagship_first(ids: Array) -> Array:
 	var big: Array = []
 	var small: Array = []
 	for id in ids:
-		if str(Shop.item(id).cat) in ["acc", "sticker"]:
+		if str(Shop.item(id).cat) in ["acc", "sticker", "boom", "fin"]:
 			small.append(id)
 		else:
 			big.append(id)
@@ -483,7 +485,7 @@ func _txt(f: Font, pos: Vector2, s: String, size: float, color: Color, align: in
 
 ## Objets rendus en image large (pas des planches ni des voiles verticales).
 func _flat(id: String) -> bool:
-	return id.begins_with("foil_") or id.begins_with("wfoil_") or id.begins_with("wing_") or id.begins_with("acc_")
+	return id.begins_with("boom_") or id.begins_with("fin_") or id.begins_with("foil_") or id.begins_with("wfoil_") or id.begins_with("wing_") or id.begins_with("acc_")
 
 
 func _tex_of(id: String, locked: bool) -> Texture2D:
@@ -661,8 +663,15 @@ func _draw_card(i: int) -> void:
 		var fs := minf(fmaxw / ftw, fmaxh / fth)
 		var fcx := r.position.x + r.size.x * ((0.72 if bool(c.first) else 0.58) if feat else 0.56)
 		var fcy := r.position.y + (r.size.y * 0.46 if feat else art * 0.5 + 4.0)
+		var frot := -6.0
+		if id.begins_with("boom_"):   # long : penché vers le bas à droite, sous le picto du sport
+			fs *= 0.9
+			fcx = r.position.x + r.size.x * (0.7 if (feat and bool(c.first)) else 0.5)
+			frot = 9.0
+		elif id.begins_with("fin_") and feat and not bool(c.first):
+			fcx = r.position.x + r.size.x * 0.66   # à droite de l'étiquette de famille
 		var fbase := Transform2D(0.0, Vector2(_sc, _sc), 0.0, _off + Vector2(0.0, -_yo * _sc))
-		draw_set_transform_matrix(fbase * Transform2D(deg_to_rad(-6.0), Vector2(fcx, fcy)))
+		draw_set_transform_matrix(fbase * Transform2D(deg_to_rad(frot), Vector2(fcx, fcy)))
 		draw_texture_rect(tex, Rect2(-ftw * fs * 0.5, -fth * fs * 0.5, ftw * fs, fth * fs), false)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
 	elif tex != null:
@@ -747,7 +756,7 @@ func _draw_card(i: int) -> void:
 	match st:
 		"owned":
 			if Shop.equipped(id):
-				_txt(nf, Vector2(rx, ym), "ÉQUIPÉE", 26.0, ShopStyle.OWNED_GREEN, 1)
+				_txt(nf, Vector2(rx, ym), Shop.equipped_text(id), 26.0, ShopStyle.OWNED_GREEN, 1)
 			else:
 				_txt(nf, Vector2(rx, ym), "ÉQUIPER", 26.0, Color.WHITE, 1)
 		"need_level":

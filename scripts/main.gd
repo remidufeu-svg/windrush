@@ -95,6 +95,7 @@ var _forecast_from_menu := false
 var _map_from_game := false
 
 func _ready() -> void:
+	(load("res://scripts/core/shop.gd") as Script).call("split_parts")
 	# police du jeu (Barlow Condensed) partout, y compris pour tout texte sans thème explicite
 	ThemeDB.fallback_font = UITheme.font()
 	# transition commune des changements d'écran (calque du haut, inactive au repos)

@@ -36,6 +36,8 @@ const CARD_DEFAULT := [Color(0.12, 0.3, 0.6), Color(0.03, 0.08, 0.16)]
 
 ## Familles sans teinte propre : une teinte par préfixe d'identifiant.
 const PREFIX_COLORS := {
+	"boom_": [Color(0.5, 0.57, 0.67), Color(0.12, 0.15, 0.2)],
+	"fin_": [Color(0.12, 0.42, 0.62), Color(0.03, 0.11, 0.18)],
 	"foil_": [Color(0.05, 0.45, 0.45), Color(0.02, 0.13, 0.15)],
 	"wfoil_": [Color(0.7, 0.33, 0.1), Color(0.19, 0.08, 0.04)],
 	"wing_": [Color(0.1, 0.5, 0.58), Color(0.03, 0.15, 0.2)],

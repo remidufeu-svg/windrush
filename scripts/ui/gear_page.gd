@@ -29,6 +29,7 @@ const WING_FOIL := [0.0, 1100.0, 1500.0, 1900.0, 2400.0]
 
 const BOARD_LABELS := {"slalom": "SLALOM", "bernard": "BERNARD", "rocket": "FREERIDE", "wave": "WAVE", "foil": "SKYFISH"}
 const SAIL_LABELS := {"slalom": "FREERIDE", "race": "RACE CAM", "rafale": "SLALOM CAM", "foil": "FOIL RACE", "wave": "WAVE"}
+const BOOM_LABELS := {"alu": "ALU", "carbon": "CARBONE", "pro": "PRO"}
 const BOARD_HINTS := {
 	"slalom": "Slalom : la plus rapide, nez qui vole, décolle facilement du clapot. Large en virage et nerveuse.",
 	"bernard": "Bernard : slalom de course, la plus rapide de toutes. Encore plus nerveuse et large en virage que la slalom.",
@@ -39,16 +40,16 @@ const BOARD_HINTS := {
 
 ## Onglets par sport : [id, titre, pièce cadrée]
 const PARTS := {
-	"windsurf": [["board", "PLANCHE", "board"], ["sail", "VOILE", "sail"], ["fin", "AILERON", "fin"], ["fine", "RÉGLAGES FINS", ""]],
-	"windfoil": [["board", "PLANCHE", "board"], ["foil", "FOIL", "foil"], ["sail", "VOILE", "sail"], ["fine", "RÉGLAGES FINS", ""]],
+	"windsurf": [["board", "PLANCHE", "board"], ["fin", "AILERON", "fin"], ["sail", "VOILE", "sail"], ["boom", "WISHBONE", "boom"], ["fine", "RÉGLAGES FINS", ""]],
+	"windfoil": [["board", "PLANCHE", "board"], ["foil", "FOIL", "foil"], ["sail", "VOILE", "sail"], ["boom", "WISHBONE", "boom"], ["fine", "RÉGLAGES FINS", ""]],
 	"wingfoil": [["wing", "WING", "sail"], ["w_board", "PLANCHE", "board"], ["w_foil", "FOIL", "foil"]],
 }
 ## Curseurs des réglages fins : [clé de Settings, titre, bout gauche, bout droit, pièce cadrée]
 const FINE_RIG := [
 	["outhaul", "Bordure", "Puissance", "Vitesse", "outhaul"],
 	["mast_foot", "Pied de mât", "Planche libre", "Planche collée", "mastfoot"],
-	["boom_h", "Hauteur du wishbone", "Contrôle", "Puissance", "boom"],
 ]
+const BOOM_H := ["boom_h", "Hauteur du wishbone", "Contrôle", "Puissance", "boom"]
 ## Réglages de jibe : affichés seulement si les clés existent dans Settings.
 const FINE_JIBE := [
 	["jibe_edge", "Angle de la planche", "À plat", "Sur la tranche", "jibe"],
@@ -59,9 +60,9 @@ const FINE_JIBE := [
 ]
 ## Repères cliquables sur le matériel : [pièce, titre, onglet, côté du texte (-1 gauche, 1 droite)]
 const SPOTS := {
-	"windsurf": [["sail", "VOILE", "sail", 1], ["boom", "WISHBONE", "fine", 1], ["outhaul", "BORDURE", "fine", -1],
+	"windsurf": [["sail", "VOILE", "sail", 1], ["boom", "WISHBONE", "boom", 1], ["outhaul", "BORDURE", "fine", -1],
 		["mastfoot", "PIED DE MÂT", "fine", 1], ["board", "PLANCHE", "board", 1], ["fin", "AILERON", "fin", 1]],
-	"windfoil": [["sail", "VOILE", "sail", 1], ["boom", "WISHBONE", "fine", 1], ["outhaul", "BORDURE", "fine", -1],
+	"windfoil": [["sail", "VOILE", "sail", 1], ["boom", "WISHBONE", "boom", 1], ["outhaul", "BORDURE", "fine", -1],
 		["mastfoot", "PIED DE MÂT", "fine", 1], ["board", "PLANCHE", "board", 1], ["foil", "FOIL", "foil", 1]],
 	"wingfoil": [["sail", "WING", "wing", 1], ["board", "PLANCHE", "w_board", 1], ["foil", "FOIL", "w_foil", 1]],
 }
@@ -89,7 +90,7 @@ var _fins: Control
 var _tabs := {}                  # id -> Widgets.PartTab
 var _panels := {}                # id -> Control
 var _tab := ""
-var _cards := {"board": {}, "sail": {}}
+var _cards := {"board": {}, "sail": {}, "boom": {}}
 var _sizes := {}                 # clé de Settings -> Widgets.SizePicker
 var _sliders := {}               # clé de Settings -> Widgets.Tuner
 var _hints := {}                 # id -> Label
@@ -181,7 +182,7 @@ func _apply_shop() -> void:
 
 ## Un réglage a changé (ici ou ailleurs) : la vue 3D et les chiffres suivent, une seule fois par image.
 func setting_changed(key: String) -> void:
-	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "boom_h",
+	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "boom_model", "boom_h",
 			"foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2"]:
 		_queue_rebuild()
 	if key.begins_with("jibe_"):
@@ -305,6 +306,10 @@ func _build_left() -> void:
 				_add_sizes(v, "sail_m2", "Taille de voile", "sail", SAIL_SIZES, 104)
 			"fin":
 				_add_sizes(v, "fin_cm", "Taille de l'aileron", "fin", FIN_SIZES, 240)
+			"boom":
+				_build_models(v, "boom", "boom_model")
+				v.add_child(_gap(6))
+				_add_tuner(v, BOOM_H, true)
 			"foil":
 				_add_sizes(v, "foil_cm2", "Aile de foil", "foil", FOIL_SIZES, 130)
 			"wing":
@@ -322,7 +327,7 @@ func _build_left() -> void:
 			h.add_theme_color_override("font_color", Color(1, 1, 1, 0.82))
 			v.add_child(h)
 			_hints[id] = h
-			if id in ["foil", "wing", "w_board", "w_foil"]:
+			if id in ["fin", "foil", "wing", "w_board", "w_foil"]:
 				_add_shop_button(v)
 
 
@@ -340,7 +345,8 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 			continue
 		var c := Widgets.ModelCard.new()
 		c.sc = _s
-		c.title = str((BOARD_LABELS if kind == "board" else SAIL_LABELS).get(mdl, mdl.to_upper()))
+		c.title = str(({"board": BOARD_LABELS, "sail": SAIL_LABELS, "boom": BOOM_LABELS}[kind] as Dictionary).get(mdl, mdl.to_upper()))
+		c.pale = kind == "boom"
 		c.custom_minimum_size = Vector2(cw, _p(166))
 		c.pressed.connect(_pick_model.bind(kind, key, mdl))
 		grid.add_child(c)
@@ -407,14 +413,19 @@ func _build_fine(v: VBoxContainer) -> void:
 		v.add_child(box)
 		_fine_groups.append([b, box])
 		for d in groups[i][1]:
-			var key := str(d[0])
-			var part := str(d[4])
-			var t := Widgets.Tuner.new()
-			box.add_child(t)
-			t.build(_s, str(d[1]), str(d[2]), str(d[3]), i == 0)
-			t.touched.connect(func() -> void: _stage.set_focus(part))
-			t.moved.connect(func(x: float) -> void: UITheme.sset(key, x))
-			_sliders[key] = t
+			_add_tuner(box, d, i == 0)
+
+
+## Curseur d'un réglage fin (d : voir FINE_RIG).
+func _add_tuner(box: Control, d: Array, hint: bool) -> void:
+	var key := str(d[0])
+	var part := str(d[4])
+	var t := Widgets.Tuner.new()
+	box.add_child(t)
+	t.build(_s, str(d[1]), str(d[2]), str(d[3]), hint)
+	t.touched.connect(func() -> void: _stage.set_focus(part))
+	t.moved.connect(func(x: float) -> void: UITheme.sset(key, x))
+	_sliders[key] = t
 
 
 func _show_fine(i: int) -> void:
@@ -591,12 +602,17 @@ static func advised_fin(sail: float) -> float:
 	return 36.0 if sail <= 5.0 else (40.0 if sail <= 6.3 else (44.0 if sail <= 7.8 else 48.0))
 
 
+## Aileron conseillé parmi ceux qu'on possède.
+static func _advised_owned_fin(sail: float) -> float:
+	return _nearest(advised_fin(sail), FIN_SIZES.filter(func(x: float) -> bool: return ShopData.size_owned("fin_cm", x)))
+
+
 func _apply_advice() -> void:
 	var a := _sail() if sail_lock > 0.0 else _advised_sail()
 	if sail_lock <= 0.0:
 		UITheme.sset("sail_m2", a)
 	if sport == "windsurf":
-		UITheme.sset("fin_cm", advised_fin(a))
+		UITheme.sset("fin_cm", _advised_owned_fin(a))
 	_stage.set_focus("")
 	_sync_jibe()
 
@@ -615,6 +631,11 @@ func sync() -> void:
 	for m in _cards.sail:
 		var c: Widgets.ModelCard = _cards.sail[m]
 		c.selected = m == sm
+		c.queue_redraw()
+	var wb := str(UITheme.sget("boom_model", "alu"))
+	for m in _cards.boom:
+		var c: Widgets.ModelCard = _cards.boom[m]
+		c.selected = m == wb
 		c.queue_redraw()
 	var adv := _advised_sail()
 	for key in _sizes:
@@ -637,7 +658,7 @@ func sync() -> void:
 				sp.advised = -1.0 if sp.locked else adv
 			"fin_cm":
 				sp.value_text = "%d cm" % roundi(cur)
-				sp.advised = advised_fin(_sail())
+				sp.advised = _advised_owned_fin(_sail())
 			"wing_m2":
 				sp.value_text = "AUTO" if cur <= 0.0 else "%s m²" % UITheme.fr(cur, 0)
 			"wing_board_l":
@@ -654,7 +675,7 @@ func sync() -> void:
 	if _fins != null:
 		_fins.call("refresh")
 	if _advice != null:
-		var fin_ok := sport != "windsurf" or absf(float(UITheme.sget("fin_cm", 44.0)) - advised_fin(_sail() if sail_lock > 0.0 else adv)) < 0.5
+		var fin_ok := sport != "windsurf" or absf(float(UITheme.sget("fin_cm", 44.0)) - _advised_owned_fin(_sail() if sail_lock > 0.0 else adv)) < 0.5
 		var ok := fin_ok and (sail_lock > 0.0 or absf(_sail() - adv) < 0.05)
 		_advice.disabled = ok
 		_advice.text = tr("RÉGLAGE CONSEILLÉ EN PLACE") if ok else tr("METTRE LE RÉGLAGE CONSEILLÉ")
@@ -670,8 +691,13 @@ func _sync_tabs(bm: String, sm: String) -> void:
 			"sail":
 				t.value = (_sizes["sail_m2"] as Widgets.SizePicker).value_text
 				t.thumb = _thumbs.get_thumb("sail", sm)
+			"boom":
+				var wb := str(UITheme.sget("boom_model", "alu"))
+				t.value = str(BOOM_LABELS.get(wb, wb.to_upper()))
+				t.thumb = _thumbs.get_thumb("boom", wb)
 			"fine":
-				var neutral := _sliders.values().all(func(w: Widgets.Tuner) -> bool: return absf(w.value() - 0.5) < 0.01)
+				var neutral := _sliders.keys().all(func(k: String) -> bool:
+					return k == "boom_h" or absf((_sliders[k] as Widgets.Tuner).value() - 0.5) < 0.01)
 				t.value = "NEUTRE" if neutral else "PERSO"
 			"fin":
 				t.value = (_sizes["fin_cm"] as Widgets.SizePicker).value_text
@@ -746,6 +772,8 @@ func _sync_hints(bm: String) -> void:
 		_set_hint("fin", "Aileron moyen : planche plus libre et vive, un peu moins de cap au près.")
 	else:
 		_set_hint("fin", "Petit aileron : contrôle dans la brise et le clapot, mais spin-out plus fréquent et moins de remontée.")
+	_set_hint("boom", str({"alu": "Aluminium, simple et solide.", "carbon": "Carbone tissé, à laquer dans CUSTOM.",
+		"pro": "Carbone de course : la bordure se règle en navigation."}.get(str(UITheme.sget("boom_model", "alu")), "")))
 	var f := float(UITheme.sget("foil_cm2", 1750.0))
 	if f >= 1900.0:
 		_set_hint("foil", "Grande aile : décolle très tôt et porte beaucoup, stable mais lente et freinée au large.")
