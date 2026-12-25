@@ -114,7 +114,7 @@ func _make(i: int) -> Ferry:
 func _sound(st: AudioStream, unit: float, db: float, far: float) -> AudioStreamPlayer3D:
 	var a := AudioStreamPlayer3D.new()
 	a.stream = st
-	a.bus = "Effets" if AudioServer.get_bus_index("Effets") >= 0 else "Master"
+	a.bus = "Effets"   # bus créé plus tard par sfx.gd : ne pas tester son existence ici
 	a.unit_size = unit
 	a.volume_db = db
 	a.max_distance = far
@@ -139,6 +139,9 @@ func tick(dt: float) -> void:
 	var on: bool = main.mode == "free"
 	if on != _on:
 		_set_on(on)
+	for f in ferries:
+		f.engine.stream_paused = dt <= 0.0
+		f.horn.stream_paused = dt <= 0.0
 	if not on or dt <= 0.0:
 		return
 	_frame += 1
