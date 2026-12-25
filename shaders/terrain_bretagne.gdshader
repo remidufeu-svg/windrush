@@ -40,18 +40,18 @@ uniform sampler2D tex_wet : source_color, filter_linear_mipmap_anisotropic, repe
 
 uniform sampler2D bio_tex : filter_linear_mipmap, repeat_disable;
 uniform float vol = 0.0;
-uniform vec3 roc_rose : source_color = vec3(0.79, 0.61, 0.51);
+uniform vec3 roc_rose : source_color = vec3(0.75, 0.62, 0.55);
 uniform vec3 roc_penhir : source_color = vec3(0.66, 0.64, 0.60);
-uniform vec3 roc_raz : source_color = vec3(0.52, 0.43, 0.34);
+uniform vec3 roc_raz : source_color = vec3(0.53, 0.465, 0.405);
 uniform vec3 roc_gris : source_color = vec3(0.52, 0.51, 0.49);
 uniform vec3 roc_beige : source_color = vec3(0.62, 0.55, 0.46);
 // teintes du sable et de la lande par paysage (multiplicateurs, beige = 1)
-uniform vec3 sab_rose = vec3(1.10, 0.90, 0.76);     // arène granitique orangée
+uniform vec3 sab_rose = vec3(1.08, 1.00, 1.03);     // arène granitique claire, à peine rosée
 uniform vec3 sab_penhir = vec3(1.16, 1.20, 1.30);   // sable coquillier presque blanc
-uniform vec3 sab_raz = vec3(0.86, 0.74, 0.58);      // ocre foncé
+uniform vec3 sab_raz = vec3(0.92, 0.85, 0.76);      // beige soutenu
 uniform vec3 sab_gris = vec3(0.76, 0.80, 0.88);     // gris ardoise
 uniform vec3 lan_rose = vec3(0.86, 1.08, 0.72);     // fougères vertes
-uniform vec3 lan_penhir = vec3(1.42, 1.28, 0.98);   // herbe rase jaunie
+uniform vec3 lan_penhir = vec3(1.24, 1.15, 1.12);   // herbe rase claire
 uniform vec3 lan_raz = vec3(1.04, 0.90, 0.80);      // bruyère
 uniform vec3 lan_gris = vec3(0.82, 0.96, 1.06);     // lande gris-vert
 uniform float time_s = 0.0;
@@ -176,7 +176,7 @@ void fragment() {
 		gran *= mix(vec3(1.0), bc / granite_col, dryk);
 		// ceinture de lichen orange au-dessus de la frange noire (Raz, Pen-Hir), plaques rouille
 		float ora = smoothstep(2.0, 3.6, h + n * 2.0) * (1.0 - smoothstep(6.0, 15.0, h + n * 6.0)) * smoothstep(0.5, 0.66, pz_vn(wp.xz * 0.35 + wp.y * 0.5) * 0.6 + n2 * 0.5);
-		gran = mix(gran, vec3(0.36, 0.17, 0.045) * (0.7 + 0.6 * n2), ora * 0.5 * (bt4.b + 0.35 * bt4.g + 0.15));
+		gran = mix(gran, vec3(0.40, 0.26, 0.13) * (0.7 + 0.6 * n2), ora * 0.35 * (bt4.b + 0.35 * bt4.g + 0.15));
 	}
 
 	// --- sable : sec, mouillé près de l'eau, fond clair ridé sous l'eau
