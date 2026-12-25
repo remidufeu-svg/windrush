@@ -473,6 +473,8 @@ func _apply_light() -> void:
 	sun.light_energy = lerpf(0.25, 1.7, pow(lit, 1.5)) * float(mo.e) * float(lk_.sun_k)
 	var sc: Color = mo.sun
 	sun.light_color = (Color(0.82, 0.86, 0.92) * sc.lerp(Color(1, 1, 1), 0.5)).lerp(sc, lit) * (lk_.sun_mul as Color)
+	# ciel couvert : pas de traînée de soleil brûlée sur l'eau ni sur la voile
+	sun.light_specular = lit
 	sun.shadow_opacity = lerpf(0.25, 1.0, lit)
 	# percée : disque du soleil moins voilé -> ombres plus nettes
 	sun.light_angular_distance = lerpf(4.0, 0.6, lit)
@@ -480,7 +482,7 @@ func _apply_light() -> void:
 	sun.shadow_enabled = Settings.get_q("shadows") and float(mo.el) > 0.5
 	# l'ambiance monte quand le ciel se couvre (lumière diffuse) ; par beau temps c'est le contraste
 	# soleil / ombre qui donne du relief
-	env.ambient_light_energy = lerpf(1.3, 0.92, lit) * float(mo.amb) * float(lk_.amb_k)
+	env.ambient_light_energy = lerpf(2.0, 0.92, lit) * float(mo.amb) * float(lk_.amb_k)
 	# Godot ignore ambient_light_energy et ambient_light_color quand sky_contribution vaut 1 :
 	# on descend sous 1 par temps couvert, sinon l'ambiance ne compense pas la baisse du soleil
 	env.ambient_light_sky_contribution = lerpf(0.3, 1.0, lit)
@@ -495,14 +497,14 @@ func _apply_light() -> void:
 	# réglages d'image du joueur (Réglages > Graphismes > Image) : multiplient l'étalonnage météo,
 	# ils ne le remplacent pas (actifs même en mode « sans effets »)
 	env.adjustment_brightness = clampf(float(Settings.q.get("img_brightness", 1.0)), 0.5, 1.6) * float(lk.e_b) * float(lk_.bright)
-	env.adjustment_contrast = lerpf(1.14, 1.06, clear) * clampf(float(Settings.q.get("img_contrast", 1.0)), 0.5, 1.6) * float(lk.e_c) * float(lk_.contrast)
+	env.adjustment_contrast = lerpf(0.98, 1.06, clear) * clampf(float(Settings.q.get("img_contrast", 1.0)), 0.5, 1.6) * float(lk.e_c) * float(lk_.contrast)
 	# gros temps : couleurs posées (voiles moins criardes), pas de sursaturation
 	env.adjustment_saturation = lerpf(0.98, 1.02, clear) * clampf(float(Settings.q.get("img_saturation", 1.0)), 0.0, 1.8) * float(lk.e_s) * float(lk_.sat)
-	# 23 déc. gros temps : lumière plus grise et plus contrastée (jusqu'à -12 % de saturation, +10 % de contraste à 35 nds)
+	# 23 déc. gros temps : lumière plus grise (jusqu'à -12 % de saturation à 35 nds)
+	# 25 déc. (remi : trop contrasté et trop sombre) : plus de contraste ajouté, post.gdshader en met déjà
 	var stk := _storm_look()
 	if stk > 0.0:
 		env.adjustment_saturation *= 1.0 - 0.12 * stk
-		env.adjustment_contrast *= 1.0 + 0.10 * stk
 		sun.light_color = sun.light_color.lerp(Color(0.84, 0.87, 0.92) * sun.light_color.v, 0.3 * stk)
 	if menu_mood and not menu_dbg.is_empty():
 		# debug de l'accueil : multiplicateurs par-dessus l'étalonnage
