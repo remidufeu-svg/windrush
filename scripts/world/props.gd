@@ -179,15 +179,6 @@ func _bretagne() -> void:
 		obstacles.append([p - f, p + f, hb, 0.8 + float(md.B) * 0.2, "Dans un bateau !"])
 		i += 1
 
-## Bretagne : base sous-marine à traverser et cimetière de bateaux.
-func _bretagne_ruines() -> void:
-	var bs := Terrain.PG_BRETAGNE.BaseSousMarine
-	add_child(bs.build())
-	obstacles.append_array(bs.obstacles())
-	var ep := Terrain.PG_BRETAGNE.EpavesBois
-	add_child(ep.build(terrain.height))
-	obstacles.append_array(ep.obstacles())
-
 func _moored_boats() -> void:
 	var list: Array = Terrain.PG.boat_shadows()
 	var names: Array = BoatFleet.plan(list, 4417)
@@ -235,6 +226,15 @@ func _update_moored(delta: float) -> void:
 		BoatFleet.swing(e, wf, _moored_clock, delta)
 		BoatFleet.roll(e, _moored_clock)
 		_sync_moored_obs(e)
+
+## Bretagne : base sous-marine à traverser et cimetière de bateaux.
+func _bretagne_ruines() -> void:
+	var bs := Terrain.PG_BRETAGNE.BaseSousMarine
+	add_child(bs.build())
+	obstacles.append_array(bs.obstacles())
+	var ep := Terrain.PG_BRETAGNE.EpavesBois
+	add_child(ep.build(terrain.height))
+	obstacles.append_array(ep.obstacles())
 
 ## Éoliennes offshore de Port Gwen (remi 17 déc.) : 4 machines au large, mât et fondation en obstacles.
 func _wind_farm() -> void:
