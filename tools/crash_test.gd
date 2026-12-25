@@ -4,6 +4,7 @@ extends Node
 ##   options après « -- » : log (une ligne par image), shots (captures shots/crash/, écran requis)
 ## Lâche le rider au-dessus de l'eau de travers, à l'envers, etc., puis mesure image par image les
 ## sauts de position et de rotation : une chute naturelle n'en a aucun.
+## Puis vérifie la réapparition (windsurf et wingfoil) : debout, arrêté, voile en drapeau, et border repart.
 
 class FakeTerrain:
 	func height_fast(_x: float, _z: float) -> float:
@@ -31,10 +32,11 @@ class FakeMain extends Node:
 
 class FakeIn:
 	var pad := -1
-	func strength(_a: String) -> float:
-		return 0.0
-	func held(_a: String) -> bool:
-		return false
+	var s := {}
+	func strength(a: String) -> float:
+		return float(s.get(a, 0.0))
+	func held(a: String) -> bool:
+		return strength(a) > 0.05
 	func tapped(_a: String) -> bool:
 		return false
 
@@ -83,8 +85,67 @@ func _ready() -> void:
 		await get_tree().process_frame
 	for c in CASES:
 		await _run(c, args.has("log"), args.has("shots"))
+	await _restart(false, args.has("shots"))
+	w.set_wing(true)
+	await _restart(true, args.has("shots"))
 	print("RESULTAT ", "OK" if _ko == 0 else "%d cas avec un saut visible" % _ko)
 	get_tree().quit(1 if _ko > 0 else 0)
+
+## Chute, réapparition, 3 s sans rien toucher, puis 5 s en bordant.
+func _restart(wing: bool, shots: bool) -> void:
+	var tag := "wing" if wing else "windsurf"
+	var wd: Vector2 = m.wind.at(0.0, 0.0)
+	w.respawn({"pos": Vector3.ZERO, "yaw": atan2(-wd.x, -wd.y) + deg_to_rad(80.0)})
+	for i in 60:
+		_frame()
+	var res0 := m.resets
+	if wing:
+		w.wing_ctl.call("_crash", "back", "test")
+	else:
+		w._fall("catapult", "test")
+	var n := 0
+	while m.resets == res0 and n < 600:
+		n += 1
+		_frame()
+	var ok: bool = m.resets > res0 and w.state == Windsurfer.S.SAILING and w.sheet < 0.01 and w.vh.length() < 0.1
+	var head_min := 99.0
+	var vmax := 0.0
+	var worst := 0.0
+	var worst_i := 0
+	var prev := Vector3.INF
+	for i in 180:
+		# le lissage du corps suit l'horloge réelle : sans attente, la pose vibre ici mais pas en jeu
+		OS.delay_msec(13)
+		_frame()
+		var hd: Vector3 = w.rider.head_global()
+		head_min = minf(head_min, hd.y - w.water_h)
+		vmax = maxf(vmax, w.vh.length())
+		if prev != Vector3.INF:
+			if hd.distance_to(prev) > worst:
+				worst = hd.distance_to(prev)
+				worst_i = i
+		prev = hd
+		if shots and i in [0, 1, 6, 30, 90, 170]:
+			await _shot("retour_%s_%03d" % [tag, i])
+		ok = ok and w.state == Windsurfer.S.SAILING
+	ok = ok and head_min > 1.2 and vmax < 1.5 and worst < 0.15
+	(w.inp as FakeIn).s["border"] = 1.0
+	for i in 300:
+		_frame()
+		if shots and i in [20, 60, 280]:
+			await _shot("retour_%s_%03d" % [tag, 200 + i])
+	(w.inp as FakeIn).s.clear()
+	var v_go := w.vh.length()
+	# accident (rochers, plage, large) : même réapparition
+	w.recover()
+	ok = ok and w.state == Windsurfer.S.SAILING and w.sheet < 0.01
+	for i in 60:
+		_frame()
+	ok = ok and w.vh.length() < 1.0
+	ok = ok and v_go > 2.0 and w.state == Windsurfer.S.SAILING
+	if not ok:
+		_ko += 1
+	print("%s retour %-8s tete_min=%.2fm derive=%.1fm/s saut_tete=%.2fm(image %d) vitesse_apres_border=%.1fm/s etat=%s" % ["OK  " if ok else "FAIL", tag, head_min, vmax, worst, worst_i, v_go, w.state_name()])
 
 func _points() -> Array[Vector3]:
 	var h: Transform3D = w.hull.global_transform

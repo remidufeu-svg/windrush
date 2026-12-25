@@ -506,6 +506,7 @@ func update_pose(p: Dictionary) -> void:
 	_peer = p.get("peer", Vector3.INF)
 	_pel_add = p.get("pelvis_add", Vector3.ZERO)
 	_lean_add = float(p.get("torso_add", 0.0))
+	_bh_free = clampf(float(p.get("back_free", 0.0)), 0.0, 1.0)
 	_air_twist = float(p.get("air_twist", 0.0))
 	_air_ctr = p.get("ctr", Vector2.ZERO)
 	_land_abs = float(p.get("land_abs", 0.0))
@@ -608,6 +609,7 @@ func _rx(mi: MeshInstance3D) -> Transform3D:
 var _pel_add := Vector3.ZERO   # wingfoil : décalage du bassin (repère rider)
 var _lean_add := 0.0           # wingfoil : buste penché au vent en plus (rad)
 var _tune_base := true
+var _bh_free := 0.0            # main arrière lâchée (wing en drapeau) : elle ne tire ni ne pousse plus le corps
 var _tune_w := 0               # réglages F4 suivis : 0 windsurf, 1 wingfoil (séparés, remi 15 déc.)
 var _tz_w := -1
 var _tw := 0.0
@@ -1463,6 +1465,7 @@ func _drive() -> void:
 			#    proche du buste de base), inclinaison bornée
 			for i in 2:
 				wt[i] = grip[i] + Vector3.UP * WRIST_UP
+			wt[1] = wt[1].lerp(wt[0], _bh_free)
 			var wm := (wt[0] + wt[1]) * 0.5
 			var half_h := (wt[0] - wt[1]).length() * 0.5
 			var r_arm := sqrt(maxf(pow(arm * float(_bp["arm_ext"]), 2.0) - pow(half_h - M_SHOULDER_HALF, 2.0), 0.04))
@@ -1898,16 +1901,17 @@ func _drive() -> void:
 				if dl < 1e-4:
 					continue
 				var dn := d / dl
-				if dl > reach and dl - reach > worst:
-					worst = dl - reach
+				var wk_f := 1.0 - _bh_free if k == 1 else 1.0
+				if dl > reach and (dl - reach) * wk_f > worst:
+					worst = (dl - reach) * wk_f
 					pull = dn * worst
 				if not only_pull:
 					if dl > reach:
-						mv += dn * (dl - reach) * 0.5
+						mv += dn * (dl - reach) * 0.5 * wk_f
 					elif dl < want_ext:
 						var away := -dn
 						away.y = maxf(away.y, 0.0)
-						mv += away * (want_ext - dl) * 0.5
+						mv += away * (want_ext - dl) * 0.5 * wk_f
 			if only_pull:
 				mv = pull if worst > 0.002 else Vector3.ZERO
 			else:

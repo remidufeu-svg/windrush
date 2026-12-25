@@ -1321,12 +1321,12 @@ func _step(dt: float) -> void:
 			# le fondu ne part qu'une fois la chute lue : le rider a touché l'eau, coulé, la planche s'est posée
 			var long_fall := _tb_on or _cr_on
 			if fall_t >= (1.8 if long_fall else 1.0) and _fly_landed and _land_t >= (1.7 if _cr_on else (1.3 if _tb_on else 1.0)) and not _fall_fading:
-				# fondu court : le rider réapparaît prêt pour le waterstart, voile à plat de son côté
+				# fondu court : le rider réapparaît debout, voile en main et en drapeau
 				_fall_fading = true
 				if ai == null and main.has_method("fall_fade"):
-					main.fall_fade(_fall_reset)
+					main.fall_fade(_fall_restart)
 				else:
-					_fall_reset()
+					_fall_restart()
 		S.WATER:
 			_water_update(dt)
 		S.WATERSTART:
@@ -1796,8 +1796,51 @@ func _fall_reset() -> void:
 	pos.y = main.waves.sample(pos.x, pos.z, main.time_s).x
 	rig_clear = 1.0
 	_rig_tilt = 1.57
+
+## Après une chute (remi 25 déc.) : plus de relevage, on réapparaît arrêté, debout sur la planche en
+## travers du vent, voile en main et en drapeau (choquée, sans puissance). Border fait repartir.
+## _fall_reset seul (rider à l'eau) ne sert plus qu'à la leçon de waterstart du tutoriel.
+func _fall_restart() -> void:
+	if state != S.FALL:
+		_fall_reset()
+		return
+	_fall_reset()
 	if dbg_autoup:
 		dbg_up()
+		return
+	state = S.SAILING
+	sheet = 0.0
+	lean = 0.0
+	planing = 0.0
+	in_straps = 0.0
+	hooked = false
+	yaw_rate = 0.0
+	steer = 0.0
+	brake_k = 0.0
+	flip_anim = 0.0
+	_seat = 0.0
+	_ws_sa = 0.0
+	_flat_k = 0.0
+	rig_clear = 0.0
+	stamina = maxf(stamina, 0.5)
+	# gréement déjà en place quand l'image revient : mât droit, wishbone ouvert sous le vent
+	_rig_tilt = deg_to_rad(float(Tuning.sail_of()["tilt_base"]))
+	sheet_angle = 1.75
+	_sa_vis = sheet_angle
+	_rake_off = 0.0
+	_rake_v = 0.0
+	_rake_st = state
+	_lean_off = 0.0
+	_lean_off_v = 0.0
+	_lz_side = 0.0
+	_man_k = 0.0
+	_rig_snap = true
+	_prev_surface = pos.y
+	_ride_s = pos.y
+	_ride_sv = 0.0
+	rider.set_fall("", 0.0)
+	if rider.has_method("snap_pose"):
+		rider.snap_pose()
 
 func _water_update(dt: float) -> void:
 	man_t += dt
@@ -2514,7 +2557,7 @@ func _patch_feedback(dt: float) -> void:
 	elif _patch_in and patch < 0.2:
 		_patch_in = false
 
-## Après un accident (rochers, plage, large) : retour à l'eau, en position de waterstart,
+## Après un accident (rochers, plage, large) : on réapparaît debout, voile en drapeau, comme après une chute,
 ## là où on naviguait quelques secondes plus tôt.
 func recover() -> void:
 	var p := pos
@@ -2530,7 +2573,7 @@ func recover() -> void:
 	vy = 0.0
 	pitch = 0.0
 	roll = 0.0
-	state = S.WATER
+	state = S.FALL
 	man_t = 0.0
 	rig_clear = 0.0
 	hooked = false
@@ -2542,6 +2585,10 @@ func recover() -> void:
 	_fly_landed = true
 	combo = 1
 	combo_t = 0.0
+	if wing_ctl != null:
+		wing_ctl.call("_after_fall")
+	else:
+		_fall_restart()
 
 func _fall(kind: String, msg: String) -> void:
 	if state == S.FALL or state == S.WATER:

@@ -596,8 +596,14 @@ func _crash(kind: String, msg: String) -> void:
 		h = maxf(h, 0.0)
 	w._fall(kind, msg)
 
+## Après une chute (remi 25 déc.) : plus de relevage, on réapparaît debout sur la planche arrêtée, wing en
+## main et en drapeau. Border fait repartir.
 func _after_fall() -> void:
+	var was_fall := w.state == Windsurfer.S.FALL
 	w._fall_reset()
+	if not was_fall:
+		return
+	w.state = Windsurfer.S.SAILING
 	h = FLOAT_H
 	hv = 0.0
 	fly = false
@@ -607,6 +613,11 @@ func _after_fall() -> void:
 	w.man_t = 0.0
 	w.vf = 0.0
 	w.vh = Vector3.ZERO
+	w.planing = 0.0
+	w.foil_fly = 0.0
+	w.yaw_rate = 0.0
+	w.steer = 0.0
+	w.rider.set_fall("", 0.0)
 
 ## Dans l'eau : maintenir « border » pour remonter sur la planche (genoux puis debout).
 func _water_update(dt: float) -> void:
@@ -1297,6 +1308,7 @@ func _visuals(dt: float) -> void:
 			"hang": 0.0,
 			"pump": pa * 6.0,
 			"hooked": false,
+			"back_free": smoothstep(0.55, 0.95, flag) if fig == "" else 0.0,
 			"tune_wing": true,   # réglages F4 propres au wingfoil
 			"crouch": crouch,
 			"back_lean": 0.18 * pw,
