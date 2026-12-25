@@ -13,6 +13,7 @@ uniform float cloud_base = 0.33;       // base de la couche (km)
 uniform float cloud_top = 1.55;        // sommet de la couche (km)
 uniform vec2 cloud_seed = vec2(0.0);   // décalage de session (km) : un ciel différent à chaque partie
 uniform float cloud_scale = 1.0;       // taille des amas de session (0,8 petits cumulus .. 1,3 gros)
+uniform float cloud_type = 0.0;        // couche choisie par le joueur : 0 auto, 1 cumulus, 2 stratus (couche grise)
 uniform sampler2D cloud_noise : filter_linear_mipmap, repeat_enable;   // carte météo 2D (amas)
 uniform sampler3D cloud_shape : filter_linear, repeat_enable;          // forme 3D (fbm)
 uniform sampler3D cloud_detail : filter_linear, repeat_enable;         // érosion (bulles de Worley)
@@ -51,6 +52,9 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	float wm = textureLod(cloud_noise, q.xz * 0.036, 0.0).r;
 	float th = mix(0.74, 0.18, cover);
 	float cvg = smoothstep(th, th + 0.3, wm);
+	// couche grise : à forte quantité les trous se bouchent, la nappe devient continue
+	float sheet = cloud_type > 1.5 ? smoothstep(0.55, 0.85, cover) : 0.0;
+	cvg = max(cvg, sheet);
 	if (cvg <= 0.002) return 0.0;
 	// hauteur de la colonne : les gros amas montent en cumulus, les petits restent plats ;
 	// par ciel de tempête tout est bas et plat
@@ -61,6 +65,8 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	ty = clamp((ty - 0.5) * 2.2 + 0.5, 0.0, 1.0);
 	ty = ty - 0.35 * smoothstep(0.55, 0.95, cover) + 0.18 * (1.0 - smoothstep(0.1, 0.45, cover));
 	ty = mix(ty, 0.0, cloud_dark);
+	if (cloud_type > 1.5) ty = 0.0;
+	else if (cloud_type > 0.5) ty = max(ty, 0.5);
 	float flat_k = 1.0 - smoothstep(0.2, 0.5, ty);     // strato-cumulus
 	float tow_k = smoothstep(0.6, 0.92, ty);           // congestus
 	float tall = mix(0.22, 1.0, cvg * cvg) * mix(0.55, 1.25, smoothstep(0.25, 0.75, wm2));
@@ -71,6 +77,8 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	float prof = smoothstep(0.0, 0.05, h) * (1.0 - smoothstep(tall * 0.35, tall, h));
 	// nappe de stratocumulus par temps couvert
 	float strat = smoothstep(0.62, 0.95, cover);
+	if (cloud_type > 1.5) strat = 1.0;
+	else if (cloud_type > 0.5) strat = 0.0;
 	prof = max(prof, strat * smoothstep(0.0, 0.035, h) * (1.0 - smoothstep(mix(0.2, 0.45, cloud_dark), mix(0.45, 0.9, cloud_dark), h)));
 	// cisaillement : les sommets penchent sous le vent (jusqu'à ~450 m), irrégulièrement
 	vec2 wd = normalize(wind_dir + vec2(1e-4));
@@ -94,6 +102,7 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	shp = clamp((shp - 0.5) * 1.18 + 0.5, 0.0, 1.0);
 	float sd = shp * prof;
 	float t0 = mix(0.62, 0.3, cvg) - 0.16 * cloud_dark - 0.05 * flat_k;
+	t0 = mix(t0, 0.08, sheet);
 	float d = smoothstep(t0, t0 + 0.12, sd);
 	// densité : plus forte au coeur bas, plus légère vers le sommet
 	d *= mix(0.7, 1.0, smoothstep(0.0, 0.2, h)) * mix(1.0, 0.65, smoothstep(0.45, 1.0, h));

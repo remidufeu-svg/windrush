@@ -11,7 +11,7 @@ const CFG_PATH := "user://reglages.cfg"
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "nuages", "couche", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -73,6 +73,10 @@ var meteo_custom := false   # vrai dès que le joueur a choisi sa météo dans R
 var meteo_auto := true
 ## Ciel : 0 selon le vent, 1 beau temps, 2 temps moyen, 3 mauvais temps (nuages, lumière, pluie).
 var ciel := 0
+## Quantité de nuages choisie (0 à 100 %) ; -1 = celle du ciel choisi (changer de ciel y revient).
+var nuages := -1.0
+## Couche de nuages (Weather.COUCHES) : 0 = celle du ciel choisi (changer de ciel y revient).
+var couche := 0
 var moment := 0   # moment de la journée : SkyEnv.MOMENTS (0 après-midi, 1 lever, 2 matin, 3 midi, 4 coucher, 5 heure bleue)
 
 ## Qualité / debug : chaque clé se coupe à la volée.
@@ -224,6 +228,10 @@ func set_value(key: String, v) -> void:
 		q[key] = v
 	else:
 		set(key, v)
+	if key == "ciel":
+		couche = 0
+	if key == "ciel" or key == "couche":
+		nuages = -1.0
 	if key == "controls":
 		_setup_inputs()
 		Keybinds.load_and_apply()

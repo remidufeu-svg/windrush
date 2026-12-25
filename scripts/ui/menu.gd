@@ -1916,6 +1916,17 @@ static func _whiten_menu(t: Theme, s: float) -> void:
 	t.set_color("font_hover_color", "PopupMenu", Color.WHITE)
 	SetupPanel.style_sliders(t, s)
 
+## Quantité de nuages (%) donnée par le ciel choisi, calée sur le pas du curseur.
+func _nuages_auto() -> float:
+	var m := _main()
+	var w: Weather = m.get("weather") if m != null else null
+	return snappedf(w.nuages_pct(), 5.0) if w != null else 0.0
+
+func _nuages_fmt(x: float) -> String:
+	if float(UITheme.sget("nuages", -1.0)) < 0.0 and is_equal_approx(x, _nuages_auto()):
+		return "Auto · %d %%" % roundi(x)
+	return "%d %%" % roundi(x)
+
 ## Section météo : niveau de 0 à 8 et option « évolutive ».
 func _make_weather(v: VBoxContainer) -> void:
 	var levels := UITheme.weather_levels()
@@ -1927,9 +1938,29 @@ func _make_weather(v: VBoxContainer) -> void:
 		ciel_ob.add_item(["Selon le vent", "Beau temps", "Temps moyen", "Mauvais temps"][i], i)
 	ciel_ob.custom_minimum_size = Vector2(0, _p(40))
 	ciel_ob.select(clampi(int(UITheme.sget("ciel", 0)), 0, 3))
-	ciel_ob.item_selected.connect(func(i: int) -> void: UITheme.sset("ciel", i))
+	ciel_ob.item_selected.connect(func(i: int) -> void:
+		UITheme.sset("ciel", i)
+		_sync_sliders())
 	v.add_child(ciel_ob)
 	v.add_child(_spacer(4))
+	# couche de nuages (cumulus, cirrus, voile...) : en changer remet la quantité sur « Auto »
+	v.add_child(_label("COUCHE DE NUAGES", "CapsLabel"))
+	var co_ob := OptionButton.new()
+	for i in Weather.COUCHES.size():
+		co_ob.add_item(str(Weather.COUCHES[i].name), i)
+	co_ob.custom_minimum_size = Vector2(0, _p(40))
+	co_ob.select(clampi(int(UITheme.sget("couche", 0)), 0, co_ob.item_count - 1))
+	co_ob.item_selected.connect(func(i: int) -> void:
+		UITheme.sset("couche", i)
+		_sync_sliders())
+	_syncers.append(func() -> void:
+		if is_instance_valid(co_ob):
+			co_ob.select(clampi(int(UITheme.sget("couche", 0)), 0, co_ob.item_count - 1)))
+	v.add_child(co_ob)
+	v.add_child(_spacer(4))
+	# quantité de nuages : suit le ciel (« Auto ») tant qu'on n'y touche pas
+	_slider(v, "Quantité de nuages", "nuages", 0.0, 100.0, 5.0, _nuages_fmt, Callable(),
+		func(raw: float) -> float: return raw if raw >= 0.0 else _nuages_auto())
 	# moment de la journée (lever, coucher...) : soleil, couleurs du ciel et des nuages
 	v.add_child(_label("MOMENT DE LA JOURNÉE", "CapsLabel"))
 	var mom_ob := OptionButton.new()
@@ -1949,7 +1980,8 @@ func _make_weather(v: VBoxContainer) -> void:
 	_meteo_ob.select(clampi(int(UITheme.sget("meteo", 4)), 0, levels.size() - 1))
 	_meteo_ob.item_selected.connect(func(i: int) -> void:
 		UITheme.sset("meteo_custom", true)
-		UITheme.sset("meteo", i))
+		UITheme.sset("meteo", i)
+		_sync_sliders())
 	v.add_child(_meteo_ob)
 	_meteo_auto = CheckButton.new()
 	_meteo_auto.text = "Évolutive"
