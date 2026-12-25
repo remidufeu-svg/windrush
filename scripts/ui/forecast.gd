@@ -27,6 +27,7 @@ const FIELD_W := 72           # champ de vent sur toute la carte (cases d'enviro
 const FIELD_H := 55
 const FIELD_UP := 4           # suréchantillonnage bicubique de la texture du champ
 const RESAMPLE_S := 0.5
+const RESAMPLE_BUDGET_US := 3000   # calcul du champ étalé sur plusieurs images : temps maxi par image
 const N_PARTICLES := 380
 const TRAIL := 9
 const OPEN_S := ScreenTransition.OPEN_S
@@ -76,6 +77,17 @@ var _zone_tex: ImageTexture = null
 var _field_tex: ImageTexture = null
 var _field_key := ""
 var _resample_t := 0.0
+# calcul du champ en cours (étalé, voir _resample) : le champ affiché n'est remplacé qu'à la fin
+var _rs_i := -1                # prochaine case à calculer, -1 = rien en cours
+var _rs_dir := Vector2(0, -1)
+var _rs_ms := 0.0
+var _rs_gp := 0.0
+var _rs_key := ""              # direction du calcul en cours (abri et venturi)
+var _rs_geo := false           # abri et venturi à recalculer aussi
+var _rs_sig: Array = []        # conditions du calcul en cours
+var _rs_done_sig: Array = []   # conditions du champ affiché : rien à refaire tant qu'elles ne changent pas
+var _rs_fv: PackedVector2Array = PackedVector2Array()
+var _rs_zone: PackedByteArray = PackedByteArray()
 var _parts: Array = []         # {p: Vector2 monde, age, life, trail: PackedVector2Array}
 var _rng := RandomNumberGenerator.new()
 
@@ -217,6 +229,19 @@ func set_map(tex: Texture2D, rect: Rect2) -> void:
 	_map_rect = rect
 	_tc = rect.get_center()
 	_cam_c = _tc
+	_preload_chart()
+
+## Fond de carte et pictos chargés pendant l'écran de chargement (le fond dans un fil), pas à la
+## première ouverture de la carte (~0,1 s de freeze).
+func _preload_chart() -> void:
+	if not Terrain.is_porz():
+		return
+	if _porz_tex == null and _porz_req == "" and ResourceLoader.exists(PORZ_MAP):
+		if ResourceLoader.load_threaded_request(PORZ_MAP) == OK:
+			_porz_req = PORZ_MAP
+	for b: Vector4 in Terrain.beacons():
+		_porz_icon(int(b.z))
+	_logo()
 
 func set_wind_sampler(c: Callable) -> void:
 	_sampler = c
@@ -373,7 +398,7 @@ func _apply(i: int) -> void:
 	_applied_sig = "%.1f|%.0f|%.0f|%.2f" % [wind, dir, gust_pct, sw]
 	_pin = -1
 	_field_key = ""
-	_resample()
+	_resample(true)
 
 # --- Champ de vent ----------------------------------------------------------------
 
@@ -382,11 +407,12 @@ func _cell_world(i: int, j: int) -> Vector2:
 
 ## Champ sur toute la carte : risées du jeu (Wind.gust01) et dévente sous les reliefs, abri
 ## mis en cache tant que la direction du vent ne change pas.
-func _resample() -> void:
+## 25 déc. (remi : petit freeze à chaque ouverture) : les 3960 cases d'un coup prenaient 25 à 60 ms,
+## à l'ouverture puis toutes les 0,5 s. Le calcul est étalé (_resample_step, à chaque image) et ne
+## repart que si le vent a bougé (en pause il est figé). now = true : tout de suite, d'un seul coup.
+func _resample(now := false) -> void:
 	if _map_rect.size.x <= 1.0:
 		return
-	var n := FIELD_W * FIELD_H
-	_fv.resize(n)
 	var st := UITheme.settings()
 	var to_dir := Vector2(0, -1)
 	var ms := float(UITheme.sget("wind_kts", 18.0)) * KTS
@@ -394,28 +420,57 @@ func _resample() -> void:
 		to_dir = st.call("wind_to_dir")
 		ms = float(st.call("wind_ms"))
 	var gp := float(UITheme.sget("gust_pct", 25.0)) / 100.0
-	if _wind_obj != null:
-		var key := "%.3f|%.3f" % [to_dir.x, to_dir.y]
-		if key != _shelter_key or _shelter.size() != n or _venturi.size() != n:
-			_shelter.resize(n)
-			_venturi.resize(n)
-			var has_v := _wind_obj.has_method("venturi")
-			for j in FIELD_H:
-				for i in FIELD_W:
-					var c := _cell_world(i, j)
-					_shelter[j * FIELD_W + i] = float(_wind_obj.call("shelter", c.x, c.y, to_dir))
-					_venturi[j * FIELD_W + i] = float(_wind_obj.call("venturi", c.x, c.y, to_dir)) if has_v else 1.0
-			_shelter_key = key
-		_zone.resize(n)
-		for j in FIELD_H:
-			for i in FIELD_W:
-				var c := _cell_world(i, j)
-				var idx := j * FIELD_W + i
-				var g := float(_wind_obj.call("gust01", c.x, c.y))
-				var d := to_dir.rotated((g - 0.5) * 0.22)
-				# même amplitude que le jeu (Wind.gust_factor : risées adoucies)
-				var gk := float(_wind_obj.call("gust_factor", c.x, c.y)) if _wind_obj.has_method("gust_factor") else 1.0 + gp * (g * 2.0 - 1.0)
-				_fv[idx] = d * ms * gk * _shelter[idx] * _venturi[idx]
+	var sig := [to_dir, ms, gp, _wind_obj.get("t") if _wind_obj != null else _time]
+	if _rs_i >= 0:
+		# déjà en cours : on laisse finir, sauf si le vent réglé a changé entre-temps
+		if not now and sig.slice(0, 3) == _rs_sig.slice(0, 3):
+			return
+	elif sig == _rs_done_sig:
+		return
+	var n := FIELD_W * FIELD_H
+	_rs_sig = sig
+	_rs_dir = to_dir
+	_rs_ms = ms
+	_rs_gp = gp
+	_rs_i = 0
+	_rs_fv.resize(n)
+	_rs_zone.resize(n)
+	_rs_key = "%.3f|%.3f" % [to_dir.x, to_dir.y]
+	_rs_geo = _wind_obj != null and (_rs_key != _shelter_key or _shelter.size() != n or _venturi.size() != n)
+	if _rs_geo:
+		_shelter_key = ""
+		_shelter.resize(n)
+		_venturi.resize(n)
+	if now:
+		_resample_step(-1)
+
+## Avance le calcul du champ pendant budget_us microsecondes au plus (-1 : jusqu'au bout).
+func _resample_step(budget_us: int) -> void:
+	if _rs_i < 0:
+		return
+	var t0 := Time.get_ticks_usec()
+	var n := FIELD_W * FIELD_H
+	var has_v := _wind_obj != null and _wind_obj.has_method("venturi")
+	var has_g := _wind_obj != null and _wind_obj.has_method("gust_factor")
+	var zones := not Terrain.is_porz()   # Port Gwen et Bretagne : zones non dessinées
+	while _rs_i < n:
+		var idx := _rs_i
+		_rs_i += 1
+		@warning_ignore("integer_division")
+		var c := _cell_world(idx % FIELD_W, idx / FIELD_W)
+		if _wind_obj == null:
+			var v = _sampler.call(c.x, c.y) if _sampler.is_valid() else null
+			_rs_fv[idx] = v if v is Vector2 else _rs_dir * _rs_ms
+		else:
+			if _rs_geo:
+				_shelter[idx] = float(_wind_obj.call("shelter", c.x, c.y, _rs_dir))
+				_venturi[idx] = float(_wind_obj.call("venturi", c.x, c.y, _rs_dir)) if has_v else 1.0
+			var g := float(_wind_obj.call("gust01", c.x, c.y))
+			var d := _rs_dir.rotated((g - 0.5) * 0.22)
+			# même amplitude que le jeu (Wind.gust_factor : risées adoucies)
+			var gk := float(_wind_obj.call("gust_factor", c.x, c.y)) if has_g else 1.0 + _rs_gp * (g * 2.0 - 1.0)
+			_rs_fv[idx] = d * _rs_ms * gk * _shelter[idx] * _venturi[idx]
+			if zones:
 				var zn := 0
 				if _shelter[idx] < 0.975:
 					zn = 3
@@ -425,14 +480,18 @@ func _resample() -> void:
 					zn = 1
 				elif g < 0.3:
 					zn = 2
-				_zone[idx] = 0 if _land_at(c) else zn
+				_rs_zone[idx] = 0 if _land_at(c) else zn
+		if budget_us >= 0 and (idx & 15) == 15 and Time.get_ticks_usec() - t0 >= budget_us:
+			return
+	# terminé : le nouveau champ remplace l'ancien d'un coup
+	_rs_i = -1
+	_rs_done_sig = _rs_sig
+	if _wind_obj != null:
+		_shelter_key = _rs_key
+	_fv = _rs_fv.duplicate()
+	if _wind_obj != null and zones:
+		_zone = _rs_zone.duplicate()
 		_zone_tex = null
-	else:
-		for j in FIELD_H:
-			for i in FIELD_W:
-				var c := _cell_world(i, j)
-				var v = _sampler.call(c.x, c.y) if _sampler.is_valid() else null
-				_fv[j * FIELD_W + i] = v if v is Vector2 else to_dir * ms
 	_field_key = ""
 
 func _wind_at(wp: Vector2) -> Vector2:
@@ -643,6 +702,7 @@ func _process(delta: float) -> void:
 		if _now_index() != _now_i or (_settings_sig() != _signature and _settings_sig() != _applied_sig):
 			_generate()
 		_resample()
+	_resample_step(RESAMPLE_BUDGET_US)
 	_update_shaders()
 	_redraw()
 
@@ -1568,9 +1628,13 @@ static var PORZ_MAP: String:
 	get: return "res://assets/ui/bretagne_marine.jpg" if Terrain.is_bretagne() else "res://assets/ui/porz_marine.jpg"
 const PORZ_ICONS := "res://assets/ui/porz_icons/b%d.png"
 var _porz_tex: Texture2D = null
+var _porz_req := ""            # chargement du fond en cours dans un fil (_preload_chart)
 var _porz_icons: Dictionary = {}
 
 func _porz_map() -> Texture2D:
+	if _porz_tex == null and _porz_req != "":
+		_porz_tex = ResourceLoader.load_threaded_get(_porz_req) as Texture2D
+		_porz_req = ""
 	if _porz_tex == null and ResourceLoader.exists(PORZ_MAP):
 		_porz_tex = load(PORZ_MAP)
 	return _porz_tex
