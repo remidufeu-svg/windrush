@@ -40,6 +40,13 @@ uniform sampler2D tex_wet : source_color, filter_linear_mipmap_anisotropic, repe
 
 uniform sampler2D bio_tex : filter_linear_mipmap, repeat_disable;
 uniform float vol = 0.0;
+// chemins et cours des hameaux (scripts/world/bretagne/hameaux.gd) : r proximité de l'axe, g sol foulé
+uniform bool chem_on = false;
+uniform sampler2D chem_tex : filter_linear_mipmap, repeat_disable;
+uniform vec4 chem_vue0 = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec4 chem_vue1 = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec4 chem_uv0 = vec4(0.0);
+uniform vec4 chem_uv1 = vec4(0.0);
 uniform vec3 roc_rose : source_color = vec3(0.79, 0.61, 0.51);
 uniform vec3 roc_penhir : source_color = vec3(0.66, 0.64, 0.60);
 uniform vec3 roc_raz : source_color = vec3(0.52, 0.43, 0.34);
@@ -218,6 +225,22 @@ void fragment() {
 	}
 	gal = mix(gal, gal * 0.55, wet * 0.8);
 
+	// --- villages : masque des chemins ; pas de fleurs d'ajonc peintes autour des maisons
+	vec2 ch = vec2(0.0);
+	float fleurs = 1.0;
+	if (chem_on && vol < 0.5) {
+		vec2 q0 = (wp.xz - chem_vue0.xy) / chem_vue0.zw;
+		vec2 q1 = (wp.xz - chem_vue1.xy) / chem_vue1.zw;
+		if (all(greaterThan(q0, vec2(0.0))) && all(lessThan(q0, vec2(1.0)))) {
+			ch = textureLod(chem_tex, chem_uv0.xy + q0 * chem_uv0.zw, clamp(log2(cdist * 0.004), 0.0, 3.0)).rg;
+		} else if (all(greaterThan(q1, vec2(0.0))) && all(lessThan(q1, vec2(1.0)))) {
+			ch = textureLod(chem_tex, chem_uv1.xy + q1 * chem_uv1.zw, clamp(log2(cdist * 0.004), 0.0, 3.0)).rg;
+		}
+		vec2 bq0 = min(q0, 1.0 - q0) * chem_vue0.zw;
+		vec2 bq1 = min(q1, 1.0 - q1) * chem_vue1.zw;
+		fleurs = 1.0 - max(smoothstep(0.0, 50.0, min(bq0.x, bq0.y)), smoothstep(0.0, 25.0, min(bq1.x, bq1.y)));
+	}
+
 	// --- lande : herbe rase olive, bruyère, touffes d'ajonc fleuri ; bocage sur le plateau
 	vec3 lande = lande_col * (0.85 + 0.3 * n2);
 	vec2 lnd = vec2(0.0);
@@ -228,7 +251,7 @@ void fragment() {
 		if (use_gal && near > 0.0) lnd = (texture(nrm_gal, uv * 0.8 + 0.5).xy * 2.0 - 1.0) * lande_nk * near;
 		float gorse = smoothstep(0.58, 0.72, pz_vn(wp.xz * 0.11) * 0.7 + pz_vn(wp.xz * 0.5) * 0.3);
 		lande = mix(lande, gorse_col * (0.8 + 0.4 * n2), gorse * 0.85);
-		lande = mix(lande, bloom_col, gorse * smoothstep(0.7, 0.85, pz_vn(wp.xz * 2.3)) * 0.5);
+		lande = mix(lande, bloom_col, gorse * smoothstep(0.7, 0.85, pz_vn(wp.xz * 2.3)) * 0.5 * fleurs);
 	}
 	// champs : parcelles irrégulières (cellules de Voronoï étirées), talus plantés entre elles
 	vec2 fq = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94)) * wp.xz / vec2(105.0, 70.0);
@@ -296,6 +319,19 @@ void fragment() {
 			nd += wb * wrk_k;
 			cavs = min(cavs, mix(1.0, wao, beach * (1.0 - gk)));
 		}
+	}
+
+	// --- chemins de terre : deux ornières claires, herbe au milieu et bords rongés ; herbe rase dans les cours
+	if (ch.r + ch.g > 0.0) {
+		float grain = pz_vn(wp.xz * 1.3) * 0.6 + pz_vn(wp.xz * 4.1) * 0.4;
+		float ch_k = smoothstep(0.40, 0.56, ch.r + (grain - 0.5) * 0.26);
+		float cour = smoothstep(0.12, 0.6, ch.g + (n2 - 0.5) * 0.5) * (1.0 - ch_k);
+		vec3 herbe_c = mix(lande_col, field_a, 0.6) * lan_t * (0.82 + 0.3 * grain);
+		soft = mix(soft, mix(herbe_c, soil_col * 0.95, smoothstep(0.55, 0.75, n2 * 0.5 + grain * 0.4 + ch.g * 0.25) * 0.6), cour * 0.75);
+		vec3 terre = mix(soil_col, vec3(0.44, 0.39, 0.31), 0.4) * (0.62 + 0.36 * grain) * (0.88 + 0.24 * n);
+		float milieu = smoothstep(0.86, 0.95, ch.r + (grain - 0.5) * 0.12) * 0.55;
+		soft = mix(soft, mix(terre, herbe_c, milieu), ch_k);
+		gk *= 1.0 - max(ch_k, cour * 0.7);
 	}
 
 	vec3 col = mix(soft, gran, gk);

@@ -129,7 +129,9 @@ static func boat_shadows() -> Array:
 	return []
 
 static func obstacles() -> Array:
-	return (_data.get_meta("obstacles") as Array).duplicate() if data() != null else []
+	if data() == null:
+		return []
+	return load("res://scripts/world/bretagne/hameaux.gd").obstacles(_data.get_meta("obstacles"))
 
 static func places() -> Array:
 	return [["le port", Vector2(-400, 1010)], ["île du port", Vector2(1880, 440)], ["la grande plage", Vector2(1240, 960)],

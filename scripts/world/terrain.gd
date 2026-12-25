@@ -611,6 +611,8 @@ func _build_porz() -> void:
 	if pv != null:
 		porz_scene.remove_child(pv)
 		pv.free()
+	if _br:
+		load("res://scripts/world/bretagne/hameaux.gd").appliquer(porz_scene)   # villages en hameaux (25 déc.)
 	add_child(porz_scene)
 	_porz_veg()
 	var stream: Node = load("res://scripts/world/porz_stream.gd").new()
