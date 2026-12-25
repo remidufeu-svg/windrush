@@ -1971,6 +1971,9 @@ func _on_died(reason: String) -> void:
 	_death = 0.0
 
 func _on_setting_changed(key: String) -> void:
+	if key.begins_with("jibe_"):
+		player.apply_jibe()   # rien à reconstruire
+		return
 	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "rider_kg", "boom_h", "foil_cm2"]:
 		player.apply_gear()
 		stage.rebuild()

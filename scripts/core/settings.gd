@@ -11,7 +11,8 @@ const CFG_PATH := "user://reglages.cfg"
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2",
+	"jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -39,6 +40,12 @@ var rider_kg := 75.0          # poids du planchiste (kg) : saisi au premier lanc
 var rider_kg_set := false     # poids déjà saisi (sinon la page POIDS s'ouvre avant les modes)
 ## Hauteur du wishbone : 0 = bas (contrôle, poids sur la planche), 1 = haut (puissance, déjauge tôt).
 var boom_h := 0.5
+## Jibe (0 à 1, 0,5 = jibe d'origine ; effets dans scripts/player/jibe_tune.gd).
+var jibe_edge := 0.5          # angle de la planche : 0 = à plat, 1 = sur la tranche
+var jibe_open := 0.5          # ouverture de la voile : 0 = fermée, 1 = ouverte
+var jibe_rig := 0.5           # position de la voile : 0 = redressée, 1 = couchée dans le virage
+var jibe_flip := 0.5          # passage de la voile : 0 = lent, 1 = rapide
+var jibe_exit := 0.5          # cap de sortie : 0 = vers le vent, 1 = vent arrière
 ## Son : musique des menus et sons du jeu (ambiance, effets, interface), coupables dans Réglages.
 var music_on := true
 var sound_on := true
