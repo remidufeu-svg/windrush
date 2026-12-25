@@ -93,6 +93,7 @@ var _g: Array[Transform3D] = []
 var _ready_m := false
 ## écart entre la prise visée et le poignet (m), et entre la cheville visée et la cheville
 var reach_error := 0.0
+var _reach_fix: Array[float] = [0.0, 0.0]   # portée manquante apprise, par main (m)
 var foot_error := 0.0
 
 
@@ -1161,6 +1162,8 @@ var _push_s := 0.0
 const PALM_FWD := 0.03       # m : largeur de la main sur le tube, du majeur vers l'index
 const PALM_AFT := 0.06       # m : du majeur vers l'auriculaire
 const REACH_ITER := 12       # passes de « mains cramponnées » (seulement si une prise est hors de portée)
+const REACH_FIX_RATE := 12.0  # 1/s : correction apprise de la portée des bras
+const REACH_FIX_MAX := 0.10    # m
 const REACH_LEAN := 0.9      # rad : buste penché au plus vers la prise
 const REACH_SPINE := {"Spine02": 0.35, "Spine01": 0.7, "Spine": 1.0, "neck": 0.5}
 const ARM_GIVE := 0.06       # étirement maxi du bras (fraction) pour que la main reste sur le tube
@@ -1911,6 +1914,8 @@ func _drive() -> void:
 			# au lieu de se bloquer). Rien ne bouge quand les deux prises sont à portée.
 			var lean_q := Quaternion.IDENTITY
 			var rot0 := rot.duplicate()
+			var gain2 := 1.0
+			var worst0 := INF
 			for _p2 in REACH_ITER:
 				var worst2 := 0.0
 				var pull2 := Vector3.ZERO
@@ -1926,12 +1931,17 @@ func _drive() -> void:
 					var wr2: Vector3 = (gw2[0] as Vector3).lerp(grip[k] + _wr_prev[k], _carve if _wr_prev[k] != Vector3.ZERO else 0.0)
 					var d2 := wr2 - sh2
 					var dl2 := d2.length()
-					if dl2 > reach2:
-						pull2 += d2 / dl2 * (dl2 - reach2)
-						worst2 = maxf(worst2, dl2 - reach2)
+					var over2 := dl2 + _reach_fix[k] - reach2
+					if over2 > 0.0:
+						pull2 += d2 / dl2 * over2
+						worst2 = maxf(worst2, over2)
 				if worst2 <= 0.0005:
 					break
-				pull2 = pull2.limit_length(worst2) * gk2
+				# jambes tendues : chaque passe ne gagne presque rien, on allonge le pas
+				if worst2 > 0.7 * worst0:
+					gain2 = minf(gain2 * 1.4, 3.0)
+				worst0 = worst2
+				pull2 = pull2.limit_length(worst2) * gk2 * gain2
 				var ax2 := tup.cross(pull2)
 				if ax2.length_squared() > 1e-10:
 					var lq := Quaternion(ax2.normalized(), 0.5 * ax2.length() / TORSO_LEN) * lean_q
@@ -2244,6 +2254,11 @@ func _drive() -> void:
 							var nf2 := wt[k] - elbow
 							if nf2.length_squared() > 1e-6:
 								fa = nf2.normalized()
+						# ce qui manque encore au bras une fois la main posée : la boucle « mains cramponnées »
+						# en tient compte à l'image suivante (son poignet estimé est jusqu'à 4 cm trop près)
+						if _sm_dt > 0.0:
+							var miss := sh.distance_to(wt[k]) - (_m_uarm + _m_farm)
+							_reach_fix[k] = clampf(_reach_fix[k] + miss * (1.0 - exp(-REACH_FIX_RATE * _sm_dt)), 0.0, REACH_FIX_MAX) * g_snap[k]
 						# coude et poignet imposés : les os du bras droit et du gauche n'ont pas la même
 						# longueur dans le modèle (4 mm), la main droite tombait à côté de la prise
 						if g_snap[k] > 0.0:
