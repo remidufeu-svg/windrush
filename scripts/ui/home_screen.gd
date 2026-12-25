@@ -68,7 +68,7 @@ func build(p_menu: Control, s: float) -> Control:
 	play.offset_left = -right - row_w
 	play.offset_bottom = -bottom
 	play.offset_top = -bottom - play_h
-	play.pressed.connect(Callable(menu, "_open_modes"))
+	play.pressed.connect(Callable(menu, "_open_solo"))
 	add_child(play)
 	# CONTINUER : relance la dernière session (sport, mode, map) ; caché tant qu'il n'y en a pas
 	cont = _PlayButton.new()
@@ -324,7 +324,7 @@ const MOS_RIGHT := 150.0      # bord droit de la grille non penchée, depuis le 
 var _cont_link: Control
 
 ## Grille 6 colonnes x 4 rangées : SURF SHOP (4 x 3), MY RACK / CUSTOM / RÉGLAGES (2 x 1 chacun
-## à droite), JOUER (6 x 1). Rider à gauche (home_hero, phase suivante).
+## à droite), SOLO (2 x 1) et MULTIJOUEUR (4 x 1). Rider à gauche (home_hero, phase suivante).
 func _build_mosaic(s: float) -> void:
 	# home_hero_a : le rider du CUSTOM debout à gauche, une main sur sa planche wave, idle animé
 	if HOME_BLUE:
@@ -356,13 +356,14 @@ func _build_mosaic(s: float) -> void:
 	var pad := MOS_H * 0.5 * MOS_SKEW
 	var defs := [
 		# [kind, titre, sous-titre, c0, c1, r0, r1, image]
-		["play", "Jouer", "", 0, 5, 3, 3, ""],
+		["play", "Solo", "", 0, 1, 3, 3, ""],
+		["play", "Multijoueur", "", 2, 5, 3, 3, ""],
 		["art", "Surf Shop", "Voiles, planches, foils, accessoires", 0, 3, 0, 2, "home_tile_shop"],
 		["art", "My Rack", "", 4, 5, 0, 0, "home_tile_rack"],
 		["art", "Custom", "", 4, 5, 1, 1, "home_tile_custom"],
 		["settings", "Réglages", "", 4, 5, 2, 2, ""],
 	]
-	var calls := {"Jouer": "_open_modes", "Surf Shop": "_open_shop", "My Rack": "_open_home_setup", "Custom": "_open_custom", "Réglages": "_open_settings"}
+	var calls := {"Solo": "_open_solo", "Multijoueur": "_open_net", "Surf Shop": "_open_shop", "My Rack": "_open_home_setup", "Custom": "_open_custom", "Réglages": "_open_settings"}
 	for d in defs:
 		var c0: int = d[3]
 		var c1: int = d[4]
@@ -396,8 +397,8 @@ func _build_mosaic(s: float) -> void:
 		t.offset_top = _p(y - MOS_H * 0.5)
 		t.offset_bottom = t.offset_top + _p(h)
 		t.pressed.connect(Callable(menu, str(calls[str(d[1])])))
-		add_child(t)   # JOUER en premier : il prend le focus à l'ouverture
-		if str(d[0]) == "play":
+		add_child(t)   # SOLO en premier : il prend le focus à l'ouverture
+		if str(d[1]) == "Solo":
 			play = t
 	# FINS en haut à droite
 	_fins = _FinsChip.new()
@@ -527,6 +528,7 @@ func _mosaic_refresh() -> void:
 ## droit. Genres : "art" (image plein cadre + titre), "settings" (aplat bleu + roue crantée),
 ## "play" (aplat bleu JOUER + chevron). Survol / focus : l'image s'éclaircit, un reflet traverse JOUER.
 class _MosaicTile extends Button:
+	const SAIL := preload("res://assets/ui/sports/windsurf.png")
 	const PREVIEW_EXTS := ["png", "jpg", "jpeg", "webp"]
 	## text_mid centre la ligne entière (jambages compris) : des capitales y tombent trop bas de 5 % du corps.
 	const CAPS_UP := 0.05
@@ -610,9 +612,15 @@ class _MosaicTile extends Button:
 				var sh := PackedVector2Array([Vector2(x0 + band * 0.5, 0), Vector2(x0 + band * 1.5, 0), Vector2(x0 + band, h), Vector2(x0, h)])
 				for poly in Geometry2D.intersect_polygons(sh, pts):
 					draw_colored_polygon(poly, Color(1, 1, 1, 0.16 * _hot))
-			var fs := int(h * 0.55)
-			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 40.0 * sc, h * 0.5 - float(fs) * CAPS_UP), tr(label).to_upper(), fs, Color.WHITE)
-			var ax := _edge(h * 0.5) + w - 52.0 * sc + 8.0 * sc * _hot
+			# voiles qui filent vers la droite au survol : une en SOLO, deux en MULTIJOUEUR
+			var n := 1 if label == "Solo" else 2
+			for i in n:
+				var sh2 := h * (0.74 - 0.13 * float(i))
+				var sx := _edge(h * 0.5) + w - 156.0 * sc - float(i) * 76.0 * sc + _hot * (16.0 - 4.0 * float(i)) * sc
+				draw_texture_rect(SAIL, Rect2(sx, h * 0.87 - sh2, sh2, sh2), false, Color(1, 1, 1, 0.34 - 0.09 * float(i) + 0.2 * _hot))
+			var fs := int(h * 0.5)
+			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 34.0 * sc, h * 0.5 - float(fs) * CAPS_UP), tr(label).to_upper(), fs, Color.WHITE)
+			var ax := _edge(h * 0.5) + w - 44.0 * sc + 8.0 * sc * _hot
 			var ay := h * 0.5
 			var a := 14.0 * sc
 			draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), Color.WHITE, 4.0 * sc, true)

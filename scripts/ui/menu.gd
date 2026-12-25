@@ -32,8 +32,11 @@ const RecordsPage := preload("res://scripts/ui/records_page.gd")
 ## Page d'accueil (logo, FINS, défis du jour, JOUER) : scripts/ui/home_screen.gd
 const HomeScreen := preload("res://scripts/ui/home_screen.gd")
 
-enum Page { NONE, MAIN, PAUSE, SETTINGS, MODES, RACES, FREE, RECORDS, TUTO, MAPS, WEIGHT, CUSTOM, SPORT, SHOP, NET, PARTY }
-## Page JEU EN RÉSEAU LOCAL (salon, rejoindre, lancer) : scripts/ui/net_page.gd
+## SPORT = page SOLO (mode, course et sport), NET = page MULTIJOUEUR.
+enum Page { NONE, MAIN, PAUSE, SETTINGS, RACES, FREE, RECORDS, TUTO, MAPS, WEIGHT, CUSTOM, SPORT, SHOP, NET }
+## Page SOLO (scripts/ui/solo_page.gd), aussi pour l'écran partagé
+const SoloPage := preload("res://scripts/ui/solo_page.gd")
+## Page MULTIJOUEUR (maps, lobbies, serveurs, écran partagé) : scripts/ui/net_page.gd
 const NetPage := preload("res://scripts/ui/net_page.gd")
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 
@@ -73,9 +76,7 @@ var _main_box: Control
 var _pause_box: Control
 var _settings_box: Control
 var _controls_box: Control
-var _modes_box: Control      # page MODES = choix du sport (planche à voile, windfoil, wingfoil)
-var _sport_box: Control      # page SPORT = course, free et waves du sport choisi
-var _party_box: Control      # page PARTY = SOLO / MULTI puis LOCAL / EN LIGNE (jouer_a, 20 déc.)
+var _sport_box: Control      # page SOLO (solo_page.gd)
 var _maps_box: Control
 var _shop_box: Control     # page SURF SHOP (surf_shop.gd)
 var _custom_box: Control   # page CUSTOM (custom_page.gd : voile, rider)
@@ -104,7 +105,7 @@ const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 ## Pages qui prennent ce fond (SHOP le dessine lui-même, CUSTOM attend l'image de remi).
-const SETUP_BG_PAGES := [Page.SETTINGS, Page.MODES, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS, Page.WEIGHT, Page.SPORT, Page.NET, Page.PARTY]
+const SETUP_BG_PAGES := [Page.SETTINGS, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS, Page.WEIGHT, Page.SPORT, Page.NET]
 var _setup_bg: Control
 var _home_blue: TextureRect
 var _chart_bg: TextureRect
@@ -119,7 +120,6 @@ static var sport := "windsurf"             # sport choisi : windsurf | windfoil 
 static var race_map := Terrain.DEFAULT_MAP   # id de map ("shuffle" = au hasard parmi les maps jouables)
 var launch_from: int = Page.SPORT
 var _quit_btn: Button
-var _cards: Array = []
 var _sliders: Dictionary = {}       # clé -> HSlider
 var _values: Dictionary = {}        # clé -> Label
 var _chip: ColorRect
@@ -238,11 +238,9 @@ func _build(step: Callable = Callable()) -> void:
 	if step.is_valid():
 		await step.call(0.93, "Réglages")
 	_controls_box = _make_controls()
-	_modes_box = _make_modes()
-	_sport_box = _make_sport()
+	_sport_box = SoloPage.new()
 	if step.is_valid():
 		await step.call(0.94, "Sports et courses")
-	_party_box = _make_party()
 	_races_box = _make_races()
 	if step.is_valid():
 		await step.call(0.95, "Sports et courses")
@@ -296,11 +294,12 @@ func _build(step: Callable = Callable()) -> void:
 		_chart_bg.texture = load(CHART_TEX)
 	_chart_bg.visible = false
 	add_child(_chart_bg)
-	for b in [_main_box, _pause_box, _settings_box, _controls_box, _modes_box, _sport_box, _party_box, _races_box, _free_box, _records_box, _pause_daily, _tuto_box, _maps_box, _weight_box, _custom_box, _shop_box, _net_box]:
+	for b in [_main_box, _pause_box, _settings_box, _controls_box, _sport_box, _races_box, _free_box, _records_box, _pause_daily, _tuto_box, _maps_box, _weight_box, _custom_box, _shop_box, _net_box]:
 		add_child(b)
 		b.visible = false
 	_records_box.build(_s)
 	_net_box.build(self, _s)
+	_sport_box.call("build", self, _s)
 	# la page CUSTOM (aperçus 3D, ~0,5 s au conteneur, ~2 s sur le PC) se construit à la 1re ouverture
 	# (_ensure_custom), sous la transition de page, et non au chargement
 	_shop_box.call("build", _s)
@@ -441,49 +440,14 @@ func _make_races() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	root.add_child(v)
-	_race_tag = _page_head(root, "Race", "CHOISIR UN FORMAT")
-	_race_head = (_race_tag.get_parent() as VBoxContainer).get_child(1) as Label
-	_race_sub = _label("")
-	_race_sub.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
-	_race_sub.visible = false
-	v.add_child(_race_sub)
-	v.add_child(_spacer(10))
-	# deux étapes (remi 13 déc.) : 1) choix du format (vignettes), 2) les vignettes se
-	# masquent et on règle la course (joueurs, type, IA, niveau, map) avant de lancer.
-	_race_step1 = VBoxContainer.new()
-	_race_step1.add_theme_constant_override("separation", roundi(_p(8)))
-	v.add_child(_race_step1)
+	_race_head = _page_head(root, "")
+	# le format se choisit sur la page SOLO ; ici on règle la course (type, adversaires, niveau)
 	_race_step2 = VBoxContainer.new()
 	_race_step2.add_theme_constant_override("separation", roundi(_p(8)))
-	_race_step2.visible = false
 	v.add_child(_race_step2)
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var gap := _p(18)
-	var ch := minf(_p(520), vp.y * 0.5)
-	var cw := minf(ch * 1.0, (vp.x - _p(220) - gap * float(RACES.size() - 1)) / float(RACES.size()))
-	var width := cw * float(RACES.size()) + gap * float(RACES.size() - 1)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", roundi(gap))
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_race_step1.add_child(row)
-	_race_cards.clear()
-	_race_card_ids.clear()
-	for r in RACES:
-		var c := ModeCard.new()
-		c.title = r[1]
-		c.subtitle = "Race"
-		c.detail = r[3]
-		c.diagram = r[2]
-		var pv := "res://assets/ui/preview_speed.jpg" if r[0] == "speed" else "res://assets/ui/preview_race.jpg"
-		if r[0] == "foil" and ResourceLoader.exists("res://assets/ui/preview_race_foil.jpg"):
-			pv = "res://assets/ui/preview_race_foil.jpg"
-		if ResourceLoader.exists(pv):
-			c.preview = load(pv)
-		c.custom_minimum_size = Vector2(cw, ch)
-		c.chosen.connect(_race_pick_format.bind(str(r[0])))
-		row.add_child(c)
-		_race_cards.append(c)
-		_race_card_ids.append(str(r[0]))
+	var width := minf(vp.x - _p(220), _p(1500))
 	var w2 := VBoxContainer.new()
 	w2.add_theme_constant_override("separation", roundi(_p(8)))
 	w2.custom_minimum_size = Vector2(width, 0)
@@ -546,66 +510,21 @@ func _make_races() -> Control:
 			for pth in paths:
 				if ResourceLoader.exists(pth):
 					(t as _OptTile).texs.append(load(pth))
-	w2.add_child(_spacer(24))
-	var acts := HBoxContainer.new()
-	acts.add_theme_constant_override("separation", roundi(_p(14)))
-	acts.alignment = BoxContainer.ALIGNMENT_END
-	w2.add_child(acts)
-	_race_go = _button("Lancer", func() -> void: _start_race_format(_race_fmt_pick), "AccentButton")
-	_race_go.custom_minimum_size.x = _p(320)
-	acts.add_child(_race_go)
-	BackArrow.attach(root, _s, _race_back)
+	_race_go = _next_button(root, func() -> void: _start_race_format(race_fmt))
+	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
 	return root
 
 var _race_head: Label
-var _race_tag: Label
-var _race_sub: Label
-var _race_step1: VBoxContainer
 var _race_step2: VBoxContainer
 var _race_go: Button
-var _race_fmt_pick := ""
 
-## Vignette de format choisie : passe à l'étape des réglages.
-func _race_pick_format(fmt: String) -> void:
-	ScreenTransition.run(_race_set_step.bind(fmt), {"light": true})
-
-## RETOUR. Étape 1 : page du sport. Étape 2 : planche à voile = retour au choix du format ; windfoil et wingfoil n'ont
-## qu'une course (Foil Race), retour à la page du sport.
-func _race_back() -> void:
-	if sport == "windsurf" and _race_fmt_pick != "":
-		_race_set_step("")
-	else:
-		_show(Page.SPORT)
-
-## Planche à voile : Downwind, Figure 8 et Speed (le Foil Race est celui du windfoil et du wingfoil).
-func _race_apply_sport() -> void:
-	for i in _race_cards.size():
-		(_race_cards[i] as Control).visible = sport == "windsurf" and str(_race_card_ids[i]) != "foil"
-
-## "" = étape 1 (choix du format), sinon étape 2 (réglages du format fmt).
-func _race_set_step(fmt: String) -> void:
-	if _race_step1 == null:
-		return
-	_race_fmt_pick = fmt
-	if _race_tag != null:
-		_race_tag.text = _flow_tag("Race")
-	_race_step1.visible = fmt == ""
-	_race_step2.visible = fmt != ""
-	_race_sub.visible = fmt != ""
-	if fmt == "":
-		_race_head.text = "CHOISIR UN FORMAT"
-		ScreenTransition.stagger(_race_step1.get_children())
-		return
+## Titre des réglages de course : le format choisi sur la page SOLO.
+func _race_refresh() -> void:
 	for r in RACES:
-		if str(r[0]) == fmt:
+		if str(r[0]) == race_fmt:
 			_race_head.text = str(r[1]).to_upper()
-			_race_sub.text = str(r[3])
 	ScreenTransition.stagger(_race_step2.get_children())
-	if _race_go != null:
-		_race_go.grab_focus()
-
-var _race_cards: Array = []
-var _race_card_ids: Array = []
+	_race_go.grab_focus.call_deferred()
 
 ## Thème blanc des Réglages (cases, curseurs), pour les options posées sur les pages du menu.
 func _opt_theme() -> Theme:
@@ -707,7 +626,7 @@ func _make_free() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(10)))
 	root.add_child(v)
-	_free_tag = _page_head(root, "Free", "CONDITIONS")
+	_page_head(root, "CONDITIONS")
 	v.add_child(_spacer(18))
 	# remi 12 déc. : tuiles visuelles (gros chiffre du vent, couleur du vent, mer et rafales)
 	# au lieu d'étiquettes de texte
@@ -751,11 +670,7 @@ func _make_free() -> Control:
 		for d in Terrain.PG_BRETAGNE.DEPARTS:
 			dopts.append([d[0], d[1], ""])
 		_tile_group(dep, "Départ", "depart", dopts, Terrain.PG_BRETAGNE.depart, func(x) -> void: Terrain.PG_BRETAGNE.depart = str(x), 1.0, _p(70))
-	v.add_child(_spacer(28))   # etapes_b : joueurs choisis dans TYPE DE PARTIE
-	var acts := HBoxContainer.new()
-	acts.add_theme_constant_override("separation", roundi(_p(10)))
-	acts.add_child(_button("Suivant : matériel", _emit.bind("start_free"), "AccentButton"))
-	v.add_child(acts)
+	_next_button(root, _emit.bind("start_free"))
 	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
 	return root
 
@@ -814,7 +729,7 @@ static func last_label() -> String:
 func _continue_last() -> void:
 	var d := last_session()
 	if d.is_empty():
-		_open_modes()
+		_open_solo()
 		return
 	sport = str(d.sport)
 	race_fmt = str(d.fmt)
@@ -838,46 +753,6 @@ func _launch_on(sig: String, map_id: String) -> void:
 		return
 	m.call("switch_map", map_id, "launch:" + sig)
 
-## Choix du sport : trois grandes vignettes en parallélogrammes penchés, planche à voile,
-## windfoil puis wingfoil (remi 16 déc.). Le sport choisi est gardé dans GameMenu.sport.
-func _make_modes() -> Control:
-	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := VBoxContainer.new()
-	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", roundi(_p(8)))
-	root.add_child(v)
-	_page_head(root, "Jouer", "CHOISIR UN SPORT")
-	v.add_child(_spacer(8))
-	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
-	var ch := minf(_p(440), vp.y * 0.4)
-	var cw := minf(ch * 1.05, (vp.x - _p(220) - _p(CARD_GAP) * float(SPORTS.size() - 1)) / float(SPORTS.size()))
-	_cards.clear()
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", roundi(_p(CARD_GAP)))
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_child(row)
-	for sp in SPORTS:
-		var c := ModeCard.new()
-		c.title = sp[1]
-		c.detail = ""      # remi 17 déc. : plus de description sous les sports
-		c.title_pad = 16.0
-		var pv := str(sp[3])
-		if not ResourceLoader.exists(pv):
-			pv = "res://assets/ui/preview_race.jpg"
-		if ResourceLoader.exists(pv):
-			c.preview = load(pv)
-		c.custom_minimum_size = Vector2(cw, ch)
-		c.chosen.connect(_pick_sport.bind(str(sp[0])))
-		row.add_child(c)
-		_cards.append(c)
-	BackArrow.attach(root, _s, func() -> void: _show(Page.MAIN))
-	return root
-
 ## Accueil : choisit le sport sans quitter la page (la carte s'allume), JOUER ouvre ses modes.
 func _select_sport(id: String) -> void:
 	sport = id
@@ -896,7 +771,7 @@ func _open_home_setup() -> void:
 		hm.set("_setup_home", true)
 	_emit("open_setup")
 
-## Accueil : RÉSEAU = jeu en réseau local (salon).
+## Accueil : MULTIJOUEUR.
 func _open_net() -> void:
 	_show(Page.NET)
 
@@ -904,206 +779,41 @@ func _open_net() -> void:
 func _open_records() -> void:
 	_show(Page.RECORDS)
 
-func _pick_sport(id: String) -> void:
-	sport = id
-	_sport_refresh()
-	_party_step = ""
-	_party_refresh()
-	_show(Page.PARTY)
-
-## Page d'un sport : RACE, FREE et WAVES (les mêmes trois modes pour chaque sport).
-func _make_sport() -> Control:
-	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := VBoxContainer.new()
-	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", roundi(_p(8)))
-	root.add_child(v)
-	_sport_tag = _page_head(root, "", "CHOISIR UN MODE")
-	v.add_child(_spacer(8))
-	_sport_row = HBoxContainer.new()
-	_sport_row.add_theme_constant_override("separation", roundi(_p(CARD_GAP)))
-	_sport_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_child(_sport_row)
-	BackArrow.attach(root, _s, func() -> void: _show(Page.PARTY))
-	_sport_refresh()
-	return root
-
-var _sport_tag: Label
-var _sport_row: HBoxContainer
-
-## Reconstruit les trois vignettes pour le sport en cours.
+## Page SOLO : remise d'accord avec le sport et la course en cours (aussi appelé par main.gd).
 func _sport_refresh() -> void:
-	if _sport_row == null:
-		return
-	for c in _sport_row.get_children():
-		_sport_row.remove_child(c)
-		c.queue_free()
-	var title := "WINDSURF"
-	for sp in SPORTS:
-		if str(sp[0]) == sport:
-			title = str(sp[1])
-	_sport_tag.text = title + ("  /  MULTI LOCAL" if preload("res://scripts/game/split_screen.gd").want else "  /  SOLO")
-	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
-	var ch := minf(_p(440), vp.y * 0.4)
-	var modes: Array = SPORT_MODES.get(sport, SPORT_MODES["windsurf"])
-	# remi 17 déc. : trois vignettes de la même largeur que la page des sports (quatre avec TIDE BULL)
-	var ncards := maxi(SPORTS.size(), modes.size())
-	var cw := minf(ch * 1.05, (vp.x - _p(220) - _p(CARD_GAP) * float(ncards - 1)) / float(ncards))
-	_map_sport_cards.clear()
-	for m in modes:
-		var c := ModeCard.new()
-		c.title = m[1]
-		c.detail = MODE_TEXT.get(str(m[0]), m[2])    # plus de ligne « map », textes de même longueur
-		var pv := str(m[3])
-		if not ResourceLoader.exists(pv):
-			pv = "res://assets/ui/preview_race.jpg"
-		if ResourceLoader.exists(pv):
-			c.preview = load(pv)
-		c.custom_minimum_size = Vector2(cw, ch)
-		match str(m[0]):
-			"races":
-				c.chosen.connect(func() -> void: _show(Page.RACES))
-			"free":
-				# 23 déc. (remi) : une seule map, on passe directement à la météo
-				c.chosen.connect(_pick_map.bind(Terrain.DEFAULT_MAP))
-			_:
-				c.chosen.connect(_launch_on.bind(str(m[0]), "bretagne" if str(m[0]) == "disc:tidebull" else FIXED_MAP))
-		_sport_row.add_child(c)
-		_map_sport_cards.append(c)
+	if _sport_box != null:
+		_sport_box.call("refresh")
 
-var _map_sport_cards: Array = []
+## Titre d'une page, à droite de la flèche RETOUR (BackArrow.attach).
+func _page_head(root: Control, title: String) -> Label:
+	var l := _label(title, "HeaderLabel")
+	BackArrow.place_title(l, _s)
+	root.add_child(l)
+	return l
 
-## jouer_a (20 déc., maquettes validées) : petit en-tête en haut à gauche des pages du parcours
-## JOUER (sous-titre bleu 20 px + titre 44 px), le contenu reste centré. Rend le sous-titre.
-## La flèche RETOUR (BackArrow.attach) se place à gauche du titre.
-func _page_head(root: Control, sub: String, title: String) -> Label:
-	var h := VBoxContainer.new()
-	h.position = Vector2(_p(BackArrow.TITLE_X), _p(50))
-	h.add_theme_constant_override("separation", roundi(_p(2)))
-	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var s := _label(sub.to_upper())
-	s.add_theme_font_override("font", UITheme.font_caps(roundi(_p(3))))
-	s.add_theme_font_size_override("font_size", roundi(_p(20)))
-	s.add_theme_color_override("font_color", UITheme.TURQ)
-	h.add_child(s)
-	var l := _label(title)
-	l.add_theme_font_override("font", UITheme.font_title(roundi(_p(1))))
-	l.add_theme_font_size_override("font_size", roundi(_p(44)))
-	h.add_child(l)
-	root.add_child(h)
-	return s
+## Bouton SUIVANT en bas à droite, à la même place sur les pages SOLO, course et conditions.
+func _next_button(root: Control, cb: Callable) -> Button:
+	var b := HomeScreen._PlayButton.new()
+	b.sc = _s
+	b.label = "Suivant"
+	b.anchor_left = 1.0
+	b.anchor_right = 1.0
+	b.offset_left = -_p(550)
+	b.offset_right = -_p(110)
+	b.offset_top = _p(928)
+	b.offset_bottom = _p(1020)
+	b.pressed.connect(cb)
+	root.add_child(b)
+	return b
 
-## Type de partie : SOLO / MULTI, puis en MULTI : LOCAL (écran partagé) / EN LIGNE (salons).
-var _party_step := ""        # "" = SOLO/MULTI, "multi" = LOCAL/EN LIGNE
-var _party_row: HBoxContainer
-var _party_cards: Array = []
-var _party_tag: Label
-var _party_title: Label
+## MULTIJOUEUR > ÉCRAN PARTAGÉ : la page SOLO, à deux joueurs.
+func _open_split() -> void:
+	preload("res://scripts/game/split_screen.gd").want = true
+	_show(Page.SPORT)
 
-const PARTY_CARDS := {
-	"": [["solo", "SOLO", "Seul sur l'eau, contre les IA ou ton record.", "res://assets/ui/loading_solo.jpg"],
-		["multi", "MULTI", "À deux sur le même écran, ou en ligne avec tes potes.", "res://assets/ui/loading_flotte.jpg"]],
-	"multi": [["local", "LOCAL", "Deux joueurs, écran partagé, clavier ou manettes.", "res://assets/ui/loading_duel.jpg"],
-		["online", "EN LIGNE", "Rejoins un salon ou crée le tien.", "res://assets/ui/loading_regate.jpg"]],
-}
-
-func _make_party() -> Control:
-	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := VBoxContainer.new()
-	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", roundi(_p(8)))
-	root.add_child(v)
-	_party_tag = _page_head(root, "", "TYPE DE PARTIE")
-	_party_title = (_party_tag.get_parent() as VBoxContainer).get_child(1) as Label
-	_party_row = HBoxContainer.new()
-	_party_row.add_theme_constant_override("separation", roundi(_p(CARD_GAP)))
-	_party_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_child(_party_row)
-	BackArrow.attach(root, _s, _party_back)
-	_party_refresh()
-	return root
-
-func _party_refresh() -> void:
-	if _party_row == null:
-		return
-	for c in _party_row.get_children():
-		_party_row.remove_child(c)
-		c.queue_free()
-	var title := "WINDSURF"
-	for sp in SPORTS:
-		if str(sp[0]) == sport:
-			title = str(sp[1])
-	_party_tag.text = title if _party_step == "" else title + "  /  MULTI"
-	_party_title.text = "TYPE DE PARTIE" if _party_step == "" else "MULTI"
-	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
-	var ch := minf(_p(440), vp.y * 0.4)
-	var cw := minf(ch * 1.05, (vp.x - _p(220) - _p(CARD_GAP) * float(SPORTS.size() - 1)) / float(SPORTS.size()))
-	_party_cards.clear()
-	for m in PARTY_CARDS[_party_step]:
-		var c := ModeCard.new()
-		c.title = str(m[1])
-		c.detail = str(m[2])
-		var pv := str(m[3])
-		if not ResourceLoader.exists(pv):
-			pv = "res://assets/ui/preview_race.jpg"
-		if ResourceLoader.exists(pv):
-			c.preview = load(pv)
-		c.custom_minimum_size = Vector2(cw, ch)
-		c.chosen.connect(_party_pick.bind(str(m[0])))
-		_party_row.add_child(c)
-		_party_cards.append(c)
-
-func _party_pick(id: String) -> void:
-	var sp = preload("res://scripts/game/split_screen.gd")
-	match id:
-		"solo":
-			sp.want = false
-			_sport_refresh()
-			_show(Page.SPORT)
-		"multi":
-			_party_step = "multi"
-			_party_refresh()
-			ScreenTransition.stagger(_party_row.get_children())
-		"local":
-			sp.want = true
-			_sport_refresh()
-			_show(Page.SPORT)
-		"online":
-			_show(Page.NET)
-
-func _party_back() -> void:
-	if _party_step != "":
-		_party_step = ""
-		_party_refresh()
-		ScreenTransition.stagger(_party_row.get_children())
-	else:
-		_show(Page.MODES)
-
-var _free_tag: Label
-
-## Sous-titre des étapes : SPORT / SOLO|MULTI LOCAL / MODE (/ MAP).
-func _flow_tag(mode: String, map_name: String = "") -> String:
-	var s := "WINDSURF"
-	for sp in SPORTS:
-		if str(sp[0]) == sport:
-			s = str(sp[1])
-	var duo: bool = preload("res://scripts/game/split_screen.gd").want
-	var out := s + "  /  " + ("MULTI LOCAL" if duo else "SOLO") + "  /  " + mode.to_upper()
-	if map_name != "":
-		out += "  /  " + map_name.to_upper()
-	return out
-
-func _open_modes() -> void:
+## Accueil : SOLO.
+func _open_solo() -> void:
+	preload("res://scripts/game/split_screen.gd").want = false
 	# premier lancement : on demande d'abord le poids (une seule fois, ensuite Réglages > Jeu)
 	if not Settings.rider_kg_set:
 		_show(Page.WEIGHT)
@@ -1112,7 +822,7 @@ func _open_modes() -> void:
 	if not TutorialScript.seen():
 		_show(Page.TUTO)
 		return
-	_show(Page.MODES)   # jouer_a 20 déc. : JOUER > SPORT > SOLO/MULTI > MODE > MAP
+	_show(Page.SPORT)
 
 ## Les maps : [id, titre, description, aperçu].
 ## remi 16 déc. : Frénétrat (côte normande) retirée du jeu ; Hookoka et Dakala affichées mais
@@ -1136,10 +846,7 @@ func _make_maps() -> Control:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	root.add_child(v)
-	var ftag := _label("FREE", "AccentLabel")
-	ftag.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
-	v.add_child(ftag)
-	_page_head(root, "Jouer", "CHOISIR UNE MAP")
+	_page_head(root, "CHOISIR UNE MAP")
 	v.add_child(_spacer(8))
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(440), vp.y * 0.4)
@@ -1192,7 +899,7 @@ func _make_tuto() -> Control:
 	v.add_child(_button("Lancer le tutoriel", _start_tuto, "AccentButton"))
 	v.add_child(_button("Plus tard", func() -> void:
 		TutorialScript.mark("declined")
-		_pick_sport(sport)))
+		_open_solo()))
 	return v
 
 ## Premier lancement : poids du planchiste (remi 12 déc.). Il compte dans la physique ;
@@ -1215,7 +922,7 @@ func _make_weight() -> Control:
 	v.add_child(_spacer(10))
 	v.add_child(_button("Valider", func() -> void:
 		UITheme.sset("rider_kg_set", true)
-		_open_modes(), "AccentButton"))
+		_open_solo(), "AccentButton"))
 	return v
 
 ## Mode réglage (caméra et personnage), aussi sur F4 en jeu.
@@ -2160,13 +1867,11 @@ func _show_now(p: int) -> void:
 		_shop_box.call("refresh")
 	if p == Page.MAIN:
 		sport = "windsurf"
-	if p == Page.FREE and _free_tag != null:
-		_free_tag.text = _flow_tag("Free", Terrain.map_name())
 	if p == Page.RACES:
-		_race_apply_sport()
-		# windfoil et wingfoil : une seule course (Foil Race), on va directement aux réglages
-		_race_set_step("" if sport == "windsurf" else "foil")
-	var box: Control = {Page.MAIN: _main_box, Page.PAUSE: _pause_box, Page.SETTINGS: _settings_box, Page.MODES: _modes_box, Page.SPORT: _sport_box, Page.PARTY: _party_box, Page.TUTO: _tuto_box, Page.MAPS: _maps_box, Page.WEIGHT: _weight_box}.get(p, null)
+		_race_refresh()
+	if p == Page.SPORT:
+		_sport_box.call("open")
+	var box: Control = {Page.MAIN: _main_box, Page.PAUSE: _pause_box, Page.SETTINGS: _settings_box, Page.TUTO: _tuto_box, Page.MAPS: _maps_box, Page.WEIGHT: _weight_box}.get(p, null)
 	if box != null:
 		ScreenTransition.stagger(box.get_children())
 
@@ -2180,9 +1885,7 @@ func _apply_page() -> void:
 	_main_box.visible = _page == Page.MAIN
 	_pause_box.visible = _page == Page.PAUSE
 	_settings_box.visible = _page == Page.SETTINGS
-	_modes_box.visible = _page == Page.MODES
 	_sport_box.visible = _page == Page.SPORT
-	_party_box.visible = _page == Page.PARTY
 	_races_box.visible = _page == Page.RACES
 	_free_box.visible = _page == Page.FREE
 	_maps_box.visible = _page == Page.MAPS
@@ -2229,7 +1932,7 @@ func _apply_page() -> void:
 			pass
 		Page.RECORDS:
 			first = _records_box.first_button()
-		Page.MODES, Page.SPORT, Page.RACES, Page.MAPS:
+		Page.SPORT, Page.MAPS:
 			# aucune vignette sélectionnée par défaut : le focus part seulement au clavier
 			var fo := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 			if fo != null:
@@ -2378,10 +2081,10 @@ func _input(e: InputEvent) -> void:
 	if not visible:
 		return
 	# pages de vignettes sans sélection par défaut : la première flèche sélectionne la première
-	if (_page == Page.MODES or _page == Page.SPORT or _page == Page.PARTY or (_page == Page.RACES and _race_fmt_pick == "") or _page == Page.MAPS) and get_viewport().gui_get_focus_owner() == null:
+	if (_page == Page.SPORT or _page == Page.MAPS) and get_viewport().gui_get_focus_owner() == null:
 		for a in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept"]:
 			if e.is_action_pressed(a):
-				var list: Array = _party_cards if _page == Page.PARTY else _cards if _page == Page.MODES else (_map_sport_cards if _page == Page.SPORT else (_map_cards if _page == Page.MAPS else _race_cards))
+				var list: Array = _sport_box.call("cards") if _page == Page.SPORT else _map_cards
 				if not list.is_empty():
 					(list[0] as Control).grab_focus()
 					get_viewport().set_input_as_handled()
@@ -2389,7 +2092,7 @@ func _input(e: InputEvent) -> void:
 	var esc := e.is_action_pressed("ui_cancel") or (InputMap.has_action("pause") and e.is_action_pressed("pause"))
 	if not esc or e.is_echo():
 		return
-	if _page in [Page.SETTINGS, Page.MODES, Page.SPORT, Page.PARTY, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS, Page.WEIGHT, Page.CUSTOM, Page.SHOP, Page.NET]:
+	if _page in [Page.SETTINGS, Page.SPORT, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS, Page.WEIGHT, Page.CUSTOM, Page.SHOP, Page.NET]:
 		UI_SFX.play("back")
 	if _page == Page.SETTINGS:
 		_close_settings()
@@ -2397,20 +2100,17 @@ func _input(e: InputEvent) -> void:
 	elif _page == Page.CUSTOM:
 		_custom_back()
 		get_viewport().set_input_as_handled()
-	elif _page == Page.MODES or _page == Page.RECORDS or _page == Page.TUTO or _page == Page.WEIGHT or _page == Page.SHOP or _page == Page.NET:
+	elif _page == Page.RECORDS or _page == Page.TUTO or _page == Page.WEIGHT or _page == Page.SHOP:
 		_show(Page.MAIN)
 		get_viewport().set_input_as_handled()
-	elif _page == Page.RACES and _race_fmt_pick != "":
-		_race_back()
+	elif _page == Page.NET:
+		_net_box.call("back_step")
 		get_viewport().set_input_as_handled()
 	elif _page == Page.MAPS or _page == Page.RACES:
 		_show(Page.SPORT)
 		get_viewport().set_input_as_handled()
 	elif _page == Page.SPORT:
-		_show(Page.PARTY)
-		get_viewport().set_input_as_handled()
-	elif _page == Page.PARTY:
-		_party_back()
+		_sport_box.call("back")
 		get_viewport().set_input_as_handled()
 	elif _page == Page.FREE:
 		_show(Page.SPORT)

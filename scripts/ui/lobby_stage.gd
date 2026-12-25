@@ -216,10 +216,10 @@ func _frame_camera() -> void:
 	var half_w := (float(n) * SPACING) * 0.5 + 0.2
 	var tan_v := tan(deg_to_rad(_cam.fov) * 0.5)
 	var d_w := half_w / (tan_v * aspect)
-	var d_h := 1.12 / tan_v
+	var d_h := 1.3 / tan_v      # des pieds jusqu'au pseudo, au-dessus de la tête
 	var d := maxf(maxf(d_w, d_h), 3.2)
-	_cam.position = Vector3(0, 1.3, d)
-	_cam.look_at(Vector3(0, 1.0, 0), Vector3.UP)
+	_cam.position = Vector3(0, 1.4, d)
+	_cam.look_at(Vector3(0, 1.16, 0), Vector3.UP)
 
 # --- repos animé ----------------------------------------------------------------------------
 func _idle(s: Dictionary, _dt: float) -> void:
