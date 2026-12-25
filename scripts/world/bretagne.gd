@@ -170,7 +170,14 @@ static func play_bounds() -> Rect2:
 	var a: Array = obj["bounds"] if data() != null else [-2740, -2560, 5480, 3960]
 	return Rect2(a[0], a[1], a[2], a[3])
 
-## Parcours de course : la rade centrale, entre le sémaphore, le port et les bancs de sable.
+## Courses : le lieu est tiré au hasard à chaque départ dans toute cette zone (race.gd).
+static func race_zone() -> Rect2:
+	return ai_box()
+
+## Ports du bourg et de l'île, entrées comprises (x, z) : aucun parcours n'y passe.
+const RACE_CLOSED := [Rect2(-610.0, 835.0, 390.0, 320.0), Rect2(1595.0, 425.0, 280.0, 255.0)]
+
+## Rade centrale, entre le sémaphore, le port et les bancs de sable (repli de la course et de SPEED).
 static func race_area() -> Array:
 	return [Vector2(140.0, 330.0), Vector2(-420.0, -40.0), Vector2(800.0, 700.0)]
 

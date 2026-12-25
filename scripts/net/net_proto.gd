@@ -11,7 +11,7 @@ extends RefCounted
 ##    ENTRÉES (mêmes champs d'entrée que split_input.gd) et on simule côté serveur ; l'interpolation,
 ##    le salon et le classement restent tels quels.
 
-const VERSION := 1
+const VERSION := 2      # 2 : lieu de course tiré au hasard (un poste en version 1 courrait ailleurs)
 const PORT := 24680
 const DISCOVERY_PORT := 24681
 const MAX_PLAYERS := 8

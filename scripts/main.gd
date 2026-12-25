@@ -1848,7 +1848,12 @@ func _map_wind() -> void:
 			_player_wind_deg = Settings.wind_from_deg
 		# Dakala : de la mer à 30° ; Hookoka : alizé d'ENE, de côté-terre venant de la droite
 		var base := 30.0 if Terrain.is_dakala() else (300.0 if Terrain.is_bretagne() else 65.0)   # Bretagne : ONO
-		Settings.set_value("wind_from_deg", fposmod(base + randf_range(-10.0, 10.0), 360.0))
+		var swing := randf_range(-10.0, 10.0)
+		if race.spot_seed >= 0:   # course en réseau : même vent, donc même parcours, sur tous les postes
+			var rng := RandomNumberGenerator.new()
+			rng.seed = race.spot_seed
+			swing = rng.randf_range(-10.0, 10.0)
+		Settings.set_value("wind_from_deg", fposmod(base + swing, 360.0))
 	elif _player_wind_deg >= 0.0:
 		Settings.set_value("wind_from_deg", _player_wind_deg)
 		_player_wind_deg = -1.0
