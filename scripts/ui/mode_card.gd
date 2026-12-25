@@ -21,6 +21,12 @@ var selected := false
 ## Sélection à plat (accueil) : pas de lift ni de cran blanc, la carte choisie est pleine lumière
 ## avec un cadre blanc, les autres sont assombries.
 var flat_select := false
+## Avec flat_select : la carte choisie s'éclaire en bleu par le bas, sans contour (pages SOLO et MULTIJOUEUR).
+var blue_select := false
+## Carte-bouton : pleine lumière au repos, aucune marque de sélection.
+var plain := false
+## Taille du titre en px d'interface (réduite si le titre est plus large que la vignette).
+var title_size := 72.0
 ## Marge supplémentaire sous le titre (en px d'interface), pour les cartes sans description.
 var title_pad := 0.0
 const LOGO_STRETCH := 1.15
@@ -36,6 +42,13 @@ func _ready() -> void:
 	mouse_exited.connect(func() -> void: _hover = false)
 	focus_entered.connect(queue_redraw)
 	focus_exited.connect(queue_redraw)
+
+## Verrouille ou libère la carte après sa création.
+func set_locked(on: bool) -> void:
+	locked = on
+	focus_mode = Control.FOCUS_NONE if on else Control.FOCUS_ALL
+	mouse_default_cursor_shape = Control.CURSOR_ARROW if on else Control.CURSOR_POINTING_HAND
+	queue_redraw()
 
 func _process(dt: float) -> void:
 	var target := 1.0 if (_hover or has_focus() or (selected and not flat_select)) else 0.0
@@ -123,6 +136,13 @@ func _draw() -> void:
 	var c0 := Color(0.02, 0.03, 0.05, 0.0)
 	var c1 := Color(0.02, 0.03, 0.05, 0.86)
 	draw_polygon(shade, PackedColorArray([c0, c0, c1, c1]))
+	if selected and blue_select:
+		var b0 := Color(UITheme.TURQ, 0.0)
+		var b1 := Color(UITheme.TURQ, 0.62)
+		draw_polygon(shade, PackedColorArray([b0, b0, b1, b1]))
+		var eh := 7.0 * s
+		var ek := eh * k / h
+		draw_colored_polygon(PackedVector2Array([pts[3] + Vector2(ek, -eh), pts[2] + Vector2(ek, -eh), pts[2], pts[3]]), Color.WHITE)
 	if locked:
 		draw_lock(self, Vector2((size.x + k) * 0.5 - k * 0.3, h * 0.3 - lift), minf(size.x, h) * 0.2, Color(1, 1, 1, 0.9))
 	# texte en bas à gauche, décalé selon la pente
@@ -148,12 +168,12 @@ func _draw() -> void:
 		draw_texture_rect(logo, Rect2(Vector2(x, y - lh), Vector2(lw * LOGO_STRETCH, lh)), false)
 	elif title != "":
 		# taille réduite si le titre est plus large que la vignette
-		var fs := int(72 * s)
+		var fs := int(title_size * s)
 		var tw := UITheme.font_title().get_string_size(tr(title), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		if tw > dw:
 			fs = int(float(fs) * dw / tw)
 		UITheme.text(self, UITheme.font_title(), Vector2(x, y), title, fs, Color.WHITE)
-	if selected and flat_select:
+	if selected and flat_select and not blue_select and not plain:
 		var ring := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
 		draw_polyline(ring, Color.WHITE, 2.0, true)   # contour 2 px (remi 20 déc.)
 	# cran blanc sous la vignette au survol / focus

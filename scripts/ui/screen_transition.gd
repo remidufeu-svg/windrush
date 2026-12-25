@@ -147,7 +147,7 @@ func _stagger(controls: Array, opts: Dictionary) -> void:
 	var dur: float = float(opts.get("dur", 0.38))
 	var i := 0
 	for c in controls:
-		if not (c is Control) or not is_instance_valid(c):
+		if not is_instance_valid(c) or not (c is Control):
 			continue
 		var ctl := c as Control
 		if not ctl.is_visible_in_tree():
