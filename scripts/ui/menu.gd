@@ -99,6 +99,7 @@ const CUSTOM_SEA := false
 const CUSTOM_BLUE := true
 ## home_blue_a : TOUTES les pages (menus, setup, pause, MY RACK) = fond bleu dégradé + texture carte, plus de scène 3D floue.
 ## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a). Le SURF SHOP garde son illustration par-dessus.
+## Exception (remi 25 déc.) : la pause, et les Réglages ouverts depuis la pause, laissent voir le jeu flouté (_over_game).
 const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
@@ -1321,6 +1322,8 @@ class _PauseItem extends Button:
 ## Jeu flouté derrière la pause : lecture de l'écran en mip flou, assombrie vers un bleu nuit.
 const BLUR_LOD := 2.4     # flou commun (pause, réglages, SURF SHOP, CUSTOM, MY RACK) : plus petit = plus net
 const BLUR_TINT := 0.55
+const PAUSE_TINT := 0.32      # voile de la pause : plus petit = plus transparent
+const PAUSE_SET_TINT := 0.62  # Réglages ouverts depuis la pause : plus sombre, il y a du texte partout
 const BLUR_ON := true    # remi 20 déc. 16h27 : le jeu tourne flouté derrière toutes les interfaces
 static func make_blur() -> ColorRect:
 	var r := ColorRect.new()
@@ -1332,14 +1335,24 @@ static func make_blur() -> ColorRect:
 	var sh := Shader.new()
 	sh.code = """shader_type canvas_item;
 uniform sampler2D scr : hint_screen_texture, repeat_disable, filter_linear_mipmap;
+uniform float veil = 0.55;
 void fragment() {
-	vec3 c = textureLod(scr, SCREEN_UV, %s).rgb;
+	// 3 x 3 lectures pondérées dans le mip : sans elles, les carrés du mip se voient
+	vec2 px = SCREEN_PIXEL_SIZE * exp2(%s);
+	vec3 c = vec3(0.0);
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			float w = (x == 0 ? 0.5 : 0.25) * (y == 0 ? 0.5 : 0.25);
+			c += textureLod(scr, SCREEN_UV + vec2(float(x), float(y)) * px, %s).rgb * w;
+		}
+	}
 	vec3 tint = vec3(0.03, 0.07, 0.17);
-	COLOR = vec4(mix(c, tint, %s), 1.0);
+	COLOR = vec4(mix(c, tint, veil), 1.0);
 }
-""" % [str(BLUR_LOD), str(BLUR_TINT)]
+""" % [str(BLUR_LOD), str(BLUR_LOD)]
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
+	mat.set_shader_parameter("veil", BLUR_TINT)
 	r.material = mat
 	return r
 
@@ -2132,6 +2145,10 @@ func _show_now(p: int) -> void:
 	if box != null:
 		ScreenTransition.stagger(box.get_children())
 
+## Pages affichées par-dessus une session en cours : le jeu se voit, flouté, derrière.
+func _over_game() -> bool:
+	return _page == Page.PAUSE or (_page == Page.SETTINGS and _back_page == Page.PAUSE)
+
 func _apply_page() -> void:
 	if _main_box == null:
 		return
@@ -2155,14 +2172,17 @@ func _apply_page() -> void:
 		_controls_box.set("duo", duo_keys)
 		_controls_box.queue_redraw()
 	# SURF SHOP et CUSTOM : la scène d'accueil floutée et assombrie derrière, comme la pause
-	_pause_blur.visible = _page != Page.NONE and _page != Page.MAIN and not (CUSTOM_SEA and _page == Page.CUSTOM) and not (CUSTOM_BLUE and _page == Page.CUSTOM) and not ALL_BLUE   # fond_flou_a : jeu flouté derrière chaque interface
+	var over_game := _over_game()
+	_pause_blur.visible = _page != Page.NONE and _page != Page.MAIN and not (CUSTOM_SEA and _page == Page.CUSTOM) and not (CUSTOM_BLUE and _page == Page.CUSTOM) and (not ALL_BLUE or over_game)   # fond_flou_a : jeu flouté derrière chaque interface
+	if over_game and _pause_blur.material is ShaderMaterial:
+		(_pause_blur.material as ShaderMaterial).set_shader_parameter("veil", PAUSE_TINT if _page == Page.PAUSE else PAUSE_SET_TINT)
 	_records_box.visible = _page == Page.RECORDS
 	_net_box.visible = _page == Page.NET
 	_pause_daily.visible = _page == Page.PAUSE
 	# home_mosaic_a : la texture carte marine aussi sur l'accueil en mosaïque (un peu plus marquée sur la 3D)
 	var mos_home := _page == Page.MAIN and HomeScreen.HOME_MOSAIC
-	var custom_blue := (CUSTOM_BLUE and _page == Page.CUSTOM) or (ALL_BLUE and _page != Page.NONE and _page != Page.MAIN)
-	_chart_bg.visible = (_page != Page.NONE and _page != Page.MAIN and _page != Page.PAUSE and not (CUSTOM_SEA and _page == Page.CUSTOM)) or mos_home or (ALL_BLUE and _page == Page.PAUSE)
+	var custom_blue := (CUSTOM_BLUE and _page == Page.CUSTOM) or (ALL_BLUE and _page != Page.NONE and _page != Page.MAIN and not over_game)
+	_chart_bg.visible = (_page != Page.NONE and _page != Page.MAIN and not over_game and not (CUSTOM_SEA and _page == Page.CUSTOM)) or mos_home
 	if _setup_bg != null:
 		_setup_bg.visible = _page in SETUP_BG_PAGES
 	_chart_bg.modulate = Color(1, 1, 1, 0.10 if (mos_home or custom_blue) else CHART_ALPHA)
