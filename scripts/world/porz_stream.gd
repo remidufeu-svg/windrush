@@ -26,8 +26,9 @@ func setup(scene: Node) -> void:
 			if c is MultiMeshInstance3D:
 				var m := c as MultiMeshInstance3D
 				var ab := m.global_transform * m.multimesh.get_aabb()
+				# le moteur mesure la plage depuis le centre de la boîte, _dist depuis son bord : on ajoute l'écart
 				_items.append([m, root, ab, m.visibility_range_begin, m.visibility_range_end,
-					PAD + m.visibility_range_begin_margin, PAD + m.visibility_range_end_margin])
+					PAD + m.visibility_range_begin_margin + ab.size.length() * 0.5, PAD + m.visibility_range_end_margin])
 				_loaded[m] = true
 	set_process(true)
 

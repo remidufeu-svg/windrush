@@ -616,6 +616,7 @@ func _build_porz() -> void:
 		porz_scene.remove_child(pv)
 		pv.free()
 	add_child(porz_scene)
+	load("res://scripts/world/veg_lod.gd").apply(porz_scene)
 	_porz_veg()
 	var stream: Node = load("res://scripts/world/porz_stream.gd").new()
 	stream.name = "PorzStream"
