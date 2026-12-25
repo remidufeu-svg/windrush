@@ -150,13 +150,17 @@ var _moored: Array = []
 var pontons: Node3D = null       # Bretagne : pontons.gd
 var _moored_clock := 0.0
 
-## Bretagne : parcours TIDE BULL, bateaux des deux mouillages (ils tournent avec le vent) et bateaux à quai.
+## Bretagne : parcours TIDE BULL, bateaux des deux mouillages (ils tournent avec le vent), bateaux à quai
+## et blockhaus en ruine.
 func _bretagne() -> void:
 	var tp: GDScript = load("res://scripts/world/bretagne/tide_bull_parcours.gd")
 	TideBuoy.spots_override = tp.call("buoy_spots")
 	parcours = tp.call("build")
 	add_child(parcours)
 	obstacles.append_array(tp.call("obstacles"))
+	var bk: GDScript = load("res://scripts/world/bretagne/bunkers.gd")
+	add_child(bk.call("build", terrain.height))
+	obstacles.append_array(bk.call("obstacles", terrain.height))
 	var bh: GDScript = load("res://scripts/world/bretagne/bouchots_huitres.gd")
 	var mo: Node3D = bh.call("build_mouillages")
 	add_child(mo)
