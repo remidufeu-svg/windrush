@@ -39,6 +39,8 @@ const TACK_WIN := 0.19           # fenêtre du changement de pieds (|twa| < ~11�
 const JUMP_SWEET := 0.84         # jauge d'appel : zone parfaite
 const WFH := Vector3(0.3, 1.62, 0.1)   # main avant en navigation (repère planche, x sous le vent)
 const AIR_PIVOT := Vector3(0.0, 1.15, 0.6)   # centre des rotations en l'air (repère planche)
+const TIP_D := 0.12              # profondeur gardée au-dessus de la pointe d'aile la plus haute, en vol
+const HULL_CLEAR := 0.15         # garde mini sous le rail quand la planche est gîtée à fond
 const LAND_TOL := 0.62           # écart toléré à la réception (rad) sur chaque rotation
 const FIG_ACTION := "figure"     # touche Figure (G, LB) : figures de l'étape 3
 const FIG_WIN := Vector2(0.72, 0.93)   # 2e appui dans cette zone = figure propre
@@ -91,6 +93,7 @@ var _bh := Vector3.ZERO
 var _init_vis := false
 var _snap := false   # mode réglage en pause : visuels recalés d'un coup, sans sillage ni embruns
 var _pitch_v := 0.0
+var _sink := 0.0                 # planche descendue (m) pour garder l'aile du foil sous l'eau
 
 # manœuvres
 var man := ""                    # "", "jibe", "tack"
@@ -1127,6 +1130,8 @@ func _visuals(dt: float) -> void:
 			pitch_t += 0.06 * smoothstep(0.6, 1.0, lift_k)
 	# carve : la planche se couche dans le virage
 	roll_t += 0.45 * tanh(w.yaw_rate * 0.32 * clampf(w.vf / 7.0, 0.0, 1.2) / 0.45)
+	if fly:
+		roll_t = clampf(roll_t, -_heel_max(), _heel_max())
 	if st == Windsurfer.S.WATER or st == Windsurfer.S.FALL:
 		roll_t = 0.0
 	w.pitch = lerp_angle(w.pitch, pitch_t, 1.0 - exp(-4.0 * dt))
@@ -1144,8 +1149,15 @@ func _visuals(dt: float) -> void:
 		spin_v += -s * TAU * smoothstep(0.15, 0.85, fig_t)
 		hop = 0.9 * sin(PI * fig_t)
 	var hb_air := Basis(Vector3.UP, spin_v) * Basis(Vector3.RIGHT, air_p) * Basis(Vector3.BACK, air_r) * hb
-	w.hull.transform = Transform3D(hb_air, AIR_PIVOT - hb_air * AIR_PIVOT + Vector3(0.0, hop, 0.0))
+	var hx := Transform3D(hb_air, AIR_PIVOT - hb_air * AIR_PIVOT + Vector3(0.0, hop, 0.0))
+	var sink_t := _sink_for(hx) if fly and st != Windsurfer.S.AIR and hop <= 0.0 else 0.0
+	_sink = lerpf(_sink, sink_t, 1.0 - exp(-(12.0 if sink_t > _sink else 5.0) * dt))
+	hx.origin.y -= _sink
+	w.hull.transform = hx
 	w._update_fin()
+	if w._foil_mi != null:
+		# découpe à la surface : l'eau au droit du foil, pas sous le rider
+		w._foil_mi.set_instance_shader_parameter("water_y", w.pos.y + _sea_y(hx * Vector3(0.0, -Gear.WFOIL_MAST, Gear.WFOIL_Z)))
 
 	# --- wing : orientation dans le repère de cap, puis ramenée au repère planche ---
 	Gear.use_shape("wingfoil", board_l)
@@ -1323,6 +1335,33 @@ func _visuals(dt: float) -> void:
 		var on: bool = emb and not fly and w.vh.length() > 2.0 and (st == Windsurfer.S.SAILING or st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK)
 		w.spray_fx.tick(dt, on, false, w.vh.length(), 0.3, -s, 0.5, 0.0, 0.0, w.lod)
 		w.spray_fx.sync_env(w.ocean_over if w.ocean_over != null else main.get("ocean"), dt)
+
+## Hauteur de l'eau (repère de cap, 0 = w.pos.y) sous le point p, d'après la pente de la vague.
+func _sea_y(p: Vector3) -> float:
+	var d := w.basis * p
+	return w.water_h - w.pos.y + w._last_ws.y * d.x + w._last_ws.z * d.z
+
+func _half_span() -> float:
+	return 0.5 * sqrt(Gear.WFOIL_AR * foil_s)
+
+## Gîte maxi en vol (rad) : au-delà, le mât est trop court pour garder à la fois la pointe
+## d'aile sous l'eau et le rail de la planche au-dessus.
+func _heel_max() -> float:
+	var b := _half_span() + 0.33
+	return acos((TIP_D + HULL_CLEAR) / Vector2(Gear.WFOIL_MAST, b).length()) - atan2(b, Gear.WFOIL_MAST)
+
+## De combien descendre la planche pour que l'aile du foil reste immergée. La gîte tourne autour
+## du corps du rider (AIR_PIVOT) : penchée, la planche monte et le foil avec, ce que la hauteur h
+## de la physique ne voit pas. Près de la ventilation (BREACH_D) la pointe affleure, puis sort.
+func _sink_for(hx: Transform3D) -> float:
+	var hs := _half_span()
+	var y := -Gear.WFOIL_MAST + 0.02
+	var up := -INF
+	for p: Vector3 in [Vector3(-hs, y, Gear.WFOIL_Z - 0.25), Vector3(hs, y, Gear.WFOIL_Z - 0.25), Vector3(0.0, y, Gear.WFOIL_Z + 0.36)]:
+		var q := hx * p
+		up = maxf(up, q.y - _sea_y(q))
+	var depth := Gear.WFOIL_MAST - h - 0.12
+	return clampf(up + minf(TIP_D, (depth - BREACH_D) * 0.5), 0.0, 0.8)
 
 # --- Aide à l'écran -------------------------------------------------------------------
 
