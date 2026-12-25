@@ -3203,8 +3203,7 @@ func _land(ws: Vector4) -> void:
 		# le choc se sent : la caméra rebondit selon la hauteur et la qualité de réception
 		var violence := clampf(impact / 12.0 + h * 0.08 + (0.0 if absf(e) < 0.35 else 0.25), 0.25, 1.2)
 		if ai == null and _cam() != null:
-			_cam().impulse(violence)
-			_cam().slam(violence)
+			_cam().impulse(violence)   # la grosse secousse est faite par CameraRig (_track_landing)
 		_vib(clampf(violence * 0.4, 0.2, 1.0), clampf(violence * 0.5, 0.3, 1.0), 0.18 + 0.1 * violence)
 		if violence > 1.0:
 			sound.emit("splash_big")
