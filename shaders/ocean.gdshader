@@ -31,6 +31,9 @@ uniform vec4 gp_a[8];
 uniform vec4 gp_b[8];
 uniform sampler2D micro_a : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D micro_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+// dauphins (Ocean.add_ring_splash) : impacts x, z, instant, force ; boîte = centre x, z, rayon, nombre (0 = aucun calcul)
+uniform vec4 ring_sp[8];
+uniform vec4 ring_box = vec4(0.0);
 uniform sampler2D foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D lace_tex : filter_linear_mipmap_anisotropic, repeat_enable;     // réseau de bulles
 uniform sampler2D smooth_tex : filter_linear_mipmap, repeat_enable;   // bruit doux
@@ -580,6 +583,54 @@ float grp(vec2 p, vec4 a, vec4 b, vec3 zn) {
 	return g * (1.0 + 0.6 * gust_amount * (2.0 * zn.z - 1.0));
 }
 
+// Impact d'un dauphin : cratère qui rebondit au centre, bourrelet de la couronne, puis train de vagues
+// rondes qui s'ouvre et s'éteint en ~6 s. Affichage seulement : la physique ne le voit pas, il
+// s'efface donc sous la planche du joueur (jamais noyée).
+float ring_h(vec2 p) {
+	float h = 0.0;
+	int n = int(ring_box.w);
+	for (int i = 0; i < 8; i++) {
+		if (i >= n) break;
+		vec4 s = ring_sp[i];
+		float age = time_s - s.z;
+		if (s.w <= 0.0 || age <= 0.0 || age > 6.5) continue;
+		float r = length(p - s.xy);
+		float front = 0.5 + 2.7 * age;
+		if (r > front + 3.0) continue;
+		float a = s.w * smoothstep(0.0, 0.14, age) * (1.0 - smoothstep(4.0, 6.5, age));
+		// train de vagues : une crête en tête, deux ou trois derrière, de plus en plus basses
+		float x = r - front;
+		float w = 1.1 + 0.55 * age;
+		float env = x > 0.0 ? exp(-x * x / 0.9) : exp(-x * x / (w * w * 2.0));
+		h += a * 0.55 * cos(x * 2.9) * env * exp(-age * 0.38) / sqrt(1.0 + 0.22 * r);
+		// centre : creux de l'impact, puis l'eau remonte et retombe
+		h -= a * 0.62 * cos(age * 4.6) * exp(-age * 1.5) * exp(-r * r / 1.1);
+	}
+	return h * smoothstep(1.3, 3.6, length(p - board_fx.xy));
+}
+// écume du même impact : tache bouillonnante qui s'ouvre, liseré blanc sur la première crête
+float ring_foam(vec2 p, float blob) {
+	float c = 0.0;
+	int n = int(ring_box.w);
+	for (int i = 0; i < 8; i++) {
+		if (i >= n) break;
+		vec4 s = ring_sp[i];
+		float age = time_s - s.z;
+		if (s.w <= 0.0 || age <= 0.0 || age > 9.0) continue;
+		float r = length(p - s.xy);
+		if (r > 12.0) continue;
+		float rad = mix(1.2, 3.4, s.w) * (0.35 + 0.65 * (1.0 - exp(-age * 2.4))) + age * 0.28;
+		float disk = 1.0 - smoothstep(0.45, 1.1, r / rad + (blob - 0.5) * 0.75);
+		c = max(c, disk * exp(-age * 0.36) * (0.5 + 0.5 * s.w) * (1.0 - smoothstep(6.0, 9.0, age)));
+		float x = r - (0.5 + 2.7 * age);
+		c = max(c, exp(-x * x * 5.0) * s.w * exp(-age * 1.1) * smoothstep(0.25, 0.7, blob));
+	}
+	return c;
+}
+bool ring_near(vec2 p) {
+	return ring_box.w > 0.5 && length(p - ring_box.xy) < ring_box.z;
+}
+
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 p = w.xz;
@@ -672,6 +723,8 @@ void vertex() {
 			disp.y += ai_eval(v_world, ai_seg(v_world, k), false).x;
 		}
 	}
+	// le maillage s'élargit avec la distance : au-delà, seules les normales du pixel gardent les ronds
+	if (ring_near(p)) disp.y += ring_h(p) * clamp((2.17 / max(mesh_s0, dist * mesh_k) - 2.0) / 1.5, 0.0, 1.0);
 	VERTEX += disp;
 	base_xz = p;
 	v_depth = depth;
@@ -923,6 +976,12 @@ void fragment() {
 			float e = 0.12;
 			grad += vec2(wake_eval(pw + vec2(e, 0.0), ws, false).x - wk.x, wake_eval(pw + vec2(0.0, e), ws, false).x - wk.x) / e;
 		}
+	}
+	// ronds dans l'eau des dauphins (pente seulement jusqu'où un pixel sait la montrer)
+	if (ring_near(p)) {
+		float e = 0.12;
+		float h0 = ring_h(p);
+		grad += vec2(ring_h(p + vec2(e, 0.0)) - h0, ring_h(p + vec2(0.0, e)) - h0) / e * (1.0 - smoothstep(60.0, 130.0, v_dist));
 	}
 	// sillages des IA : même relief et même écume que le joueur
 	// 12 déc. (remi : seules 2-3 IA avaient une traînée) : l'écume du sillage fait 5 à 50 cm de
@@ -1293,6 +1352,7 @@ void fragment() {
 			float disk = 1.0 - smoothstep(0.55, 1.05, r + (blob - 0.5) * 0.5);
 			splash_cov = max(splash_cov, disk * exp(-age * 0.55) * (0.55 + 0.45 * sp4.w));
 		}
+		if (ring_near(p)) splash_cov = max(splash_cov, ring_foam(p, blob));
 		foam_cov = max(max(max(wc_cov, surf_cov * shore_on), max(edge, shoal)), max(max(max(giga_cov, reef_cov), rock_cov), splash_cov));
 		foam_cov = clamp(foam_cov + streak * 0.85 * (1.0 - foam_cov), 0.0, 1.0);
 		// tempête : mer blanchie partout, nappes et traînées d'écume de tailles variées
