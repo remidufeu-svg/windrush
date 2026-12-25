@@ -1,7 +1,7 @@
 extends Control
 ## Page CUSTOM de l'accueil (menu.gd, Page.CUSTOM) : personnalisation du joueur.
 ## Onglets VOILE (motif, couleurs, gréement, détails, numéro) et RIDER (scripts/ui/custom_rider.gd,
-## ajouté seulement s'il existe). Chaque choix est sauvé tout de suite (Custom, section "sail") ;
+## ajouté seulement s'il existe). Chaque choix est sauvé tout de suite (Custom, une section par voile) ;
 ## le gréement du joueur et l'aperçu 3D à droite suivent en direct.
 ## Pas de class_name : const CustomPage = preload("res://scripts/ui/custom_page.gd").
 
@@ -27,6 +27,8 @@ const WING_PATH := "res://scripts/ui/custom_wing.gd"     # onglet WING (wing SHO
 
 var _s := 1.0
 var _d: Dictionary = {}
+var _model := "slalom"     # voile en cours de personnalisation : celle qui est équipée
+var _sail_lbl: Label       # son nom (page CUSTOM complète ; dans un espace, il est dans le titre)
 var _tab := 0            # 0 voile, 1 rider, 2 foil, 3 wave
 var _tab_ids: Array[int] = []
 var _foil: Control
@@ -71,7 +73,7 @@ func build(s: float) -> void:
 	for c in get_children():
 		c.queue_free()
 	_s = s
-	_d = SailDesign.player()
+	_load_sail()
 	_tab_btns.clear()
 	_tab_ids.clear()
 	_foil = null
@@ -162,6 +164,8 @@ func build(s: float) -> void:
 	_sail_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_sail_root.add_theme_constant_override("separation", roundi(_p(18)))
 	col.add_child(_sail_root)
+	_sail_lbl = _caps("")
+	_sail_root.add_child(_sail_lbl)
 	var subs := HBoxContainer.new()
 	subs.add_theme_constant_override("separation", roundi(_p(16)))
 	_sail_root.add_child(subs)
@@ -350,6 +354,7 @@ func set_space(tab: int, title: String = "") -> void:
 	if _tabs_box == null:
 		return
 	_tabs_box.visible = tab < 0
+	_sail_lbl.visible = tab < 0
 	_title_lbl.text = "CUSTOM" if tab < 0 else tr("CUSTOMISER") + "  ·  " + title
 	if _deck != null:
 		_deck.call("set_space", str(DECK_TABS.get(tab, "")))
@@ -365,8 +370,9 @@ func set_space(tab: int, title: String = "") -> void:
 
 ## Rafraîchit depuis la sauvegarde (à l'ouverture de la page).
 func refresh() -> void:
-	_d = SailDesign.player()
+	_load_sail()
 	_sync()
+	_preview.call("show_sail")
 	if _rider != null and _rider.has_method("refresh"):
 		_rider.call("refresh")
 	if _foil != null and _foil.has_method("refresh"):
@@ -381,6 +387,11 @@ func refresh() -> void:
 		_wing.call("refresh")
 	if _shop != null:
 		_shop.call("refresh")
+
+
+func _load_sail() -> void:
+	_model = str(UITheme.sget("sail_model", "slalom"))
+	_d = SailDesign.player(_model)
 
 
 func _p(v: float) -> float:
@@ -534,7 +545,7 @@ func _set_sub(i: int) -> void:
 
 func _set_key(key: String, val: Variant) -> void:
 	_d[key] = val
-	SailDesign.save_player(_d)
+	SailDesign.save_player(_d, _model)
 	_sync()
 
 
@@ -542,7 +553,7 @@ func _set_all(d: Dictionary) -> void:
 	for k in d:
 		if k != "name" and k != "boom_model" and not SailDesign.BOOM_KEYS.has(k):
 			_d[k] = d[k]
-	SailDesign.save_player(_d)
+	SailDesign.save_player(_d, _model)
 	_sync()
 
 
@@ -563,10 +574,12 @@ func _on_number(t: String) -> void:
 	if digits == "":
 		return
 	_d["number"] = int(digits)
-	SailDesign.save_player(_d)
+	SailDesign.save_player(_d, _model)
 
 
 func _sync() -> void:
+	if _sail_lbl != null:
+		_sail_lbl.text = str(SailRig.sail_specs(_model).name)
 	for t in _tiles:
 		t.design = _d
 		t.button_pressed = int(_d.get("pattern", 0)) == t.idx
@@ -815,6 +828,7 @@ class _Preview extends SubViewportContainer:
 	var _vp: SubViewport
 	var _rig: SailRig
 	var _pivot: Node3D
+	var _cam: Camera3D
 	var _yaw := -0.5
 	var _drag := false
 	var _idle := 0.0
@@ -856,6 +870,16 @@ class _Preview extends SubViewportContainer:
 		_vp.add_child(_pivot)
 		_rig = SailRig.new()
 		_pivot.add_child(_rig)
+		_cam = Camera3D.new()
+		_cam.fov = 34.0
+		_vp.add_child(_cam)
+		_cam.current = true
+		show_sail()
+
+	## Monte la voile équipée et cadre dessus (à l'ouverture de la page : elle a pu changer).
+	func show_sail() -> void:
+		if _rig == null:
+			return
 		var area := float(UITheme.sget("sail_m2", 7.8))
 		_rig.configure(area, float(UITheme.sget("outhaul", 0.5)), str(UITheme.sget("sail_model", "slalom")), float(UITheme.sget("boom_h", 0.5)))
 		_rig.rotation_degrees = Vector3(0, -90, 0)
@@ -867,12 +891,7 @@ class _Preview extends SubViewportContainer:
 		var hgt := maxf(bb.size.y, 3.0)
 		var cy := bb.get_center().y if bb.size.y > 0.5 else 2.4
 		var dist := (hgt / 0.74) * 0.5 / tan(deg_to_rad(34.0 * 0.5))
-		var cam := Camera3D.new()
-		cam.fov = 34.0
-		cam.position = Vector3(-0.1, cy, dist)
-		_vp.add_child(cam)
-		cam.look_at_from_position(cam.position, Vector3(-0.1, cy, 0))
-		cam.current = true
+		_cam.look_at_from_position(Vector3(-0.1, cy, dist), Vector3(-0.1, cy, 0))
 
 	func _bounds(n: Node3D, xf: Transform3D) -> AABB:
 		var t := xf * n.transform

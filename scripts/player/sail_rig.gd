@@ -111,7 +111,7 @@ var _mat_sail: ShaderMaterial
 const SH_SAIL := preload("res://shaders/sail.gdshader")
 const SH_SAIL_AI := preload("res://shaders/sail_ai.gdshader")
 const SH_SAIL_BAKE := preload("res://shaders/sail_bake.gdshader")
-## Décor de la voile (SailDesign) : celui du joueur par défaut, suivi en direct quand il change
+## Décor de la voile (SailDesign) : celui du joueur pour ce modèle de voile par défaut, suivi en direct quand il change
 ## dans CUSTOM ; les IA posent le leur avec set_design (follow_player passe à false).
 var design: Dictionary = {}
 var follow_player := true
@@ -269,7 +269,7 @@ func _init() -> void:
 		bl.modulate = Color(0.92, 0.93, 0.95)
 		_turn.add_child(bl)
 		_boom_lbl.append(bl)
-	design = SailDesign.player()
+	design = SailDesign.player(model)
 	_make_materials()
 	_alloc_buffers()
 	_apply_design()
@@ -282,8 +282,8 @@ func _init() -> void:
 
 
 func _on_custom_changed(section: String) -> void:
-	if (section == "sail" or section.begins_with("boom_")) and follow_player and is_instance_valid(self):
-		set_design(SailDesign.player())
+	if follow_player and is_instance_valid(self) and (section == SailDesign.section(model) or section.begins_with("boom_")):
+		set_design(SailDesign.player(model))
 
 
 ## Change le décor de la voile (couleurs, motif, monofilm, numéro, fourreau, wishbone, mât).
@@ -302,7 +302,7 @@ func use_lite_shader() -> void:
 
 func _apply_design() -> void:
 	if design.is_empty():
-		design = SailDesign.player()
+		design = SailDesign.player(model)
 	accent = SailDesign.color_of(design.get("acc"))
 	SailDesign.apply(_mat_sail, design, "%.1f" % area_m2)
 	var sl := SailDesign.color_of(design.get("sleeve"))
@@ -369,6 +369,8 @@ func configure(area: float, outhaul_tension: float, sail_model: String = "slalom
 	outhaul = clampf(outhaul_tension, 0.0, 1.0)
 	var was_model := model
 	model = sail_model if SAIL_MODELS.has(sail_model) else "slalom"
+	if model != was_model and follow_player:
+		design = SailDesign.player(model)   # chaque voile du joueur a son décor
 	_rafale = model == "rafale"
 	_foil = model == "foil"
 	_wave = model == "wave"
