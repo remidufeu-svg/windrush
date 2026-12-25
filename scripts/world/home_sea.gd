@@ -147,7 +147,7 @@ func _add_rider(r: Array) -> void:
 	var fly := FOIL_FLY if kind != "ws" else 0.0
 	frame.position.y = fly
 	var model := "slalom" if kind == "ws" else ("foil" if kind == "wf" else "wingfoil")
-	var board: Node3D = Gear.build_board(Color(0.95, 0.4, 0.15), 40.0, model, -1.0, 1750.0 if kind == "wf" else 1900.0)
+	var board: Node3D = Gear.build_board(Color(0.95, 0.4, 0.15), 40.0, model, -1.0, 1750.0 if kind == "wf" else 1900.0, false)
 	frame.add_child(board)
 	# côté du planchiste (au vent) : réglé au banc pour qu'il soit côté caméra, en silhouette
 	# devant sa voile éclairée par derrière, quel que soit son sens.
