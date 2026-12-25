@@ -124,7 +124,7 @@ func build() -> void:
 	env.fog_sky_affect = 0.2
 	env.volumetric_fog_density = 0.0025
 	env.volumetric_fog_albedo = Color(0.85, 0.9, 0.95)
-	env.volumetric_fog_length = 220.0
+	env.volumetric_fog_length = 220.0   # réglable : Settings.q.volfog_dist (apply_settings)
 	env.volumetric_fog_anisotropy = 0.6
 	env.ssao_radius = 1.5
 	env.ssao_intensity = 1.4
@@ -493,6 +493,7 @@ func apply_settings() -> void:
 	sun.shadow_enabled = Settings.get_q("shadows") and float(mo.el) > 0.5
 	env.fog_enabled = Settings.get_q("fog")
 	env.volumetric_fog_enabled = Settings.get_q("volumetric_fog")
+	env.volumetric_fog_length = clampf(float(Settings.q.get("volfog_dist", 220.0)), 20.0, 220.0)
 	env.ssao_enabled = Settings.get_q("ssao")
 	env.glow_enabled = Settings.get_q("glow")
 	if cam_attr != null:
