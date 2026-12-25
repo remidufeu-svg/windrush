@@ -460,6 +460,10 @@ func _apply_light() -> void:
 	# l'ambiance monte quand le ciel se couvre (lumière diffuse) ; par beau temps c'est le contraste
 	# soleil / ombre qui donne du relief
 	env.ambient_light_energy = lerpf(1.3, 0.92, lit) * float(mo.amb) * float(lk_.amb_k)
+	# Godot ignore ambient_light_energy et ambient_light_color quand sky_contribution vaut 1 :
+	# on descend sous 1 par temps couvert, sinon l'ambiance ne compense pas la baisse du soleil
+	env.ambient_light_sky_contribution = lerpf(0.3, 1.0, lit)
+	env.ambient_light_color = Color(0.74, 0.78, 0.83)
 	# style d'image du joueur (Looks) : tonemap, exposition, étalonnage et halo, sans passe en plus
 	var lk: Dictionary = Looks.cur()
 	env.tonemap_mode = int(lk.tm)
