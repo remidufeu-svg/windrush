@@ -4,12 +4,11 @@ extends RefCounted
 ## hasard, jamais deux fois le même de suite. Un fichier absent est ignoré. Les fichiers sont
 ## coupés sur la mesure : ils partent sur un temps fort et bouclent sans trou.
 ## start = position de départ (s) pour les morceaux gardés avec leur intro ; db = correction de
-## niveau (menu_music.ogg est 2 dB plus fort que les autres fichiers, calés à -12 LUFS).
+## niveau (fichiers calés à -12 LUFS, un peu relevés dans les menus).
 
 const DIR := "res://assets/music/"
 const TRACKS := {
 	"menu": [
-		{"file": "menu_music.ogg", "start": 33.5},   # sero - Looking Outside
 		{"file": "long_line.ogg", "db": 2.0},        # sero - Long Line
 		{"file": "feel_better.ogg", "db": 2.0},      # kawauso feat. Whales - feel better
 		{"file": "alright.ogg", "db": 2.0},          # kawauso - alright
