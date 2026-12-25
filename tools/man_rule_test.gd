@@ -115,16 +115,11 @@ func _process(dt: float) -> void:
 		4:
 			# manœuvre complète : retour en navigation sans chute
 			if w.state == Windsurfer.S.TACK or w.state == Windsurfer.S.JIBE:
-				var wc: Object = w.wing_ctl
-				if wing and wc != null and wc.man_fly and not wc.man_done:
-					var ph: float = wc._man_phase()
-					if ph >= (0.09 if wc.man == "jibe" else 0.0):
-						fi.tap["manoeuvre"] = true
 				if t < 9.0:
 					return
 			var st2 := "SAILING" if w.state == Windsurfer.S.SAILING else str(w.state)
 			if st2 != "SAILING":
 				fails += 1
-			print("   fin en %.2f s -> %s twa=%.0f v=%.1f fly=%s" % [t, st2, rad_to_deg(w.twa), w.vf, str(w.wing_ctl.man_fly) if w.wing_ctl != null else "-"])
+			print("   fin en %.2f s -> %s twa=%.0f v=%.1f fly=%s" % [t, st2, rad_to_deg(w.twa), w.vf, str(w.wing_ctl.fly) if w.wing_ctl != null else "-"])
 			ci += 1
 			step = 0

@@ -381,7 +381,7 @@ func _make_main() -> Control:
 const SPORTS := [
 	["windsurf", "WINDSURF", "Voile et wishbone, planche à dérive : course, balade libre ou vagues.", "res://assets/ui/preview_sport_windsurf.jpg"],
 	["windfoil", "WINDFOIL", "Voile sur une planche de foil BABOU SKYFISH : décollez et volez au-dessus de l'eau.", "res://assets/ui/preview_foil.jpg"],
-	["wingfoil", "WINGFOIL", "Wing à main SHOTSAIL et planche de foil BABOU SKYWING : décollez en pompant, jibes et virements en vol.", "res://assets/ui/preview_sport_wing.jpg"],
+	["wingfoil", "WINGFOIL", "Wing à main SHOTSAIL et planche de foil BABOU SKYWING : mêmes commandes que le windfoil, plus les figures à la wing.", "res://assets/ui/preview_sport_wing.jpg"],
 ]
 ## Les trois modes de chaque sport : [action, titre, description, aperçu, sous-titre].
 ## action : "races" (page des courses), "free" (map puis météo), "disc:wave" (manche de vagues).

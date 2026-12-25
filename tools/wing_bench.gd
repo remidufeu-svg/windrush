@@ -138,12 +138,12 @@ func _process(delta: float) -> void:
 				_ji = 0
 			elif _pt > 7.0 and pl.state == Windsurfer.S.SAILING and _seq != "jump":
 				if _seq == "tack":
-					pl.yaw = _yaw_for(pl.side * 60.0)
+					pl.yaw = _yaw_for(pl.side * 48.0)
 				_phase = "man1"
 				_pt = 0.0
 				_tap("manoeuvre")
 		"man1", "man2":
-			if pid == "wing_switch":
+			if pid == "jibe_race" and bool(pr.get("urgent", false)):
 				_tap("manoeuvre")
 			if st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK:
 				_key("border", 0.0)
@@ -168,7 +168,7 @@ func _process(delta: float) -> void:
 					_tap("pomper")
 			if _pt > 8.0 and wc.get("fly"):
 				pl.yaw_rate = 0.0
-				pl.yaw = _yaw_for(pl.side * 55.0)
+				pl.yaw = _yaw_for(pl.side * 48.0)
 				_phase = "man2"
 				_pt = 0.0
 				_tap("manoeuvre")
@@ -183,7 +183,7 @@ func _process(delta: float) -> void:
 	_log_t += delta
 	if _log_t > 0.5:
 		_log_t = 0.0
-		print("%5.1f %-7s st=%d vol=%s v=%4.1f nds h=%.2f sheet=%.2f pwr=%.2f lift=%.2f twa=%4.0f side=%d %s" % [_t, _phase, st, wc.get("fly"), pl.vh.length() * 1.94384, float(wc.get("h")), pl.sheet, float(wc.get("pwr")), float(wc.get("lift_k")), rad_to_deg(pl.twa), int(pl.side), pid])
+		print("%5.1f %-7s st=%d vol=%s v=%4.1f nds h=%.2f sheet=%.2f pwr=%.2f lift=%.2f twa=%4.0f side=%d %s" % [_t, _phase, st, wc.get("fly"), pl.vh.length() * 1.94384, float(wc.get("h")), pl.sheet, float(wc.get("pwr")), pl.foil_lift, rad_to_deg(pl.twa), int(pl.side), pid])
 	if _cam != null:
 		var fwd := Vector3(-sin(pl.yaw), 0, -cos(pl.yaw))
 		var rgt := Vector3(cos(pl.yaw), 0, -sin(pl.yaw)) * pl.side
@@ -200,7 +200,7 @@ func _process(delta: float) -> void:
 			img.save_jpg("%s/f%04d.jpg" % [_shots, _n], 0.88)
 
 func _cruise(pl: Windsurfer, wc: Object, pid: String) -> void:
-	if pid == "wing_high" or pid == "wing_over":
+	if pid == "foil_hi" or pl.over_t > 0.2:
 		_key("deborder", 1.0)
 	elif pl.sheet < 0.62:
 		_key("border", 1.0)
