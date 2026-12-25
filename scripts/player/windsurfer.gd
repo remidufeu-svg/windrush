@@ -3017,7 +3017,38 @@ func _splash_at(p: Vector3, force := -1.0) -> void:
 	if drops and Settings.qv("droplets", true) and not Settings.qv("embruns", true):
 		drops.burst(Vector3(p.x, water_h + 0.05, p.z), force)
 
+# --- Son de choc sur la roche (remi 25 déc.) ----------------------------------
+var _rock_snd := false        # le choc en cours est contre de la roche
+var _rock_crashed := false    # le gros choc a déjà été joué pour cette chute
+
+static func is_rock(msg: String) -> bool:
+	return msg.contains("rocher") or msg.contains("roche ")
+
+## Nouveau choc : contre de la roche ou non.
+func rock_hit_start(rock: bool) -> void:
+	_rock_snd = rock
+	_rock_crashed = false
+
+## Son à jouer à la place de celui émis : pendant une chute dans les rochers, la roche remplace
+## l'eau. "" = rien (le gros choc ne se répète pas).
+func rock_sound(snd: String) -> String:
+	if not _rock_snd:
+		return snd
+	match snd:
+		"catapult":
+			if _rock_crashed:
+				return ""
+			_rock_crashed = true
+			return "rock_crash"
+		"splash_big":
+			return "rock_hit" if _rock_crashed else rock_sound("catapult")
+		"land", "land_soft", "land_mid", "land_hard":
+			return "rock_hit"
+	return snd
+
 func _ground(dt: float) -> void:
+	if state != S.FALL:
+		rock_hit_start(false)
 	_rock_cd -= dt
 	var gh: float = main.terrain.height_fast(pos.x, pos.z)
 	var spd := vh.length()
@@ -3062,6 +3093,7 @@ func _ground(dt: float) -> void:
 						_crash_t = 0.0
 						_crash_msg = "Dans les rochers !" if rocky else "Planté sur la plage"
 					return
+				rock_hit_start(rocky)
 				_fall("catapult", "Aileron dans les rochers !" if rocky else "Aileron dans le sable !")
 			# la planche s'arrête presque net, le rider continue (vol de catapulte)
 			vf *= 0.12
@@ -3128,6 +3160,8 @@ func _obstacle_hit(p: Vector2, cp: Vector2, d: float, half: float, msg: String) 
 		# la planche glisse le long du rocher : le nez suit la trajectoire
 		yaw = lerp_angle(yaw, atan2(-v2.x, -v2.y), 0.6)
 	vf = v2.dot(Vector2(-sin(yaw), -cos(yaw)))
+	if state != S.FALL:
+		rock_hit_start(is_rock(msg))
 	if impact > 8.0 and (sailing or state == S.AIR) and _lethal(impact, msg):
 		return
 	if _rock_cd > 0.0:
@@ -3139,6 +3173,7 @@ func _obstacle_hit(p: Vector2, cp: Vector2, d: float, half: float, msg: String) 
 		_violent_hit(maxf(impact, v0.length() * 0.9), msg, true, 0.0, v0)
 		return
 	if impact > 1.0:
+		rock_hit_start(is_rock(msg))
 		sound.emit("land")
 		var k := clampf(impact / 6.5, 0.15, 1.0)
 		pitch_v -= 2.0 * k
@@ -3166,6 +3201,7 @@ func _violent_hit(spd: float, msg: String, rocky: bool, vdown: float, dir := Vec
 	var e := maxf(spd, vdown)
 	var k := smoothstep(4.0, 15.0, e)
 	_hit_speed = e
+	rock_hit_start(is_rock(msg))
 	_crash_air = true
 	if not _lethal(e, msg):
 		_fall("catapult", msg)
@@ -4402,6 +4438,7 @@ func _foil_ground(rocky: bool) -> void:
 	foil_fly = 0.0
 	vf = minf(vf, 2.5)
 	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
+	rock_hit_start(rocky)
 	sound.emit("land")
 	feel.emit(0.5)
 	if ai == null and _foil_msg_cd <= 0.0:

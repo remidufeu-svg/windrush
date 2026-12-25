@@ -1912,7 +1912,9 @@ func fall_fade(change: Callable) -> void:
 
 func _on_sound(snd: String) -> void:
 	if sfx:
-		sfx.play(snd)
+		var heard: String = player.rock_sound(snd)
+		if heard != "":
+			sfx.play(heard)
 	if snd == "land":
 		camera.impulse(0.7)
 		if weather and camera.mode in [3, 4]:
@@ -1928,7 +1930,8 @@ func _on_killed(reason: String, lost: int, gear: int) -> void:
 		return
 	_dying = true
 	paused = false
-	sfx.play("splash_big")
+	if not Windsurfer.is_rock(reason):   # rochers : le choc sur la roche vient d'être joué
+		sfx.play("splash_big")
 	camera.impulse(1.5)
 	Engine.time_scale = 0.35
 	_death_screen = DeathScreenScript.new()
@@ -1965,7 +1968,7 @@ func _on_died(reason: String) -> void:
 	if _respawn_t >= 0.0:
 		return
 	hud.notify(reason, "bad")
-	sfx.play("splash_big")
+	sfx.play("rock_hit" if Windsurfer.is_rock(reason) else "splash_big")
 	camera.impulse(1.2)
 	_respawn_t = 0.0
 	_death = 0.0
