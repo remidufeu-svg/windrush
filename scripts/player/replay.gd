@@ -23,7 +23,7 @@ const HZ := 30.0               # prises par seconde au maximum
 const CAP := int(SECONDS * HZ) + 4
 const SPEEDS := [1.0, 0.5, 0.25, 0.1]
 const CAMS := ["JEU", "POURSUITE", "TRÉPIED", "LIBRE"]
-const OCEAN_KEYS := ["board_fx", "board_spd", "sh_on", "sh_tri", "sh_board", "sh_body", "wake_pts", "wake_n"]
+const OCEAN_KEYS := ["board_fx", "board_spd", "sh_on", "sh_tri", "sh_board", "sh_body", "wake_pts", "wake_s", "wake_n"]
 const RIG_KEYS := ["_rot", "_belly", "_clock", "_side", "_camber", "_twist", "_flutter", "head_flick"]
 const FREE_SPEED := 6.0
 

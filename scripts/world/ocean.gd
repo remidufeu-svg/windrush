@@ -189,18 +189,24 @@ func add_splash(x: float, z: float, force: float) -> void:
 	_splash_i = (_splash_i + 1) % _splashes.size()
 	mat.set_shader_parameter("splashes", _splashes)
 
-## Sillage de la planche : points de la trace (x, z, âge, force), le plus récent en premier.
-func set_wake(pts: PackedVector4Array) -> void:
+## Sillage de la planche : points de la trace (x, z monde, âge, force) et distance parcourue à chaque
+## point (m), le plus récent en premier.
+func set_wake(pts: PackedVector4Array, s: PackedFloat32Array) -> void:
 	var a := pts.duplicate()
+	var sa := s.duplicate()
 	var n := a.size()
 	while a.size() < 24:
 		a.append(Vector4(0, 0, 100, 0))
+	sa.resize(24)
 	mat.set_shader_parameter("wake_pts", a)
+	mat.set_shader_parameter("wake_s", sa)
 	mat.set_shader_parameter("wake_n", n)
 
-## Traînées d'écume des IA : pts = 5 x 10 Vector4 (x, z, âge, force), box = 5 Vector4 (cx, cz, rayon, nb).
-func set_ai_trails(pts: PackedVector4Array, box: PackedVector4Array) -> void:
+## Traînées des autres planchistes (rider_trails.gd) : 12 x 20 points (x, z monde, âge, force), distance
+## parcourue à chaque point, boîtes (cx, cz, rayon, nombre de points).
+func set_ai_trails(pts: PackedVector4Array, s: PackedFloat32Array, box: PackedVector4Array) -> void:
 	mat.set_shader_parameter("ai_tr", pts)
+	mat.set_shader_parameter("ai_tr_s", s)
 	mat.set_shader_parameter("ai_tr_box", box)
 
 func build_mesh(detail: int) -> void:

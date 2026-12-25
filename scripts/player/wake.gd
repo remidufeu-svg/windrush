@@ -5,17 +5,14 @@ extends Node3D
 ## Chacune soulève un petit bourrelet d'eau (avec un léger creux au milieu) et porte de
 ## l'écume qui se dissout en vieillissant. Ici on ne fait que mémoriser la trace.
 
+const Trails := preload("res://scripts/world/rider_trails.gd")
 const N := 24          # points envoyés au shader (le plus récent en premier)
 const SPACING := 1.8   # 24 points -> ~40 m de traînée
 const LIFE := 3.8      # 22 déc. (remi) : sillage plus court (avant 9 s)
 const LIFE_FOIL := 1.5  # trace fine du foil en vol : très courte
 
-var pts: Array = []    # [Vector2 pos MONDE, age, force, Vector2 repos (cache)]
-var _fr := 0
-const NEAR_N := 8      # points proches : reconvertis à chaque image (les autres : 1 image sur 4)
+var pts: Array = []    # [Vector2 pos MONDE, age, force, distance parcourue s, foil en vol 0/1]
 var _last := Vector2(INF, INF)
-var _tw := 0.0
-var _gw := 1.0
 var _kf := 0           # 1 : le foil vole (trace fine, sans relief) ; codé +10 dans la force envoyée
 var _gap := false      # vol ou arrêt depuis le dernier point : la trace reprend au point de réception
 var _axis := Vector2.ZERO   # axe de la planche vers l'arrière (début du sillage dans l'axe)
@@ -92,34 +89,6 @@ func _contact(ht: Transform3D) -> Vector2:
 			return Vector2(c.x * 0.5, c.z)
 	return deep_c
 
-## Point de la surface (x, z) -> son point de repos dans ocean.gdshader : deux calculs de
-## déplacement par image.
-func _to_rest(w: Vector2) -> Vector2:
-	var main = get_parent().get("main") if get_parent() else null
-	if main == null:
-		return w
-	var wv = main.get("waves")
-	if wv == null or not wv.has_method("_disp"):
-		return w
-	# deux itérations r = w - disp(r) : écart < 1 cm (une seule : jusqu'à 10 cm par tempête)
-	var t: float = main.time_s
-	var r: Vector2 = w - wv._disp(w, t)
-	return w - wv._disp(r, t)
-
-## Version à une ou deux itérations (les points lointains tolèrent quelques cm d'écart).
-func _to_rest1(w: Vector2, precise: bool) -> Vector2:
-	var main = get_parent().get("main") if get_parent() else null
-	if main == null:
-		return w
-	var wv = main.get("waves")
-	if wv == null or not wv.has_method("_disp"):
-		return w
-	var t: float = main.time_s
-	var r: Vector2 = w - wv._disp(w, t)
-	if not precise:
-		return r
-	return w - wv._disp(r, t)
-
 func clear() -> void:
 	pts.clear()
 	_last = Vector2(INF, INF)
@@ -132,7 +101,7 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 	_board_dims()
 	for e in pts:
 		e[1] += dt
-	while pts.size() > 0 and pts[0][1] > (LIFE_FOIL if (pts[0].size() > 4 and pts[0][4] == 1) else LIFE):
+	while pts.size() > 0 and pts[0][1] > (LIFE_FOIL if pts[0][4] == 1 else LIFE):
 		pts.pop_front()
 	# départ du sillage = là où la carène touche l'eau À L'INSTANT T (13 déc. soir, remi) :
 	# avant, un point fixe aux 2/3 de la planche, qui se décalait avec les vagues et le tangage.
@@ -195,15 +164,9 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 		_head_l = Vector2(INF, INF)
 		_pp = Vector2(INF, INF)
 	_axis = Vector2(back.x, back.z)
-	# la mer dessine le sillage au point de REPOS de sa surface (avant le déplacement horizontal
-	# des vagues de Gerstner, jusqu'à 1-2 m par grosse houle) : on convertit le départ, sinon le
-	# sillage est décalé à côté de la planche et bouge avec les vagues (remi, 13 déc. 22h45).
-	# Les points posés gardent leur repère de repos : l'écume suit ensuite l'eau, comme en vrai.
-	# 17 déc. : les points posés gardent leur position MONDE (la trace de la planche), et sont
-	# reconvertis en repère de repos à chaque image (_send) avec la houle de l'instant : avant,
-	# chaque point était figé avec la houle de son époque, le départ (converti à l'instant t)
-	# décrochait de la traîne dès que la vague passait (forme en patate derrière la planche).
-	var rest := _to_rest(tail) if active else tail
+	# les points sont en position MONDE : le shader compare la position réelle de l'eau (déplacée par la
+	# houle) à la trace, à chaque image et à chaque pixel. Avant, ils étaient convertis ici en point de
+	# repos des vagues, une image sur 2 à 4 : le sillage tremblait et se décalait de la planche.
 	_speed = speed
 	# lancé à fond le sillage creuse et blanchit plus (jusqu'à x1,5 vers 30 nœuds)
 	var force := clampf((speed - 0.5) / 6.0, 0.0, 1.0) * (1.0 + 0.5 * smoothstep(8.0, 16.0, speed))
@@ -212,71 +175,74 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 	# reprise après un saut ou un arrêt : un point tout de suite là où la planche se repose
 	# (avant : il fallait 1,8 m depuis le dernier point, et un petit saut ne coupait rien)
 	if active and force > 0.0 and (tail.distance_to(_last) > SPACING or (_gap and pts.size() > 0)):
-		_tw += SPACING
-		# intensité qui varie un peu au rythme des chocs sur le clapot
-		var g := 0.5 + 0.5 * sin(_tw * 0.37) * sin(_tw * 0.11 + 1.0)
-		_gw = lerpf(_gw, 0.65 + 0.35 * g, 0.5)
 		# force négative = pas de trace entre ce point et le précédent (saut, chute) :
 		# le sillage s'arrête au décollage et repart exactement là où la planche se repose
-		var f := force * _gw
+		# même loi de force que la tête (_send) : poser un point ne change rien à l'image
+		var s := _head_s(tail)
+		var f := force * Trails.breath(s)
 		if pts.size() > 0 and (_gap or tail.distance_to(_last) > SPACING * 3.0):
 			f = -maxf(f, 0.01)
 		_gap = false
-		pts.append([tail, 0.0, f, rest, _kf])
+		pts.append([tail, 0.0, f, s, _kf])
 		_last = tail
 		while pts.size() > N:
 			pts.pop_front()
 	# le point de tête suit la planche en continu (pas de saut tous les mètres)
-	_send(rest if active else Vector2(INF, INF), force)
+	_send(tail if active else Vector2(INF, INF), force)
 
 ## Force envoyée au shader : le signe marque une coupure, +10 marque un point posé foil en vol.
 func _enc(f: float, k: float) -> float:
 	return (-1.0 if f < 0.0 else 1.0) * (absf(f) + k)
+
+## Distance parcourue au point p : motif d'écume et force y sont accrochés (voir rider_trails.gd).
+func _head_s(p: Vector2) -> float:
+	if pts.is_empty():
+		return 0.0
+	var last: Array = pts[pts.size() - 1]
+	return float(last[3]) + p.distance_to(last[0])
 
 func _send(head := Vector2(INF, INF), head_force := 0.0) -> void:
 	var main = get_parent().get("main") if get_parent() else null
 	if main == null or main.get("ocean") == null:
 		return
 	var arr := PackedVector4Array()
+	var sa := PackedFloat32Array()
 	if visible:
-		_fr += 1
-		for i in pts.size():
-			# du plus récent (fin du tableau) au plus ancien
-			var k := pts.size() - 1 - i
-			# perfs (19 déc.) : les 2 points de tête chaque image, les autres proches une image sur 2
-			# (déplacement de la houle en 16 ms : ~1 cm), les lointains une image sur 4
-			if i < 2 or (i < NEAR_N and (_fr + i) % 2 == 0) or (_fr + i) % 4 == 0 or pts[k].size() < 4:
-				pts[k][3] = _to_rest1(pts[k][0], i < NEAR_N)
+		var base := floorf(float(pts[0][3]) / Trails.WRAP) * Trails.WRAP if pts.size() > 0 else 0.0
 		var skip := -1
 		var kh := 10.0 * _kf
-		var head_w := head_force
 		if head.x < INF and pts.size() > 0:
-			arr.append(Vector4(head.x, head.y, 0.0, _enc(head_force, kh)))
+			var hs := _head_s(head)
+			arr.append(Vector4(head.x, head.y, 0.0, _enc(head_force * Trails.breath(hs), kh)))
+			sa.append(hs - base)
 			# point virtuel dans l'axe de la planche, juste derrière la poupe : le début du
 			# sillage est toujours directionnel (aligné sur la planche), puis il rejoint la trace
 			if _axis != Vector2.ZERO:
-				var newest: Vector2 = pts[pts.size() - 1][3]
-				if newest.distance_to(head) < AXIS_LEN + 0.3:
+				var cut := false
+				if head.distance_to(pts[pts.size() - 1][0]) < AXIS_LEN + 0.3:
 					skip = pts.size() - 1
 					# le point sauté marquait la reprise après un saut : la coupure passe au
 					# point virtuel, sinon un trait reliait la réception au décollage
-					if pts[skip][2] < 0.0:
-						head_w = -maxf(head_force, 0.01)
+					cut = pts[skip][2] < 0.0
 				if skip < 0 or pts.size() > 1:
 					var vp := head + _axis * AXIS_LEN
-					arr.append(Vector4(vp.x, vp.y, AXIS_LEN / maxf(_speed, 1.0), _enc(head_w, kh)))
+					var vs := hs - AXIS_LEN
+					var vf := head_force * Trails.breath(vs)
+					arr.append(Vector4(vp.x, vp.y, AXIS_LEN / maxf(_speed, 1.0), _enc(-maxf(vf, 0.01) if cut else vf, kh)))
+					sa.append(vs - base)
 		for i in range(pts.size() - 1, -1, -1):
 			if i == skip:
 				continue
-			var e = pts[i]
-			arr.append(Vector4(e[3].x, e[3].y, e[1], _enc(e[2], 10.0 * (e[4] if e.size() > 4 else 0))))
+			var e: Array = pts[i]
+			arr.append(Vector4(e[0].x, e[0].y, e[1], _enc(e[2], 10.0 * e[4])))
+			sa.append(float(e[3]) - base)
 			if arr.size() >= N:
 				break
 	# 2e joueur en écran partagé : sa propre mer (Windsurfer.ocean_over)
 	var oc = get_parent().get("ocean_over")
 	if oc == null:
 		oc = main.ocean
-	oc.set_wake(arr)
+	oc.set_wake(arr, sa)
 	oc.mat.set_shader_parameter("wake_r0", _r0)
 	# empreinte de la carène (longueur, demi-largeur, centre en x avant) : eau assombrie et filet d'écume au contact
 	var fl := 0.0 if bool(get_parent().get("foil")) and float(get_parent().get("foil_fly")) > 0.5 else 1.0

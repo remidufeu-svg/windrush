@@ -4,8 +4,8 @@ extends Node3D
 ## classement. Créé par main.gd (var netgame). Pas de class_name : preload.
 ##
 ## Chaque poste simule SON planchiste ; les autres sont des copies visuelles pilotées par les états
-## interpolés (aucune physique, aucune entrée). Pas de collisions entre joueurs ni de sillage des
-## autres dans cette première version.
+## interpolés (aucune physique, aucune entrée). Leurs traînées passent par rider_trails.gd, comme
+## celles des IA (absentes en ligne). Pas de collisions entre joueurs dans cette première version.
 
 const NetSession := preload("res://scripts/net/net_session.gd")
 const NetDirectory := preload("res://scripts/net/net_directory.gd")
@@ -13,6 +13,8 @@ const Proto := preload("res://scripts/net/net_proto.gd")
 const SailDesign := preload("res://scripts/player/sail_design.gd")
 const RiderLook := preload("res://scripts/player/rider_look.gd")
 const Custom := preload("res://scripts/core/custom.gd")
+
+const Trails := preload("res://scripts/world/rider_trails.gd")
 
 const SPACING := 14.0         # m entre deux planchistes au départ
 
@@ -22,6 +24,8 @@ var directory: Node             # liste des lobbies (LAN aujourd'hui, serveur ma
 var active := false            # une partie réseau tourne sur ce poste
 var cfg := {}
 var _avatars := {}             # id -> Windsurfer
+var _trails := Trails.new()
+var _trail_ids: Array = []     # id du joueur suivi par chaque traînée
 var _acc := 0.0
 var _hud: Control
 var _fin_sent := -1.0
@@ -198,6 +202,22 @@ func _clear_avatars() -> void:
 		if is_instance_valid(_avatars[id]):
 			_avatars[id].queue_free()
 	_avatars.clear()
+	_trail_ids.clear()
+	_trails.clear(main.ocean)
+
+## Traînées des joueurs distants : même dessin et même cadence (chaque image) que celles des IA.
+func _send_trails() -> void:
+	var ids: Array = _avatars.keys()
+	var list: Array = []
+	for i in ids.size():
+		if i >= _trail_ids.size() or _trail_ids[i] != ids[i]:
+			_trails.reset(i)      # un joueur est arrivé ou parti : la trace n'est pas reprise par un autre
+		var w: Windsurfer = _avatars[ids[i]]
+		if w.visible:
+			_trails.track(i, w, main.time_s)
+		list.append(w)
+	_trail_ids = ids
+	_trails.send(list, list.size(), main.camera.global_position, main.time_s, main.ocean)
 
 # --- boucle (appelée par main._process après la physique du joueur) ------------------------------
 func frame(dt: float) -> void:
@@ -214,6 +234,7 @@ func frame(dt: float) -> void:
 	_sync_avatars()
 	for id in _avatars:
 		_pose(id, _avatars[id], dt)
+	_send_trails()
 	_hud.queue_redraw()
 
 ## Progression de course : bord en cours + part parcourue, pour classer ceux qui ne sont pas arrivés.
