@@ -22,7 +22,7 @@ func _process(delta: float) -> void:
 			_sun = l[0]
 		var el := rad_to_deg(asin(clampf(_sun.global_transform.basis.z.y, -1.0, 1.0)))
 		t = 1.0 - smoothstep(-1.0, 9.0, el)
-		t = maxf(t, 0.45 * (1.0 - smoothstep(0.9, 1.15, _sun.light_energy)))
+		t = maxf(t, 0.45 * (1.0 - smoothstep(0.2, 0.4, _sun.light_energy)))
 	var k := t if _k < 0.0 else move_toward(_k, t, 0.08)
 	if absf(k - _k) > 0.001:
 		_k = k
