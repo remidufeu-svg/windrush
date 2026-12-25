@@ -278,7 +278,7 @@ func _init() -> void:
 	Custom.bus().changed.connect(_on_custom_changed)
 	Settings.changed.connect(func(key: String) -> void:
 		if key == "boom_model":
-			_on_custom_changed("sail"))
+			_on_custom_changed("boom_"))
 
 
 func _on_custom_changed(section: String) -> void:
