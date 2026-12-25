@@ -255,26 +255,23 @@ func _build_spots() -> void:
 
 func _build_left() -> void:
 	var lc := _vbox(8)
-	lc.position = Vector2(_p(LEFT_X), _p(52))
+	lc.position = Vector2(_p(LEFT_X), _p(158))
 	lc.size = Vector2(_p(LEFT_W), 0)
 	lc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(lc)
 	_ctx = _label("", "CapsLabel", 18)
 	_ctx.add_theme_font_override("font", UITheme.font_caps(roundi(_p(2))))
 	_ctx.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0))
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", roundi(_p(18)))
-	lc.add_child(head)
 	var bk := BackArrow.new()
 	bk.sc = _s
-	bk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bk.position = Vector2(_p(110), _p(74))   # même place que sur les autres pages
 	bk.pressed.connect(func() -> void: back.emit())
-	head.add_child(bk)
+	add_child(bk)
 	var ht := _vbox(-4)
-	head.add_child(ht)
+	ht.position = Vector2(_p(202), _p(56))
+	add_child(ht)
 	ht.add_child(_ctx)
 	ht.add_child(_label("TON MATÉRIEL", "HeaderLabel", 52))
-	lc.add_child(_gap(10))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(6)))
 	lc.add_child(row)
