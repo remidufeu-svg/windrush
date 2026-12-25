@@ -120,6 +120,11 @@ const REPERES := [["Phare à damier", Vector2(128, -800)], ["Phare de pierre", V
 const SEMAPHORE := Vector2(-8.0, -160.0)
 const EPAVE := Vector3(-1600.0, -1024.0, -30.0)      # x, z, cap (deg)
 const PORT := Vector2(-400.0, 1000.0)                 # origine de digue_ports.gd
+const PORT_ILE := Vector2(1740.0, 540.0)              # centre du port de l'île (PORT2 de digue_ports.gd)
+
+## Bassins abrités par les digues (houle et clapot réduits, WaveField.port_k) : centre x, z, demi-largeurs.
+static func port_basins() -> Array[Vector4]:
+	return [Vector4(PORT.x - 30.0, PORT.y + 17.5, 130.0, 102.5), Vector4(PORT_ILE.x + 2.5, PORT_ILE.y - 20.0, 87.5, 50.0)]
 
 ## Rochers qui affleurent (écume des vagues qui percutent) : Vector4(x, z, rayon, sommet).
 static func rocks() -> Array:

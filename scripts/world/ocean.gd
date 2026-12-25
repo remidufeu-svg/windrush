@@ -52,6 +52,11 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 		mat.set_shader_parameter("shore_rough", 1.0)
 		mat.set_shader_parameter("scum_k", 1.0)   # écume jaunâtre sous le vent, au fond des criques
 		_set_boat_shadows(Terrain.PG.boat_shadows())
+	if Terrain.is_bretagne():
+		var bassins: Array[Vector4] = Terrain.PG_BRETAGNE.port_basins()
+		mat.set_shader_parameter("port_a", bassins[0])
+		mat.set_shader_parameter("port_b", bassins[1])
+		mat.set_shader_parameter("port_p", Vector3(WaveField.PORT_FADE, WaveField.PORT_SWELL, WaveField.PORT_CHOP))
 	mat.set_shader_parameter("gust_tex", wind.tex)
 	mat.set_shader_parameter("gust_tile", Wind.TILE)
 	# 16 déc. (photoréalisme) : rides et vagues de vent issues d'un spectre de mer (FFT,

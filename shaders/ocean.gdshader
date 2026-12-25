@@ -216,6 +216,20 @@ float sz_damp(float kind, float m) {
 	return kind < 0.5 ? 1.0 - 0.85 * m : (kind < 1.5 ? 1.0 - 0.45 * m : 1.0);
 }
 
+// Bretagne : bassins des ports derrière leurs digues (identique à WaveField.port_k / _port_damp)
+uniform vec4 port_a = vec4(0.0);    // centre x, z, demi-largeurs ; z <= 0 : pas de port
+uniform vec4 port_b = vec4(0.0);
+uniform vec3 port_p = vec3(40.0, 0.0, 0.0);   // fondu (m), part arrêtée de la houle, du clapot
+float port_box(vec2 p, vec4 r) {
+	return 1.0 - smoothstep(0.0, port_p.x, length(max(abs(p - r.xy) - r.zw, vec2(0.0))));
+}
+float port_k(vec2 p) {
+	return port_a.z <= 0.0 ? 0.0 : max(port_box(p, port_a), port_box(p, port_b));
+}
+float port_damp(float kind, float k) {
+	return 1.0 - (kind > 0.5 && kind < 1.5 ? port_p.z : port_p.y) * k;
+}
+
 float kind_mask(float kind, float depth, float band) {
 	if (kind < 0.5) return giga > 0.0 ? smoothstep(5.0, 27.0, depth) * 0.97 + 0.03 : clamp(depth / 10.0, 0.18, 1.0);
 	if (kind < 1.5) return clamp(depth / 6.0, 0.25, 1.0);
@@ -582,6 +596,7 @@ void vertex() {
 	float amp_sum = 0.0;
 	vec3 zn = zone(p);
 	float zm = sz_mask(p, depth, lg.x);
+	float pk = port_k(p);
 	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
 		vec4 b = wave_b[i];
@@ -592,7 +607,7 @@ void vertex() {
 		// les gardent plus loin
 		float fade = clamp((a.z / max(mesh_s0, dist * mesh_k) - 2.5) / 1.5, 0.0, 1.0);
 		if (fade <= 0.0) continue;
-		float A = a.w * kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm) * grp(p, a, b, zn) * deep_k(a, b, depth);
+		float A = a.w * kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm) * port_damp(b.z, pk) * grp(p, a, b, zn) * deep_k(a, b, depth);
 		if (b.z > 0.5 && b.z < 1.5) A = sat_amp(A, k);
 		vec2 se = shore_env(a, b, p, co, time_s);
 		// vagues de bord : hauteur limitée par le fond ; sr > ~0,9 = elle casse ici
@@ -713,13 +728,14 @@ void fragment() {
 	float cap_len = mix(8.0, 4.5, hw);   // plus courtes vagues qui portent des moutons
 	vec3 zn = zone(p);
 	float zm = sz_mask(p, depth, lg.x);
+	float pk = port_k(p);
 	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
 		vec4 b = wave_b[i];
 		if (a.w <= 0.0) continue;
 		float k = 6.2831853 / a.z;
 		float fade = clamp(2.0 - v_dist / (a.z * 14.0), 0.0, 1.0);
-		float km = kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm);
+		float km = kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm) * port_damp(b.z, pk);
 		// perfs : vague sans effet sur ce pixel (vague de bord hors de sa zone, ou clapot court
 		// effacé au loin qui ne porte pas de moutons) : on saute ses bruits et ses textures
 		if (b.z > 1.5 && km <= 0.0) continue;

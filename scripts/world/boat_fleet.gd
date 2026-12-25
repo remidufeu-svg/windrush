@@ -16,6 +16,8 @@ const MODELS := {
 }
 ## Nombre de coloris par modèle : fichiers res://assets/boats/<nom>_<n>.glb (n de 1 à N), textures régénérées par Meshy, désaturées
 const VARIANTS := {"voilier": 3, "catamaran": 2, "trimaran": 2, "yacht": 1, "snsm": 1, "deux_moteurs": 2, "zodiac_a": 1, "zodiac_b": 2}
+## Pneumatiques : plancher sous la flottaison du modèle, l'eau remplissait le bateau ; on les fait flotter plus haut (m)
+const LIFT := {"zodiac_a": 0.3, "zodiac_b": 0.35}
 const BUOY_GAP := 1.3   # m entre l'étrave et la bouée de mouillage
 const BUOY_COLORS := [Color(0.88, 0.86, 0.8), Color(0.86, 0.45, 0.12), Color(0.85, 0.72, 0.16), Color(0.75, 0.2, 0.16), Color(0.15, 0.3, 0.55)]
 
@@ -160,7 +162,9 @@ static func place(parent: Node3D, nm: String, pos: Vector2, yaw: float, sd: int)
 	hull.position = Vector3(0.0, 0.0, d)
 	root.add_child(hull)
 	var variant: int = rng.randi() % int(VARIANTS[nm])
-	hull.add_child(instance(nm, 1400.0, variant))
+	var model := instance(nm, 1400.0, variant)
+	model.position.y = float(LIFT.get(nm, 0.0))
+	hull.add_child(model)
 	# bouée de mouillage
 	var bo := MeshInstance3D.new()
 	bo.name = "Bouee"

@@ -725,65 +725,6 @@ static func _slip(S: Site, p: Vector2, d: Vector2, n: Vector2, y: float, w: floa
 				S.b(S.all, P[0]).quad(P, Vector3(d.x * (hs[i] - hs[i + 1]) / ln, 1, d.y * (hs[i] - hs[i + 1]) / ln).normalized(), GRIS, uv, 2)
 		S.low.quad([_v3(A[i], hs[i]), _v3(A[i + 1], hs[i + 1]), _v3(O[i + 1], hs[i + 1]), _v3(O[i], hs[i])], Vector3.UP, GRIS, [Vector2.ZERO, Vector2(ln, 0), Vector2(ln, w), Vector2(0, w)], 2)
 
-## Ponton flottant : a = pied cote quai, d = direction, passerelle depuis q (bord du quai, hauteur yq)
-static func _pontoon(S: Site, a: Vector2, d: Vector2, L: float, q: Vector2, yq: float, doigts: int) -> void:
-	var n := _left(d)
-	var yb := 0.55
-	var bois := Color(0.36, 0.33, 0.29)
-	var plate := func(o: Vector2, u: Vector2, ln: float, w: float) -> void:
-		var v := _left(u)
-		var cnt := maxi(1, roundi(ln / 10.0))
-		for s in cnt:
-			var x0 := ln * s / cnt + 0.03
-			var x1 := ln * (s + 1) / cnt - 0.03
-			var c := _v3(o + u * (x0 + x1) * 0.5, yb)
-			var ba := Basis(_v3(u, 0), Vector3.UP, _v3(-v, 0))
-			var hl := (x1 - x0) * 0.5
-			S.box(c + Vector3(0, -0.09, 0), Vector3(hl, 0.09, w * 0.5), ba, Color(0.3, 0.27, 0.23), 5, 0.015, S.all, 8)
-			var e0 := o + u * x0
-			var e1 := o + u * x1
-			S.b(S.all, c).quad([_v3(e0 - v * w * 0.5, yb), _v3(e1 - v * w * 0.5, yb), _v3(e1 + v * w * 0.5, yb), _v3(e0 + v * w * 0.5, yb)], Vector3.UP, bois, [Vector2(x0, 0), Vector2(x1, 0), Vector2(x1, w), Vector2(x0, w)], 5)
-			for f in [0.18, 0.82]:
-				S.box(_v3(o + u * lerpf(x0, x1, f), 0.1), Vector3(minf(1.1, hl * 0.5), 0.28, w * 0.42), ba, Color(0.16, 0.17, 0.18), 8, 0.06)
-	plate.call(a, d, L, 2.4)
-	S.low.quad([_v3(a - n * 1.2, yb), _v3(a + d * L - n * 1.2, yb), _v3(a + d * L + n * 1.2, yb), _v3(a + n * 1.2, yb)], Vector3.UP, bois, [Vector2.ZERO, Vector2(L, 0), Vector2(L, 2.4), Vector2(0, 2.4)], 5)
-	var acier := Color(0.3, 0.31, 0.32)
-	for s in doigts:
-		var x := L * (s + 0.6) / doigts
-		for sd in [-1.0, 1.0]:
-			var o: Vector2 = a + d * x + n * sd * 1.2
-			plate.call(o, n * sd, 7.5, 0.85)
-			_pile(S, o + n * sd * 7.9, acier)
-			for f in [0.6, 6.6]:
-				_cleat(S, o + n * sd * f, d, yb)
-	for s in 3:
-		_pile(S, a + d * L * (0.04 + 0.47 * s) + n * 1.45, acier)
-	_cleat(S, a + d * (L - 0.4), n, yb)
-	# passerelle en alu avec garde-corps
-	var p0 := _v3(q, yq + 0.05)
-	var p1 := _v3(a + d * 1.0, yb + 0.1)
-	var ax := (p1 - p0).normalized()
-	var sd3 := ax.cross(Vector3.UP).normalized()
-	var ln := p0.distance_to(p1)
-	var ba2 := Basis(ax, sd3.cross(ax), sd3)
-	var alu := Color(0.55, 0.56, 0.57)
-	S.box((p0 + p1) * 0.5, Vector3(ln * 0.5, 0.05, 0.55), ba2, Color(0.42, 0.42, 0.4), 5, 0.01, S.all)
-	for s in [-0.55, 0.55]:
-		for h in [0.5, 1.0]:
-			S.tube(p0 + sd3 * s + Vector3(0, h, 0), p1 + sd3 * s + Vector3(0, h, 0), 0.025, 5, alu, 4)
-		var c := ceili(ln / 1.6)
-		for j in c + 1:
-			var g: Vector3 = p0.lerp(p1, float(j) / c) + sd3 * s
-			S.tube(g, g + Vector3(0, 1.0, 0), 0.022, 5, alu, 4)
-
-static func _pile(S: Site, p: Vector2, col: Color) -> void:
-	S.lathe(_v3(p, 0), [0.2, -7.0, 0.2, 3.3], 10, col, 4, S.all)
-	S.lathe(_v3(p, 3.3), [0.23, -0.05, 0.23, 0.05, 0.0, 0.32], 10, Color(0.75, 0.75, 0.72), 8, S.all)
-
-static func _cleat(S: Site, p: Vector2, d: Vector2, y: float) -> void:
-	S.slab(_v3(p, y + 0.1), Vector3(0.15, 0.022, 0.025), Basis(Vector3.UP, -d.angle()), Color(0.4, 0.41, 0.42), 4)
-	S.slab(_v3(p, y + 0.045), Vector3(0.05, 0.045, 0.025), Basis(Vector3.UP, -d.angle()), Color(0.4, 0.41, 0.42), 4)
-
 ## Grue de quai ancienne, fut en acier et fleche treillis
 static func _crane(S: Site, p: Vector2, n: Vector2, y: float) -> void:
 	var c := _v3(p, y)
@@ -972,14 +913,12 @@ static func build_port1(seed := 0) -> Node3D:
 	_digue(S, DIGUE1, 5.0, DECK1 + 0.2, true, [14.0, 92.0], false)
 	_quai(S, QUAI1, DECK1, 9.0)
 	var y := DECK1
-	# cale le long du quai ouest, escaliers, pontons
+	# cale le long du quai ouest, escaliers (pontons et bateaux : pontons.gd)
 	_slip(S, Vector2(-160, -44), Vector2(0, 1), Vector2(1, 0), y, 6.5, 30.0)
 	_stairs(S, Vector2(-160, 40), Vector2(0, 1), Vector2(1, 0), y)
 	var q3: Vector2 = (QUAI1[3] - QUAI1[2]).normalized()
 	_stairs(S, QUAI1[2] + q3 * 60.0, q3, _left(q3), y)
 	_stairs(S, Vector2(60, 108), Vector2(1, 0), Vector2(0, -1), y)
-	_pontoon(S, Vector2(-14, 92), Vector2(0, -1), 48.0, Vector2(-14, 107.6), y, 4)
-	_pontoon(S, Vector2(32, 92), Vector2(0, -1), 48.0, Vector2(32, 107.6), y, 4)
 	var bord := [Vector2(-160, -8), QUAI1[2], QUAI1[3], QUAI1[4]]
 	_mobilier(S, bord, y)
 	_crane(S, Vector2(-162.2, 62), Vector2(1, 0), y)
@@ -1011,7 +950,6 @@ static func build_port2(seed := 0) -> Node3D:
 	_quai(S, QUAI2, DECK2, 6.0)
 	_slip(S, Vector2(4, -68), Vector2(-1, 0), Vector2(0, 1), DECK2, 5.0, 22.0)
 	_stairs(S, Vector2(84.7, -24), Vector2(QUAI2[0] - QUAI2[1]).normalized(), Vector2(-1, 0.06).normalized(), DECK2)
-	_pontoon(S, Vector2(46, -39), Vector2(-0.41, 0.91).normalized(), 34.0, Vector2(51, -50.3), DECK2, 3)
 	_mobilier(S, [Vector2(88, 32), QUAI2[1], QUAI2[2]], DECK2)
 	_light(S, Vector2(90.8, 28.5), DECK2, false, 4.6)
 	return S.node("Port2", _mat())
@@ -1368,21 +1306,11 @@ static func obstacles() -> Array:
 		out.append([e[0] - e[1] * 0.5 + e[2] * 0.8, e[0] + e[1] * (0.31 * int((e[3] + 1.0) / 0.2) - 0.6) + e[2] * 0.8, 0.9, e[3] * 0.5, "Touché l'escalier"])
 	out.append([FEU_ROUGE1, FEU_ROUGE1, 8.4, 1.2, "Touché les rochers"])
 	out.append([FEU_ROUGE1, FEU_ROUGE1, 5.0, 11.0, "Touché le feu"])
-	for x in [-14.0, 32.0]:
-		out.append([Vector2(x, 92), Vector2(x, 44), 1.4, 0.8, "Touché le ponton"])
-		for s in 4:
-			var yy: float = 92.0 - 48.0 * (s + 0.6) / 4.0
-			out.append([Vector2(x - 9.2, yy), Vector2(x + 9.2, yy), 0.7, 0.8, "Touché le ponton"])
 	_obs_line(out, DIGUE2, 4.4, DECK2 + 1.6, "Touché la digue", o2)
 	out.append([DIGUE2[-1] + o2, DIGUE2[-1] + o2, 6.0, DECK2 + 8.0, "Touché la digue"])
 	_obs_enroch(out, DIGUE2, -4.0, 8.0, 80.0, o2)
 	_obs_line(out, _offset(QUAI2, -3.0), 3.4, DECK2, "Touché le quai", o2)
 	out.append([Vector2(4, -65.5) + o2, Vector2(-18, -65.5) + o2, 2.8, DECK2, "Touché la cale"])
-	var pd := Vector2(-0.41, 0.91).normalized()
-	out.append([Vector2(46, -39) + o2, Vector2(46, -39) + pd * 34.0 + o2, 1.4, 0.8, "Touché le ponton"])
-	for s in 3:
-		var c := Vector2(46, -39) + pd * 34.0 * (s + 0.6) / 3.0 + o2
-		out.append([c - _left(pd) * 9.2, c + _left(pd) * 9.2, 0.7, 0.8, "Touché le ponton"])
 	# pont : culees, piles (les arches entieres se passent dessous), eboulis
 	var ax: Vector2 = (PONT_AXE[1] - PONT_AXE[0]).normalized()
 	var ox := _left(ax)
@@ -1395,13 +1323,9 @@ static func obstacles() -> Array:
 		out.append([ax * s - ox * 1.4 + op, ax * s + ox * 1.4 + op, 3.7, 1.6 if absf(s) > 30.0 else 0.8, "Touché les ruines"])
 	return out
 
-## Places a quai pour des bateaux : [position, cap en radians autour de Y], repere de build()
+## Places le long des quais (celles des pontons sont dans pontons.gd) : [position, cap en radians autour de Y], repere de build()
 static func moorings() -> Array:
 	var out := []
-	for x in [-14.0, 32.0]:
-		for s in 4:
-			for sd in [-1.0, 1.0]:
-				out.append([Vector2(x + sd * 5.2, 92.0 - 48.0 * (s + 0.6) / 4.0 + 2.6), PI * 0.5])
 	out.append([Vector2(-156.6, 58), 0.0])
 	out.append([Vector2(84, 105.6), PI * 0.5])
 	out.append([Vector2(-24, -121.0), PI * 0.5])
