@@ -612,7 +612,7 @@ const D := {
 	"PORTE": "GATE",
 	# mode WINGFOIL (fil wingfoil, 14 déc.)
 	"WINGFOIL": "WINGFOIL",
-	"Wing à main SHOTSAIL et planche de foil BABOU SKYWING : décollez en pompant, jibes et virements en vol.": "SHOTSAIL hand wing and BABOU SKYWING foil board: pump to take off, foiling jibes and tacks.",
+	"Wing à main SHOTSAIL et planche de foil BABOU SKYWING : mêmes commandes que le windfoil, plus les figures à la wing.": "SHOTSAIL hand wing and BABOU SKYWING foil board: same controls as windfoil, plus wing tricks.",
 	"Map en cours": "Current map",
 	"Wingfoil": "Wingfoil",
 	"Gîte de la planche": "Board heel",

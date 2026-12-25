@@ -1149,7 +1149,8 @@ func tick(dt: float) -> void:
 				if _tier[i] != 2:
 					_set_tier(i, 2)
 				# posée sur l'eau : hauteur de la vague sous la planche (1 image sur 3, sinon elle flotte)
-				if (Engine.get_process_frames() + i) % 3 == 0:
+				# wing proche : à chaque image, le foil décalé d'une image sur 3 se voyait en petites marches
+				if (Engine.get_process_frames() + i) % 3 == 0 or (w.is_wing() and d < 60.0):
 					var ws: Vector4 = main.waves.sample(w.pos.x, w.pos.z, main.time_s)
 					w.water_h = ws.x
 					w._last_ws = ws
@@ -1166,7 +1167,12 @@ func tick(dt: float) -> void:
 				var sk := 1.0 - exp(-6.0 * dt)
 				_kin_pitch[i] = lerpf(float(_kin_pitch[i]), p_t, sk)
 				_kin_roll[i] = lerpf(float(_kin_roll[i]), r_t, sk)
-				w.rotation = Vector3(float(_kin_pitch[i]), w.yaw, float(_kin_roll[i]))
+				# wing : tangage et gîte sont portés par la planche dans wing_mode.gd ; les remettre ici
+				# faisait alterner deux orientations d'une image à l'autre (les wings vibraient)
+				if w.is_wing():
+					w.rotation = Vector3(0.0, w.yaw, 0.0)
+				else:
+					w.rotation = Vector3(float(_kin_pitch[i]), w.yaw, float(_kin_roll[i]))
 				# pose de la voile et du rider : animée pendant ~1-2,6 s après un changement de bord
 				# ou un gros changement d'allure, puis figée (avant : UNE image à dt 0,016 ; les
 				# lissages n'avançaient que de 20 %, la voile restait sur l'ancien bord)
@@ -1175,7 +1181,8 @@ func tick(dt: float) -> void:
 				# perf (remi 14 déc.) : la pose animée n'est calculée qu'une image sur 2-4 selon la
 				# distance (2 à 8), avec le temps cumulé : une pose complète coûte autant que celle du joueur
 				_kin_vacc[i] = float(_kin_vacc[i]) + dt
-				var k_every := 2 if d < 40.0 else (3 if d < 100.0 else (5 if d < 200.0 else 8))
+				# wing toute proche : à chaque image, sinon la hauteur saute de 1 à 2 cm une image sur deux
+				var k_every := (1 if w.is_wing() and d < 25.0 else 2) if d < 40.0 else (3 if d < 100.0 else (5 if d < 200.0 else 8))
 				var k_now: bool = _kin_dirty[i] or (Engine.get_process_frames() + i) % k_every == 0
 				if w.is_wing() and k_now and d < 260.0:
 					w.wing_ctl.call("ai_visuals", minf(float(_kin_vacc[i]), 0.2), float(_kin_yr[i]))
