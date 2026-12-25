@@ -606,7 +606,7 @@ func _apply_advice() -> void:
 func sync() -> void:
 	var bm := str(UITheme.sget("board_model", "slalom"))
 	var sm := str(UITheme.sget("sail_model", "slalom"))
-	_ctx.text = context_title if context_title != "" else "MY SETUP"
+	_ctx.text = context_title
 	for m in _cards.board:
 		var c: Widgets.ModelCard = _cards.board[m]
 		c.selected = m == bm
