@@ -1938,6 +1938,8 @@ func fall_fade(change: Callable) -> void:
 	tw.tween_property(_fade_rect, "color:a", 1.0, 0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
 	tw.tween_callback(func():
 		change.call()
+		if hud:
+			hud.clear_fall()
 		if camera:
 			camera.reset()
 	)
@@ -2465,6 +2467,7 @@ func _process(delta: float) -> void:
 		if _respawn_t >= 1.55 and _respawn_t - rd < 1.55:
 			# fondu au noir puis retour debout, voile en drapeau, pas au départ
 			player.recover()
+			hud.clear_fall()
 			camera.reset()
 		if _respawn_t > 2.2:
 			_respawn_t = -1.0

@@ -564,8 +564,6 @@ func _kin_clear_fall(w: Windsurfer) -> void:
 	w._loop_k = 0.0
 	w._fall_fading = false
 	w._flat_k = 0.0
-	w._fly_spin = 0.0
-	w._fly_spin_w = 0.0
 	w._tumble_reset()
 	w._rig_tilt = 0.2
 	w.air_spin = 0.0
@@ -2384,9 +2382,9 @@ func _hard_hit(wa: Windsurfer, wb: Windsurfer, nrm: Vector2, contact: Vector2, r
 		if down:
 			w.vf = v2.dot(f)
 			w.vh = Vector3(v2.x, 0.0, v2.y)
-			# le rider est projeté dans le sens de sa nouvelle vitesse (repère local de la planche)
-			var vloc := Vector3(v2.x, 0.0, v2.y).rotated(Vector3.UP, -w.yaw)
-			w.fly_v = Vector3(vloc.x * 0.8, maxf(w.fly_v.y, 1.2 + v2.length() * 0.12), vloc.z * 0.8)
+			# le rider est projeté dans le sens de sa nouvelle vitesse
+			var vk := Vector3(v2.x, 0.0, v2.y)
+			w._crash_kick(vk + Vector3(0.0, 1.2 + v2.length() * 0.12, 0.0), Vector3.UP.cross(vk.normalized()) * minf(v2.length() * 0.45, 5.0))
 		else:
 			# reste sur sa planche : on garde la vitesse dans l'axe (amputée) et la poussée latérale
 			w.vf = maxf(v2.dot(f), w.vf * 0.6)

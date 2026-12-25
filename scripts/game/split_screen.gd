@@ -325,12 +325,14 @@ func _process(delta: float) -> void:
 			if _p1_dead_t > 1.6:
 				_p1_dead_t = -1.0
 				main.player.recover()
+				_clear_fall(0)
 				main.camera.reset()
 		if _p2_dead_t >= 0.0:
 			_p2_dead_t += dt
 			if _p2_dead_t > 1.6:
 				_p2_dead_t = -1.0
 				p2.recover()
+				_clear_fall(1)
 				rig2.reset()
 		_hold_restart(delta)
 		if in1.tapped("vue"):
@@ -408,6 +410,10 @@ func notify(who: int, text: String, kind: String) -> void:
 	while m.size() > 2:
 		m.pop_front()
 
+## La cause de la chute disparaît pendant le noir.
+func _clear_fall(who: int) -> void:
+	_msgs[who] = (_msgs[who] as Array).filter(func(e: Array) -> bool: return e[1] != "bad")
+
 func _p2_sound(snd: String) -> void:
 	var heard: String = p2.rock_sound(snd)
 	if main.sfx and heard != "":
@@ -456,6 +462,7 @@ func fall_fade(change: Callable) -> bool:
 	tw.tween_method(func(v: float) -> void: _hud.fade[who] = v, 0.0, 1.0, 0.28)
 	tw.tween_callback(func() -> void:
 		change.call()
+		_clear_fall(who)
 		(rig2 if who == 1 else main.camera).reset())
 	tw.tween_interval(0.3)
 	tw.tween_method(func(v: float) -> void: _hud.fade[who] = v, 1.0, 0.0, 0.5)

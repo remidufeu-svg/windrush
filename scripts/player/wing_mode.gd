@@ -423,7 +423,9 @@ func _step(dt: float) -> void:
 			w._tack_update(dt)
 		Windsurfer.S.FALL:
 			w.fall_t += dt / 0.9
-			if w.fall_t >= 1.0 and w._fly_landed and not w._fall_fading:
+			if w._fly_landed:
+				w._land_t += dt
+			if w.fall_t >= 1.0 and w._fly_landed and w._land_t >= w._cr_wait and not w._fall_fading:
 				w._fall_fading = true
 				if main.has_method("fall_fade"):
 					main.fall_fade(_after_fall)
@@ -591,7 +593,46 @@ func _crash(kind: String, msg: String) -> void:
 	w._cata_pre = 0.0
 	w.foil_fly = 0.0
 	w.foil_up = 0.0
+	_wf_on = false
 	w._fall(kind, msg)
+
+## Wing lâchée : elle garde la vitesse du rider, le vent la prend, puis elle se pose sur l'eau, retenue par le leash.
+const LEASH := 2.4
+var _wf_on := false
+var _wf_p := Vector3.ZERO
+var _wf_v := Vector3.ZERO
+var _wf_b := Basis.IDENTITY
+
+func _wing_fall(dt: float) -> void:
+	if not _wf_on:
+		_wf_on = true
+		_wf_b = wing.global_basis.orthonormalized()
+		_wf_p = wing.global_position
+		_wf_v = w.vh
+	var wh: float = w.main.waves.sample(_wf_p.x, _wf_p.z, w.main.time_s).x + 0.2
+	var wet := clampf((wh + 0.15 - _wf_p.y) / 0.3, 0.0, 1.0)
+	# grande et légère : le vent l'emporte vite, l'eau la colle ensuite
+	_wf_v += (w.true_wind * 0.6 - _wf_v) * (1.0 - exp(-1.6 * (1.0 - wet) * dt))
+	_wf_v = _wf_v.lerp(w.true_wind * 0.05, 1.0 - exp(-3.0 * wet * dt))
+	_wf_v.y += (-3.5 + 14.0 * wet) * dt
+	_wf_v.y *= exp(-(0.8 + 5.0 * wet) * dt)
+	_wf_p += _wf_v * dt
+	# leash au poignet avant
+	var hand: Vector3 = w._fb._lp[0]
+	var d := _wf_p - hand
+	if d.length() > LEASH:
+		var n := d.normalized()
+		_wf_p = _wf_p.lerp(hand + n * LEASH, 1.0 - exp(-14.0 * dt))
+		var out := (_wf_v - w._fb.v).dot(n)
+		if out > 0.0:
+			_wf_v -= n * out * (1.0 - exp(-14.0 * dt))
+	# nez au vent, toile à plat
+	var z := Vector3(w.true_wind.x, 0.0, w.true_wind.z)
+	if z.length() > 0.5:
+		z = z.normalized()
+		var flat := Basis(Vector3.UP.cross(z), Vector3.UP, z).orthonormalized()
+		_wf_b = Basis(_wf_b.get_rotation_quaternion().slerp(flat.get_rotation_quaternion(), 1.0 - exp(-2.6 * dt)))
+	wing.global_transform = Transform3D(_wf_b, _wf_p)
 
 ## Après une chute (remi 25 déc.) : plus de relevage, on réapparaît debout sur la planche arrêtée, wing en
 ## main et en drapeau. Border fait repartir.
@@ -1141,7 +1182,9 @@ func _visuals(dt: float) -> void:
 		wxf = Transform3D(rb, pv - rb * pv + low) * wxf
 	if wing != null:
 		wing.visible = true
-		if st == Windsurfer.S.WATER or st == Windsurfer.S.FALL:
+		if st == Windsurfer.S.FALL and w._cr_on:
+			_wing_fall(dt)
+		elif st == Windsurfer.S.WATER or st == Windsurfer.S.FALL:
 			# wing posée sur l'eau, sous le vent, en drapeau
 			var k := smoothstep(0.0, 0.6, w.fall_t) if st == Windsurfer.S.FALL else 1.0 - rise
 			var lay_b := hb.inverse() * Basis(Vector3.UP, -s * 0.9)   # toile à plat
@@ -1163,7 +1206,7 @@ func _visuals(dt: float) -> void:
 		w.rider.transform = Transform3D(rr, rc - rr * rc) * w.rider.transform
 	w.rider.visible = Settings.get_q("rider")
 	if st == Windsurfer.S.FALL:
-		w.rider.set_fall(w.fall_kind, w.fall_t)
+		w.rider.set_fall(w.fall_kind, w.fall_t * Windsurfer.CR_POSE_K)
 	elif st == Windsurfer.S.WATER and rise < 0.05:
 		w.rider.set_fall("back", 1.0)
 	else:

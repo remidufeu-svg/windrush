@@ -63,6 +63,7 @@ var _absorb := 0.0  # tangage de la planche (rad) que la jambe arrière amortit
 var _ha := Vector3.ZERO
 var _hb := Vector3.ZERO
 var _fall_kind := ""
+var fall_limbs := {}         # chute : bassin, buste, mains et pieds donnés par la physique (fall_body.gd)
 var _fall_t := 0.0
 # Mèches de cheveux animées (ressort piloté par le vent apparent).
 const HAIR_N := 92
@@ -344,6 +345,11 @@ func set_fall(kind: String, t: float) -> void:
 		_solve()
 
 
+## Bassin et axe du buste affichés en ce moment (repère du rider) : point de départ d'une chute.
+func fall_body() -> Array:
+	return [_body.transform * _pelvis_mi.position, (_body.transform.basis * _torso_mi.basis.y).normalized()]
+
+
 func head_global() -> Vector3:
 	var p := _head_mi.transform * HEAD_CENTER
 	p = _body.transform * p
@@ -449,31 +455,18 @@ func _solve() -> void:
 			ff = dangle.lerp(ff, kf)
 			flat_f = kf
 			fdir_f = Vector3(-s * 0.3, -0.6, -0.7).normalized().lerp(fdir_f, kf).normalized()
-		"catapult":
-			var e := t
-			var m := Vector3(-s * 0.75, 0.0, -0.66).normalized()
-			var pivot := (fh + bh) * 0.5
-			var ang := 3.9 * smoothstep(0.0, 0.85, e)
-			var rb := Basis(m.cross(up).normalized(), ang)
-			var drop := m * (0.9 * e) + Vector3(0.0, -1.75 * e * e, 0.0)
-			body_xf = Transform3D(rb, pivot + drop - rb * pivot)
-			var rel := smoothstep(0.55, 0.8, e)
-			var sc0 := pelvis + tup * TORSO
-			fh = fh.lerp(sc0 + m * 0.35 + up * 0.45 + Vector3(0.0, 0.0, -0.15), rel)
-			bh = bh.lerp(sc0 + m * 0.35 + up * 0.45 + Vector3(0.0, 0.0, 0.15), rel)
 		"crash":
-			# saut raté : corps libre (déplacé et tourné par Windsurfer._crash_update). Il lâche le
-			# wishbone, bras écartés, jambes qui pendent à demi fléchies et battent dans l'eau.
-			var rel := smoothstep(0.0, 0.08, t)
-			var sc0 := pelvis + Vector3.UP * TORSO
-			tup = tup.lerp(Vector3(0.0, 1.0, -0.12).normalized(), rel).normalized()
-			fh = fh.lerp(sc0 + Vector3(-s * 0.18, -0.05, -0.5), rel)
-			bh = bh.lerp(sc0 + Vector3(s * 0.18, -0.05, 0.5), rel)
-			var kick := sin(t * 14.0) * 0.12
-			ff = ff.lerp(pelvis + Vector3(-s * 0.12, -0.72, -0.2 + kick), rel)
-			bf = bf.lerp(pelvis + Vector3(s * 0.12, -0.7, 0.22 - kick), rel)
-			flat_f = 1.0 - rel
-			flat_b = 1.0 - rel
+			# corps libre (fall_body.gd) : la physique donne le bassin, le buste, les mains et les pieds
+			flat_f = 0.0
+			flat_b = 0.0
+			if not fall_limbs.is_empty():
+				var l: Array = fall_limbs["l"]
+				pelvis = fall_limbs["pelvis"]
+				tup = fall_limbs["up"]
+				fh = l[0]
+				bh = l[1]
+				ff = l[2]
+				bf = l[3]
 		"back":
 			var e := t
 			var wdir := Vector3(s, 0.0, 0.2).normalized()

@@ -562,6 +562,10 @@ func set_fall(kind: String, t: float) -> void:
 		_sm_dt = 0.0
 
 
+func fall_body() -> Array:
+	return [_sm_pel, _sm_tup.normalized()] if _sm_init and _sm_tup.length() > 0.5 else super.fall_body()
+
+
 func head_global() -> Vector3:
 	if not _ready_m:
 		return super.head_global()
@@ -1391,6 +1395,9 @@ func _drive() -> void:
 
 	# --- mains : prises sur le wishbone (elles y glissent, données par le gréement) --------------
 	var grip: Array[Vector3] = [_fh, _bh]
+	var ragdoll := not on_board and not fall_limbs.is_empty()
+	if ragdoll:
+		grip = [fall_limbs["l"][0], fall_limbs["l"][1]]
 	var boom_g: Array[Vector3] = [_fh, _bh]
 	var boom_ax := _fh - _bh          # vers l'avant du wishbone (main avant)
 	var boom_w := smoothstep(0.12, 0.3, boom_ax.length())   # mains trop proches (mât) : pas d'axe
@@ -1468,6 +1475,9 @@ func _drive() -> void:
 		# chute : pose du Rider procédural (vol, plongeon), membres résolus pareil ensuite
 		pelvis = _rx(_pelvis_mi).origin
 		tup = _rx(_torso_mi).basis.y.normalized()
+		if ragdoll:
+			pelvis = fall_limbs["pelvis"]
+			tup = fall_limbs["up"]
 	if on_board and _kf_fwd != 0.0:
 		tup = tup.rotated(Vector3.RIGHT, -_kf_fwd).normalized()
 	var tup0 := tup
@@ -1577,7 +1587,7 @@ func _drive() -> void:
 		var r1 := _spring_v(_sm_pel, _sm_pel_v, pelvis, wp, _sm_dt)
 		_sm_pel = r1[0]
 		_sm_pel_v = r1[1]
-		var r2 := _spring_v(_sm_tup, _sm_tup_v, tup, SM_TORSO * (1.6 if not on_board else 1.0), _sm_dt)
+		var r2 := _spring_v(_sm_tup, _sm_tup_v, tup, 20.0 if ragdoll else SM_TORSO * (1.6 if not on_board else 1.0), _sm_dt)
 		_sm_tup = r2[0]
 		_sm_tup_v = r2[1]
 	pelvis = _sm_pel - Vector3(0.0, _shake_y, 0.0)
