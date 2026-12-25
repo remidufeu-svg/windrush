@@ -633,41 +633,32 @@ func _free_player(pool: Array, start: int) -> Node:
 
 # --- Musique des menus --------------------------------------------------------------
 
-const MUSIC_PATH := "res://assets/music/menu_music.ogg"
-## Premier coup de grosse caisse du morceau (repéré sur la forme d'onde) : la musique
-## démarre là, pas sur l'intro.
-const MUSIC_BEAT_S := 33.5
+## Morceaux de chaque mode : scripts/audio/music_list.gd. Dans les menus ils s'enchaînent ;
+## dans un mode, un morceau est tiré au départ de la manche et tourne en boucle.
 ## Volume du bus Musique (dB), réglable : Sfx.set_music_db().
 var music_db := -2.0
 var _music: AudioStreamPlayer = null
-## Musique du STORM CHALLENGE (OLLiGAN - High End Narcissism, deux passages énergiques de
-## 16 mesures enchaînés en boucle) : seule musique jouée en jeu, pendant la manche.
-const STORM_MUSIC_PATH := "res://assets/music/storm_music.ogg"
+## STORM CHALLENGE, pendant la manche.
 const STORM_MUSIC_DB := -5.0
 var _storm: AudioStreamPlayer = null
 var _storm_gain := 0.0
-var storm_music_force := false
-## Musique des courses (Race) et du mode Vitesse : Ben Fox - Midnight Espresso, 32 mesures
-## pleines (113 BPM) en boucle.
-const RACE_MUSIC_PATH := "res://assets/music/race_music.ogg"
+var storm_music_force := false   # le fil menu peut l'allumer pendant l'intro du challenge
+## Courses (Race) et mode Vitesse.
 const RACE_MUSIC_DB := -6.0
 var _race_mus: AudioStreamPlayer = null
 var _race_gain := 0.0
-## Musique des modes Vague et Freestyle : Ziskoe - Shake It, 32 mesures (127 BPM) en boucle,
-## de la reprise (2:31) jusqu'à la montée qui ramène au drop.
-const WAVE_MUSIC_PATH := "res://assets/music/wave_music.ogg"
+## Modes Vague et Freestyle.
 const WAVE_MUSIC_DB := -6.0
 var _wave_mus: AudioStreamPlayer = null
-var _wave_gain := 0.0   # le fil menu peut l'allumer pendant l'intro du challenge
-## Musique du TIDE BULL CHALLENGE : kawauso - control, 58 mesures (124 BPM) en boucle, du
-## premier drop (0:32) à la fin du dernier (2:25). S'arrête à la fin de la manche.
-const TIDE_MUSIC_PATH := "res://assets/music/tide_music.ogg"
+var _wave_gain := 0.0
+## TIDE BULL CHALLENGE : s'arrête à la fin de la manche.
 const TIDE_MUSIC_DB := -6.0
 var _tide_mus: AudioStreamPlayer = null
 var _tide_gain := 0.0
 var _music_lp: AudioEffectLowPassFilter = null
 var _music_cut := 20000.0
 var _music_gain := 0.0
+var _music_trim := 0.0   # correction de niveau du morceau en cours (dB)
 
 
 func set_music_db(db: float) -> void:
@@ -678,16 +669,7 @@ func set_music_db(db: float) -> void:
 
 
 func _build_music() -> void:
-	var st: AudioStream = null
-	if ResourceLoader.exists(MUSIC_PATH):
-		st = load(MUSIC_PATH) as AudioStream
-	elif FileAccess.file_exists(MUSIC_PATH):
-		st = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(MUSIC_PATH))
-	if st == null:
-		return
-	if st is AudioStreamOggVorbis or st is AudioStreamMP3:
-		st.loop = true
-		st.loop_offset = MUSIC_BEAT_S   # en boucle, on revient sur le beat, pas sur l'intro
+	MusicList.warm()
 	if AudioServer.get_bus_index("Musique") == -1:
 		AudioServer.add_bus()
 		var i := AudioServer.bus_count - 1
@@ -705,32 +687,31 @@ func _build_music() -> void:
 	set_music_db(music_db)
 	_music = AudioStreamPlayer.new()
 	_music.name = "MusiqueMenu"
-	_music.stream = st
 	_music.bus = "Musique"
 	_music.volume_db = -80.0
+	_music.finished.connect(_menu_next)   # fin du morceau : le suivant part aussitôt
 	add_child(_music)
-	_storm = _track_player(STORM_MUSIC_PATH, "MusiqueStorm")
-	_race_mus = _track_player(RACE_MUSIC_PATH, "MusiqueCourse")
-	_wave_mus = _track_player(WAVE_MUSIC_PATH, "MusiqueVague")
-	_tide_mus = _track_player(TIDE_MUSIC_PATH, "MusiqueTideBull")
+	_storm = _track_player("storm", "MusiqueStorm")
+	_race_mus = _track_player("race", "MusiqueCourse")
+	_wave_mus = _track_player("wave", "MusiqueVague")
+	_tide_mus = _track_player("tide", "MusiqueTideBull")
 
 
-func _track_player(path: String, nm: String) -> AudioStreamPlayer:
-	var ss: AudioStream = null
-	if ResourceLoader.exists(path):
-		ss = load(path) as AudioStream
-	elif FileAccess.file_exists(path):
-		ss = AudioStreamOggVorbis.load_from_file(ProjectSettings.globalize_path(path))
-	if ss == null:
-		return null
-	if ss is AudioStreamOggVorbis or ss is AudioStreamMP3:
-		ss.loop = true
-		ss.loop_offset = 0.0
+func _menu_next() -> void:
+	var tr := MusicList.next("menu", false)
+	if tr.is_empty():
+		return
+	_music.stream = tr["stream"]
+	_music_trim = tr["db"]
+	_music.play(tr["start"])
+
+
+func _track_player(mode: String, nm: String) -> AudioStreamPlayer:
 	var p := AudioStreamPlayer.new()
 	p.name = nm
-	p.stream = ss
 	p.bus = "Musique"
 	p.volume_db = -80.0
+	p.set_meta("mode", mode)
 	add_child(p)
 	return p
 
@@ -741,7 +722,11 @@ func _track_fade(p: AudioStreamPlayer, g: float, on: bool, base_db: float, dt: f
 		return 0.0
 	var tg := 1.0 if on else 0.0
 	if on and not p.playing:
-		p.play(0.0)
+		var tr := MusicList.next(str(p.get_meta("mode")), true)
+		if tr.is_empty():
+			return 0.0
+		p.stream = tr["stream"]
+		p.play(tr["start"])
 		g = maxf(g, 0.6)
 	g = move_toward(g, tg, dt / (0.5 if tg > g else 2.5))
 	p.volume_db = base_db + linear_to_db(maxf(g, 0.0001))
@@ -879,15 +864,17 @@ func _music_update(dt: float) -> void:
 		# chargement joue déjà la musique, on la reprend au même endroit, sans coupure
 		var lp: AudioStreamPlayer = LoadingScreen.take_music()
 		if lp != null:
+			_music.stream = lp.stream
+			_music_trim = lp.get_meta("trim", 0.0)
 			_music.play(lp.get_playback_position())
 			_music_gain = 1.0
 			lp.queue_free()
 		else:
-			_music.play(MUSIC_BEAT_S)
+			_menu_next()
 			_music_gain = maxf(_music_gain, 0.85)
 	_music_gain = move_toward(_music_gain, gain, dt / (0.3 if gain > _music_gain else 2.0))
 	_home_k = move_toward(_home_k, 1.0 if home else 0.0, dt / 1.2)
-	_music.volume_db = linear_to_db(maxf(_music_gain, 0.0001))
+	_music.volume_db = _music_trim + linear_to_db(maxf(_music_gain, 0.0001))
 	# la musique domine : l'ambiance (mer, vent) passe loin derrière dans les menus
 	var ai := AudioServer.get_bus_index("Ambiance")
 	if ai != -1:

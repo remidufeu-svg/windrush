@@ -163,7 +163,7 @@ func _process(dt: float) -> void:
 			if g > 0.02:
 				s += "%s:%.2f " % [n.replace("_loop", ""), g]
 		if sfx._music:
-			s += "| music %.2f cut %d storm %.2f race %.2f wave %.2f tide %.2f " % [sfx._music_gain, int(sfx._music_cut), sfx._storm_gain, sfx._race_gain, sfx._wave_gain, sfx._tide_gain]
+			s += "| music %.2f cut %d storm %.2f race %.2f wave %.2f tide %.2f %s " % [sfx._music_gain, int(sfx._music_cut), sfx._storm_gain, sfx._race_gain, sfx._wave_gain, sfx._tide_gain, _files()]
 		print(s + "| lp %d duck %.1f" % [int(sfx._wind_lp.cutoff_hz if sfx._wind_lp else -1), sfx._duck])
 	if sfx._breath_cd > 0.0 and _once("breath_seen_%d" % int(sfx._breath_cd * 0)):
 		print("BREATH at t=%.1f cd %.1f" % [t, sfx._breath_cd])
@@ -174,3 +174,14 @@ func _process(dt: float) -> void:
 			w.save_to_wav("/tmp/mix_test.wav")
 			print("saved")
 		get_tree().quit()
+
+
+## Morceaux en cours de lecture (voir MusicList).
+func _files() -> String:
+	var out := []
+	for p in [sfx._music, sfx._storm, sfx._race_mus, sfx._wave_mus, sfx._tide_mus]:
+		if p.playing:
+			for key in MusicList._cache:
+				if MusicList._cache[key] == p.stream:
+					out.append(key)
+	return str(out)
