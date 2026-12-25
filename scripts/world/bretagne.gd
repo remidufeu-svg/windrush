@@ -82,6 +82,27 @@ const MARKS := {"danger_isole": 0, "cardinale_nord": 1, "cardinale_est": 2, "car
 const DEPLACE := {Vector2(-109.2, -121.1): Vector2(-150.0, -128.0), Vector2(-680.0, -304.0): Vector2(-694.0, -330.0),
 	Vector2(-888.0, 104.0): Vector2(-878.0, 130.0)}
 
+## Bouées spéciales ajoutées à celles du plan (remi, 25 déc.), coordonnées monde : elles délimitent des
+## zones existantes. Toujours des bouées flottantes, à garder hors des chenaux et à plus de 2,5 m de fond.
+const SPECIALES := [
+	# la réserve (complète les trois du plan)
+	Vector2(-2215.0, -40.0), Vector2(-2165.0, -150.0), Vector2(-1900.0, -150.0), Vector2(-1900.0, 60.0), Vector2(-2165.0, 75.0),
+	# l'épave : quatre coins, l'axe du tremplin (nord-sud) reste libre
+	Vector2(-1690.0, -1160.0), Vector2(-1510.0, -1160.0), Vector2(-1690.0, -934.0), Vector2(-1510.0, -934.0),
+	# les bouchots
+	Vector2(1870.0, 705.0), Vector2(2050.0, 695.0), Vector2(2240.0, 705.0), Vector2(1870.0, 905.0),
+	# le parc à huîtres, entre les deux passes
+	Vector2(284.0, 945.0),
+	# zone de baignade de la grande plage
+	Vector2(1124.0, 1010.0), Vector2(1356.0, 1008.0),
+	# parc éolien : milieu des côtés
+	Vector2(1425.0, -1210.0), Vector2(1895.0, -1060.0), Vector2(1565.0, -850.0), Vector2(1085.0, -1090.0),
+	# le fort
+	Vector2(540.0, -1110.0), Vector2(672.0, -1230.0), Vector2(810.0, -1110.0),
+	# bouée de mesure au large
+	Vector2(-150.0, -1380.0),
+]
+
 ## Balisage IALA A : Vector4(x, z, marque, variante), comme porz.gd. Variante selon la profondeur :
 ## perche sous 4,5 m, petite bouée jusqu'à 11 m, grosse bouée au-delà.
 static func beacons() -> Array:
@@ -97,11 +118,13 @@ static func beacons() -> Array:
 		if m == 7:
 			v = 1
 		elif m == 8:
-			v = mini(v, 1)
+			v = 1   # la perche ne flotte pas, or la spéciale est toujours une bouée
 		out.append(Vector4(p.x, p.y, m, v))
 	# parc éolien : quatre bouées spéciales autour des six machines
 	for q: Vector2 in [Vector2(1050.0, -1210.0), Vector2(1800.0, -1210.0), Vector2(1940.0, -850.0), Vector2(1190.0, -850.0)]:
 		out.append(Vector4(q.x, q.y, 8, 2))
+	for q: Vector2 in SPECIALES:
+		out.append(Vector4(q.x, q.y, 8, 2 if -height(q.x, q.y) >= 11.0 else 1))
 	return out
 
 ## Éoliennes du plan : [position, phase des pales].
