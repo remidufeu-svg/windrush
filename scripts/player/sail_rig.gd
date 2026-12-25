@@ -483,7 +483,7 @@ func hand_targets(side: float) -> Dictionary:
 ## Tronçon du vrai tube de wishbone autour du point p (global) : n points globaux, de la tête
 ## vers l'arrière, sur +/- half mètres. Les mains s'enroulent sur ce tracé (remi 22 déc. : la
 ## main avant, posée sur l'arrondi, suivait une droite tangente et restait ouverte / tordue).
-func tube_near(p: Vector3, half := 0.10, n := 9) -> PackedVector3Array:
+func tube_near(p: Vector3, half := 0.22, n := 19) -> PackedVector3Array:
 	var best := INF
 	var bs := 0.0
 	var bsg := 1.0
