@@ -221,7 +221,7 @@ func _home_prebuild() -> void:
 	await home.setup_async(self, step)
 
 func _home_warmup() -> void:
-	if home == null or not _home_wanted() or _menu_demo:
+	if (HOME_3D and home == null) or not _home_wanted() or _menu_demo:
 		return
 	_menu_demo_start()
 	for i in 4:
