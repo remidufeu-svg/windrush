@@ -348,33 +348,6 @@ func menu_orbit(dt: float) -> void:
 	look_at(Vector3(120.0, 4.0, -300.0), Vector3.UP)
 	fov = 60.0
 
-## Gros plan fixe sur une pièce du matériel (scène de réglage).
-var _focus_t := Vector3.ZERO
-var _focus_d := 8.0
-var _focus_yaw := 0.6
-func focus_orbit(f: Dictionary, dt: float) -> void:
-	var tgt: Vector3 = f.get("target", Vector3.ZERO)
-	var dist: float = f.get("dist", 8.0)
-	var pitch: float = f.get("pitch", 0.15)
-	if _focus_t == Vector3.ZERO:
-		_focus_t = tgt
-		_focus_d = dist
-	var k := 1.0 - exp(-3.0 * dt)
-	_focus_t = _focus_t.lerp(tgt, k)
-	_focus_d = lerpf(_focus_d, dist, k)
-	# plan fixe (pas de rotation automatique) : angle donné par la scène, rotation seulement
-	# au clic droit
-	if f.has("yaw"):
-		_focus_yaw = lerp_angle(_focus_yaw, float(f["yaw"]), k)
-	var yaw := _focus_yaw + orbit.x
-	var el := clampf(pitch + orbit.y * 0.8, -0.3, 1.2)
-	var off := Vector3(sin(yaw) * cos(el), sin(el), cos(yaw) * cos(el)) * _focus_d
-	var p := _focus_t + off
-	p.y = maxf(p.y, _focus_t.y - 0.6)
-	global_position = p
-	look_at(_focus_t, Vector3.UP)
-	fov = lerpf(fov, 50.0, k)
-
 func follow(dt: float) -> void:
 	if player == null:
 		return

@@ -301,7 +301,7 @@ func _apply_design() -> void:
 	if design.is_empty():
 		design = SailDesign.player()
 	accent = SailDesign.color_of(design.get("acc"))
-	SailDesign.apply(_mat_sail, design, size_text)
+	SailDesign.apply(_mat_sail, design, "%.1f" % area_m2)
 	var sl := SailDesign.color_of(design.get("sleeve"))
 	if _mat_sleeve != null:
 		_mat_sleeve.set_shader_parameter("albedo", Color(sl.r, sl.g, sl.b, 1.0))
@@ -311,7 +311,7 @@ func _apply_design() -> void:
 	_paint_spars()
 	_color_battens()
 	if _bake_mat != null:
-		SailDesign.apply(_bake_mat, design, size_text)
+		SailDesign.apply(_bake_mat, design, "%.1f" % area_m2)
 		_bake_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
@@ -1444,7 +1444,7 @@ func sail_texture() -> Texture2D:
 		cr.material = _bake_mat
 		_bake_vp.add_child(cr)
 		add_child(_bake_vp)
-		SailDesign.apply(_bake_mat, design, size_text)
+		SailDesign.apply(_bake_mat, design, "%.1f" % area_m2)
 	return _bake_vp.get_texture()
 
 
