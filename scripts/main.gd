@@ -23,10 +23,8 @@ var hud: Hud
 var menu: GameMenu
 var forecast: ForecastPanel
 var debug_menu: DebugMenu
-var stage: SetupStage
 var setup_panel: SetupPanel
 var _setup_from := "menu"   # menu ou pause
-var _focus := ""
 var post: Control
 var post_mat: ShaderMaterial
 var photo: PhotoMode
@@ -342,11 +340,6 @@ func _build() -> void:
 	add_child(dolphins)
 	dolphins.setup(self)
 
-	await _step(0.5, "Plage d'équipement")
-	stage = SetupStage.new()
-	add_child(stage)
-	stage.setup(self)
-
 	await _step(0.58, "Planche, voile et planchiste")
 	player = Windsurfer.new()
 	add_child(player)
@@ -477,7 +470,6 @@ func _build() -> void:
 	ui_layer.add_child(setup_panel)
 	setup_panel.set_estimator(_estimate_gear)
 	setup_panel.set_forecast_source(_forecast_rows)
-	setup_panel.focus_part.connect(func(p: String) -> void: _focus = p)
 	setup_panel.done.connect(_setup_done)
 	setup_panel.back.connect(_setup_back)
 	setup_panel.shop.connect(_setup_to_shop)
@@ -1111,8 +1103,6 @@ func _open_setup() -> void:
 	menu.hide_all()
 	hud.visible = false
 	player.visible = false
-	_focus = ""
-	camera._focus_t = Vector3.ZERO   # rack_centre_a : le zoom repart du plan d'ensemble
 	_setup_beach(_setup_from != "pause")
 	# MY RACK propre à chaque sport (windsurf, windfoil, wingfoil) ; la planche de foil n'est prise
 	# que pour le windfoil, et rendue dès qu'on ouvre le matériel d'un autre sport
@@ -1123,20 +1113,8 @@ func _open_setup() -> void:
 			_foil_restore()
 	setup_panel.set_rack(_setup_home and _setup_from == "menu")
 	setup_panel.set_sport(_sport())
-	stage.sport = _sport()   # setup_vue_d : wingfoil monté (wing, planche, foil)
-	# MY RACK (19 déc.) : plus de scène ni de trépieds, la scène d'accueil floutée derrière le panneau,
-	# comme CUSTOM ; le rider de l'accueil reste visible
-	if setup_panel.uses_stage():
-		stage.rebuild()
-		stage.visible = true
-		if _setup_on_beach and home != null:
-			home.call("_tag_layers", stage)
-		_setup_backdrop(SETUP_BLUE and _setup_on_beach and home != null and home.get("coast") == null)
-	else:
-		stage.visible = false
-		if _setup_on_beach and home != null:
-			home.call("set_actors_visible", true)
-		_setup_backdrop(false)
+	if _setup_on_beach and home != null:
+		home.call("set_actors_visible", true)
 	camera.h_offset = 0.0
 	setup_panel.set_context("", 0.0, "foil" if ((_setup_prev_mode == "race" and race.format == "foil") or (_sport() == "windfoil" and _setup_prev_mode != "menu")) else "")
 	setup_panel.set_go_label("VALIDER" if _setup_home else "NAVIGUER")
@@ -1203,16 +1181,11 @@ func open_launch(sig: String) -> void:
 	paused = false
 	_open_setup()
 	_setup_from = "launch"
-	stage.sail_lock = _launch_sail
-	stage.rebuild()
-	if _setup_on_beach and home != null:
-		home.call("_tag_layers", stage)
 	setup_panel.set_context(title + "  ·  " + Terrain.map_name().to_upper(), _launch_sail, board_lock)
 
 func _run_launch() -> void:
 	var sig := _launch
 	_launch = ""
-	stage.sail_lock = 0.0
 	match sig:
 		"start_free":
 			start_free(_launch_level)
@@ -1230,7 +1203,6 @@ func _run_launch() -> void:
 func _launch_cancel() -> void:
 	_launch = ""
 	_foil_restore()
-	stage.sail_lock = 0.0
 	weather.storm = 0.0
 	waves.shore_on = Settings.get_q("shore_waves")
 	waves.chop = 1.0
@@ -1335,7 +1307,6 @@ func _menu_demo_start() -> void:
 	_pmark("accueil: debut")
 	_menu_demo = true
 	_menu_sea(true)
-	stage.visible = false
 	var sp := free_spawn()
 	player.respawn(sp)
 	player.vf = 0.0
@@ -1486,88 +1457,17 @@ func _menu_camera(_shot: int, dt: float) -> void:
 	camera.fov = home.cam_fov
 	camera.h_offset = 0.0
 
-## Matériel sur la plage de l'accueil (remi 17 déc.) : la planche sur ses tréteaux est posée
-## sur le sable de la crique de l'accueil (même lieu, même ciel et même mer plate) ; le
-## planchiste et le matériel de l'accueil sont masqués. Depuis la pause, on garde l'ancien lieu.
+## Matériel ouvert depuis le menu : la scène d'accueil continue derrière (fond de MY RACK). Depuis la
+## pause, c'est le jeu figé. TON MATÉRIEL a son propre studio 3D (scripts/ui/gear_stage.gd).
 var _setup_on_beach := false
-const SETUP_SEA_LOCAL := Vector3(3.0, 0.0, -9.0)   # setup_vue_d : MY SETUP devant la caméra de l'accueil bouée
-const SETUP_BEACH_LOCAL := Vector2(0.9, 0.6)   # x, z dans le repère de l'accueil (planchiste à l'origine)
-
-## setup_bleu_a (remi 22 déc.) : MY SETUP depuis l'accueil = fond bleu dégradé (comme CUSTOM) à la place de
-## la mer et de la bouée, et le matériel monté plus gros. false = ancienne vue (mer + bouée, taille 1).
-const SETUP_BLUE := true
-const SETUP_STAGE_SCALE := 1.3
-const SETUP_BLUE_SHADER := """shader_type spatial;
-render_mode unshaded, fog_disabled, depth_draw_opaque, cull_disabled;
-void fragment() {
-	// rack_centre_a : même dégradé radial que le fond des autres menus (menu.gd _home_blue, setup_bg.gd blue_tex)
-	float t = length(UV - vec2(0.4, 0.5)) / length(vec2(0.6, 0.5));
-	vec3 c0 = vec3(0.2, 0.34, 0.54);
-	vec3 c1 = vec3(0.07, 0.16, 0.32);
-	vec3 c2 = vec3(0.03, 0.08, 0.19);
-	vec3 c = t < 0.6 ? mix(c0, c1, t / 0.6) : mix(c1, c2, clamp((t - 0.6) / 0.4, 0.0, 1.0));
-	ALBEDO = pow(c, vec3(2.2));
-}
-"""
-var _setup_blue: MeshInstance3D = null
-
-func _setup_backdrop(on: bool) -> void:
-	if on:
-		if _setup_blue == null:
-			_setup_blue = MeshInstance3D.new()
-			var q := QuadMesh.new()
-			q.size = Vector2(60.0, 36.0)
-			_setup_blue.mesh = q
-			var sh := Shader.new()
-			sh.code = SETUP_BLUE_SHADER
-			var mat := ShaderMaterial.new()
-			mat.shader = sh
-			_setup_blue.material_override = mat
-			_setup_blue.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			_setup_blue.position = Vector3(0.0, 0.0, -14.0)
-			camera.add_child(_setup_blue)
-		_setup_blue.visible = true
-		ocean.visible = false
-		stage.scale = Vector3.ONE * SETUP_STAGE_SCALE
-		stage.set_studio(true)
-	else:
-		if _setup_blue != null and _setup_blue.visible:
-			_setup_blue.visible = false
-			ocean.visible = Settings.q.get("dbg_ocean", true)
-		stage.scale = Vector3.ONE
-		stage.set_studio(false)
 
 func _setup_beach(on: bool) -> void:
-	if not on:
-		if _setup_on_beach:
-			_setup_on_beach = false
-			_setup_backdrop(false)
-			stage.floating = false
-			stage.restore_spot()
-			if home != null:
-				home.call("set_actors_visible", true)
-		return
-	if not _menu_demo:
+	if on and not _menu_demo:
 		_menu_demo_start()
-	if home == null:
-		return
-	if home.get("coast") == null:
-		# setup_vue_d : accueil "bouée", le matériel monté est posé devant la caméra, au-dessus de l'eau
-		_setup_on_beach = true
-		stage.floating = true
-		stage.move_to(home.to_global(SETUP_SEA_LOCAL))
-		return
-	_setup_on_beach = true
-	home.call("set_actors_visible", false)
-	var gh: float = home.coast.call("ground_h", SETUP_BEACH_LOCAL.x, SETUP_BEACH_LOCAL.y)
-	var wp: Vector3 = home.to_global(Vector3(SETUP_BEACH_LOCAL.x, gh, SETUP_BEACH_LOCAL.y))
-	stage.move_to(wp)
-	home.call("_tag_layers", stage)
+	_setup_on_beach = on and home != null
 
 func _close_setup() -> void:
 	setup_panel.visible = false
-	stage.visible = false
-	_setup_backdrop(false)
 	_setup_beach(false)
 	camera.h_offset = 0.0
 	camera.orbit = Vector2.ZERO
@@ -1979,9 +1879,6 @@ func _on_died(reason: String) -> void:
 func _on_setting_changed(key: String) -> void:
 	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "rider_kg", "boom_h", "foil_cm2"]:
 		player.apply_gear()
-		stage.rebuild()
-		if _setup_on_beach and home != null:
-			home.call("_tag_layers", stage)
 		return
 	if key == "ai_free" and mode == "free" and not storm and not nazare and not disc.is_active():
 		if bool(Settings.q.get("ai_free", true)):
@@ -2362,12 +2259,6 @@ func _process(delta: float) -> void:
 		if _setup_on_beach:
 			_menu_scene(dt)
 		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-3.0 * dt))
-		# rack_centre_a (remi 23 déc.) : MY SETUP = le matériel au centre, la caméra zoome sur la pièce
-		# choisie (aileron, planche, voile, réglages fins), comme au début
-		if setup_panel.visible and setup_panel.uses_stage() and stage.visible:
-			var fd: Dictionary = stage.focus(_focus)
-			fd["dist"] = float(fd.get("dist", 5.6)) * stage.scale.x
-			camera.focus_orbit(fd, dt)
 	else:
 		if not paused and tuto_hold:
 			tuto.update(dt)

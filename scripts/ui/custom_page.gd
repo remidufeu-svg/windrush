@@ -11,6 +11,7 @@ const SailDesign := preload("res://scripts/player/sail_design.gd")
 const Custom := preload("res://scripts/core/custom.gd")
 const SH_THUMB := preload("res://shaders/sail_thumb.gdshader")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const RIDER_PATH := "res://scripts/ui/custom_rider.gd"
 const BOARD_PATH := "res://scripts/ui/custom_board.gd"   # onglet PLANCHE (fil planche de vague)
 const FOIL_PATH := "res://scripts/ui/custom_foil.gd"
@@ -100,14 +101,16 @@ func build(s: float) -> void:
 	var col := VBoxContainer.new()
 	col.anchor_top = 0.0
 	col.anchor_bottom = 1.0
-	col.offset_left = _p(90)
-	col.offset_right = _p(90) + _p(660)
-	col.offset_top = _p(56)
+	col.offset_left = _p(110)
+	col.offset_right = _p(110) + _p(660)
+	col.offset_top = _p(BackArrow.CONTENT_Y)
 	col.offset_bottom = -_p(48)
 	col.add_theme_constant_override("separation", roundi(_p(18)))
 	add_child(col)
 	_title_lbl = _label("CUSTOM", "HeaderLabel")
-	col.add_child(_title_lbl)
+	BackArrow.place_title(_title_lbl, _s)
+	add_child(_title_lbl)
+	BackArrow.attach(self, _s, func() -> void: back.emit())
 	if not _adv_loaded:
 		_adv_loaded = true
 		advanced = bool(Custom.get_v("ui", "advanced", false))
@@ -283,14 +286,6 @@ func build(s: float) -> void:
 	# bascule BASIQUE / AVANCÉ sous les onglets, pour tous
 	col.add_child(modes)
 	col.move_child(modes, tabs.get_index() + 1)
-
-	var back_btn := Button.new()
-	back_btn.text = "Retour"
-	back_btn.theme_type_variation = "BigButton"
-	back_btn.custom_minimum_size = Vector2(_p(220), _p(50))
-	back_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	back_btn.pressed.connect(func() -> void: back.emit())
-	col.add_child(back_btn)
 
 	_set_tab(_tab if _tab_ids.has(_tab) else 0)
 	_set_sub(_sub)

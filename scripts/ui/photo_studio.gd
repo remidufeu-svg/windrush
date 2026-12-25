@@ -8,6 +8,7 @@ extends Control
 signal closed
 
 const WingRig := preload("res://scripts/player/wing_rig.gd")
+const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const CUSTOM_FILE := "user://studio_photo.cfg"
 
 # --- Catalogue -------------------------------------------------------------------------------
@@ -491,7 +492,14 @@ func _build_panel() -> void:
 	title.text = "STUDIO PHOTO"
 	title.add_theme_font_override("font", UITheme.font_title())
 	title.add_theme_font_size_override("font_size", int(_p(40)))
-	outer.add_child(title)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", roundi(_p(BackArrow.GAP)))
+	outer.add_child(head)
+	var back := BackArrow.new()
+	back.sc = _s
+	back.pressed.connect(close)
+	head.add_child(back)
+	head.add_child(title)
 	var sc := ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -571,12 +579,6 @@ func _build_panel() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(10)))
 	outer.add_child(row)
-	var back := Button.new()
-	back.text = "RETOUR"
-	back.theme_type_variation = "BigButton"
-	back.custom_minimum_size = Vector2(_p(150), _p(52))
-	back.pressed.connect(close)
-	row.add_child(back)
 	var fit := Button.new()
 	fit.text = "CADRER"
 	fit.theme_type_variation = "BigButton"

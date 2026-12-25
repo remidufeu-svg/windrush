@@ -11,6 +11,7 @@ signal back
 const Proto := preload("res://scripts/net/net_proto.gd")
 const Custom := preload("res://scripts/core/custom.gd")
 const LobbyStage := preload("res://scripts/ui/lobby_stage.gd")
+const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 
 ## niveaux de Weather.LEVELS jouables à plusieurs : 3 (13 nds) à 6 (30 nds)
 const LEVEL_FIRST := 3
@@ -32,6 +33,7 @@ var directory: Node
 var _s := 1.0
 var _box: VBoxContainer
 var _scroll: ScrollContainer
+var _title: Label
 var _stage: Control
 var _name_edit: LineEdit
 var _ip_edit: LineEdit
@@ -87,7 +89,7 @@ func build(p_menu: Control, s: float) -> void:
 	_scroll.anchor_bottom = 1.0
 	_scroll.offset_left = _p(110)
 	_scroll.offset_right = _p(110) + _p(560)
-	_scroll.offset_top = _p(60)
+	_scroll.offset_top = _p(BackArrow.CONTENT_Y)
 	_scroll.offset_bottom = -_p(60)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
@@ -97,6 +99,10 @@ func build(p_menu: Control, s: float) -> void:
 	_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	_box.add_theme_constant_override("separation", roundi(_p(8)))
 	_scroll.add_child(_box)
+	_title = menu.call("_label", "", "HeaderLabel")
+	BackArrow.place_title(_title, _s)
+	add_child(_title)
+	BackArrow.attach(self, _s, _back_step)
 	refresh()
 
 ## Appelé à l'ouverture de la page.
@@ -223,7 +229,7 @@ func _name_row(keep_name: String) -> void:
 
 # --- accueil multijoueur --------------------------------------------------------------------------
 func _build_home(keep_name: String, keep_ip: String) -> void:
-	_box.add_child(menu.call("_label", "MULTIJOUEUR", "HeaderLabel"))
+	_title.text = "MULTIJOUEUR"
 	_name_row(keep_name)
 	if _quick_t >= 0.0:
 		_box.add_child(_line("Recherche d'un lobby...", true))
@@ -252,8 +258,6 @@ func _build_home(keep_name: String, keep_ip: String) -> void:
 	row2.add_child(_ip_edit)
 	row2.add_child(_btn("Rejoindre", _join_ip))
 	_box.add_child(row2)
-	_box.add_child(menu.call("_spacer", 6))
-	_box.add_child(_btn("Retour", _back))
 
 func _lobby_row(d: Dictionary) -> Control:
 	var open: bool = directory.joinable(d)
@@ -282,7 +286,7 @@ func _lobby_row(d: Dictionary) -> Control:
 
 # --- création d'un lobby --------------------------------------------------------------------------
 func _build_create(keep_name: String) -> void:
-	_box.add_child(menu.call("_label", "CRÉER UN LOBBY", "HeaderLabel"))
+	_title.text = "CRÉER UN LOBBY"
 	_box.add_child(_line("Choisissez les réglages, ou laissez le hasard faire.", true))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(10)))
@@ -326,13 +330,6 @@ func _build_create(keep_name: String) -> void:
 			_cc[k] = r[k]
 		refresh()))
 	_box.add_child(_btn("Créer le lobby", _create, "AccentButton"))
-	_box.add_child(menu.call("_spacer", 6))
-	_box.add_child(_btn("Retour", func() -> void:
-		_view = "home"
-		_status = ""
-		if directory != null:
-			directory.start()
-		refresh()))
 
 # --- salle d'attente ------------------------------------------------------------------------------
 func _is_leader() -> bool:
@@ -355,7 +352,7 @@ func _next_wind(deg: float) -> float:
 func _build_lobby() -> void:
 	var c: Dictionary = net.cfg
 	var title := str(c.get("name", ""))
-	_box.add_child(menu.call("_label", title.to_upper() if title != "" else tr("LOBBY"), "HeaderLabel"))
+	_title.text = title.to_upper() if title != "" else tr("LOBBY")
 	var vis := tr("Privé") if bool(c.get("private", false)) else tr("Public")
 	_box.add_child(_line("%s  ·  %d/%d" % [vis, net.peers.size(), int(c.get("max", 8))], true))
 	if int(net.role) == 1:
@@ -511,6 +508,17 @@ func _leave() -> void:
 	if directory != null:
 		directory.start()
 	refresh()
+
+## Flèche retour : la création d'un lobby revient à la liste, le reste à l'accueil.
+func _back_step() -> void:
+	if _view == "create" and net != null and not net.is_active():
+		_view = "home"
+		_status = ""
+		if directory != null:
+			directory.start()
+		refresh()
+	else:
+		_back()
 
 func _back() -> void:
 	close()

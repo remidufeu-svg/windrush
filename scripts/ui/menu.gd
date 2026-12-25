@@ -101,6 +101,7 @@ const CUSTOM_BLUE := true
 ## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a). Le SURF SHOP garde son illustration par-dessus.
 const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
+const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 ## Pages qui prennent ce fond (SHOP le dessine lui-même, CUSTOM attend l'image de remi).
 const SETUP_BG_PAGES := [Page.SETTINGS, Page.MODES, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS, Page.WEIGHT, Page.SPORT, Page.NET, Page.PARTY]
 var _setup_bg: Control
@@ -482,11 +483,6 @@ func _make_races() -> Control:
 		row.add_child(c)
 		_race_cards.append(c)
 		_race_card_ids.append(str(r[0]))
-	_race_step1.add_child(_spacer(16))
-	var back1 := _button("Retour", func() -> void: _show(Page.SPORT))
-	back1.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	back1.custom_minimum_size.x = _p(260)
-	_race_step1.add_child(back1)
 	var w2 := VBoxContainer.new()
 	w2.add_theme_constant_override("separation", roundi(_p(8)))
 	w2.custom_minimum_size = Vector2(width, 0)
@@ -554,12 +550,10 @@ func _make_races() -> Control:
 	acts.add_theme_constant_override("separation", roundi(_p(14)))
 	acts.alignment = BoxContainer.ALIGNMENT_END
 	w2.add_child(acts)
-	var back := _button("Retour", func() -> void: _race_back())
-	back.custom_minimum_size.x = _p(260)
-	acts.add_child(back)
 	_race_go = _button("Lancer", func() -> void: _start_race_format(_race_fmt_pick), "AccentButton")
 	_race_go.custom_minimum_size.x = _p(320)
 	acts.add_child(_race_go)
+	BackArrow.attach(root, _s, _race_back)
 	return root
 
 var _race_head: Label
@@ -574,10 +568,10 @@ var _race_fmt_pick := ""
 func _race_pick_format(fmt: String) -> void:
 	ScreenTransition.run(_race_set_step.bind(fmt), {"light": true})
 
-## RETOUR de l'étape 2 : planche à voile = retour au choix du format ; windfoil et wingfoil n'ont
+## RETOUR. Étape 1 : page du sport. Étape 2 : planche à voile = retour au choix du format ; windfoil et wingfoil n'ont
 ## qu'une course (Foil Race), retour à la page du sport.
 func _race_back() -> void:
-	if sport == "windsurf":
+	if sport == "windsurf" and _race_fmt_pick != "":
 		_race_set_step("")
 	else:
 		_show(Page.SPORT)
@@ -759,9 +753,9 @@ func _make_free() -> Control:
 	v.add_child(_spacer(28))   # etapes_b : joueurs choisis dans TYPE DE PARTIE
 	var acts := HBoxContainer.new()
 	acts.add_theme_constant_override("separation", roundi(_p(10)))
-	acts.add_child(_button("Retour", func() -> void: _show(Page.SPORT)))
 	acts.add_child(_button("Suivant : matériel", _emit.bind("start_free"), "AccentButton"))
 	v.add_child(acts)
+	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
 	return root
 
 func _start_race_format(fmt: String) -> void:
@@ -880,7 +874,7 @@ func _make_modes() -> Control:
 		c.chosen.connect(_pick_sport.bind(str(sp[0])))
 		row.add_child(c)
 		_cards.append(c)
-	_pin_back(root, _button("Retour", func() -> void: _show(Page.MAIN)))
+	BackArrow.attach(root, _s, func() -> void: _show(Page.MAIN))
 	return root
 
 ## Accueil : choisit le sport sans quitter la page (la carte s'allume), JOUER ouvre ses modes.
@@ -934,7 +928,7 @@ func _make_sport() -> Control:
 	_sport_row.add_theme_constant_override("separation", roundi(_p(CARD_GAP)))
 	_sport_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(_sport_row)
-	_pin_back(root, _button("Retour", func() -> void: _show(Page.PARTY)))
+	BackArrow.attach(root, _s, func() -> void: _show(Page.PARTY))
 	_sport_refresh()
 	return root
 
@@ -983,23 +977,12 @@ func _sport_refresh() -> void:
 
 var _map_sport_cards: Array = []
 
-## retour_bas_a : RETOUR fixé en bas à gauche (maquettes) ; le contenu reste centré à l'écran.
-func _pin_back(root: Control, b: Button) -> void:
-	b.anchor_left = 0.0
-	b.anchor_right = 0.0
-	b.anchor_top = 1.0
-	b.anchor_bottom = 1.0
-	b.offset_left = _p(110)
-	b.offset_right = _p(110) + b.custom_minimum_size.x
-	b.offset_bottom = -_p(64)
-	b.offset_top = b.offset_bottom - b.custom_minimum_size.y
-	root.add_child(b)
-
 ## jouer_a (20 déc., maquettes validées) : petit en-tête en haut à gauche des pages du parcours
 ## JOUER (sous-titre bleu 20 px + titre 44 px), le contenu reste centré. Rend le sous-titre.
+## La flèche RETOUR (BackArrow.attach) se place à gauche du titre.
 func _page_head(root: Control, sub: String, title: String) -> Label:
 	var h := VBoxContainer.new()
-	h.position = Vector2(_p(110), _p(58))
+	h.position = Vector2(_p(BackArrow.TITLE_X), _p(50))
 	h.add_theme_constant_override("separation", roundi(_p(2)))
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var s := _label(sub.to_upper())
@@ -1045,7 +1028,7 @@ func _make_party() -> Control:
 	_party_row.add_theme_constant_override("separation", roundi(_p(CARD_GAP)))
 	_party_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(_party_row)
-	_pin_back(root, _button("Retour", _party_back))
+	BackArrow.attach(root, _s, _party_back)
 	_party_refresh()
 	return root
 
@@ -1180,7 +1163,7 @@ func _make_maps() -> Control:
 			c.chosen.connect(_pick_map.bind(str(m[0])))
 		row.add_child(c)
 		_map_cards.append(c)
-	_pin_back(root, _button("Retour", func() -> void: _show(Page.SPORT)))
+	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
 	return root
 
 ## FREE : map choisie -> choix de la météo (après rechargement si la map change).
@@ -1442,12 +1425,14 @@ func _make_settings() -> Control:
 	v.anchor_bottom = 1.0
 	v.offset_left = _p(110)
 	v.offset_right = _p(110) + minf(_p(1560), vpw - _p(220))
-	v.offset_top = _p(72)
+	v.offset_top = _p(BackArrow.CONTENT_Y)
 	v.offset_bottom = -_p(64)
 	v.add_theme_constant_override("separation", roundi(_p(12)))
 	root.add_child(v)
-	v.add_child(_label("RÉGLAGES", "HeaderLabel"))
-	v.add_child(_spacer(26))
+	var ttl := _label("RÉGLAGES", "HeaderLabel")
+	BackArrow.place_title(ttl, _s)
+	root.add_child(ttl)
+	BackArrow.attach(root, _s, _close_settings)
 	var body := HBoxContainer.new()
 	body.add_theme_constant_override("separation", roundi(_p(80)))
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1476,7 +1461,7 @@ func _make_settings() -> Control:
 	stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# hauteur sûre même si le parent n'a pas encore sa taille : le contenu défile dedans
 	var vph := get_viewport_rect().size.y if is_inside_tree() else 1080.0
-	stack.custom_minimum_size = Vector2(0, maxf(_p(300), vph - _p(72) - _p(64) - _p(170)))
+	stack.custom_minimum_size = Vector2(0, maxf(_p(300), vph - _p(BackArrow.CONTENT_Y) - _p(64)))
 	body.add_child(stack)
 	for t in SET_TABS:
 		var sc := ScrollContainer.new()
@@ -1501,8 +1486,6 @@ func _make_settings() -> Control:
 			"son": _tab_son(col)
 		col.add_child(_spacer(12))
 	_set_tab_show(_set_tab)
-	v.add_child(_spacer(6))
-	v.add_child(_button("Retour", _close_settings))
 	return root
 
 func _set_tab_show(i: int) -> void:

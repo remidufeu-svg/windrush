@@ -121,6 +121,7 @@ func refresh() -> void:
 	for c in get_children():
 		if c is _Tag:
 			c.queue_redraw()
+	queue_redraw()
 
 
 func _spec(kind: String, model: String, sel: bool) -> String:
@@ -338,6 +339,44 @@ func _screen(p: Vector3) -> Vector2:
 	return _cam.unproject_position(p)
 
 
+## Fond de l'objet équipé (remi 25 déc. : plus de cadre au trait) : panneau penché sans contour, lumière qui
+## monte du bas et se perd vers le haut, halo bleu doux derrière l'objet. Le survol en donne une version légère.
+## Dessiné sur l'atelier lui-même, donc derrière la vue 3D : l'objet garde ses vraies couleurs.
+func _draw() -> void:
+	for t in _tiles:
+		var tag: _Tag = t.tag
+		var a: float = 1.0 if tag.selected else 0.35 * tag._hot
+		if a <= 0.0 or tag.size.y < 10.0:
+			continue
+		var c := tag.position + Vector2(tag.size.x * 0.5, tag.foot * 0.52)
+		var h := Vector2(tag.size.x * 1.7, tag.foot * 1.5)
+		draw_texture_rect(_halo_tex(), Rect2(c - h * 0.5, h), false, Color(0.42, 0.68, 1.0, 0.5 * a))
+		# élargi autour du nom, et décalé pour que le bas du panneau penché reste centré sur le texte
+		var k := _p(26)
+		var g := _p(6.0 if t.kind == "board" else 22.0)
+		var r := Rect2(tag.position + Vector2(k * 0.33 - g, 0.0), tag.size + Vector2(g * 2.0, _p(4)))
+		var top := Color(1, 1, 1, 0.0)
+		var bot := Color(1, 1, 1, 0.17 * a)
+		draw_polygon(ShopStyle.para(r, k), PackedColorArray([top, top, bot, bot]))
+
+
+static var _halo: GradientTexture2D
+
+static func _halo_tex() -> GradientTexture2D:
+	if _halo == null:
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.35, 0.7, 1.0])
+		g.colors = PackedColorArray([Color(1, 1, 1, 0.8), Color(1, 1, 1, 0.42), Color(1, 1, 1, 0.1), Color(1, 1, 1, 0.0)])
+		_halo = GradientTexture2D.new()
+		_halo.gradient = g
+		_halo.fill = GradientTexture2D.FILL_RADIAL
+		_halo.fill_from = Vector2(0.5, 0.5)
+		_halo.fill_to = Vector2(1.0, 0.5)
+		_halo.width = 128
+		_halo.height = 128
+	return _halo
+
+
 ## Échelle de l'objet pour tenir dans sa rangée, et point bas dans son repère.
 func _fit(t: Dictionary) -> void:
 	var pivot: Node3D = t.pivot
@@ -375,6 +414,7 @@ func _place_tag(t: Dictionary) -> void:
 	tag.size = Vector2(wpx, foot.y - top.y + _p(84))
 	tag.foot = foot.y - top.y + _p(8)
 	tag.queue_redraw()
+	queue_redraw()
 	var b: Button = t.btn
 	if b != null:
 		b.size = b.get_combined_minimum_size()
@@ -431,17 +471,12 @@ class _Tag extends Button:
 		if n != _hot:
 			_hot = n
 			queue_redraw()
+			(get_parent() as Control).queue_redraw()
 
 	func _draw() -> void:
 		var w := size.x
 		var y := foot + 8.0 * sc
-		# rack_rangees_a : fond clair + contour blanc 2 px sur l'objet équipé, voile léger au survol
-		var box := Rect2(Vector2.ZERO, size)
-		if selected:
-			draw_rect(box, Color(1, 1, 1, 0.1))
-			draw_rect(box.grow(-1.0), Color.WHITE, false, 2.0)
-		elif _hot > 0.0:
-			draw_rect(box, Color(1, 1, 1, 0.05 * _hot))
+		# le fond de l'objet équipé ou survolé est dessiné derrière la vue 3D (RackWorkshop._draw)
 		var ink := Color.WHITE if selected else Color(1, 1, 1, 0.55 + 0.45 * _hot)
 		# socle : parallélogramme penché, blanc si équipé
 		var k := 8.0 * sc
@@ -454,4 +489,4 @@ class _Tag extends Button:
 		UITheme.text(self, UITheme.font_num(), Vector2(w * 0.5, y + 24.0 * sc), title, int(21.0 * sc), ink, 0)
 		UITheme.text(self, UITheme.font_caps(2), Vector2(w * 0.5, y + 42.0 * sc), spec, int(14.0 * sc), Color(1, 1, 1, 0.62 if not selected else 0.85), 0)
 		if selected:
-			UITheme.text(self, UITheme.font_caps(2), Vector2(w * 0.5, y + 62.0 * sc), tr("ÉQUIPÉE"), int(13.0 * sc), UITheme.TURQ, 0)
+			UITheme.text(self, UITheme.font_caps(2), Vector2(w * 0.5, y + 62.0 * sc), tr("ÉQUIPÉE"), int(13.0 * sc), Color(0.62, 0.82, 1.0), 0)

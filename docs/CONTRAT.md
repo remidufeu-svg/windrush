@@ -103,13 +103,14 @@ Matériel (gear) :
 Interface :
 - `Hud.update_data` reçoit aussi `power` (-1 sous-toilé .. 0 bien toilé .. +1 sur-toilé),
   `power_label` (« Sous-toilé », « Bien toilé », « Sur-toilé »), `spinout` (bool), `chatter` (0..1).
-- `class_name SetupPanel extends Control` : écran de réglage par-dessus la scène 3D en gros plan
-  (le côté gauche de l'écran reste libre pour la 3D). Contrôles : taille de voile, bordure (curseur
-  « Molle → Dure »), aileron, pied de mât (curseur « Arrière → Avant »), plus le vent actuel.
-  Lit `set_estimator(c: Callable)` : `c.call()` renvoie `{"plane_min_kts", "top_speed_kts", "control"
-  (0..1), "power" (-1..1), "power_label", "upwind" (0..1), "early_planing" (0..1)}` ; à rafraîchir
-  après chaque changement. Signaux `focus_part(name: String)` ("sail", "outhaul", "fin", "mastfoot")
-  quand on touche un réglage, `done` (aller naviguer), `back`.
+- `class_name SetupPanel extends Control` : coquille de l'écran matériel. MON RACK (`set_rack(true)`,
+  l'atelier) ou TON MATÉRIEL (`GearPage`), reconstruit à chaque ouverture. Lit
+  `set_estimator(c: Callable)` : `c.call()` renvoie `{"plane_min_kts", "top_speed_kts", "control"
+  (0..1), "power" (-1..1), "power_label", "upwind" (0..1), "early_planing" (0..1)}` ; relu après
+  chaque changement. Signaux `done` (aller naviguer), `back`.
+- `GearPage` (scripts/ui/gear_page.gd) : pièces, modèles, tailles, réglages fins (GRÉEMENT et JIBE),
+  puissance et prévisions. Les pièces d'interface sont dans `gear_widgets.gd`, les images des modèles
+  dans `gear_thumbs.gd`.
 - `GameMenu` : bouton « Matériel » dans le menu principal et dans la pause, signal `open_setup`.
 
 ## Module son et régate
@@ -131,10 +132,10 @@ Interface :
 
 ## Scène de réglage et plein écran (ajout du 08/12, assemblé par main)
 
-- `SetupStage` (scripts/world/setup_stage.gd) : planche sur tréteaux devant le club, gréement monté,
-  nez au vent, voile qui faseille avec le vent réel. `rebuild()` après chaque réglage, `tick(dt)`,
-  `focus(part) -> {target, dist, pitch}` pour "sail", "outhaul", "fin", "mastfoot" ou "" (vue d'ensemble).
-- `CameraRig.focus_orbit(f, dt)` : gros plan qui tourne lentement, orbite à la souris (clic droit).
-  `main` décale la vue à gauche (`h_offset`) car le `SetupPanel` occupe la moitié droite.
+- Studio 3D (scripts/ui/gear_stage.gd) : le matériel du joueur dans son propre `SubViewport`, avec sa
+  lumière (la météo du jeu ne le touche pas). `rebuild()` après un réglage, `set_focus(part)` pour
+  "sail", "board", "fin", "foil", "boom", "outhaul", "mastfoot" ou "" (tout), `set_jibe_pose(p)` pour
+  la pose en courbe, `set_free_rect(r)` pour la zone laissée libre par les panneaux. Le rendu 3D du jeu
+  est coupé (`disable_3d`) tant que la page est ouverte.
 - `main.mode` vaut aussi "setup". Échap = retour (menu ou pause), « Valider » = reprendre ou partir en mode libre.
 - `Settings.q.fullscreen` (vrai par défaut), F11 ou Alt+Entrée. L'interface suit `UITheme.ui_scale` (hauteur / 900).
