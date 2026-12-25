@@ -24,7 +24,7 @@ const PG_BRETAGNE := preload("res://scripts/world/bretagne.gd")
 static var PG = PG_PORZ
 static var _br := false
 const MAP_CFG := "user://map.cfg"
-const MAP_NAMES := {"dakala": "Dakala", "hookoka": "Hookoka", "porz_gwenn": "Port Gwen", "bretagne": "Bretagne"}
+const MAP_NAMES := {"dakala": "Dakala", "hookoka": "Hookoka", "porz_gwenn": "Port Gwen (ancienne)", "bretagne": "Port Gwen"}   # noms affichés (remi 25 déc.) ; « bretagne » reste l'identifiant
 ## Map par défaut (démarrage, accueil, sauvegarde absente ou périmée, modes à map imposée).
 const DEFAULT_MAP := "bretagne"
 ## Maps visibles mais verrouillées (cadenas dans le menu) : futures extensions.

@@ -643,6 +643,9 @@ func _clamp_center(c: Vector2, z: float) -> Vector2:
 	var half := size / (2.0 * z)
 	var lo := _map_rect.position + half
 	var hi := _map_rect.end - half
+	if _chart_on():
+		# marge en bas : la mer intérieure et le port peuvent remonter au-dessus des prévisions
+		hi.y += (_prophet_h() + 40.0 * _s) / z
 	return Vector2(clampf(c.x, lo.x, maxf(lo.x, hi.x)), clampf(c.y, lo.y, maxf(lo.y, hi.y)))
 
 func _zoom_at(p: Vector2, factor: float) -> void:
@@ -850,6 +853,12 @@ func _paint_land(ci: CanvasItem) -> void:
 		# Port Gwen (remi 14 déc.) : vraie vue du ciel en fond de carte
 		var a := _to_px(PORZ_RECT.position)
 		ci.draw_texture_rect(_porz_tex, Rect2(a, PORZ_RECT.size * _view_z()), false)
+		# sous le bord sud, la terre continue : dernière ligne de l'image étirée
+		var by := a.y + PORZ_RECT.size.y * _view_z()
+		if _chart_on() and by < size.y:
+			var ts := _porz_tex.get_size()
+			ci.draw_texture_rect_region(_porz_tex, Rect2(a.x, by - 1.0, PORZ_RECT.size.x * _view_z(), size.y - by + 2.0),
+				Rect2(0.0, ts.y - 1.0, ts.x, 1.0))
 		if _chart_on() and _cam_z > CHUNK_Z_MIN:
 			_paint_chunks(ci)
 		return
@@ -1390,19 +1399,27 @@ func _paint_legend(ci: CanvasItem, e: float) -> void:
 	UITheme.arrow(ci, np, Vector2(0, -1), 22.0 * _s, 6.0 * _s, col)
 	_wtext(ci, UITheme.font_bold(), np + Vector2(14.0 * _s, 6.0 * _s), "N", _fs(16), a)
 
+const PROPHET_TITLE_H := 46.0
+const PROPHET_HEAD_H := 30.0
+const PROPHET_ROW_H := 36.0
+const PROPHET_PAD := 18.0
+const PROPHET_FOOT_H := 4.0
+
+func _prophet_h() -> float:
+	return (PROPHET_TITLE_H + PROPHET_HEAD_H + PROPHET_ROW_H * ROWS.size() + PROPHET_FOOT_H + PROPHET_PAD) * _s
+
 ## Bas gauche : prévisions WindProphet.
 func _paint_prophet(ci: CanvasItem, e: float) -> void:
 	if _rows.is_empty():
 		return
 	var m := 40.0 * _s
-	var pad := 18.0 * _s
+	var pad := PROPHET_PAD * _s
 	var w := minf(size.x * 0.5, 820.0 * _s)
 	_label_w = 118.0 * _s
-	_head_h = 30.0 * _s
-	_row_h = 36.0 * _s
-	var title_h := 46.0 * _s
-	var foot_h := 4.0 * _s
-	var h := title_h + _head_h + _row_h * ROWS.size() + foot_h + pad
+	_head_h = PROPHET_HEAD_H * _s
+	_row_h = PROPHET_ROW_H * _s
+	var title_h := PROPHET_TITLE_H * _s
+	var h := _prophet_h()
 	_wp_r = Rect2(Vector2(m, size.y - m - h + 80.0 * _s * (1.0 - e)), Vector2(w, h))
 	var a := e
 	_soft_box(ci, _wp_r, a)
