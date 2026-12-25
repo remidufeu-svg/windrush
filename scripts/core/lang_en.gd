@@ -11,6 +11,23 @@ const D := {
 	"Studio mode": "Studio mode",
 	# atelier MY RACK (19 déc.)
 	"CUSTOMISER": "CUSTOMIZE",
+	# fiche détail (SURF SHOP et MY RACK)
+	"SURFACE": "AREA",
+	"SURFACES": "AREAS",
+	"EFFET": "EFFECT",
+	"-25 % FINS PERDUS": "-25% FINS LOST",
+	"TOUT": "ALL",
+	"Aile polyvalente en 1750 et 2000 cm² : décollage facile, stable. Offerte au départ.": "All-round wing in 1750 and 2000 cm²: easy takeoff, stable. Included at the start.",
+	"Ailes de vitesse en 1250 et 1450 cm² : décollage tardif, très rapides, pour la brise.": "Speed wings in 1250 and 1450 cm²: late takeoff, very fast, for strong wind.",
+	"Aile polyvalente en 1900 et 2400 cm² : décolle tôt, facile. Offerte au départ.": "All-round wing in 1900 and 2400 cm²: early takeoff, easy. Included at the start.",
+	"Ailes de vitesse en 1100 et 1500 cm² : nerveuses, pour la brise, décollage tardif.": "Speed wings in 1100 and 1500 cm²: lively, for strong wind, late takeoff.",
+	"La wing polyvalente en 4, 5 et 6 m². Offerte au départ.": "The all-round wing in 4, 5 and 6 m². Included at the start.",
+	"Les extrêmes en 3 et 7 m² : petite wing de brise forte, très grande wing de petit temps.": "The extremes in 3 and 7 m²: a small wing for strong wind, a very large one for light wind.",
+	"Planche de wingfoil en 85, 105 et 125 L. Offerte au départ.": "Wingfoil board in 85, 105 and 125 L. Included at the start.",
+	"Casque d'impact : réduit d'un quart la perte de FINS après une catapulte.": "Impact helmet: cuts the FINS lost after a catapult by a quarter.",
+	"Gilet d'impact : réduit d'un quart la perte de FINS après une catapulte, et flotte.": "Impact vest: cuts the FINS lost after a catapult by a quarter, and floats.",
+	"Casquette trucker collector, écusson brodé WINDRUSH lovers. Purement pour le style.": "Collector trucker cap with an embroidered WINDRUSH lovers patch. Purely for style.",
+	"Lunettes de soleil PAOLO : monture acétate, verres miroir. Cinq montures, cinq verres.": "PAOLO sunglasses: acetate frame, mirrored lenses. Five frames, five lenses.",
 	"Ton matériel, à personnaliser": "Your gear, ready to customize",
 	"Debug": "Debug",
 	# passe du 19 déc. (Ciné Studio v2, SURF SHOP, succès, descriptions)
