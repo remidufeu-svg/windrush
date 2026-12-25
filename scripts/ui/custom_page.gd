@@ -1,6 +1,6 @@
 extends Control
-## Page CUSTOM de l'accueil (menu.gd, Page.CUSTOM) : personnalisation du joueur.
-## Onglets VOILE (motif, couleurs, gréement, détails, numéro) et RIDER (scripts/ui/custom_rider.gd,
+## Personnalisation d'un seul objet, ou du rider (menu.gd, Page.CUSTOM) : ouverte depuis l'atelier de CUSTOM
+## (rack_workshop.gd) par set_space. Espaces VOILE (motif, couleurs, gréement, détails, numéro) et RIDER (scripts/ui/custom_rider.gd,
 ## ajouté seulement s'il existe). Chaque choix est sauvé tout de suite (Custom, section "sail") ;
 ## le gréement du joueur et l'aperçu 3D à droite suivent en direct.
 ## Pas de class_name : const CustomPage = preload("res://scripts/ui/custom_page.gd").
@@ -16,11 +16,13 @@ const RIDER_PATH := "res://scripts/ui/custom_rider.gd"
 const BOARD_PATH := "res://scripts/ui/custom_board.gd"   # onglet PLANCHE (fil planche de vague)
 const FOIL_PATH := "res://scripts/ui/custom_foil.gd"
 const DECK_PATH := "res://scripts/ui/custom_deck.gd"     # onglet PLANCHE (slalom et freeride)
-## Espaces de MY RACK des planches de slalom et freeride : id -> modèle. Un seul onglet (6) pour les trois.
+## Espaces des planches de slalom et freeride : id -> modèle. Un seul onglet (6) pour les trois.
 const DECK_TABS := {6: "slalom", 7: "rocket", 8: "bernard"}
 const BOOM_PATH := "res://scripts/ui/custom_boom.gd"     # onglet WISHBONE (objet à part de la voile)
-## Espaces de MY RACK des wishbones : id -> modèle. Un seul onglet (9) pour les trois.
+## Espaces des wishbones : id -> modèle. Un seul onglet (9) pour les trois.
 const BOOM_TABS := {9: "alu", 10: "carbon", 11: "pro"}
+## Espaces des planches de foil : id -> section de FoilDesign. Un seul onglet (2) pour les deux.
+const FOIL_TABS := {2: "foil", 12: "wingfoil"}
 const SHOP_PATH := "res://scripts/ui/custom_shop.gd"     # onglet BOUTIQUE (niveau, FINS, achats) # BOUTIQUE
 const Shop := preload("res://scripts/core/shop.gd")
 const WING_PATH := "res://scripts/ui/custom_wing.gd"     # onglet WING (wing SHOTSAIL du mode WINGFOIL)
@@ -32,10 +34,8 @@ var _tab_ids: Array[int] = []
 var _foil: Control
 var _foil_prev: Control
 var _sub := 0            # voile : 0 couleurs, 1 gréement, 2 détails
-var _tab_btns: Array[Button] = []
-var _tabs_box: Control     # rangée d'onglets (cachée dans l'espace de personnalisation)
 var _title_lbl: Label
-var _space := -1           # >= 0 : espace de personnalisation d'un objet de MY RACK (un seul onglet, sans barre)
+var _space := 0            # espace ouvert (voir set_space)
 var _sub_btns: Array[Button] = []
 var _mode_btns: Array[Button] = []
 var _sail_subs: Control
@@ -72,7 +72,6 @@ func build(s: float) -> void:
 		c.queue_free()
 	_s = s
 	_d = SailDesign.player()
-	_tab_btns.clear()
 	_tab_ids.clear()
 	_foil = null
 	_foil_prev = null
@@ -119,10 +118,6 @@ func build(s: float) -> void:
 		_adv_loaded = true
 		advanced = bool(Custom.get_v("ui", "advanced", false))
 	_mode_btns.clear()
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", roundi(_p(18)))
-	col.add_child(tabs)
-	_tabs_box = tabs
 	var modes := HBoxContainer.new()
 	modes.add_theme_constant_override("separation", roundi(_p(16)))
 	for i in 2:
@@ -130,31 +125,23 @@ func build(s: float) -> void:
 		_mode_btns.append(_toggle(modes, ["Basique", "Avancé"][i], func() -> void: _set_advanced(on)))
 	var shop_ok := false   # la boutique est la page SURF SHOP (surf_shop.gd)
 	if shop_ok:
-		_tab_btns.append(_toggle(tabs, "Boutique", func() -> void: _set_tab(5), "BigButton"))
 		_tab_ids.append(5)
-	_tab_btns.append(_toggle(tabs, "Voile", func() -> void: _set_tab(0), "BigButton"))
 	_tab_ids.append(0)
 	var rider_ok := ResourceLoader.exists(RIDER_PATH)
 	if rider_ok:
-		_tab_btns.append(_toggle(tabs, "Rider", func() -> void: _set_tab(1), "BigButton"))
 		_tab_ids.append(1)
 	var foil_ok := ResourceLoader.exists(FOIL_PATH)
 	if foil_ok:
-		_tab_btns.append(_toggle(tabs, "Foil", func() -> void: _set_tab(2), "BigButton"))
 		_tab_ids.append(2)
 	var board_ok := ResourceLoader.exists(BOARD_PATH)
 	if board_ok:
-		_tab_btns.append(_toggle(tabs, "Wave", func() -> void: _set_tab(3), "BigButton"))
 		_tab_ids.append(3)
 	var deck_ok := ResourceLoader.exists(DECK_PATH)
 	if deck_ok:
-		_tab_btns.append(_toggle(tabs, "Planche", func() -> void: _set_tab(6), "BigButton"))
 		_tab_ids.append(6)
-	_tab_btns.append(_toggle(tabs, "Wishbone", func() -> void: _set_tab(9), "BigButton"))
 	_tab_ids.append(9)
 	var wing_ok := ResourceLoader.exists(WING_PATH)
 	if wing_ok:
-		_tab_btns.append(_toggle(tabs, "Wing", func() -> void: _set_tab(4), "BigButton"))
 		_tab_ids.append(4)
 
 	# --- VOILE ---
@@ -295,9 +282,9 @@ func build(s: float) -> void:
 			_shop.call("build", s)
 			col.add_child(_shop)
 
-	# bascule BASIQUE / AVANCÉ sous les onglets, pour tous
+	# bascule BASIQUE / AVANCÉ en haut, pour tous
 	col.add_child(modes)
-	col.move_child(modes, tabs.get_index() + 1)
+	col.move_child(modes, 0)
 
 	_set_tab(_tab if _tab_ids.has(_tab) else 0)
 	_set_sub(_sub)
@@ -339,18 +326,20 @@ func _walk_adv(n: Node) -> void:
 		_walk_adv(c)
 
 
-## Espace de personnalisation (remi 19 déc.) : depuis un objet de MY RACK (bouton CUSTOMISER), la page
-## n'est plus une barre d'onglets mais l'espace d'un seul objet. tab = id d'onglet (0 voile, 2 foil,
-## 3 planche de vague, 4 wing, 6 à 8 planches de DECK_TABS, 9 à 11 wishbones de BOOM_TABS), -1 = page CUSTOM complète de l'accueil (tous les onglets).
+## Espace d'un seul objet de l'atelier (bouton CUSTOMISER) ou du rider. tab : 0 voile, 1 rider, 2 et 12 planches
+## de FOIL_TABS, 3 planche de vague, 4 wing, 6 à 8 planches de DECK_TABS, 9 à 11 wishbones de BOOM_TABS.
 var _space_title := ""
 
 func set_space(tab: int, title: String = "") -> void:
 	_space = tab
 	_space_title = title
-	if _tabs_box == null:
+	if _title_lbl == null:
 		return
-	_tabs_box.visible = tab < 0
-	_title_lbl.text = "CUSTOM" if tab < 0 else tr("CUSTOMISER") + "  ·  " + title
+	_title_lbl.text = "CUSTOM" + ("  ·  " + title if title != "" else "")
+	if FOIL_TABS.has(tab):
+		if _foil != null:
+			_foil.call("set_space", FOIL_TABS[tab])
+		tab = 2
 	if _deck != null:
 		_deck.call("set_space", str(DECK_TABS.get(tab, "")))
 	if DECK_TABS.has(tab):
@@ -359,7 +348,7 @@ func set_space(tab: int, title: String = "") -> void:
 		_boom.call("set_space", str(BOOM_TABS.get(tab, "")))
 	if BOOM_TABS.has(tab):
 		tab = 9
-	if tab >= 0 and _tab_ids.has(tab):
+	if _tab_ids.has(tab):
 		_set_tab(tab)
 
 
@@ -495,8 +484,6 @@ func _seg_row(v: VBoxContainer, title: String, key: String, values: Array) -> vo
 
 func _set_tab(i: int) -> void:
 	_tab = i
-	for k in _tab_btns.size():
-		_tab_btns[k].set_pressed_no_signal(_tab_ids[k] == i)
 	_sail_root.visible = i == 0
 	_preview.visible = i == 0 or i == 5
 	if _shop != null:

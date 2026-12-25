@@ -9,7 +9,7 @@ extends Translation
 
 const D := {
 	"Studio mode": "Studio mode",
-	# atelier MY RACK (19 déc.)
+	# atelier de CUSTOM (19 déc.)
 	"CUSTOMISER": "CUSTOMIZE",
 	# wishbones et ailerons vendus à part (25 déc.)
 	"Ailerons": "Fins",
@@ -33,7 +33,7 @@ const D := {
 	"Aluminium, simple et solide.": "Aluminium, simple and tough.",
 	"Carbone tissé, à laquer dans CUSTOM.": "Woven carbon, paint it in CUSTOM.",
 	"Carbone de course : la bordure se règle en navigation.": "Race carbon: adjust the outhaul while sailing.",
-	# fiche détail (SURF SHOP et MY RACK)
+	# fiche détail (SURF SHOP et CUSTOM)
 	"SURFACE": "AREA",
 	"SURFACES": "AREAS",
 	"EFFET": "EFFECT",
@@ -291,7 +291,7 @@ const D := {
 	"Touche : passer": "Press any key to skip",
 	"dont %s FINS de niveau": "incl. %s level FINS",
 	"Vitesse": "Speed",
-	# accueil, MY RACK, pause (18 déc.)
+	# accueil, CUSTOM, pause (18 déc.)
 	"Ton équipement pour la prochaine session": "Your gear for the next session",
 	"Planches possédées": "Owned boards",
 	"Voiles possédées": "Owned sails",

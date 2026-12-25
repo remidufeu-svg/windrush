@@ -78,7 +78,7 @@ var _sport_box: Control      # page SPORT = course, free et waves du sport chois
 var _party_box: Control      # page PARTY = SOLO / MULTI puis LOCAL / EN LIGNE (jouer_a, 20 déc.)
 var _maps_box: Control
 var _shop_box: Control     # page SURF SHOP (surf_shop.gd)
-var _custom_box: Control   # page CUSTOM (custom_page.gd : voile, rider)
+var _custom_box: Control   # personnalisation d'un objet de CUSTOM (custom_page.gd)
 var _map_cards: Array = []
 var _races_box: Control
 var _free_box: Control
@@ -97,7 +97,7 @@ const SETUP_BG_ON := false
 const CUSTOM_SEA := false
 ## home_blue_a : la page CUSTOM prend le fond bleu dégradé + texture carte comme l'accueil (rider et planche devant). false = flou de la pause.
 const CUSTOM_BLUE := true
-## home_blue_a : TOUTES les pages (menus, setup, pause, MY RACK) = fond bleu dégradé + texture carte, plus de scène 3D floue.
+## home_blue_a : TOUTES les pages (menus, setup, pause, CUSTOM) = fond bleu dégradé + texture carte, plus de scène 3D floue.
 ## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a). Le SURF SHOP garde son illustration par-dessus.
 const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
@@ -884,7 +884,7 @@ func _select_sport(id: String) -> void:
 	if _main_box != null and _main_box.has_method("_refresh_sport_cards"):
 		_main_box.call("_refresh_sport_cards")
 
-## Accueil et MY RACK : SURF SHOP (page à part de CUSTOM).
+## Accueil et CUSTOM : SURF SHOP.
 func _open_shop() -> void:
 	_show(Page.SHOP)
 
@@ -1319,7 +1319,7 @@ class _PauseItem extends Button:
 		UITheme.text(self, UITheme.font_title(), Vector2(x, h * 0.8), text, int(h * 0.82), col)
 
 ## Jeu flouté derrière la pause : lecture de l'écran en mip flou, assombrie vers un bleu nuit.
-const BLUR_LOD := 2.4     # flou commun (pause, réglages, SURF SHOP, CUSTOM, MY RACK) : plus petit = plus net
+const BLUR_LOD := 2.4     # flou commun (pause, réglages, SURF SHOP, CUSTOM) : plus petit = plus net
 const BLUR_TINT := 0.55
 const BLUR_ON := true    # remi 20 déc. 16h27 : le jeu tourne flouté derrière toutes les interfaces
 static func make_blur() -> ColorRect:
@@ -2193,28 +2193,14 @@ func _first_button(box: Control) -> Control:
 func _open_settings() -> void:
 	_show(Page.SETTINGS)
 
-## Page CUSTOM (bouton de l'accueil) : voile et planchiste du joueur.
-func _open_custom() -> void:
-	_rack_return = false
-	_ensure_custom()
-	_custom_box.call("set_space", -1)
-	_show(Page.CUSTOM)
-
-## Espace de personnalisation d'un objet de MY RACK : RETOUR revient dans MY RACK (remi 19 déc.).
-var _rack_return := false
-
+## Page.CUSTOM : personnalisation d'un seul objet, choisi dans l'atelier de CUSTOM (setup_panel.gd). RETOUR y revient.
 func _open_custom_space(tab: int, title: String) -> void:
-	_rack_return = true
 	_ensure_custom()
 	_custom_box.call("set_space", tab, title)
 	_show(Page.CUSTOM)
 
 func _custom_back() -> void:
-	if _rack_return:
-		_rack_return = false
-		_open_home_setup()
-	else:
-		_show(Page.MAIN)
+	_open_home_setup()
 
 func _close_settings() -> void:
 	_show(_back_page)

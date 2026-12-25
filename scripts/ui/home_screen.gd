@@ -30,7 +30,7 @@ var _sport_cards: Array = []   # [id, ModeCard]
 const HOME_V1 := false
 
 ## home_mosaic_a (22 déc., remi) : accueil en mosaïque penchée d'un bloc (SURF SHOP en grande tuile,
-## MY RACK, CUSTOM, RÉGLAGES, JOUER). false = accueil précédent (menu de gauche + JOUER).
+## CUSTOM, RÉGLAGES, JOUER). false = accueil précédent (menu de gauche + JOUER).
 const HOME_MOSAIC := true
 ## home_hero_a : rider + planche wave à gauche de la mosaïque (home_hero.gd). false = pas de rider.
 const HOME_HERO := true
@@ -174,7 +174,7 @@ func build(p_menu: Control, s: float) -> Control:
 	col.offset_bottom = _p(4.0 * 70.0) * 0.5
 	col.add_theme_constant_override("separation", 0)
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for d in [["Surf Shop", "_open_shop"], ["My Rack", "_open_home_setup"], ["Custom", "_open_custom"], ["Réglages", "_open_settings"]]:
+	for d in [["Surf Shop", "_open_shop"], ["Custom", "_open_home_setup"], ["Réglages", "_open_settings"]]:
 		var it := _HomeItem.new()
 		it.sc = s
 		it.text = str(d[0]).to_upper()
@@ -323,8 +323,8 @@ const MOS_RIGHT := 150.0      # bord droit de la grille non penchée, depuis le 
 
 var _cont_link: Control
 
-## Grille 6 colonnes x 4 rangées : SURF SHOP (4 x 3), MY RACK / CUSTOM / RÉGLAGES (2 x 1 chacun
-## à droite), JOUER (6 x 1). Rider à gauche (home_hero, phase suivante).
+## Grille 6 colonnes x 4 rangées : SURF SHOP (4 x 3), CUSTOM (2 x 2) et RÉGLAGES (2 x 1)
+## à droite, JOUER (6 x 1). Rider à gauche (home_hero, phase suivante).
 func _build_mosaic(s: float) -> void:
 	# home_hero_a : le rider du CUSTOM debout à gauche, une main sur sa planche wave, idle animé
 	if HOME_BLUE:
@@ -358,11 +358,10 @@ func _build_mosaic(s: float) -> void:
 		# [kind, titre, sous-titre, c0, c1, r0, r1, image]
 		["play", "Jouer", "", 0, 5, 3, 3, ""],
 		["art", "Surf Shop", "Voiles, planches, foils, accessoires", 0, 3, 0, 2, "home_tile_shop"],
-		["art", "My Rack", "", 4, 5, 0, 0, "home_tile_rack"],
-		["art", "Custom", "", 4, 5, 1, 1, "home_tile_custom"],
+		["art", "Custom", "", 4, 5, 0, 1, "home_tile_custom"],
 		["settings", "Réglages", "", 4, 5, 2, 2, ""],
 	]
-	var calls := {"Jouer": "_open_modes", "Surf Shop": "_open_shop", "My Rack": "_open_home_setup", "Custom": "_open_custom", "Réglages": "_open_settings"}
+	var calls := {"Jouer": "_open_modes", "Surf Shop": "_open_shop", "Custom": "_open_home_setup", "Réglages": "_open_settings"}
 	for d in defs:
 		var c0: int = d[3]
 		var c1: int = d[4]

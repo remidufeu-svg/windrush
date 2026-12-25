@@ -75,7 +75,7 @@ static func build(it: Dictionary, holder: Node3D, mine: bool = false, size: floa
 			holder.add_child(mi)
 			return mi
 		"wing":
-			var w: Node3D = WingRigS.build(float(it.area))
+			var w: Node3D = WingRigS.build(float(it.area), WingRigS.saved_palette() if mine else {})
 			holder.add_child(w)
 			return w
 		"helmet", "vest":

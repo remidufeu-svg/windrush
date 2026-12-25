@@ -27,7 +27,6 @@ const BASIC := {"foil": ["deck_a", "logo", "wing"], "wingfoil": ["deck_a", "logo
 var _s := 1.0
 var _sec := "foil"
 var _d: Dictionary = {}
-var _sub_btns: Array[Button] = []
 var _rows_box: VBoxContainer
 var _swatches: Array = []
 var _preview: _BoardPreview
@@ -37,20 +36,7 @@ func build(s: float) -> void:
 	for c in get_children():
 		c.queue_free()
 	_s = s
-	_sub_btns.clear()
 	add_theme_constant_override("separation", roundi(_p(10)))
-	var subs := HBoxContainer.new()
-	subs.add_theme_constant_override("separation", roundi(_p(6)))
-	add_child(subs)
-	for i in 2:
-		var sec: String = ["foil", "wingfoil"][i]
-		var b := Button.new()
-		b.text = ["Windfoil", "Wingfoil"][i]
-		b.toggle_mode = true
-		b.custom_minimum_size = Vector2(0, _p(38))
-		b.pressed.connect(func() -> void: _set_section(sec))
-		subs.add_child(b)
-		_sub_btns.append(b)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -84,14 +70,18 @@ func make_preview() -> Control:
 	return _preview
 
 
+## Planche ouverte depuis l'atelier de CUSTOM : "foil" (windfoil) ou "wingfoil".
+func set_space(sec: String) -> void:
+	if sec != _sec:
+		_set_section(sec)
+
+
 func _p(v: float) -> float:
 	return v * _s
 
 
 func _set_section(sec: String) -> void:
 	_sec = sec
-	for i in _sub_btns.size():
-		_sub_btns[i].set_pressed_no_signal(["foil", "wingfoil"][i] == sec)
 	for c in _rows_box.get_children():
 		c.queue_free()
 	_swatches.clear()

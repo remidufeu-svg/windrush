@@ -1,7 +1,7 @@
 extends VBoxContainer
 ## Onglet WISHBONE de la page CUSTOM (remi 25 déc. : le wishbone est un objet à part de la voile).
 ## Chaque wishbone possédé a ses propres couleurs, sauvées tout de suite (SailDesign.save_boom) ; le gréement
-## du joueur suit en direct. Depuis MY RACK (set_space), un seul wishbone ; depuis CUSTOM, un bouton par modèle.
+## du joueur suit en direct. set_space choisit le wishbone à montrer.
 ## Pas de class_name : chargé par load() depuis custom_page.gd.
 
 const SailDesign := preload("res://scripts/player/sail_design.gd")
@@ -66,7 +66,7 @@ func _button(parent: Control, text: String, cb: Callable) -> Button:
 	return b
 
 
-## Espace d'un wishbone de MY RACK ("" = page CUSTOM : choix parmi les wishbones possédés).
+## Wishbone à montrer ("" : aucun choisi, un bouton par wishbone possédé).
 func set_space(model: String) -> void:
 	_models_box.visible = model == ""
 	var owned: Array = Shop.owned_models("boom_model")

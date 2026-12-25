@@ -2,7 +2,7 @@ extends VBoxContainer
 ## Onglet PLANCHE de la page CUSTOM : couleurs des planches BABOU SLALOM, BABOU STARSHIPS et
 ## BERNARD SLALOM (remi 25 déc.). Pont, carène, pads et patch des straps, sauvés tout de suite
 ## (scripts/player/deck_design.gd) ; les planches déjà en scène suivent en direct.
-## Depuis MY RACK (set_space), une seule planche ; depuis CUSTOM, un bouton par planche possédée.
+## set_space choisit la planche à montrer.
 ## Aperçu 3D à droite : celui de la planche de vague (custom_board.gd).
 ## Pas de class_name : chargé par load() depuis custom_page.gd.
 
@@ -94,7 +94,7 @@ func refresh() -> void:
 	set_model(_model)
 
 
-## Espace d'une planche de MY RACK ("" = page CUSTOM : choix parmi les planches possédées).
+## Planche à montrer ("" : aucune choisie, un bouton par planche possédée).
 func set_space(model: String) -> void:
 	_models_box.visible = model == ""
 	var owned: Array = Shop.owned_models("board_model")
