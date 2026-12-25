@@ -186,12 +186,44 @@ var _rear := false            # vue arrière (touche « derriere » maintenue)
 func surge(a: float) -> void:
 	_surge = clampf(maxf(_surge, a), 0.0, 1.2)
 
-## Réception violente : la caméra est secouée et rebondit plusieurs fois (amorti).
-var _slam := 0.0
-var _slam_t := 0.0
-func slam(a: float) -> void:
-	_slam = clampf(maxf(_slam, a * 0.5), 0.0, 1.2)
-	_slam_t = 0.0
+## Atterrissage (remi 25 déc.) : secousse à chaque saut, windsurf et wing, selon la vitesse de
+## chute au contact. Détecté ici, au passage en l'air -> posé : toute réception compte, ratée ou non.
+const LAND_MIN_AIR := 0.15   # s : en dessous c'est du clapot, pas un saut
+var _land_k := 0.0           # force de la secousse en cours, 0 = aucune
+var _land_t := 0.0
+var _land_ph := 0.0          # phase au hasard : deux réceptions ne se ressemblent pas
+var _air_t := 0.0
+var _air_vy := 0.0           # vitesse verticale en l'air, image d'avant (m/s)
+var _air_y := INF
+
+## Force de la secousse pour une vitesse de chute v (m/s). Sans palier : 3 m/s (petit saut) 0,2 ;
+## 6 m/s (2 m) 0,4 ; 10 m/s (5 m) 0,7 ; 14 m/s (10 m) 0,85 ; tend vers 1,2 même de très haut.
+static func land_force(v: float) -> float:
+	var x := maxf(v, 0.0) * 0.1
+	return 0.12 + 1.1 * x * x / (1.0 + x * x)
+
+func _track_landing(in_air: bool, dt: float) -> void:
+	var y := player.global_position.y
+	if in_air:
+		if _air_y != INF and dt > 0.0:
+			_air_vy = (y - _air_y) / dt
+		_air_y = y
+		_air_t += dt
+		return
+	if _air_t >= LAND_MIN_AIR and not _snap and _air_vy < 0.0:
+		var k := land_force(-_air_vy)
+		# rebond : une petite réception n'efface pas la grosse secousse encore en cours
+		if k > _land_k * exp(-_land_t / _land_tau()):
+			_land_k = k
+			_land_t = 0.0
+			_land_ph = randf() * TAU
+	_air_t = 0.0
+	_air_vy = 0.0
+	_air_y = INF
+
+## Durée : 0,2 s pour un petit saut, 0,35 s pour un très gros (temps d'amortissement).
+func _land_tau() -> float:
+	return 0.15 + 0.17 * _land_k
 
 ## La carène tape une vague de clapot (appelé par Sfx à chaque claquement) : la caméra
 ## encaisse un petit choc sec, plus franc à grande vitesse.
@@ -245,6 +277,10 @@ func reset() -> void:
 	_jolt_v = 0.0
 	_jroll = 0.0
 	_jroll_v = 0.0
+	_land_k = 0.0
+	_air_t = 0.0
+	_air_vy = 0.0
+	_air_y = INF
 
 # --- Vue CINÉ (5) : travelling continu autour du rider, angle qui change lentement, plans qui
 # s'enchaînent sans coupure (large, moyen, près de l'eau, haut). Pour filmer des vidéos verticales.
@@ -407,6 +443,7 @@ func follow(dt: float) -> void:
 	_jibe_k = lerpf(_jibe_k, 1.0 if jibing else 0.0, 1.0 - exp(-(2.5 if jibing else 1.0) * dt))
 	_turn_lag = lerpf(_turn_lag, clampf(player.yaw_rate * float(c3["turn_lag"]), -1.2, 1.2) * (1.0 - _tack_k) * (1.0 - 0.55 * _jibe_k), 1.0 - exp(-2.0 * dt))
 	var in_air := player.state_name() == "air"
+	_track_landing(in_air, dt)
 	_air = lerpf(_air, 1.0 if in_air else 0.0, 1.0 - exp(-(3.0 if in_air else 1.5) * dt))
 	# recul dynamique : on s'éloigne vite au décollage et au waterstart, on revient lentement
 	var stn := player.state_name()
@@ -499,6 +536,8 @@ func follow(dt: float) -> void:
 					lat = maxf(lat, need)
 				else:
 					lat = minf(lat, -need)
+				# écart au vent à pleine vitesse, symétrique d'un bord à l'autre : dégage l'axe du mât
+				lat += float(c.get("wind_fast", 0.0)) * fast * (1.0 if player.side > 0.0 else -1.0)
 				desired = head + fwd_b * (float(c["fwd"]) + float(c["fwd_slow"]) * slow) + side_b * lat \
 						+ Vector3(0, float(c["up"]) + float(c["up_slow"]) * slow + float(c["up_fast"]) * fast, 0)
 				# remi 22 déc. (virement) : la tête fait le tour du mât, la planche tourne : la position
@@ -605,14 +644,22 @@ func follow(dt: float) -> void:
 			_sf_roll = shake_noise.get_noise_2d(t2 * 0.7, 83.0) * sf * kv * 0.004
 		_sf_roll += shake_noise.get_noise_2d(_shake_t * 3.0, 12.0) * stk * 0.004
 	_impulse = maxf(_impulse - dt * 2.5, 0.0)
-	if _slam > 0.01:
-		# rebonds secs et rapides, puis tremblement qui s'éteint
-		_slam_t += dt
-		var env := exp(-_slam_t * 6.5)
-		var b := sin(_slam_t * 16.0) * env * 0.04 * _slam
-		shake += Vector3(sin(_slam_t * 22.0) * 0.015, b - absf(b) * 0.4, cos(_slam_t * 19.0) * 0.01) * _slam * env * 1.2
-		if env < 0.02:
-			_slam = 0.0
+	# atterrissage : la caméra s'écrase puis remonte, et tremble en position et en angle.
+	# POV : même choc, amplitude réduite (les yeux du rider, sinon illisible).
+	var land_rot := Vector3.ZERO
+	if _land_k > 0.0:
+		_land_t += dt
+		var env := exp(-_land_t / _land_tau())
+		if env < 0.01 or tune_free:
+			_land_k = 0.0
+		elif Settings.get_q("camera_shake"):
+			var a := _land_k * float(c["land_shake"]) * (0.45 if mode == 4 else 1.0)
+			var t := _land_t
+			shake.y -= 0.42 * a * exp(-7.0 * t) * sin(13.0 * t)
+			shake += Vector3(sin(71.0 * t + _land_ph), 0.8 * sin(83.0 * t + 2.0 * _land_ph), 0.0) * 0.045 * a * env
+			land_rot = Vector3(sin(77.0 * t + _land_ph), 0.5 * sin(63.0 * t + 1.7 * _land_ph), 0.9 * sin(69.0 * t + 0.6 * _land_ph)) \
+					* deg_to_rad(1.9) * a * env
+			land_rot.x -= deg_to_rad(2.2) * a * exp(-7.0 * t) * sin(13.0 * t)
 	# ressort de la plongée à la réception
 	_dip_v += (-_dip * 90.0 - _dip_v * 11.0) * dt
 	_dip += _dip_v * dt
@@ -626,7 +673,7 @@ func follow(dt: float) -> void:
 	var gp := _pos + shake + Vector3(0, _dip + _jolt * jk, 0)
 	# POV : la caméra ne traverse jamais la voile (en saut la tête colle au gréement) :
 	# repoussée du côté au vent du plan de la voile, attaque immédiate, retour progressif
-	if mode == 4 and "rig" in player and player.rig != null and is_instance_valid(player.rig) and player.rig.has_method("sail_tri"):
+	if mode == 4 and "rig" in player and player.rig != null and is_instance_valid(player.rig) and player.rig.visible and player.rig.has_method("sail_tri"):   # wingfoil : voile cachée, elle ne pousse plus la caméra
 		var tri: PackedVector3Array = player.rig.sail_tri()
 		var sn := (tri[1] - tri[0]).cross(tri[2] - tri[0])
 		if sn.length_squared() > 0.0001:
@@ -736,6 +783,11 @@ func follow(dt: float) -> void:
 		_pov_mp = move_toward(_pov_mp, lerpf(_pov_mp, m_pit, 1.0 - exp(-2.2 * dt)), 0.6 * dt)
 		var want := hb * Basis(Vector3.UP, player.side * deg_to_rad(float(c["yaw"])) + orbit.x + rear_a + 0.6 * _pov_tk * _pov_my) \
 				* Basis(Vector3.RIGHT, deg_to_rad(float(c["pitch"]) + float(c["pitch_fast"]) * smoothstep(6.0, 14.0, player.vh.length())) + orbit.y + _pov_tk * _pov_mp)
+		# horizon redressé (F4, 0 = penché comme la planche) : la tête compense la gîte, comme en vrai.
+		# Rien en saut, en chute ni tête en bas : là le regard reste collé à la planche.
+		var hz := float(c.get("horizon", 0.0)) * (1.0 - _air) * smoothstep(0.3, 0.7, want.y.y)
+		if hz > 0.0 and not falling:
+			want = want * Basis(Vector3.BACK, -atan2(want.x.y, want.y.y) * hz)
 		var qa := Quaternion(_pov_q if _pov_ok else want).normalized()
 		_pov_q = Basis(qa.slerp(Quaternion(want.orthonormalized()), 1.0 - exp(-float(c["smooth"]) * dt)))
 		_pov_ok = true
@@ -761,6 +813,10 @@ func follow(dt: float) -> void:
 	if Settings.get_q("camera_shake"):
 		# le choc de carène fait aussi piquer l'image d'un rien
 		rotate_object_local(Vector3.RIGHT, _jolt * 0.9 * jk)
+	if land_rot != Vector3.ZERO:
+		rotate_object_local(Vector3.RIGHT, land_rot.x)
+		rotate_object_local(Vector3.UP, land_rot.y)
+		rotate_object_local(Vector3.FORWARD, land_rot.z)
 	if mode == 3:
 		rotate_object_local(Vector3.FORWARD, _bank)
 		# caméra fixée sur perche : elle encaisse le clapot (petits coups en tangage)

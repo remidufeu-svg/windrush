@@ -486,6 +486,9 @@ func _fill_cam() -> void:
 	for vw in Tuning.VIEWS:
 		defs.append([vw[1], _view == vw[0], _set_view.bind(vw[0]), true])
 	_button_row(defs)
+	# remi 25 déc. : réglage conseillé à essayer d'un clic, les siens restent de côté
+	var adv := Tuning.cam_on_advice(_view)
+	_button_row([["MES RÉGLAGES", not adv, _use_mine, true], ["CONSEILLÉ", adv, _use_advice, true]])
 	_small("La vue du jeu s'affiche en direct derrière le panneau (H pour le masquer). Les valeurs en blanc diffèrent du code.")
 	var vals := Tuning.cam_of(_view)
 	for p in Tuning.cam_params(_view):
@@ -625,6 +628,21 @@ func _set_view(m: int) -> void:
 	_view = m
 	camera.set("mode", m)
 	camera.set("_snap", true)
+	_fill()
+
+
+func _use_advice() -> void:
+	if not Tuning.cam_on_advice(_view):
+		Tuning.cam_advise(_view)
+		_changed()
+		_msg("Réglage conseillé : les tiens sont gardés. ENREGISTRER pour l'adopter")
+	_fill()
+
+
+func _use_mine() -> void:
+	if Tuning.cam_back(_view):
+		_changed()
+		_msg("Tes réglages sont revenus")
 	_fill()
 
 
