@@ -43,6 +43,7 @@ var _cam: Camera3D
 var _stage: Node3D
 var _tiles: Array = []         # [{kind, model, name, spec, root, pivot, base, rig, tab, tag, btn}]
 var _rails: Array = []
+var _todo: Array = []          # [kind, model] : objets pas encore construits, un par image (la page s'ouvre tout de suite)
 var _t := 0.0
 var _layout_dirty := true
 var _shop_btn: Button
@@ -58,6 +59,7 @@ func build(s: float, sp: String) -> void:
 		c.queue_free()
 	_tiles.clear()
 	_rails.clear()
+	_todo.clear()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cont = SubViewportContainer.new()
 	_cont.stretch = true
@@ -131,8 +133,8 @@ func refresh() -> void:
 		t.tag.selected = sel
 		t.tag.spec = _spec(t.kind, t.model, sel)
 		t.tag.queue_redraw()
-		if t.kind == "sail" and sel and t.rig != null:
-			_configure_sail(t.rig, t.model, true)
+		if t.rig != null:
+			_configure_sail(t, sel)
 	for c in get_children():
 		if c is _Tag:
 			c.queue_redraw()
@@ -191,12 +193,12 @@ func _build_world() -> void:
 	_cam.current = true
 
 
-## Matériel possédé du sport : planches d'une rangée, voiles de l'autre.
-func _populate() -> void:
+## Matériel possédé du sport : [planches, voiles].
+static func _owned(sp: String) -> Array:
 	var boards: Array = []
 	for m in Shop.owned_models("board_model"):
 		var mm := str(m)
-		if sport == "windfoil":
+		if sp == "windfoil":
 			if mm == "foil":
 				boards.append(mm)
 		elif mm != "foil" and mm != "wingfoil":
@@ -204,10 +206,32 @@ func _populate() -> void:
 	var sails: Array = []
 	for m in Shop.owned_models("sail_model"):
 		sails.append(str(m))
-	for m in boards:
-		_add_tile("board", str(m))
-	for m in sails:
-		_add_tile("sail", str(m))
+	return [boards, sails]
+
+
+## Ce dont dépendent les objets construits : tant que c'est pareil, l'atelier resservira tel quel. Les couleurs
+## n'y sont pas (elles suivent Custom en direct), sauf celles de la planche de vague, prises à la construction.
+static func signature(sp: String) -> String:
+	var wb: Script = load("res://scripts/player/wave_board.gd")
+	return str([sp, _owned(sp), Gear.wave_strap_offsets(), wb.call("signature")])
+
+
+## Atelier déjà construit qu'on montre à nouveau : comme à la première ouverture, sans rien refaire.
+func reopen() -> void:
+	_pop.visible = false
+	_t = 0.0
+	for t in _tiles:
+		t["fitted"] = false
+	_layout_dirty = true
+	refresh()
+
+
+func _populate() -> void:
+	var own := _owned(sport)
+	for m: String in own[0]:
+		_todo.append(["board", m])
+	for m: String in own[1]:
+		_todo.append(["sail", m])
 	for r in 2:
 		var bar := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -220,6 +244,24 @@ func _populate() -> void:
 		bar.material_override = mat
 		_stage.add_child(bar)
 		_rails.append(bar)
+
+
+## Construit l'objet suivant ; une rangée apparaît d'un coup, quand son dernier objet est prêt (même échelle pour tous).
+func _build_next() -> void:
+	var it: Array = _todo.pop_front()
+	var kind := str(it[0])
+	_add_tile(kind, str(it[1]))
+	move_child(_pop, -1)
+	var last: bool = _todo.is_empty() or _todo[0][0] != kind
+	for t in _row_tiles(kind):
+		(t.root as Node3D).visible = last
+		(t.tag as Control).visible = last
+		if t.btn != null:
+			(t.btn as Control).modulate.a = 1.0 if last else 0.0
+	if last:
+		_apply_buttons()
+		refresh()
+		_layout_dirty = true
 
 
 func _item_name(kind: String, model: String) -> String:
@@ -286,9 +328,9 @@ func _add_tile(kind: String, model: String) -> void:
 		var rig := SailRig.new()
 		pivot.add_child(rig)
 		rig.rotation_degrees = Vector3(0, -90, 0)
-		_configure_sail(rig, model, false)
-		rig.set_state(1.0, 0.25, 0.6, 0.3, 0.0, 0.0)
 		t["rig"] = rig
+		_configure_sail(t, model == str(UITheme.sget("sail_model", "slalom")))
+		rig.set_state(1.0, 0.25, 0.6, 0.3, 0.0, 0.0)
 		t["body"] = rig
 		tab = SAIL_TAB
 	t["tab"] = tab
@@ -313,8 +355,13 @@ func _add_tile(kind: String, model: String) -> void:
 	t["fitted"] = false
 
 
-func _configure_sail(rig: SailRig, model: String, sel: bool) -> void:
-	rig.configure(_sail_area(model, sel), float(UITheme.sget("outhaul", 0.5)), model, float(UITheme.sget("boom_h", 0.5)))
+## Taille et réglages d'une voile, seulement s'ils ont changé.
+func _configure_sail(t: Dictionary, sel: bool) -> void:
+	var cfg := [_sail_area(t.model, sel), float(UITheme.sget("outhaul", 0.5)), float(UITheme.sget("boom_h", 0.5))]
+	if t.get("cfg") == cfg:
+		return
+	t["cfg"] = cfg
+	(t.rig as SailRig).configure(cfg[0], cfg[1], t.model, cfg[2])
 
 
 ## Boîte englobante d'un objet 3D, dans le repère de son parent (maillages visibles).
@@ -476,6 +523,9 @@ func _place_tag(t: Dictionary) -> void:
 func _process(dt: float) -> void:
 	if not is_visible_in_tree() or _cam == null:
 		return
+	if not _todo.is_empty():
+		_build_next()
+		_t = 0.0
 	_t += dt
 	if _layout_dirty or _cont.size != _last_size:
 		_last_size = _cont.size

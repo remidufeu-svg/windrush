@@ -2196,18 +2196,20 @@ func _open_settings() -> void:
 ## Page CUSTOM (bouton de l'accueil) : voile et planchiste du joueur.
 func _open_custom() -> void:
 	_rack_return = false
-	_ensure_custom()
-	_custom_box.call("set_space", -1)
-	_show(Page.CUSTOM)
+	_show_custom(-1, "")
+
+## La page se construit (1re ouverture) à couvert, dans la transition, et directement sur le bon onglet.
+func _show_custom(tab: int, title: String) -> void:
+	ScreenTransition.run(func() -> void:
+		_custom_box.call("set_space", tab, title)
+		_show_now(Page.CUSTOM), {"light": true})
 
 ## Espace de personnalisation d'un objet de MY RACK : RETOUR revient dans MY RACK (remi 19 déc.).
 var _rack_return := false
 
 func _open_custom_space(tab: int, title: String) -> void:
 	_rack_return = true
-	_ensure_custom()
-	_custom_box.call("set_space", tab, title)
-	_show(Page.CUSTOM)
+	_show_custom(tab, title)
 
 func _custom_back() -> void:
 	if _rack_return:

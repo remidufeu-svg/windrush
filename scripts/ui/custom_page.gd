@@ -72,7 +72,10 @@ func build(s: float) -> void:
 	_tab_ids.clear()
 	_foil = null
 	_foil_prev = null
+	_rider = null
 	_rider_prev = null
+	_board = null
+	_deck = null
 	_wing = null
 	_wing_prev = null
 	_shop = null
@@ -196,82 +199,9 @@ func build(s: float) -> void:
 		_set_all(r))
 	_small(pr, "Réinitialiser", func() -> void: _set_all(SailDesign.DEFAULT.duplicate(true)))
 
-	# --- RIDER (fil personnage) ---
-	if rider_ok:
-		var scr: Script = load(RIDER_PATH)
-		if scr != null:
-			_rider = scr.new() as Control
-		if _rider != null:
-			_rider.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			if _rider.has_method("build"):
-				_rider.call("build", s)
-			col.add_child(_rider)
-			_rider_prev = null
-			if _rider.has_method("make_preview"):
-				_rider_prev = _rider.call("make_preview") as Control
-			if _rider_prev != null:
-				_rider_prev.anchor_left = 0.46
-				_rider_prev.anchor_right = 1.0
-				_rider_prev.anchor_top = 0.0
-				_rider_prev.anchor_bottom = 1.0
-				add_child(_rider_prev)
-				move_child(_rider_prev, 0)
-
-	# --- FOIL (planches foil, wingfoil et foils) ---
-	if foil_ok:
-		var fscr: Script = load(FOIL_PATH)
-		if fscr != null:
-			_foil = fscr.new() as Control
-		if _foil != null:
-			_foil.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			_foil.call("build", s)
-			col.add_child(_foil)
-			_foil_prev = _foil.call("make_preview") as Control
-			if _foil_prev != null:
-				_foil_prev.anchor_left = 0.46
-				_foil_prev.anchor_right = 1.0
-				_foil_prev.anchor_top = 0.0
-				_foil_prev.anchor_bottom = 1.0
-				add_child(_foil_prev)
-				move_child(_foil_prev, 0)
-
-	# --- PLANCHE (planche de vague TRIOTONE, couleurs et straps) ---
-	_board = null
-	if board_ok:
-		var bscr: Script = load(BOARD_PATH)
-		if bscr != null:
-			_board = bscr.new() as Control
-		if _board != null:
-			_board.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			col.add_child(_board)
-			if _board.has_method("build"):
-				_board.call("build", s)
-
-	# --- PLANCHE (slalom et freeride : BABOU SLALOM, STARSHIPS, BERNARD) ---
-	_deck = null
-	if deck_ok:
-		_deck = (load(DECK_PATH) as Script).new() as Control
-		_deck.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		col.add_child(_deck)
-		_deck.call("build", s)
-
-	# --- WING (wing SHOTSAIL du mode WINGFOIL) ---
-	if wing_ok:
-		var wscr: Script = load(WING_PATH)
-		if wscr != null:
-			_wing = wscr.new() as Control
-		if _wing != null:
-			_wing.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			_wing.call("build", s)
-			col.add_child(_wing)
-			_wing_prev = _wing.call("make_preview") as Control
-			if _wing_prev != null:
-				_wing_prev.anchor_left = 0.40
-				_wing_prev.anchor_right = 1.0
-				_wing_prev.anchor_top = 0.0
-				_wing_prev.anchor_bottom = 1.0
-				add_child(_wing_prev)
-				move_child(_wing_prev, 0)
+	# les autres onglets (rider, foil, planches, wing) se construisent au premier clic : _need_tab
+	_col = col
+	set_process(true)
 
 	# --- BOUTIQUE (niveau du rider, FINS, achats) ---
 	if shop_ok:
@@ -287,12 +217,97 @@ func build(s: float) -> void:
 	col.add_child(modes)
 	col.move_child(modes, tabs.get_index() + 1)
 
-	_set_tab(_tab if _tab_ids.has(_tab) else 0)
+	if _space < 0:
+		_set_tab(_tab if _tab_ids.has(_tab) else 0)
 	_set_sub(_sub)
 	_sync()
 	set_space(_space, _space_title)
 	SetupPanel.upper_buttons(self)
 	_apply_advanced()
+
+
+var _col: VBoxContainer
+
+## Construit un onglet et son aperçu 3D la première fois qu'on le montre : la page CUSTOM s'ouvre sur un seul
+## aperçu au lieu de six.
+func _need_tab(i: int) -> void:
+	match i:
+		1:
+			if _rider == null:
+				_rider = _make_tab(RIDER_PATH)
+				_rider_prev = _make_preview(_rider, 0.46)
+		2:
+			if _foil == null:
+				_foil = _make_tab(FOIL_PATH)
+				_foil_prev = _make_preview(_foil, 0.46)
+		3:
+			if _board == null:
+				_board = _make_tab(BOARD_PATH)
+		4:
+			if _wing == null:
+				_wing = _make_tab(WING_PATH)
+				_wing_prev = _make_preview(_wing, 0.40)
+		6:
+			if _deck == null:
+				_deck = _make_tab(DECK_PATH)
+				_deck.call("set_space", str(DECK_TABS.get(_space, "")))
+
+
+## Les onglets pas encore vus se préparent un par un quand le joueur ne touche à rien : leur premier clic
+## est alors immédiat.
+const IDLE_S := 1.5
+var _idle_t := 0.0
+
+func _input(_e: InputEvent) -> void:
+	_idle_t = 0.0
+
+
+func _process(dt: float) -> void:
+	if _col == null or _space >= 0 or not is_visible_in_tree():
+		_idle_t = 0.0
+		return
+	_idle_t += dt
+	if _idle_t < IDLE_S:
+		return
+	_idle_t = 0.0
+	var made := {0: _sail_root, 1: _rider, 2: _foil, 3: _board, 4: _wing, 6: _deck}
+	for i: int in _tab_ids:
+		if made.get(i, self) == null:
+			_need_tab(i)
+			_set_tab(_tab)
+			return
+	set_process(false)
+
+
+func _make_tab(path: String) -> Control:
+	var t := (load(path) as Script).new() as Control
+	t.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# le RIDER se dessine en entrant dans l'arbre et a besoin de l'échelle avant ; les planches posent leur
+	# aperçu sur la page et doivent y être avant build
+	var first := path != BOARD_PATH and path != DECK_PATH
+	if first:
+		t.call("build", _s)
+	_col.add_child(t)
+	if not first:
+		t.call("build", _s)
+	SetupPanel.upper_buttons(t)
+	_walk_adv(t)
+	if t.has_method("set_advanced"):
+		t.call("set_advanced", advanced)
+	# caché d'abord : l'aperçu des planches s'allume quand l'onglet devient visible (_set_tab)
+	t.visible = false
+	return t
+
+
+func _make_preview(tab: Control, left: float) -> Control:
+	var pv := tab.call("make_preview") as Control
+	pv.anchor_left = left
+	pv.anchor_right = 1.0
+	pv.anchor_top = 0.0
+	pv.anchor_bottom = 1.0
+	add_child(pv)
+	move_child(pv, 0)
+	return pv
 
 
 ## Marque un élément comme AVANCÉ : visible seulement en mode avancé. Pour les onglets :
@@ -480,6 +495,7 @@ func _seg_row(v: VBoxContainer, title: String, key: String, values: Array) -> vo
 # --- État ---------------------------------------------------------------------------
 
 func _set_tab(i: int) -> void:
+	_need_tab(i)
 	_tab = i
 	for k in _tab_btns.size():
 		_tab_btns[k].set_pressed_no_signal(_tab_ids[k] == i)

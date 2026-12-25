@@ -172,10 +172,9 @@ static func _col(c: Color, m: float) -> Color:
 # ---------------------------------------------------------------------------
 
 ## Ajoute le wishbone au maillage `mesh` (surface en plus) et renvoie sa matière.
-static func add_surface(mesh: ArrayMesh, rig) -> ShaderMaterial:
-	var mb := MB.new()
-	var info := _build(mb, rig)
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mb.arrays())
+static func add_surface(mesh: ArrayMesh, made: Array) -> ShaderMaterial:
+	var info: Dictionary = made[1]
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, made[0])
 	var mat := material()
 	mat.set_shader_parameter("hatch_x0", info.foam_len - 0.2)
 	mat.set_shader_parameter("hatch_x1", info.foam_len - 0.025)
@@ -183,6 +182,13 @@ static func add_surface(mesh: ArrayMesh, rig) -> ShaderMaterial:
 	mat.set_shader_parameter("logo_len", info.logo_len)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 	return mat
+
+
+## Tableaux du wishbone et cotes pour le shader : ne dépendent que de la forme du gréement, donc partageables.
+static func make(rig) -> Array:
+	var mb := MB.new()
+	var info := _build(mb, rig)
+	return [mb.arrays(), info]
 
 
 static func _t(name: String) -> Texture2D:

@@ -6,6 +6,7 @@ extends Node
 signal ready_for(kind: String, model: String, tex: Texture2D)
 
 const GearStage := preload("res://scripts/ui/gear_stage.gd")
+const Custom := preload("res://scripts/core/custom.gd")
 const SETTLE := 5              # images laissées à la voile et à son décor avant la photo
 const SAIL_M2 := 6.3
 const SHOP_DIR := "res://assets/ui/shop/"
@@ -15,7 +16,7 @@ const SHOP_SAIL := {"slalom": "sail_freeride", "rafale": "sail_slalom", "race": 
 var _vp: SubViewport
 var _cam: Camera3D
 var _queue: Array = []
-var _tex := {}
+static var _kept := {}         # vignettes déjà prises, gardées entre deux ouvertures : clé de _key -> Texture2D
 var _obj: Node3D
 var _wait := 0
 var _busy := false
@@ -38,13 +39,31 @@ func setup(px: Vector2i) -> void:
 
 
 func ask(kind: String, model: String) -> void:
-	_queue.append([kind, model])
+	if not _kept.has(_key(kind, model)):
+		_queue.append([kind, model])
+
+
+## Une vignette reste bonne tant que la taille et les couleurs de l'objet ne changent pas.
+func _key(kind: String, model: String) -> String:
+	var secs := ["sail"] if kind == "sail" else ["board", "deck_" + model, model]
+	var look := ""
+	for s: String in secs:
+		look += str(Custom.section(s))
+	return "%s/%s|%s|%s" % [kind, model, _vp.size, look.md5_text()]
+
+
+## Un seul look par objet en mémoire.
+func _keep(kind: String, model: String, t: Texture2D) -> void:
+	for k: String in _kept.keys():
+		if k.begins_with("%s/%s|" % [kind, model]):
+			_kept.erase(k)
+	_kept[_key(kind, model)] = t
 
 
 func get_thumb(kind: String, model: String) -> Texture2D:
-	var k := kind + "/" + model
-	if _tex.has(k):
-		return _tex[k]
+	var k := _key(kind, model)
+	if _kept.has(k):
+		return _kept[k]
 	var path := SHOP_DIR + str((SHOP_BOARD if kind == "board" else SHOP_SAIL).get(model, "")) + ".png"
 	return load(path) as Texture2D if ResourceLoader.exists(path) else null
 
@@ -100,5 +119,5 @@ func _take() -> void:
 	img = img.get_region(img.get_used_rect())   # au ras de l'objet, comme les images de la boutique
 	img.generate_mipmaps()
 	var t := ImageTexture.create_from_image(img)
-	_tex["%s/%s" % item] = t
+	_keep(str(item[0]), str(item[1]), t)
 	ready_for.emit(str(item[0]), str(item[1]), t)

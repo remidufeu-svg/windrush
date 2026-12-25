@@ -1737,7 +1737,30 @@ func _luff_point(v: float, belly: float) -> Vector3:
 # Pièces fixes : rallonge, mât, wishbone
 # ---------------------------------------------------------------------------
 
+## Tableaux du mât et du wishbone déjà calculés, par forme de gréement (~30 ms chacun) : partagés entre
+## les voiles, chacune garde ses matériaux. Vidé quand il grossit (curseurs de réglage).
+const SPARS_KEEP := 40
+static var _spars_made := {}
+
 func _build_spars() -> ArrayMesh:
+	var key := [model, boom_model, area_m2, _k, BOOM_H, _mast_base_y, _mast_top_y, _boom_len, _clew_gap, _notch_k, _wave, _head_y, outhaul]
+	if not _spars_made.has(key):
+		if _spars_made.size() >= SPARS_KEEP:
+			_spars_made.clear()
+		_spars_made[key] = [_spars_arrays(), BoomBuild.make(self)]
+	var made: Array = _spars_made[key]
+	var sm := ArrayMesh.new()
+	sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, made[0])
+	# carbone tissé verni sur mât, rallonge et bras de wishbone ; le reste garde sa couleur
+	_mat_spars = G.carbon_material(6.8, false)
+	sm.surface_set_material(0, _mat_spars)
+	# wishbone : boom_build.gd (surface à part)
+	_mat_boom = BoomBuild.add_surface(sm, made[1])
+	_paint_spars()
+	return sm
+
+
+func _spars_arrays() -> Array:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var carbon := Color(0.04, 0.04, 0.045, 0.0)   # alpha 0 : zone carbone tissé (shader)
@@ -1769,16 +1792,9 @@ func _build_spars() -> ArrayMesh:
 	var mast_c := Color(carbon.r, carbon.g, carbon.b, 0.15)
 	G.sweep(st, path, radii, ref_x, 10, id, func(_i: int, _a: float) -> Color: return mast_c, true)
 
-	# wishbone : boom_build.gd (surface à part, voir plus bas)
 	st.generate_normals()
 	st.index()
-	# carbone tissé verni sur mât, rallonge et bras de wishbone ; le reste garde sa couleur
-	_mat_spars = G.carbon_material(6.8, false)
-	st.set_material(_mat_spars)
-	var sm := st.commit()
-	_mat_boom = BoomBuild.add_surface(sm, self)
-	_paint_spars()
-	return sm
+	return st.commit_to_arrays()
 
 
 # ---------------------------------------------------------------------------
