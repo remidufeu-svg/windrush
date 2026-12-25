@@ -487,8 +487,12 @@ func _find_hazards() -> void:
 func _free_water(c: Vector2) -> bool:
 	if _near_any(_hazards, c, OBS_CLEAR):
 		return false
-	if Terrain.is_bretagne() and TideBullPark.in_zone(c, -60.0):
-		return false
+	if Terrain.is_bretagne():
+		if TideBullPark.in_zone(c, -60.0):
+			return false
+		for port: Rect2 in Terrain.PG_BRETAGNE.RACE_CLOSED:
+			if port.has_point(c):
+				return false
 	# grosse houle régulière au large (WaveField.zone_def) : trop creusée pour une régate
 	var zd := WaveField.zone_def()
 	if zd.z > 0.0 and absf(c.x - zd.x) < zd.w * 0.7 and absf(c.y - zd.y) < zd.z * 0.7:
@@ -501,6 +505,28 @@ func _free_water(c: Vector2) -> bool:
 		for o: Array in props.obstacles_near(q.x, q.y):
 			if Geometry2D.get_closest_point_to_segment(c, o[0], o[1]).distance_to(c) < OBS_CLEAR + float(o[2]):
 				return false
+	return true
+
+
+## Dernier contrôle, serré, avec le relief exact : une tête de roche passe entre les points espacés
+## de 25 m des autres contrôles et n'apparaît pas toujours dans l'image de la mer.
+func _no_shoal(s: Vector2, h0: Vector2, offs: Array) -> bool:
+	var ter = main.get("terrain") if main != null else null
+	if ter == null:
+		return true
+	var path: Array = [s - h0 * START_BACK]
+	for o: Vector2 in offs:
+		path.append(s + o)
+	for k in path.size() - 1:
+		var a: Vector2 = path[k]
+		var b: Vector2 = path[k + 1]
+		var p := (b - a).normalized().orthogonal() * 12.0
+		var n := maxi(1, ceili(a.distance_to(b) / 5.0))
+		for i in n + 1:
+			var c := a.lerp(b, float(i) / n)
+			for q: Vector2 in [c, c + p, c - p]:
+				if ter.height(q.x, q.y) > -2.5:
+					return false
 	return true
 
 
@@ -700,7 +726,7 @@ func _course_ok(s: Vector2, hs: Array, offs: Array, reefs: Array) -> bool:
 			if (bp[i] as Vector2).distance_to(bp[j]) < MIN_BUOY_GAP:
 				return false
 	# Mise à l'eau derrière la ligne de départ.
-	return _run_up_ok(s, h0)
+	return _run_up_ok(s, h0) and _no_shoal(s, h0, offs)
 
 
 static func _near_any(pts: Array, v: Vector2, r: float) -> bool:
