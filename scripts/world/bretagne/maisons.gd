@@ -992,7 +992,8 @@ static func _plante(kind: int, loin := false) -> ArrayMesh:
 	return m
 
 ## massifs et herbes au pied des maisons d'une liste (même format que placer)
-static func jardin(liste: Array, sol := Callable(), graine := 1, densite := 1.0) -> Node3D:
+## fleurs = false : herbes seules, sans hortensias
+static func jardin(liste: Array, sol := Callable(), graine := 1, densite := 1.0, fleurs := true) -> Node3D:
 	var r := RandomNumberGenerator.new()
 	r.seed = graine * 131 + 7
 	var lots := {}
@@ -1005,7 +1006,7 @@ static func jardin(liste: Array, sol := Callable(), graine := 1, densite := 1.0)
 		var fz := -d.y / 2
 		var cell := Vector2i(floori(c.x / CELLULE), floori(c.z / CELLULE))
 		var teinte := r.randf()
-		for x in _massifs(e.nom):
+		for x in (_massifs(e.nom) if fleurs else []):
 			if r.randf() > 0.8 * densite:
 				continue
 			var w := c + bs * Vector3(x, 0, fz - 0.62)
