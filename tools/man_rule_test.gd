@@ -101,7 +101,8 @@ func _process(dt: float) -> void:
 			if inp2 in ["abattre", "fleche_ab"]:
 				want = "JIBE"
 			elif inp2 in ["lofer", "fleche_lof"]:
-				want = "TACK"
+				# remi 22 déc. : virement seulement à moins de TACK_MAX_TWA du vent, sinon jibe
+				want = "TACK" if a < Windsurfer.TACK_MAX_TWA else "JIBE"
 			var ok := want == "" or st == want
 			if not ok:
 				fails += 1

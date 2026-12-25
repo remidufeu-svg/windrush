@@ -142,20 +142,22 @@ func _scene(kts: float, wing: bool) -> void:
 	var lo := 9.0
 	var hi := -9.0
 	var sum := 0.0
+	var air_n := 0
 	for i in 600:
 		_hold(100.0)
 		_frame()
 		lo = minf(lo, _hgt())
 		hi = maxf(hi, _hgt())
 		sum += _hgt() / 600.0
-	_check("vol", up > 0.0 and w.state == Windsurfer.S.SAILING, "en %.1f s, %.1f nds, hauteur %.2f m (%.2f à %.2f), force %.2f" % [up, v0, sum, lo, hi, w.force_ratio])
+		air_n += int(w.foil_fly > 0.5)
+	_check("vol", up > 0.0 and w.state == Windsurfer.S.SAILING, "en %.1f s, %.1f nds, hauteur %.2f m (%.2f à %.2f), en vol %d %% du temps, force %.2f" % [up, v0, sum, lo, hi, air_n / 6, w.force_ratio])
 	var s2 := 0.0
-	for i in 240:
+	for i in 480:
 		_hold(100.0)
 		fi.s["saut"] = 1.0
 		_frame()
 		if i >= 120:
-			s2 += _hgt() / 120.0
+			s2 += _hgt() / 360.0
 	_check("Espace tenu", s2 > sum + 0.05, "hauteur %.2f m" % s2)
 	fi.s["saut"] = 0.0
 	_frame()

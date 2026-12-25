@@ -21,6 +21,8 @@ const FLOAT_H := -0.07           # planche posée : dessous sous la surface
 const BREACH_D := 0.06           # profondeur mini de l'aile du foil avant ventilation
 const WING_POW := 1.0            # rendement de la wing par rapport à une voile de même surface
 const WING_UP := 0.36            # inclinaison de la traction vers le haut (rad)
+const RIDER_CDA := 0.4            # traînée du corps dans le vent (m²)
+const FIG_WET := 0.35             # s sur la coque avant de rater une figure (une crête effleurée passe)
 const BOTTOM_V := 7.0            # m/s : au-delà, toucher le fond en vol fait chuter
 const FRONT_Z := 0.34            # pied avant (repère planche)
 const BACK_Z := 0.86             # pied arrière
@@ -103,6 +105,7 @@ var _fig_side0 := 1.0
 var _fig_fail_cd := 0.0
 var _fig_wb0 := Basis.IDENTITY   # wing au début de la figure (repère planche)
 var _fig_last := ""
+var _fig_wet := 0.0              # s passées sur la coque pendant la figure
 var _fig_chain := 0.0
 var _fig_counts := {}
 var toe := false                 # navigation toeside (face tournée)
@@ -318,6 +321,9 @@ func _step(dt: float) -> void:
 	if w.brake_k > 0.0 and va > 0.3:
 		var fb := minf(0.5 * Windsurfer.RHO * m2 * va * va * 1.15, cap * 1.1) * w.brake_k
 		w.sail_force = w.sail_force * (1.0 - w.brake_k) - fwd * fb * clampf(w.vf / 1.5 + 0.35, 0.0, 1.0)
+	# rider debout, sans harnais, dans le vent apparent : la pointe reste sous celle du windfoil
+	if riding:
+		w.sail_force += w.app_wind * (0.5 * Windsurfer.RHO * va * RIDER_CDA)
 	pwr = pull / (mass * G)
 	w.force_ratio = pull / cap
 	var drive := w.sail_force.dot(fwd)
@@ -505,9 +511,9 @@ func _height_step(dt: float, t: float) -> void:
 		w._foil_vertical(dt, rt, sv)
 		h = w.pos.y - ws.x
 		hv = w.vy - sv
-		var was := fly
 		fly = w.foil_fly > 0.5
-		if was and not fly and fig != "" and float(FIGS[fig].kts) > 0.0:
+		_fig_wet = _fig_wet + dt if fig != "" and not fly else 0.0
+		if _fig_wet > FIG_WET and float(FIGS[fig].kts) > 0.0:
 			w.notify.emit("%s : touché" % str(FIGS[fig].name), "warn")
 			_fig_end(false)
 	else:
@@ -1008,7 +1014,7 @@ func _visuals(dt: float) -> void:
 	var hb_air := Basis(Vector3.UP, spin_v) * Basis(Vector3.RIGHT, air_p) * Basis(Vector3.BACK, air_r) * hb
 	var hx := Transform3D(hb_air, AIR_PIVOT - hb_air * AIR_PIVOT + Vector3(0.0, hop, 0.0))
 	var sink_t := _sink_for(hx) if fly and st != Windsurfer.S.AIR and hop <= 0.0 else 0.0
-	_sink = lerpf(_sink, sink_t, 1.0 - exp(-(12.0 if sink_t > _sink else 5.0) * dt))
+	_sink = lerpf(_sink, sink_t, 1.0 - exp(-(35.0 if sink_t > _sink else 5.0) * dt))
 	hx.origin.y -= _sink
 	w.hull.transform = hx
 	w._update_fin()

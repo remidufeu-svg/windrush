@@ -28,6 +28,7 @@ var _log_t := 0.0
 var _shot_t := 0.0
 var _n := 0
 var _stats := {}
+var _p0 := Vector3.ZERO
 
 class FakeIn:
 	var s := {}
@@ -95,6 +96,7 @@ func _process(delta: float) -> void:
 		_go = true
 		pl.yaw = _yaw_for(100.0)
 		pl.respawn({"pos": pl.pos, "yaw": pl.yaw})
+		_p0 = pl.pos
 		if _shots != "":
 			_cam = Camera3D.new()
 			_cam.fov = 50.0
@@ -107,6 +109,9 @@ func _process(delta: float) -> void:
 	if _t < 4.0 and main.menu.visible:
 		main.menu.hide_all()
 		main.hud.visible = true
+	# le pilote ne regarde pas la carte : ramené au départ avant de toucher le fond
+	if pl.state == Windsurfer.S.SAILING and main.terrain.height_fast(pl.pos.x, pl.pos.z) > -3.0:
+		pl.pos = Vector3(_p0.x, pl.pos.y, _p0.z)
 	var wc: Object = pl.wing_ctl
 	var pr: Dictionary = wc.call("prompt")
 	var pid := str(pr.get("id", ""))
@@ -200,6 +205,10 @@ func _process(delta: float) -> void:
 			img.save_jpg("%s/f%04d.jpg" % [_shots, _n], 0.88)
 
 func _cruise(pl: Windsurfer, wc: Object, pid: String) -> void:
+	# cap tenu vers le travers
+	var e := deg_to_rad(100.0) - absf(pl.twa)
+	_key("abattre", clampf(e * 2.0, 0.0, 1.0))
+	_key("lofer", clampf(-e * 2.0, 0.0, 1.0))
 	if pid == "foil_hi" or pl.over_t > 0.2:
 		_key("deborder", 1.0)
 	elif pl.sheet < 0.62:
