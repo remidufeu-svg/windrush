@@ -13,7 +13,7 @@ import numpy as np
 
 SR = 44100
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "sounds", "zodiac")
-RPMS = {"moteur_bas": 1100.0, "moteur_moyen": 3000.0, "moteur_haut": 5200.0}
+RPMS = {"moteur_bas": 1100.0, "moteur_moyen": 2500.0, "moteur_haut": 4400.0}
 
 
 def spectre(x, gain):
@@ -35,66 +35,63 @@ def lent(rng, n, fmax):
     return norme(spectre(rng.standard_normal(n), lambda f: (f > 1.5 * SR / n) / (1.0 + (f / fmax) ** 4)))
 
 
+# Courbes (Hz, dB) réglées sur les mesures d'un semi-rigide de 6,5 m en navigation : un ronflement plein et rond, porté par
+# les quatre premiers ordres d'explosion, avec très peu d'aigus ; le reste est un grondement grave et irrégulier.
+TIMBRE = [(20, -14), (40, -2), (72, 4), (145, 0), (290, 1), (435, -3), (580, -7), (725, -13), (870, -15), (1100, -21),
+          (2000, -30), (4000, -40), (12000, -60)]
+GRONDEMENT = [(20, -16), (40, -4), (70, 0), (180, -3), (350, -8), (700, -14), (1400, -22), (3000, -30), (6000, -36), (14000, -46)]
+
+
+def courbe(pts):
+    fx = np.log([p[0] for p in pts])
+    return lambda f: 10.0 ** (np.interp(np.log(f), fx, [p[1] for p in pts]) / 20.0)
+
+
+def corps(x):
+    """Timbre du moteur ; les aigus traînent de quelques millisecondes, comme dans un vrai pot : pas de claquement sec."""
+    f = np.fft.rfftfreq(len(x), 1.0 / SR)
+    h = courbe(TIMBRE)(np.maximum(f, 1.0)) * np.exp(-1j * np.pi * 0.006 * f * f / 1000.0)
+    return np.fft.irfft(np.fft.rfft(x) * h, len(x))
+
+
 def moteur(rpm, seed):
     rng = np.random.default_rng(seed)
-    cycles = int(round(5.0 * rpm / 120.0))            # un cycle 4 temps = 2 tours
+    cycles = int(round(6.0 * rpm / 120.0))            # un cycle 4 temps = 2 tours
     n = int(round(cycles * 120.0 / rpm * SR))
-    # le régime respire un peu : phase du vilebrequin légèrement irrégulière
-    t = np.arange(n) / n
-    phase = cycles * t + 0.018 * lent(rng, n, 5.0)     # en cycles
-    charge = np.clip((rpm - 1000.0) / 4200.0, 0.0, 1.0)
+    charge = np.clip((rpm - 1000.0) / 3400.0, 0.0, 1.0)
+    # le régime respire un peu : phase du vilebrequin légèrement irrégulière (en cycles)
+    phase = cycles * np.arange(n) / n + 0.022 * lent(rng, n, 5.0)
 
-    # explosions : 4 par cycle, cylindres un peu inégaux, chacune un peu différente
-    gains = np.array([1.0, 0.84, 0.95, 0.78])
-    cales = np.array([0.0, 0.006, -0.004, 0.008])
+    # explosions : 4 par cycle, une sur deux nettement plus forte (c'est ce qui donne le grain grave), chacune un peu différente
+    gains = np.array([1.0, 0.56, 0.92, 0.50])
     k = np.floor(phase * 4.0).astype(int)
     u = phase * 4.0 - k
-    ev = rng.standard_normal(cycles * 4)
-    alea = 1.0 + (0.20 - 0.10 * charge) * ev
-    g = gains[k % 4] * alea[k % (cycles * 4)]
-    dec = u - 0.12 - 4.0 * cales[k % 4]
-    # bouffée d'échappement : montée raide, détente puis légère dépression
-    pulse = g * (np.exp(-(np.where(dec < 0, dec / 0.02, dec / 0.10)) ** 2) - 0.42 * np.exp(-((u - 0.62) / 0.2) ** 2))
-    pulse -= pulse.mean()
+    alea = 1.0 + (0.24 - 0.12 * charge) * rng.standard_normal(cycles * 4)
+    largeur = 0.0004 * rpm / 30.0                      # 0,4 ms, en fraction de l'intervalle entre deux explosions
+    pulse = gains[k % 4] * alea[k % (cycles * 4)] * np.exp(-((u - 0.5) / largeur) ** 2)
+    ton = norme(corps(pulse - pulse.mean()))
+    ton = norme(ton * np.clip(1.0 + 0.13 * lent(rng, n, 9.0), 0.3, 1.7))
 
-    # résonances fixes : pot, embase, capot (les bosses ne bougent pas avec le régime)
-    def corps(f):
-        s = 0.25 * bande(45.0, 700.0, 1.0)(f)
-        for fr, q, a in [(118, 1.6, 0.36), (235, 2.2, 0.62), (430, 2.6, 1.15), (780, 2.8, 1.2), (1350, 2.6, 0.9), (2400, 2.2, 0.5)]:
-            s = s + a / np.sqrt(1.0 + (q * (f / fr - fr / f)) ** 2)
-        return s * bande(38.0, 5200.0)(f)
-    ton = norme(spectre(pulse, corps))
-    ton = norme(np.tanh(ton * 0.75))
-
-    # souffle d'admission et d'échappement, haché par les explosions
-    souffle = norme(spectre(rng.standard_normal(n), bande(420.0, 2600.0, 1.4)))
-    souffle = norme(souffle * (0.35 + np.clip(pulse / pulse.max(), 0.0, 1.0)))
-    # échappement sous l'eau : bouillonnement grave et irrégulier
-    bulle = norme(spectre(rng.standard_normal(n), bande(70.0, 360.0, 1.6)))
-    bulle = norme(bulle * np.clip(1.0 + 0.55 * lent(rng, n, 14.0), 0.1, 3.0))
-    # pignons de l'embase : sifflement discret, flou, jamais un ton pur
-    pign = np.zeros(n)
-    for dents, a in [(13, 1.0), (26, 0.45)]:
-        pign += a * np.sin(2 * np.pi * (dents * 2 * phase + 0.35 * lent(rng, n, 30.0)))
-    pign = norme(pign * np.clip(1.0 + 0.5 * lent(rng, n, 9.0), 0.1, 3.0))
-
-    x = ton + (0.20 + 0.16 * charge) * souffle + (0.62 - 0.30 * charge) * bulle + 0.045 * charge * pign
-    x *= 1.0 + 0.07 * lent(rng, n, 6.0)
-    x = spectre(x, bande(32.0, 9000.0, 2.0))
-    return norme(x) * 10 ** (-17.0 / 20.0)
+    # eau et échappement noyé : grondement irrégulier, un peu haché par les explosions
+    hache = np.clip(1.0 + 0.5 * ton, 0.2, 2.5)
+    grond = norme(spectre(rng.standard_normal(n), courbe(GRONDEMENT)) * hache)
+    grond = norme(grond * np.clip(1.0 + 0.32 * lent(rng, n, 7.0), 0.2, 2.2))
+    x = norme(ton + (1.35 - 0.70 * charge) * grond)
+    x = 3.6 * np.tanh(x / 3.6)                         # crêtes arrondies : un moteur en marche a peu de pointes
+    return norme(spectre(x, bande(30.0, 12000.0))) * 10 ** (-16.0 / 20.0)
 
 
 def coque(seed):
     rng = np.random.default_rng(seed)
     n = SR * 7
-    fond = norme(spectre(rng.standard_normal(n), lambda f: bande(260.0, 3800.0, 1.0)(f) * (500.0 / f) ** 0.45))
+    fond = norme(spectre(rng.standard_normal(n), lambda f: bande(180.0, 3200.0, 1.0)(f) * (500.0 / f) ** 0.8))
     fond *= np.clip(1.0 + 0.28 * lent(rng, n, 5.0), 0.2, 2.5)
     # paquets d'eau : bouffées courtes au hasard, graves ou claires
     pak = np.zeros(n)
     for _ in range(75):
         m = int(SR * rng.uniform(0.06, 0.24))
         env = np.linspace(0, 1, m) ** 0.6 * np.exp(-np.linspace(0, 6, m))
-        b = spectre(rng.standard_normal(m), bande(rng.uniform(150, 700), rng.uniform(1200, 5000), 1.2))
+        b = spectre(rng.standard_normal(m), bande(rng.uniform(150, 700), rng.uniform(900, 3200), 1.2))
         pak[(np.arange(m) + rng.integers(n)) % n] += norme(b) * env / env.max() * rng.uniform(0.3, 1.0)
     grave = norme(spectre(rng.standard_normal(n), bande(55.0, 190.0, 1.6))) * np.clip(1.0 + 0.5 * lent(rng, n, 4.0), 0.1, 3.0)
     return norme(fond + 1.1 * pak + 0.45 * grave) * 10 ** (-18.0 / 20.0)

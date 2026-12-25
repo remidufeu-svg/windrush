@@ -13,9 +13,9 @@ extends Node3D
 const DIR := "res://assets/sounds/zodiac/"
 const BUS := &"Effets"
 ## [fichier, régime (tr/min) auquel il a été synthétisé]
-const RPM_LAYERS := [["moteur_bas", 1100.0], ["moteur_moyen", 3000.0], ["moteur_haut", 5200.0]]
+const RPM_LAYERS := [["moteur_bas", 1100.0], ["moteur_moyen", 2500.0], ["moteur_haut", 4400.0]]
 const RPM_IDLE := 900.0
-const RPM_MAX := 5600.0
+const RPM_MAX := 5000.0
 const ENGINE_DB := 4.0          # moteur à fond, à UNIT_ENGINE mètres
 const HULL_DB := -2.0
 const SLAP_DB := 0.0
