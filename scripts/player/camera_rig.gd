@@ -675,7 +675,9 @@ func follow(dt: float) -> void:
 		var amt := maxf(fast, wk * 0.55)
 		# 22 déc. : traits de vent très discrets, vues 1 et 4 seulement (avant : coupés partout)
 		var kl := float(Settings.q.get("speed_wind", 1.0))
-		streaks.emitting = (mode == 1 or mode == 4) and kl > 0.01 and sf > 0.15 and Settings.get_q("speed_lines") and not tune_free
+		# 26 déc. (remi : traits de vent moches) : remplacés par les filets de vent de weather.gd, qui
+		# suivent le vrai vent ; ceux-ci fonçaient vers la caméra quelle que soit sa direction
+		streaks.emitting = false
 		var want_a := 0.055 * (0.4 + 1.1 * kl) * (1.0 + 0.6 * Settings.storm_fx())
 		if absf(want_a - _sf_alpha) > 0.002:
 			_sf_alpha = want_a

@@ -7,7 +7,7 @@ extends Node3D
 ## - à partir du temps moyen, des grains passent : le ciel se ferme et s'assombrit, le vent forcit
 ##   d'un tiers avec des rafales plus fortes, la pluie tombe, puis tout se dégage derrière ;
 ## - plus il y a de vent, plus le ciel est couvert, sombre et bouché, plus la mer est formée.
-## Effets : pluie autour de la caméra, gouttes sur l'objectif, embruns arrachés aux crêtes.
+## Effets : pluie autour de la caméra, gouttes sur l'objectif (LensRain), filets de vent.
 
 const LEVELS := [
 	{"name": "Pétole", "bf": "0-1", "kts": 3.0, "gust": 35.0, "swell": 0.3, "cover": 0.3, "dark": 0.0, "rain": 0.0},
@@ -40,7 +40,13 @@ var _sk_sent := -1.0
 var _pushed := {"kts": -1.0, "gust": -1.0, "swell": -1.0}
 var _rng := RandomNumberGenerator.new()
 var rain: GPUParticles3D
-var spume: GPUParticles3D
+var trails: GPUParticles3D         # filets de vent
+var lens: LensRain                 # gouttes sur l'objectif
+var _rain_mat: ShaderMaterial
+var _trail_mat: ShaderMaterial
+var _cam_p := Vector3.INF
+var _cam_v := Vector3.ZERO
+var _curtain := Vector2.ZERO
 
 func setup(p_main: Node) -> void:
 	main = p_main
@@ -51,7 +57,9 @@ func setup(p_main: Node) -> void:
 	for k in cur:
 		cur[k] = t[k]
 	_build_rain()
-	_build_spume()
+	_build_trails()
+	lens = LensRain.new()
+	add_child(lens)
 	_push(true)
 
 ## Nom affiché : « Brise », « Forte brise · grain »…
@@ -199,7 +207,7 @@ func tick(dt: float, cam: Camera3D) -> void:
 		_push(false)
 	else:
 		_push_sky(false)
-	_follow(cam)
+	_follow(cam, dt)
 
 ## Envoie les valeurs au vent, à la mer, au ciel et à la lumière.
 func _push(force: bool) -> void:
@@ -233,35 +241,18 @@ func _push_sky(force: bool) -> void:
 		if main.ocean:
 			main.ocean.mat.set_shader_parameter("rain", cur.rain)
 
-func _cross_ribbon(w: float, l: float, col: Color) -> ArrayMesh:
+## Ruban plat découpé en n tronçons : UV.x en travers, UV.y le long. Le shader fait la forme.
+func _ribbon(n: int, mat: ShaderMaterial) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for k in 2:
-		var a := Vector3(w, 0, 0) if k == 0 else Vector3(0, 0, w)
-		var v := [-a + Vector3(0, -l * 0.5, 0), a + Vector3(0, -l * 0.5, 0), a + Vector3(0, l * 0.5, 0), -a + Vector3(0, l * 0.5, 0)]
-		var uv := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
-		for i in [0, 1, 2, 0, 2, 3]:
-			st.set_uv(uv[i])
-			st.add_vertex(v[i])
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.vertex_color_use_as_albedo = true
-	m.albedo_color = col
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 1, 1, 0))
-	g.set_color(1, Color(1, 1, 1, 0))
-	g.add_point(0.6, Color(1, 1, 1, 1))
-	var gt := GradientTexture2D.new()
-	gt.gradient = g
-	gt.fill_from = Vector2(0, 0)
-	gt.fill_to = Vector2(0, 1)
-	gt.width = 4
-	gt.height = 32
-	m.albedo_texture = gt
+	for i in n:
+		var y0 := float(i) / n
+		var y1 := float(i + 1) / n
+		for uv: Vector2 in [Vector2(0, y0), Vector2(1, y0), Vector2(1, y1), Vector2(0, y0), Vector2(1, y1), Vector2(0, y1)]:
+			st.set_uv(uv)
+			st.add_vertex(Vector3(uv.x - 0.5, uv.y - 0.5, 0.0))
 	var mesh := st.commit()
-	mesh.surface_set_material(0, m)
+	mesh.surface_set_material(0, mat)
 	return mesh
 
 func _fade_ramp() -> GradientTexture1D:
@@ -274,13 +265,15 @@ func _fade_ramp() -> GradientTexture1D:
 	ft.gradient = fade
 	return ft
 
-## Pluie : filets fins alignés sur leur vitesse (inclinés par le vent), autour de la caméra.
+## Pluie : filets fins autour de la caméra (shaders/rain.gdshader).
 func _build_rain() -> void:
+	_rain_mat = ShaderMaterial.new()
+	_rain_mat.shader = load("res://shaders/rain.gdshader")
 	rain = GPUParticles3D.new()
-	rain.amount = 7000
+	rain.amount = 4500
 	rain.lifetime = 1.3
 	rain.local_coords = false
-	rain.draw_pass_1 = _cross_ribbon(0.0035, 0.55, Color(0.78, 0.82, 0.86, 0.2))
+	rain.draw_pass_1 = _ribbon(1, _rain_mat)
 	rain.visibility_aabb = AABB(Vector3(-40, -30, -40), Vector3(80, 40, 80))
 	rain.emitting = false
 	var pm := ParticleProcessMaterial.new()
@@ -288,62 +281,89 @@ func _build_rain() -> void:
 	pm.emission_box_extents = Vector3(22.0, 1.0, 22.0)
 	pm.direction = Vector3(0, -1, 0)
 	pm.spread = 2.0
-	pm.initial_velocity_min = 9.0
-	pm.initial_velocity_max = 11.5
 	pm.gravity = Vector3.ZERO
 	pm.particle_flag_align_y = true
 	pm.color_ramp = _fade_ramp()
 	rain.process_material = pm
 	add_child(rain)
 
-## Embruns arrachés aux crêtes : traînées blanches au ras de l'eau, qui filent avec le vent.
-func _build_spume() -> void:
-	spume = GPUParticles3D.new()
-	spume.amount = 700
-	spume.lifetime = 1.3
-	spume.local_coords = false
-	spume.draw_pass_1 = _cross_ribbon(0.012, 0.45, Color(0.9, 0.93, 0.95, 0.3))
-	spume.visibility_aabb = AABB(Vector3(-60, -10, -60), Vector3(120, 20, 120))
-	spume.emitting = false
+## Filets de vent : quelques longs rubans qui filent dans le sens et à la vitesse du vent
+## (shaders/wind_trail.gdshader). Ils remplacent les tirets blancs d'embruns.
+func _build_trails() -> void:
+	_trail_mat = ShaderMaterial.new()
+	_trail_mat.shader = load("res://shaders/wind_trail.gdshader")
+	trails = GPUParticles3D.new()
+	trails.amount = 46
+	trails.lifetime = 1.5
+	trails.randomness = 0.6
+	trails.local_coords = false
+	trails.draw_pass_1 = _ribbon(24, _trail_mat)
+	trails.visibility_aabb = AABB(Vector3(-90, -20, -90), Vector3(180, 40, 180))
+	trails.emitting = false
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(35.0, 0.4, 35.0)
-	pm.spread = 8.0
-	pm.gravity = Vector3(0, -1.2, 0)
+	pm.emission_box_extents = Vector3(24.0, 2.6, 24.0)
+	pm.spread = 3.0
+	pm.gravity = Vector3.ZERO
 	pm.particle_flag_align_y = true
-	pm.scale_min = 0.6
-	pm.scale_max = 1.5
-	pm.color_ramp = _fade_ramp()
-	spume.process_material = pm
-	add_child(spume)
+	trails.process_material = pm
+	add_child(trails)
 
-func _follow(cam: Camera3D) -> void:
+func _follow(cam: Camera3D, dt: float) -> void:
 	if cam == null:
 		return
+	var cp := cam.global_position
 	var fwd := -cam.global_transform.basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
 	var w := Settings.wind_to_dir() * Settings.wind_ms()
-	var fx: bool = Settings.get_q("weather_fx") != false
-	# pluie : tombe à ~10 m/s, poussée par le vent
+	# pas d'effets de temps derrière les pages (accueil, choix du matériel)
+	var in_game: bool = main == null or not (str(main.get("mode")) in ["menu", "setup"])
+	var fx: bool = Settings.get_q("weather_fx") != false and in_game
+	# vitesse de la caméra lissée ; un saut (changement de vue, replacement) ne compte pas
+	if _cam_p != Vector3.INF and dt > 0.0:
+		var v := (cp - _cam_p) / dt
+		if v.length() < 40.0:
+			_cam_v = _cam_v.lerp(v, 1.0 - exp(-8.0 * dt))
+	_cam_p = cp
+	# pluie poussée par le vent
 	var r_on: bool = fx and cur.rain > 0.02
 	rain.emitting = r_on
+	rain.visible = in_game
 	if r_on:
 		rain.amount_ratio = clampf(cur.rain, 0.05, 1.0)
-		rain.global_position = cam.global_position + fwd * 9.0 + Vector3(-w.x, 11.0, -w.y) * 0.9 + Vector3(0, 0, 0)
+		# chute à 9 m/s quel que soit le vent, qui l'incline seulement. Avant, la vitesse totale était
+		# fixe : par gros temps la pluie ne descendait plus qu'à 4 m/s et restait dans le ciel.
+		var tilt := Vector3(w.x, 0.0, w.y) * 0.05
+		var rv := Vector3(0.0, -9.0, 0.0) + tilt * 9.0
+		rain.global_position = cp + fwd * 9.0 + Vector3(0.0, 8.5, 0.0) - tilt * 7.0
 		var rpm := rain.process_material as ParticleProcessMaterial
-		rpm.direction = Vector3(w.x * 0.08, -1.0, w.y * 0.08).normalized()
-	# embruns : quelques-uns dès 12 nœuds, beaucoup dans la tempête ; ils filent à la
-	# vitesse du vent (avant : à peine la moitié, ils paraissaient lents)
-	var k := smoothstep(12.0, 40.0, cur.kts)
-	var s_on: bool = fx and k > 0.02
-	spume.emitting = s_on
+		rpm.direction = rv.normalized()
+		rpm.initial_velocity_min = rv.length() * 0.92
+		rpm.initial_velocity_max = rv.length() * 1.12
+		_rain_mat.set_shader_parameter("fall_speed", rv.length())
+		_curtain += w * dt
+		_rain_mat.set_shader_parameter("wind_off", _curtain)
+		_rain_mat.set_shader_parameter("cam_vel", _cam_v)
+	# filets de vent : rares dès 12 nœuds, plus nombreux, plus longs et plus rapides quand ça
+	# forcit ; la rafale là où l'on est se voit. Réglage « Traits de vent » (speed_wind).
+	var ms := Settings.wind_ms()
+	if main and main.get("wind") != null:
+		ms = lerpf(ms, main.wind.at(cp.x, cp.z).length(), 0.7)
+	var k := smoothstep(5.0, 19.0, ms)
+	var kl := float(Settings.q.get("speed_wind", 1.0))
+	var s_on: bool = fx and k > 0.02 and kl > 0.01 and Settings.get_q("speed_lines") != false
+	trails.emitting = s_on
+	trails.visible = in_game
 	if s_on:
-		spume.amount_ratio = clampf(k, 0.05, 1.0)
-		var wy: float = main.waves.sample(cam.global_position.x, cam.global_position.z, main.time_s).x if main and main.waves else 0.0
-		spume.global_position = Vector3(cam.global_position.x, wy + 0.5, cam.global_position.z) + fwd * 14.0
-		var spm := spume.process_material as ParticleProcessMaterial
+		trails.amount_ratio = 0.35 + 0.65 * k
+		var wy: float = main.waves.sample(cp.x, cp.z, main.time_s).x if main and main.waves else 0.0
 		var wn := Vector3(w.x, 0.0, w.y).normalized()
-		spm.direction = (wn + Vector3(0, 0.12, 0)).normalized()
-		spm.initial_velocity_min = Settings.wind_ms() * 0.95
-		spm.initial_velocity_max = Settings.wind_ms() * 1.35
+		# nés au vent du champ de vision, ils le traversent
+		trails.global_position = Vector3(cp.x, wy + 3.2, cp.z) + fwd * 20.0 - wn * ms * 0.7
+		var tpm := trails.process_material as ParticleProcessMaterial
+		tpm.direction = wn
+		tpm.initial_velocity_min = ms * 0.85
+		tpm.initial_velocity_max = ms * 1.15
+		_trail_mat.set_shader_parameter("trail_len", 3.5 + 5.0 * k)
+		_trail_mat.set_shader_parameter("color", Color(0.93, 0.96, 0.98, clampf((0.24 + 0.08 * k) * kl, 0.0, 0.7)))
