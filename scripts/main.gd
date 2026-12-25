@@ -97,6 +97,7 @@ var _forecast_from_menu := false
 var _map_from_game := false
 
 func _ready() -> void:
+	get_tree().node_added.connect(_note_particles)   # avant toute construction (voir _freeze_particles)
 	# police du jeu (Barlow Condensed) partout, y compris pour tout texte sans thème explicite
 	ThemeDB.fallback_font = UITheme.font()
 	# transition commune des changements d'écran (calque du haut, inactive au repos)
@@ -2083,17 +2084,24 @@ func _freeze_frame(on: bool) -> void:
 	get_viewport().disable_3d = true
 
 var _p_speed := {}
+const PARTICLES_GROUP := &"_particules"
+func _note_particles(n: Node) -> void:
+	if n is GPUParticles3D or n is CPUParticles3D:
+		n.add_to_group(PARTICLES_GROUP)
+
 func _freeze_particles(n: Node, on: bool) -> void:
-	for c in n.get_children():
-		if c is GPUParticles3D or c is CPUParticles3D:
-			if on:
-				_p_speed[c.get_instance_id()] = c.speed_scale
-				c.speed_scale = 0.0
-			elif _p_speed.has(c.get_instance_id()):
-				c.speed_scale = _p_speed[c.get_instance_id()]
-		_freeze_particles(c, on)
-	if not on and n == self:
-		_p_speed.clear()
+	if on:
+		# groupe tenu à jour par _note_particles : parcourir les ~8000 nœuds prenait 7 ms à chaque pause
+		for c in get_tree().get_nodes_in_group(PARTICLES_GROUP):
+			if n.is_ancestor_of(c):
+				_p_speed[c.get_instance_id()] = c.get("speed_scale")
+				c.set("speed_scale", 0.0)
+		return
+	for id: int in _p_speed:
+		var c := instance_from_id(id)
+		if c != null:
+			c.set("speed_scale", _p_speed[id])
+	_p_speed.clear()
 
 ## Ce que les changements de mode remettent visible : on le recoupe à chaque image.
 func _enforce_debug_blocks() -> void:
