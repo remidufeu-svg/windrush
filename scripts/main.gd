@@ -39,6 +39,9 @@ var rock_surf: Node3D
 ## Événement dauphins (23 déc.) : voir scripts/world/dolphin_event.gd
 const DolphinEventScript := preload("res://scripts/world/dolphin_event.gd")
 var dolphins: Node3D
+## Ferries qui tournent entre les lieux de la Bretagne (25 déc.) : voir scripts/world/ferry_fleet.gd
+const FerryFleetScript := preload("res://scripts/world/ferry_fleet.gd")
+var ferries: Node3D
 var tune: Control   # mode réglage caméra / personnage (F4), scripts/player/tune_mode.gd
 var _tune_from_pause := false
 const CineStudioScript := preload("res://scripts/player/cine_studio.gd")
@@ -374,6 +377,9 @@ func _build() -> void:
 	zodiacs = ZodiacFleet.new()
 	add_child(zodiacs)
 	zodiacs.setup(self)
+	ferries = FerryFleetScript.new()
+	add_child(ferries)
+	ferries.setup(self)
 
 	weather = Weather.new()
 	add_child(weather)
@@ -2413,6 +2419,8 @@ func _process(delta: float) -> void:
 		rock_surf.tick(camera.global_position, time_s, delta)
 	if dolphins:
 		dolphins.tick(0.0 if (paused or tuto_hold or _dying or _respawn_t >= 0.0 or photo.active) else dt)
+	if ferries:
+		ferries.tick(0.0 if (paused or tuto_hold or photo.active) else dt)
 	PerfLog.e("ocean")
 	terrain.material.set_shader_parameter("time_s", time_s)
 	terrain.material.set_shader_parameter("sun_dir", -sun)

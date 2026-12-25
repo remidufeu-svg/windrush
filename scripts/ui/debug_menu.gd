@@ -267,6 +267,7 @@ func _add_dev(list: VBoxContainer) -> void:
 		["TP 150 m devant", func() -> void: _tp("ahead")],
 		["Zodiac devant", func() -> void: _zodiac("ahead")],
 		["Retirer les zodiacs", func() -> void: _zodiac("clear")],
+		["Ferry devant", _ferry],
 		["Lancer les dauphins", func() -> void: _dolphins(true)],
 		["Arrêter les dauphins", func() -> void: _dolphins(false)],
 	]
@@ -294,6 +295,14 @@ func _dolphins(on: bool) -> void:
 		m.dolphins.start(true)
 	else:
 		m.dolphins.stop()
+
+## Amène un ferry à 200 ou 300 m devant le joueur.
+func _ferry() -> void:
+	var m := _main()
+	if m == null or m.get("ferries") == null:
+		return
+	if not m.ferries.call_ahead() and m.get("hud") != null:
+		m.hud.notify("Pas de place pour un ferry ici", "warn")
 
 func _zodiac(what: String) -> void:
 	var m := _main()
