@@ -1,14 +1,15 @@
 extends RefCounted
 ## Réglages du jibe choisis par le joueur (Réglages fins, groupe JIBE) : 5 clés de Settings, de 0 à 1.
-## 0,5 redonne exactement le jibe d'origine. Chaque réglage a un gain et un prix (sauf la vitesse
-## de passage et le cap de sortie, affaire de style). Les IA restent à 0,5.
+## 0,5 = jibe par défaut (même physique que le jibe d'origine, gréement plus près du rider). Chaque
+## réglage a un gain et un prix (sauf la vitesse de passage et le cap de sortie, affaire de style).
+## Les IA restent à 0,5.
 ## Script sans class_name : à charger par preload (comme wallet.gd).
 
 const KEYS := ["jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit"]
 
 const SA_FLAT := 0.45       # wishbone dans la courbe (rad), voile couchée
-const TILT_IN := 0.5        # gréement couché vers l'intérieur du virage (rad)
-const RAKE_IN := -0.38      # ... et vers l'avant
+const TILT_IN := 0.42       # gréement couché vers l'intérieur du virage (rad)
+const RAKE_IN := -0.12      # ... et vers l'avant
 const EXIT_DEG := 15.0      # amplitude du cap de sortie de part et d'autre du cap d'origine
 const HEEL := 0.5             # gîte typique de la planche en pleine courbe (rad), mesurée en jeu
 

@@ -390,6 +390,7 @@ var _man_k := 0.0              # manœuvre en cours (lissé) : vitesse de glisse
 var _jb_carry_t := 0.0         # après un jibe carvé : décélération physique bornée (s restantes)
 var _jb_fill := 1.0            # 0 = vitesse pilotée par le jibe, 1 = physique normale (fondu)
 var _jb_lean := 0.0            # engagement visuel du jibe (gîte, gréement couché, accroupi), lissé
+var _jb_carve := 0.0         # 0..1 : courbe du jibe planant avant le passage (pose du corps : genoux fléchis, voile près)
 var _jb_rig := 0.0             # gréement poussé vers l'intérieur du virage avant le flip (0..1), lissé
 var _jb_up := 0.0              # fin de courbe : gréement redressé (relance) avant le flip (0..1)
 var _jb_rel := 0.0             # main arrière lâchée avant le flip (0..1)
@@ -3566,10 +3567,13 @@ func _update_visuals(dt: float) -> void:
 		_jb_rel = lerpf(_jb_rel, smoothstep(0.55, 1.0, up_t), 1.0 - exp(-6.0 * dt))
 	elif flip_anim <= 0.0:
 		_jb_rel = 0.0
+	var jc_t := 1.0 if state == S.JIBE and not jibe_flipped and _jb_kind != JK_SLOW else 0.0
+	_jb_carve = lerpf(_jb_carve, jc_t, 1.0 - exp(-5.0 * dt))
 	var jl_t := 1.0 if (state == S.JIBE and (PI - _jb_out) - jibe_phi > 0.35) else 0.0
 	_jb_lean = lerpf(_jb_lean, jl_t, 1.0 - exp(-3.0 * dt))
 	if _jb_rig > 0.001:
-		tilt_target = lerpf(tilt_target, -JibeTune.TILT_IN * JibeTune.rig_mult(_jt_rig), _jb_rig)
+		# ramené vers le rider si ses mains n'atteignent plus le wishbone (curseurs extrêmes)
+		tilt_target = lerpf(tilt_target, -JibeTune.TILT_IN * JibeTune.rig_mult(_jt_rig) + minf(_reach_tilt, 0.12), _jb_rig)
 		rake = lerpf(rake, JibeTune.RAKE_IN * JibeTune.rig_mult(_jt_rig), _jb_rig)
 	if _jb_up > 0.001:
 		# redressé : mât droit, un peu au vent, toile bordée = elle tire
@@ -3628,6 +3632,9 @@ func _update_visuals(dt: float) -> void:
 	_rl_pt = pt
 	_rl_rake = rake
 	var spo := _sail_pose_target() if (state == S.SAILING or state == S.JIBE) else Vector2.ZERO
+	# dans la courbe du jibe, la pose de voile de navigation (lente : 16° sous le vent, 15° vers
+	# l'avant) s'ajoutait à l'inclinaison du jibe : la voile partait hors de portée des bras
+	spo *= 1.0 - _jb_carve
 	_sp_off = _sp_off.lerp(spo, 1.0 - exp(-6.0 * dt))
 	pt += _sp_off.x
 	rake += _sp_off.y
@@ -4074,6 +4081,7 @@ func _pose_rider(vis_side: float) -> void:
 		"pump": maxf(-_pump_door(), 0.0) * 1.4,
 		"hooked": hooked,
 		"crouch": crouch,
+		"carve": _jb_carve,
 		"air_twist": clampf(air_spin_rate / 4.2, -1.0, 1.0) if state == S.AIR else 0.0,
 		"back_lean": air_back if state == S.AIR else _hang_back,
 		"absorb": _shk_p,
