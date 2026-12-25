@@ -659,6 +659,12 @@ const WAVE_MUSIC_PATH := "res://assets/music/wave_music.ogg"
 const WAVE_MUSIC_DB := -6.0
 var _wave_mus: AudioStreamPlayer = null
 var _wave_gain := 0.0   # le fil menu peut l'allumer pendant l'intro du challenge
+## Musique du TIDE BULL CHALLENGE : kawauso - control, 58 mesures (124 BPM) en boucle, du
+## premier drop (0:32) à la fin du dernier (2:25). S'arrête à la fin de la manche.
+const TIDE_MUSIC_PATH := "res://assets/music/tide_music.ogg"
+const TIDE_MUSIC_DB := -6.0
+var _tide_mus: AudioStreamPlayer = null
+var _tide_gain := 0.0
 var _music_lp: AudioEffectLowPassFilter = null
 var _music_cut := 20000.0
 var _music_gain := 0.0
@@ -706,6 +712,7 @@ func _build_music() -> void:
 	_storm = _track_player(STORM_MUSIC_PATH, "MusiqueStorm")
 	_race_mus = _track_player(RACE_MUSIC_PATH, "MusiqueCourse")
 	_wave_mus = _track_player(WAVE_MUSIC_PATH, "MusiqueVague")
+	_tide_mus = _track_player(TIDE_MUSIC_PATH, "MusiqueTideBull")
 
 
 func _track_player(path: String, nm: String) -> AudioStreamPlayer:
@@ -853,11 +860,16 @@ func _music_update(dt: float) -> void:
 	race_on = race_on and not storm_on
 	var did: String = str(dc.get("id")) if dc != null and is_instance_valid(dc) else ""
 	var wave_on := (did == "wave" or did == "freestyle") and not storm_on and not race_on
-	if storm_on or race_on or wave_on:
+	# Tide Bull : jusqu'à la fin de la manche
+	var tb = dc.get("tidebull") if did == "tidebull" else null
+	var tide_on := tb != null and is_instance_valid(tb) and not bool(tb.get("done")) \
+		and not storm_on and not race_on
+	if storm_on or race_on or wave_on or tide_on:
 		gain = 0.0
 	_storm_gain = _track_fade(_storm, _storm_gain, storm_on, STORM_MUSIC_DB, dt)
 	_race_gain = _track_fade(_race_mus, _race_gain, race_on, RACE_MUSIC_DB, dt)
 	_wave_gain = _track_fade(_wave_mus, _wave_gain, wave_on, WAVE_MUSIC_DB, dt)
+	_tide_gain = _track_fade(_tide_mus, _tide_gain, tide_on, TIDE_MUSIC_DB, dt)
 	# coupure lissée en échelle log ; fondu de sortie 2 s
 	_music_cut = exp(lerpf(log(_music_cut), log(cut), clampf(dt * 2.5, 0.0, 1.0)))
 	if _music_lp != null:
@@ -881,7 +893,7 @@ func _music_update(dt: float) -> void:
 	if ai != -1:
 		_duck = move_toward(_duck, 0.0, DUCK_RECOVER_DB_S * dt)
 		_amb_in = move_toward(_amb_in, 0.0 if _amb_hold else 1.0, dt / AMB_FADE_S)
-		AudioServer.set_bus_volume_db(ai, lerpf(AMB_HOLD_DB, 0.0, _amb_in) + AMB_BUS_DB + MENU_DUCK_DB * _music_gain * lerpf(1.0, HOME_DUCK_KEEP, _home_k) - 3.0 * maxf(maxf(_storm_gain, _race_gain), _wave_gain) + _duck)
+		AudioServer.set_bus_volume_db(ai, lerpf(AMB_HOLD_DB, 0.0, _amb_in) + AMB_BUS_DB + MENU_DUCK_DB * _music_gain * lerpf(1.0, HOME_DUCK_KEEP, _home_k) - 3.0 * maxf(maxf(_storm_gain, _race_gain), maxf(_wave_gain, _tide_gain)) + _duck)
 	if _music_gain <= 0.001 and _music.playing and gain == 0.0:
 		_music.stop()
 

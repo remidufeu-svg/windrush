@@ -28,6 +28,7 @@ class FakeRace:
 class FakeDisc:
 	extends Node
 	var id := ""
+	var tidebull := FakeChallenge.new()
 
 class FakeMain:
 	extends Node
@@ -139,6 +140,10 @@ func _process(dt: float) -> void:
 		m.challenge.active = true
 	else:
 		m.challenge.done = true
+		# 39-43 s : manche Tide Bull, puis sa fin (fondu de la musique)
+		if t > 39.0:
+			m.disc.id = "tidebull"
+			m.disc.tidebull.done = t > 43.0
 		if _once("horn"):
 			sfx.play("horn")
 			sfx._on_game_message("Saut", "trick")
@@ -158,11 +163,11 @@ func _process(dt: float) -> void:
 			if g > 0.02:
 				s += "%s:%.2f " % [n.replace("_loop", ""), g]
 		if sfx._music:
-			s += "| music %.2f cut %d storm %.2f race %.2f wave %.2f " % [sfx._music_gain, int(sfx._music_cut), sfx._storm_gain, sfx._race_gain, sfx._wave_gain]
+			s += "| music %.2f cut %d storm %.2f race %.2f wave %.2f tide %.2f " % [sfx._music_gain, int(sfx._music_cut), sfx._storm_gain, sfx._race_gain, sfx._wave_gain, sfx._tide_gain]
 		print(s + "| lp %d duck %.1f" % [int(sfx._wind_lp.cutoff_hz if sfx._wind_lp else -1), sfx._duck])
 	if sfx._breath_cd > 0.0 and _once("breath_seen_%d" % int(sfx._breath_cd * 0)):
 		print("BREATH at t=%.1f cd %.1f" % [t, sfx._breath_cd])
-	if t > 39.0:
+	if t > 47.0:
 		rec.set_recording_active(false)
 		var w := rec.get_recording()
 		if w:
