@@ -326,7 +326,7 @@ var _cl_set := false
 ## et force du soleil pour les pointes des vaguelettes. Appelé chaque image par main.
 func update_rig_reflect(pl: Node3D, sky: SkyEnv) -> void:
 	if sky != null and sky.sun != null:
-		var e := clampf((sky.sun.light_energy - 0.95) / 0.6, 0.0, 1.0)
+		var e := clampf((sky.sun.light_energy - 0.25) / 1.0, 0.0, 1.0)
 		var sk := clampf(1.0 - sky.dark * 1.3, 0.0, 1.0) * (0.35 + 0.65 * e)
 		if not sky.sun.visible:
 			sk = 0.0

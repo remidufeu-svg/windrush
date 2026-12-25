@@ -158,7 +158,7 @@ func _process(dt: float) -> void:
 	var on: bool = Settings.qv("cloud_shadows", true) and Settings.get_q("clouds") \
 		and float(sm.get_shader_parameter("clouds_on")) > 0.5
 	if on and sun != null and sun.visible and sdir.y > 0.05:
-		var e: float = clampf((sun.light_energy / maxf(float(sky.mo.e), 0.05) - 0.95) / 0.6, 0.0, 1.0)
+		var e: float = clampf((sun.light_energy / maxf(float(sky.mo.e), 0.05) - 0.25) / 1.0, 0.0, 1.0)
 		var clear: float = clampf(1.0 - float(sky.dark) * 1.3, 0.0, 1.0)
 		k = 0.62 * (0.4 + 0.6 * e) * (0.35 + 0.65 * clear) * smoothstep(0.05, 0.2, sdir.y)
 	if not _published:

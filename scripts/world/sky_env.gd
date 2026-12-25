@@ -443,19 +443,23 @@ func _apply_light() -> void:
 	var brk := smoothstep(0.3, 0.8, 0.5 + 0.5 * sin(tt * 0.045) * sin(tt * 0.029 + 1.3)) * (1.0 - clear)
 	if not Settings.fx():
 		brk = 0.0   # sans effets : pas de percées de soleil
+	# gros temps : la couche est trop épaisse, le soleil ne perce plus (percées gardées par temps variable)
+	brk *= 1.0 - smoothstep(0.35, 0.7, dark)
 	_break = brk
 	var lit := clampf(clear + brk * 0.75, 0.0, 1.0)
 	var lk_: Dictionary = _look
-	sun.light_energy = lerpf(0.95, 1.7, pow(lit, 0.8)) * float(mo.e) * float(lk_.sun_k)
+	# ciel couvert : peu de soleil direct, la lumière vient surtout du ciel (ambiance plus bas)
+	sun.light_energy = lerpf(0.25, 1.7, pow(lit, 1.5)) * float(mo.e) * float(lk_.sun_k)
 	var sc: Color = mo.sun
 	sun.light_color = (Color(0.82, 0.86, 0.92) * sc.lerp(Color(1, 1, 1), 0.5)).lerp(sc, lit) * (lk_.sun_mul as Color)
-	sun.shadow_opacity = lerpf(0.6, 1.0, lit)
+	sun.shadow_opacity = lerpf(0.25, 1.0, lit)
 	# percée : disque du soleil moins voilé -> ombres plus nettes
-	sun.light_angular_distance = lerpf(1.4, 0.6, lit)
+	sun.light_angular_distance = lerpf(4.0, 0.6, lit)
 	# soleil sous l'horizon (heure bleue) : pas d'ombres portées
 	sun.shadow_enabled = Settings.get_q("shadows") and float(mo.el) > 0.5
-	# moins de lumière d'ambiance : c'est le contraste soleil / ombre qui donne du relief
-	env.ambient_light_energy = lerpf(0.72, 0.92, lit) * float(mo.amb) * float(lk_.amb_k)
+	# l'ambiance monte quand le ciel se couvre (lumière diffuse) ; par beau temps c'est le contraste
+	# soleil / ombre qui donne du relief
+	env.ambient_light_energy = lerpf(1.3, 0.92, lit) * float(mo.amb) * float(lk_.amb_k)
 	# style d'image du joueur (Looks) : tonemap, exposition, étalonnage et halo, sans passe en plus
 	var lk: Dictionary = Looks.cur()
 	env.tonemap_mode = int(lk.tm)
