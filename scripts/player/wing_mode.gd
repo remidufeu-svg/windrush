@@ -988,7 +988,8 @@ func _visuals(dt: float) -> void:
 		roll_t = -s * clampf((0.05 + 0.22 * clampf(pwr, 0.0, 1.2) + 0.38 * spd_k) * heel_k, 0.0, 0.9)
 	else:
 		var ws: Vector4 = w._last_ws
-		pitch_t = atan(-(ws.y * fwd.x + ws.z * fwd.z)) * 0.8
+		# nez qui monte sur la pente qui monte (le signe était inversé : la planche piquait dans la vague)
+		pitch_t = atan(ws.y * fwd.x + ws.z * fwd.z) * 0.8
 		roll_t = atan(-(ws.y * right.x + ws.z * right.z)) - s * (0.04 * clampf(pwr, 0.0, 1.0) + 0.1 * spd_k) * heel_k
 		pitch_t += maxf(w.foil_pitch, 0.0)
 	# carve : la planche se couche dans le virage
