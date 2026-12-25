@@ -11,7 +11,6 @@ const D := {
 	"Studio mode": "Studio mode",
 	# atelier MY RACK (19 déc.)
 	"CUSTOMISER": "CUSTOMIZE",
-	"Ton matériel, à personnaliser": "Your gear, ready to customize",
 	"Debug": "Debug",
 	# passe du 19 déc. (Ciné Studio v2, SURF SHOP, succès, descriptions)
 	"Joueurs": "Players",

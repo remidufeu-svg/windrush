@@ -167,24 +167,17 @@ func _build_rack() -> void:
 	lc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	lc.offset_left = _p(64)
 	lc.offset_right = -_p(64)
-	lc.offset_top = _p(48)
+	lc.offset_top = _p(BackArrow.CONTENT_Y - 14.0)
 	lc.offset_bottom = -_p(40)
 	lc.add_theme_constant_override("separation", roundi(_p(7)))
 	lc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(lc)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", roundi(_p(26)))
-	lc.add_child(head)
-	var bk := BackArrow.new()
-	bk.sc = _s
-	bk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bk.pressed.connect(func() -> void: back.emit())
-	head.add_child(bk)
+	BackArrow.attach(self, _s, func() -> void: back.emit())
 	var ttl := Label.new()
 	ttl.text = "MY RACK"
 	ttl.theme_type_variation = "HeaderLabel"
-	ttl.add_theme_font_size_override("font_size", UITheme.px(68, _s))
-	head.add_child(ttl)
+	BackArrow.place_title(ttl, _s, 68.0)
+	add_child(ttl)
 	_workshop = RackWorkshop.new()
 	_workshop.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_workshop.custom_minimum_size = Vector2(0, _p(380))

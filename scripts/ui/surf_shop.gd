@@ -16,6 +16,7 @@ const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
 const ShopArt := preload("res://scripts/ui/shop_art.gd")
 const ShopModels := preload("res://scripts/ui/shop_models.gd")
+const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 
 const IMG_DIR := "res://assets/ui/shop/"
 ## Image détourée d'un objet (les modèles sans rendu propre empruntent celui d'un autre).
@@ -76,7 +77,7 @@ var _empty_cat := false
 var _tex: Dictionary = {}
 var _fins: Control
 var _pop: Control
-var _back_hot := false
+var _back: Button
 var _idle_t := 0.0
 var _warm_n := 0
 var _warm_done := false
@@ -97,6 +98,10 @@ func build(s: float) -> void:
 	_fins.offset_top = _p(50)
 	_fins.offset_bottom = _p(50) + _p(70)
 	add_child(_fins)
+	_back = BackArrow.new()
+	_back.focus_mode = Control.FOCUS_NONE   # clavier et manette : la page gère son propre focus, Échap pour sortir
+	_back.pressed.connect(func() -> void: back.emit())
+	add_child(_back)
 	_pop = ShopPopup.new()
 	_pop.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_pop.visible = false
@@ -331,10 +336,6 @@ func _process(dt: float) -> void:
 func _gui_input(e: InputEvent) -> void:
 	_idle_t = 0.0
 	if e is InputEventMouseMotion:
-		var hb := _pr(BACK_R).has_point((e as InputEventMouseMotion).position)
-		if hb != _back_hot:
-			_back_hot = hb
-			queue_redraw()
 		var h := _card_at((e as InputEventMouseMotion).position)
 		if h != _hover:
 			_hover = h
@@ -350,10 +351,6 @@ func _gui_input(e: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_XBUTTON1 or mb.button_index == MOUSE_BUTTON_RIGHT:
 			back.emit()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
-			if _pr(BACK_R).has_point(mb.position):
-				UI_SFX.play("back")
-				back.emit()
-				return
 			var tab := _tab_at(mb.position)
 			if tab >= 0:
 				UI_SFX.play("click")
@@ -547,6 +544,7 @@ func _draw() -> void:
 	_sc = size.y / DH * K
 	_off = Vector2((size.x - DW * _sc) * 0.5, size.y * (1.0 - K) * 0.5)
 	_place_fins()
+	_place_back()
 	# contenu défilant
 	_yo = _scroll
 	for i in _cards.size():
@@ -580,12 +578,6 @@ func _draw() -> void:
 			PackedColorArray([ca, ca, cb, cb]))
 	UITheme.text(self, UITheme.font_title(1), _pt(Vector2(TITLE_X, 108.0)), "SURF SHOP", int(84.0 * _sc), Color.WHITE)
 	ShopStyle.draw_slant(self, _pr(Rect2(TITLE_X + 4.0, 124.0, 150.0, 8.0)), Color.WHITE)
-	# flèche retour : tige et pointe épaisses, légèrement penchées comme le reste de l'interface
-	var ac := BACK_R.get_center() + Vector2(2.0, 0.0)
-	var acol := Color.WHITE if _back_hot else Color(1, 1, 1, 0.78)
-	var aw := maxf(6.0, 11.0 * _sc)
-	draw_polyline(PackedVector2Array([_pt(ac + Vector2(-2.0, -26.0)), _pt(ac + Vector2(-30.0, 0.0)), _pt(ac + Vector2(-2.0, 26.0))]), acol, aw, true)
-	draw_line(_pt(ac + Vector2(-28.0, 0.0)), _pt(ac + Vector2(32.0, 0.0)), acol, aw, true)
 	# barre de défilement
 	if _max_scroll > 1.0:
 		var tr_y := 230.0
@@ -773,6 +765,14 @@ func _draw_card(i: int) -> void:
 
 
 ## Bloc FINS et niveau : calé sur le bord droit du contenu et sur la ligne du titre.
+func _place_back() -> void:
+	var s := _sc / K
+	if not is_equal_approx(_back.sc, s):
+		_back.sc = s
+	_back.size = BackArrow.BOX * s
+	_back.position = _pr(BACK_R).get_center() - _back.size * 0.5
+
+
 func _place_fins() -> void:
 	if _fins == null:
 		return
