@@ -60,6 +60,9 @@ func _collect() -> void:
 	if par != null:
 		for r: Vector4 in par.foam_rocks():
 			_add(r)
+	if Terrain.is_bretagne():
+		for r: Vector4 in load("res://scripts/world/bretagne/bunkers.gd").call("foam_rocks", terrain.height):
+			_add(r)
 	# Porz Gwenn : les obstacles « rochers » sont les mêmes blocs que Terrain.rocks()
 	if props and not Terrain.is_porz():
 		for o in props.obstacles:
