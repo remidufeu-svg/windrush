@@ -103,6 +103,7 @@ func _ready() -> void:
 	ThemeDB.fallback_font = UITheme.font()
 	# transition commune des changements d'écran (calque du haut, inactive au repos)
 	add_child(ScreenTransition.new())
+	ScreenTransition.hold = _launch_hold
 	var load_layer := CanvasLayer.new()
 	load_layer.layer = 10
 	add_child(load_layer)
@@ -955,6 +956,67 @@ func _enter_game(intro: bool = true) -> void:
 	_wing_next = false
 	if not _shot_mode and intro:
 		camera.play_intro(hud)
+	# en réseau tout le monde part au même instant : pas d'attente
+	_hold_ms = -1 if netgame != null and netgame.in_session() else Time.get_ticks_msec()
+	_hold_total = 0
+	_hold_pipes = -1
+	_hold_calm = 0
+	_hold_n = 0
+
+## remi 25 déc. (3 à 4 s de freeze au début d'un mode) : le spot de départ se remplissait en pleine partie,
+## un rider à la fois, et les shaders de la session se compilaient à la première image visible. Tout se
+## fait maintenant à couvert ; ScreenTransition n'ouvre l'écran que lorsque ceci renvoie 1.
+const HOLD_CALM := 5         # images de suite sans nouveau shader
+const HOLD_MAX_MS := 6000    # attente maxi des shaders
+var _hold_ms := -1           # -1 : rien à préparer
+var _hold_total := 0
+var _hold_pipes := -1
+var _hold_calm := 0
+var _hold_n := 0             # images passées à attendre les shaders
+func _launch_hold() -> float:
+	if _hold_ms < 0:
+		return 1.0
+	if mode != "free" and mode != "race":
+		_hold_ms = -1
+		return 1.0
+	if _hold_pipes < 0:
+		var left: int = crowd.spots.prime() if crowd.mode == "free" and crowd.spots != null else 0
+		_hold_total = maxi(_hold_total, left)
+		if left > 0:
+			return 0.7 * (1.0 - float(left) / float(_hold_total))
+		_hold_ms = Time.get_ticks_msec()
+	var n := 0
+	for m in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH,
+			Performance.PIPELINE_COMPILATIONS_SURFACE, Performance.PIPELINE_COMPILATIONS_DRAW,
+			Performance.PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		n += int(Performance.get_monitor(m))
+	_hold_calm = _hold_calm + 1 if n == _hold_pipes else 0
+	_hold_pipes = n
+	_hold_n += 1
+	if _hold_calm >= HOLD_CALM or (_hold_n > HOLD_CALM and Time.get_ticks_msec() - _hold_ms > HOLD_MAX_MS):
+		_hold_ms = -1
+		return 1.0
+	return 0.7 + 0.05 * float(_hold_calm)
+
+## Pendant cette attente la partie ne tourne pas : rider, IA et caméra sont seulement mis à leur place de
+## départ, pour que ce qui sera visible soit dessiné (donc compilé) d'avance. L'intro caméra attend.
+func _hold_view() -> void:
+	# deux pas de simulation : ils créent sillage, embruns et poses, compilés eux aussi à couvert
+	if _hold_n in [1, 2] and not paused:
+		player.tick(1.0 / 60.0)
+		crowd.tick(1.0 / 60.0)
+	player.global_position = player.pos
+	for w: Windsurfer in crowd.riders:
+		if w.visible:
+			w.global_position = w.pos
+	var it: CameraIntro = camera.intro
+	var playing := it != null and it.active
+	if playing:
+		it.active = false
+	camera.follow(1.0 / 60.0)
+	if playing:
+		it.active = true
+		it._idle = 0.0
 
 ## Arrêt sur image du tutoriel : particules figées et filtre « freeze » du post-traitement.
 var _tuto_hold := false
@@ -2330,7 +2392,8 @@ func _process(delta: float) -> void:
 	# tutoriel : arrêt sur image (la simulation et la caméra s'arrêtent, l'explication s'affiche)
 	var tuto_hold: bool = tuto != null and tuto.active and tuto.holding() and mode != "menu" and mode != "setup"
 	_tuto_hold_set(tuto_hold)
-	if not paused and not tuto_hold:
+	var launching := ScreenTransition.holding()
+	if not paused and not tuto_hold and not launching:
 		time_s += dt
 		wind.t = time_s
 	_tick_restart_hold(delta)
@@ -2341,6 +2404,8 @@ func _process(delta: float) -> void:
 	_menu_3d_sync.call_deferred()
 	if mode == "menu":
 		_menu_scene(dt)
+	elif launching and mode != "setup":
+		_hold_view()
 	elif mode == "setup":
 		# fond de MY RACK : la scène d'accueil (depuis le menu) ou le jeu figé (depuis la pause), floutée
 		if _setup_on_beach:

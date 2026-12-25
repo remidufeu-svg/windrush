@@ -20,6 +20,7 @@ const BLUE := Color(0.035, 0.2, 0.62)
 var progress := 0.0
 var _shown := 0.0
 var step_text := ""
+var quiet := false         # lancement d'un mode (ScreenTransition) : ni musique ni clics
 var _t := 0.0
 var _fade_out := -1.0
 var _bg: TextureRect
@@ -43,7 +44,7 @@ var _click_p: AudioStreamPlayer
 
 ## Petit clic à chaque cran, un peu plus aigu à mesure que la barre se remplit.
 func _click(i: int) -> void:
-	if Settings.get("sound_on") == false:
+	if quiet or Settings.get("sound_on") == false:
 		return
 	if _click_p == null:
 		if not ResourceLoader.exists(CLICK_PATH):
@@ -87,7 +88,7 @@ func _start_music() -> void:
 func _ready() -> void:
 	# sous un CanvasLayer, les ancres seules laissaient une taille nulle : on cale sur la fenêtre
 	_fit()
-	if _music == null or not is_instance_valid(_music):
+	if not quiet and (_music == null or not is_instance_valid(_music)):
 		_start_music()
 	get_viewport().size_changed.connect(_fit)
 	mouse_filter = Control.MOUSE_FILTER_STOP

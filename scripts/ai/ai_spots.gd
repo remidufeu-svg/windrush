@@ -47,6 +47,20 @@ func tick(dt: float) -> void:
 	if not _queue.is_empty():
 		_arrive(_queue.pop_front())   # un rider à la fois : pas d'à-coup à l'arrivée sur la zone
 		return
+	_scan()
+
+## Lancement du mode libre, écran encore couvert : le spot de départ se remplit tout de suite, un rider
+## par appel (le premier passage sur un spot fabrique le matériel, trop long pour être fait en jeu).
+## Renvoie le nombre de riders encore attendus.
+func prime() -> int:
+	if _queue.is_empty():
+		_scan()
+	else:
+		_arrive(_queue.pop_front())
+	return _queue.size()
+
+## Spot le plus proche du joueur : on y entre, ou on quitte celui qui est trop loin.
+func _scan() -> void:
 	var pp := Vector2(crowd.main.player.pos.x, crowd.main.player.pos.z)
 	if cur >= 0 and pp.distance_to(SPOTS[cur].c) > UNLOAD:
 		leave()

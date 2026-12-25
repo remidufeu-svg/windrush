@@ -17,6 +17,10 @@ const HANDLES := [[0.42, 0.26], [0.98, 0.30], [1.34, 0.30]]   # centre (m depuis
 const H_OFF := 0.075
 const H_R := 0.021
 
+## Maillages déjà construits, par taille (~0,4 s de calcul par aile) : partagés par toutes les ailes de même
+## surface. Seules les couleurs changent, et elles sont posées sur l'instance, jamais sur le maillage.
+static var _meshes := {}
+
 const DEFAULT_PALETTE := {
 	"toile": Color8(242, 243, 241), "secondaire": Color8(31, 35, 41), "boudins": Color8(242, 243, 241),
 	"accent": Color8(255, 84, 20), "poignees": Color8(33, 36, 41),
@@ -143,7 +147,7 @@ func _build(palette: Dictionary) -> Node3D:
 	root.set_meta("wing_rig", self)
 	var cmask := _mask("canopy_mask.png")
 	var canopy_mats := [_mat(cmask, pal.toile, pal, true, false), _mat(cmask, pal.toile, pal, true, true)]
-	root.add_child(_canopy_mesh(cmask.get_image(), canopy_mats))
+	root.add_child(_canopy_mesh(cmask, canopy_mats))
 	root.add_child(_le_mesh(_mat(_mask("le_mask.png"), pal.boudins, pal, false, false)))
 	root.add_child(_strut_mesh(_mat(_mask("strut_mask.png"), pal.boudins, pal, false, false)))
 	root.add_child(_hardware(pal))
@@ -165,7 +169,21 @@ func _mat(mask: Texture2D, base: Color, pal: Dictionary, canopy: bool, window: b
 
 ## Toile : grille (t, u) ; les quads dont le centre tombe dans une fenêtre vont dans une 2e surface
 ## transparente. Petits plis : frisottis de chute près du bord de fuite et rides de tension en diagonale.
-func _canopy_mesh(mask_img: Image, mats: Array) -> MeshInstance3D:
+func _canopy_mesh(mask: Texture2D, mats: Array) -> MeshInstance3D:
+	var key := _key("Canopy")
+	if not _meshes.has(key):
+		_meshes[key] = _canopy_build(mask.get_image())
+	var mi := MeshInstance3D.new()
+	mi.name = "Canopy"
+	mi.mesh = _meshes[key]
+	for n in mi.mesh.get_surface_count():
+		mi.set_surface_override_material(n, mats[n])
+	return mi
+
+func _key(part: String) -> String:
+	return "%s|%.3f" % [part, k]
+
+func _canopy_build(mask_img: Image) -> ArrayMesh:
 	var nt := 200
 	var nu := 56
 	var pts := PackedVector3Array()
@@ -207,16 +225,23 @@ func _canopy_mesh(mask_img: Image, mats: Array) -> MeshInstance3D:
 		s.generate_normals()
 		s.generate_tangents()
 		s.commit(mesh)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, mats[n])
-	var mi := MeshInstance3D.new()
-	mi.name = "Canopy"
-	mi.mesh = mesh
-	return mi
+	return mesh
 
 ## Tube générique : anneaux le long d'un chemin, repère N1 = haut orthogonalisé, N2 = T x N1
 ## (même convention que livery.py : angle 0 = dessus, 90° = arrière/côté).
 func _tube(path: PackedVector3Array, radii: PackedFloat32Array, us: PackedFloat32Array, na: int,
-		mat: Material, name: String, wrinkle := 0.0) -> MeshInstance3D:
+		mat: Material, name: String, wrinkle := 0.0, part := "") -> MeshInstance3D:
+	var key := _key(name + part)
+	if not _meshes.has(key):
+		_meshes[key] = _tube_build(path, radii, us, na, wrinkle)
+	var mi := MeshInstance3D.new()
+	mi.name = name
+	mi.mesh = _meshes[key]
+	mi.material_override = mat
+	return mi
+
+func _tube_build(path: PackedVector3Array, radii: PackedFloat32Array, us: PackedFloat32Array, na: int,
+		wrinkle: float) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := path.size()
@@ -243,11 +268,7 @@ func _tube(path: PackedVector3Array, radii: PackedFloat32Array, us: PackedFloat3
 	st.index()
 	st.generate_normals()
 	st.generate_tangents()
-	var mi := MeshInstance3D.new()
-	mi.name = name
-	mi.mesh = st.commit()
-	mi.material_override = mat
-	return mi
+	return st.commit()
 
 func _le_mesh(mat: Material) -> MeshInstance3D:
 	var path := PackedVector3Array()
@@ -320,7 +341,7 @@ func _hardware(pal: Dictionary) -> Node3D:
 			path.append(_sc(Vector3(0, y, z)))
 			rad.append(H_R * k * lerpf(0.55, 1.0, e))
 			us.append(f)
-		hw.add_child(_tube(path, rad, us, 18, neo, "Handle", 0.07))
+		hw.add_child(_tube(path, rad, us, 18, neo, "Handle", 0.07, str(h[0])))
 	# poignée de nose (sangle en U devant le BA)
 	var r0 := le_d(0.0) * 0.5
 	var pn := PackedVector3Array()

@@ -39,7 +39,7 @@ func _layout(k: float) -> void:
 	_logo.position = (vs - _logo.size) * 0.5
 
 func _process(dt: float) -> void:
-	if _done:
+	if _done or ScreenTransition.holding():   # le jeu finit de se préparer : le logo attend
 		return
 	_t += minf(dt, 0.1)
 	# apparition douce du logo, très léger zoom pendant qu'il est posé
