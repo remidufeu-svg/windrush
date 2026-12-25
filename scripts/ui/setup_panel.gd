@@ -207,6 +207,12 @@ func _build_rack() -> void:
 
 ## Clic sur un objet de l'atelier : il est équipé, avec un volume de sa gamme pour une planche.
 func _on_workshop_pick(kind: String, model: String) -> void:
+	if kind == "fin":
+		ShopData.equip(model)
+		return
+	if kind == "boom":
+		UITheme.sset("boom_model", model)
+		return
 	var key := "board_model" if kind == "board" else "sail_model"
 	if str(UITheme.sget(key, "")) == model:
 		return

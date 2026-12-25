@@ -12,7 +12,7 @@ const CFG_PATH := "user://reglages.cfg"
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
 const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "nuages", "couche", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2",
-	"jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit"]
+	"jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit", "boom_model", "parts_v"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -36,6 +36,10 @@ var wing_m2 := 0.0           # surface de la wing (m²)
 var wing_board_l := 0.0      # volume de la planche (L)
 var wing_foil_cm2 := 0.0     # aile avant du foil (cm²)
 var sail_model := "slalom"
+## Wishbone équipé (objet de la SURF SHOP) : "alu", "carbon" ou "pro" (SailDesign.BOOM_IDS).
+var boom_model := "alu"
+## 1 = passage aux wishbones et ailerons vendus à part déjà fait (Shop.split_parts).
+var parts_v := 0
 var rider_kg := 75.0          # poids du planchiste (kg) : saisi au premier lancement, puis Réglages > Jeu
 var rider_kg_set := false     # poids déjà saisi (sinon la page POIDS s'ouvre avant les modes)
 ## Hauteur du wishbone : 0 = bas (contrôle, poids sur la planche), 1 = haut (puissance, déjauge tôt).

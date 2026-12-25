@@ -1,5 +1,5 @@
 extends RefCounted
-## SURF SHOP : modèles 3D des objets qui ne sont ni planche ni voile (ailes de foil, wings, casque, gilet),
+## SURF SHOP : modèles 3D des objets qui ne sont ni planche ni voile (wishbones, ailerons, ailes de foil, wings, casque, gilet),
 ## pris dans les vrais modèles du jeu (Gear.foil_mesh, WingRig, pièces Helmet et Vest de windsurfer_custom.glb).
 ## Sert à la fiche produit et à l'outil de rendu des images de cartes. Pas de class_name.
 ##   ShopModels.is_model(it) ; ShopModels.build(it, holder) -> Node3D
@@ -7,6 +7,9 @@ extends RefCounted
 const GearS := preload("res://scripts/player/gear.gd")
 const WingRigS := preload("res://scripts/player/wing_rig.gd")
 const RiderLookS := preload("res://scripts/player/rider_look.gd")
+const SailRigS := preload("res://scripts/player/sail_rig.gd")
+const SailDesignS := preload("res://scripts/player/sail_design.gd")
+const BoomBuildS := preload("res://scripts/player/boom_build.gd")
 
 
 ## Charge le GLB du rider en tâche de fond (sans geler la page) pour que la fiche du casque s'ouvre vite.
@@ -17,12 +20,55 @@ static func warm() -> void:
 
 static func is_model(it: Dictionary) -> bool:
 	var k := str(it.get("kind", ""))
-	return k == "front" or k == "wing" or k == "helmet" or k == "vest" or k == "cap" or k == "glasses"
+	return k == "front" or k == "wing" or k == "helmet" or k == "vest" or k == "cap" or k == "glasses" or k == "boom" or k == "fin"
 
 
-## Construit le modèle de l'objet sous holder et le renvoie.
-static func build(it: Dictionary, holder: Node3D) -> Node3D:
+## Wishbone seul, debout et vu de dessus (tête en haut), aux couleurs du design (voir SailDesign.boom).
+## Le gréement ne sert qu'à donner ses cotes : il est libéré tout de suite.
+static func boom(holder: Node3D, design: Dictionary) -> MeshInstance3D:
+	var rig := SailRigS.new()
+	holder.add_child(rig)
+	rig.configure(6.3, 0.5, "slalom", 0.5)
+	rig.boom_model = int(design.boom_model)
+	var mesh := ArrayMesh.new()
+	var mat: ShaderMaterial = BoomBuildS.add_surface(mesh, rig)
+	holder.remove_child(rig)
+	rig.queue_free()
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	_center(mi)
+	holder.add_child(mi)
+	BoomBuildS.paint(mat, design, int(design.boom_model), Callable(SailDesignS, "color_of"), SailDesignS.CARBON)
+	return mi
+
+
+## Aileron seul, de profil, pointe en bas.
+static func fin(holder: Node3D, fin_cm: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = GearS.fin_mesh(fin_cm)
+	mi.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	_center(mi)
+	holder.add_child(mi)
+	return mi
+
+
+static func _center(mi: MeshInstance3D) -> void:
+	mi.position = -(mi.basis * mi.get_aabb().get_center())
+
+
+## Construit le modèle de l'objet sous holder et le renvoie. mine = aux couleurs du joueur, size = taille à montrer.
+static func build(it: Dictionary, holder: Node3D, mine: bool = false, size: float = 0.0) -> Node3D:
 	match str(it.get("kind", "")):
+		"boom":
+			var id := str(it.set.boom_model)
+			var d: Dictionary = SailDesignS.boom(id)
+			if not mine:
+				for k in SailDesignS.BOOM_KEYS:
+					d[k] = SailDesignS.DEFAULT[k]
+			return boom(holder, d)
+		"fin":
+			return fin(holder, size if size > 0.0 else float(it.set.fin_cm))
 		"front":
 			var mi := MeshInstance3D.new()
 			mi.mesh = GearS.foil_mesh(float(it.area), "wing" if str(it.family) == "Wingfoil" else "wind")

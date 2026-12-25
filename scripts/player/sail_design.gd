@@ -28,6 +28,10 @@ const INKS := ["Auto", "Blanc", "Noir", "Accent"]
 const FINISHES := ["Mat", "Satiné", "Brillant"]
 ## Modèles de wishbone : aluminium, carbone, carbone PRO (bordure réglable en navigation).
 const BOOM_MODELS := ["ALU", "CARBONE", "PRO"]
+## Le wishbone est un objet à part de la voile (remi 25 déc.) : modèle équipé dans Settings.boom_model,
+## couleurs propres à chaque modèle dans Custom, section "boom_<id>".
+const BOOM_IDS := ["alu", "carbon", "pro"]     # même ordre que BOOM_MODELS
+const BOOM_KEYS := ["boom", "boom_grip", "boom_print"]
 const FINISH_ROUGH := [0.5, 0.32, 0.17]
 ## Codes pays du numéro de voile.
 const COUNTRIES := ["FRA", "ESP", "ITA", "POR", "GBR", "GER", "NED", "BEL", "SUI", "DEN", "SWE", "NOR",
@@ -83,20 +87,47 @@ static func palette_colors() -> Array[Color]:
 	return out
 
 
-## Design du joueur : DEFAULT complété par la sauvegarde (Custom, section "sail").
+## Design du joueur : DEFAULT complété par la sauvegarde (Custom, section "sail"), avec son wishbone équipé.
 static func player() -> Dictionary:
 	var d := DEFAULT.duplicate()
 	var saved := Custom.section("sail")
 	for k in saved:
 		if d.has(k):
 			d[k] = saved[k]
+	d.merge(boom(boom_id()), true)
 	return d
 
 
+## Wishbone équipé par le joueur.
+static func boom_id() -> String:
+	var ml := Engine.get_main_loop()
+	var st: Node = (ml as SceneTree).root.get_node_or_null("Settings") if ml is SceneTree else null
+	var id := str(st.get("boom_model")) if st != null else ""
+	return id if id in BOOM_IDS else str(BOOM_IDS[0])
+
+
+## Modèle et couleurs d'un wishbone du joueur (clés "boom_model" et BOOM_KEYS du design). Pas encore
+## personnalisé : les couleurs qu'il avait quand le wishbone faisait partie de la voile (section "sail").
+static func boom(id: String) -> Dictionary:
+	var out := {"boom_model": maxi(BOOM_IDS.find(id), 0)}
+	for k in BOOM_KEYS:
+		out[k] = Custom.get_v("boom_" + id, k, Custom.get_v("sail", k, DEFAULT[k]))
+	return out
+
+
+static func save_boom(id: String, d: Dictionary) -> void:
+	var out := {}
+	for k in BOOM_KEYS:
+		out[k] = d.get(k, DEFAULT[k])
+	Custom.set_many("boom_" + id, out)
+
+
+## Décor de la voile seule : le wishbone a sa propre sauvegarde (save_boom).
 static func save_player(d: Dictionary) -> void:
 	var out := {}
 	for k in DEFAULT:
-		out[k] = d.get(k, DEFAULT[k])
+		if k != "boom_model" and not BOOM_KEYS.has(k):
+			out[k] = d.get(k, DEFAULT[k])
 	Custom.set_many("sail", out)
 
 

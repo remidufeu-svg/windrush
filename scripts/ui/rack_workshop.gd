@@ -1,6 +1,6 @@
 extends Control
-## Atelier de MY RACK (remi 19 déc.) : tout le matériel possédé en 3D, les planches sur une
-## ligne, les voiles sur une autre, posés sur un râtelier. Cliquer un objet ouvre sa fiche
+## Atelier de MY RACK (remi 19 déc.) : tout le matériel possédé en 3D, les planches et les ailerons sur une
+## ligne, les voiles et les wishbones sur une autre, posés sur un râtelier. Cliquer un objet ouvre sa fiche
 ## détail, celle du SURF SHOP (shop_popup.gd), d'où on l'équipe ; sous
 ## chaque objet personnalisable, un bouton CUSTOMISER ouvre l'espace de personnalisation.
 ## Le fond est celui de CUSTOM : la scène d'accueil floutée, vue 3D transparente par dessus.
@@ -15,18 +15,26 @@ const Shop := preload("res://scripts/core/shop.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+const ShopModels := preload("res://scripts/ui/shop_models.gd")
 
 ## Onglet de CUSTOMISER par modèle (ids de CustomPage : 0 voile, 2 foil, 3 planche de vague, 6 à 8
 ## planches de slalom et freeride, voir CustomPage.DECK_TABS).
 const BOARD_TAB := {"wave": 3, "foil": 2, "slalom": 6, "rocket": 7, "bernard": 8}
 const SAIL_TAB := 0
+const BOOM_TAB := {"alu": 9, "carbon": 10, "pro": 11}
+## Réglage de Settings qui porte le modèle, par sorte d'objet (un aileron n'a que des tailles : son modèle est son id).
+const MODEL_KEY := {"board": "board_model", "sail": "sail_model", "boom": "boom_model"}
 ## Taille d'affichage de chaque voile quand ce n'est pas la voile équipée (m²).
 const SAIL_SHOW := {"slalom": 6.3, "race": 7.8, "rafale": 7.3, "foil": 6.8, "wave": 4.7}
 const VIEW_H := 7.6            # hauteur du cadre à la distance de la rangée (m)
 const CAM_DIST := 19.0
-## Position verticale du sol de chaque rangée (fraction de la hauteur, 0 = haut) et hauteur max des objets (fraction)
+## Position verticale du sol de chaque rangée (fraction de la hauteur, 0 = haut) ; MAXH : hauteur max des objets (fraction)
 const ROW_FLOOR := [0.31, 0.80]
-const ROW_MAXH := [0.29, 0.27]
+## Sortes d'objets de chaque rangée, de gauche à droite.
+const ROWS := [["board", "fin"], ["sail", "boom"]]
+const MAXH := {"board": 0.29, "fin": 0.15, "sail": 0.27, "boom": 0.24}
+const MAX_SCALE := {"board": 1.5, "fin": 9.0, "sail": 1.0, "boom": 1.5}
+const GROUP_GAP := 0.35        # écart entre deux sortes d'objets (en colonnes)
 ## Colonnes régulières alignées à gauche (maquette MY RACK v3, 176 px à 1080p ; 200 pour les voiles)
 const COL_PX := [176.0, 200.0]
 const TAG_PX := 172.0
@@ -124,10 +132,8 @@ func _apply_buttons() -> void:
 
 ## Rafraîchit après un changement de matériel (nom, taille, volume, sélection).
 func refresh() -> void:
-	var bm := str(UITheme.sget("board_model", "slalom"))
-	var sm := str(UITheme.sget("sail_model", "slalom"))
 	for t in _tiles:
-		var sel: bool = (t.kind == "board" and t.model == bm) or (t.kind == "sail" and t.model == sm)
+		var sel := _selected(str(t.kind), str(t.model))
 		t.tag.selected = sel
 		t.tag.spec = _spec(t.kind, t.model, sel)
 		t.tag.queue_redraw()
@@ -139,7 +145,16 @@ func refresh() -> void:
 	queue_redraw()
 
 
+func _selected(kind: String, model: String) -> bool:
+	return Shop.equipped(model) if kind == "fin" else str(UITheme.sget(MODEL_KEY[kind], "")) == model
+
+
 func _spec(kind: String, model: String, sel: bool) -> String:
+	if kind == "boom":
+		return ""
+	if kind == "fin":
+		var sizes: Array = [UITheme.sget("fin_cm", 44.0)] if sel else Shop.item(model).sizes
+		return " / ".join(sizes.map(func(x: float) -> String: return str(roundi(x)))) + " cm"
 	# rack_rangees_a : taille affichée aussi dans MY RACK (maquette v3)
 	if kind == "board":
 		return "%d L" % roundi(_board_vol(model, sel))
@@ -191,7 +206,7 @@ func _build_world() -> void:
 	_cam.current = true
 
 
-## Matériel possédé du sport : planches d'une rangée, voiles de l'autre.
+## Matériel possédé du sport : planches et ailerons d'une rangée, voiles et wishbones de l'autre.
 func _populate() -> void:
 	var boards: Array = []
 	for m in Shop.owned_models("board_model"):
@@ -208,6 +223,12 @@ func _populate() -> void:
 		_add_tile("board", str(m))
 	for m in sails:
 		_add_tile("sail", str(m))
+	for m in Shop.owned_models("boom_model"):
+		_add_tile("boom", str(m))
+	if sport != "windfoil":
+		for it in Shop.items("fin"):
+			if Shop.owned(str(it.id)):
+				_add_tile("fin", str(it.id))
 	for r in 2:
 		var bar := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -223,15 +244,14 @@ func _populate() -> void:
 
 
 func _item_name(kind: String, model: String) -> String:
-	var key := "board_model" if kind == "board" else "sail_model"
-	for it in Shop.items(kind):
-		if (it.set as Dictionary).get(key, "") == model:
-			return str(it.name)
-	return model.to_upper()
+	var id := _item_id(kind, model)
+	return str(Shop.item(id).name) if id != "" else model.to_upper()
 
 
 func _item_id(kind: String, model: String) -> String:
-	var key := "board_model" if kind == "board" else "sail_model"
+	if kind == "fin":
+		return model
+	var key := str(MODEL_KEY[kind])
 	for it in Shop.items(kind):
 		if (it.set as Dictionary).get(key, "") == model:
 			return str(it.id)
@@ -247,13 +267,15 @@ func _open_detail(t: Dictionary) -> void:
 		picked.emit(kind, model)
 		return
 	_pop_tile = t
-	var sel: bool = model == str(UITheme.sget("board_model" if kind == "board" else "sail_model", "slalom"))
+	var sel := _selected(kind, model)
 	var opts := {"mine": true, "custom": customizable and int(t.tab) >= 0,
 		"equip": func() -> void: picked.emit(kind, model)}
 	if kind == "board":
 		opts["vol"] = _board_vol(model, sel)
-	else:
+	elif kind == "sail":
 		opts["area"] = _sail_area(model, sel)
+	elif kind == "fin" and sel:
+		opts["size"] = float(UITheme.sget("fin_cm", 44.0))
 	UI_SFX.play("click")
 	_pop.call("open", id, opts)
 
@@ -282,6 +304,9 @@ func _add_tile(kind: String, model: String) -> void:
 			pivot.add_child(b)
 			t["body"] = b
 		tab = int(BOARD_TAB.get(model, -1))
+	elif kind == "boom" or kind == "fin":
+		t["body"] = ShopModels.build(Shop.item(_item_id(kind, model)), pivot, true)
+		tab = int(BOOM_TAB.get(model, -1))
 	else:
 		var rig := SailRig.new()
 		pivot.add_child(rig)
@@ -295,6 +320,7 @@ func _add_tile(kind: String, model: String) -> void:
 	var tag := _Tag.new()
 	tag.sc = _s
 	tag.title = str(t.name)
+	tag.worn = Shop.equipped_text(_item_id(kind, model))
 	tag.pressed.connect(_open_detail.bind(t))
 	add_child(tag)
 	t["tag"] = tag
@@ -333,7 +359,7 @@ static func _bounds(n: Node3D, xf: Transform3D, out: Array) -> void:
 
 # --- Mise en page -----------------------------------------------------------------
 
-func _row_tiles(kind: String) -> Array:
+func _kind_tiles(kind: String) -> Array:
 	var out: Array = []
 	for t in _tiles:
 		if t.kind == kind:
@@ -348,32 +374,39 @@ func _do_layout() -> void:
 		_layout_dirty = true
 		return
 	var view_w := VIEW_H * sz.x / sz.y
-	# rangées placées par ROW_FLOOR, même échelle pour tous les objets d'une rangée
+	# rangées placées par ROW_FLOOR, même échelle pour tous les objets d'une même sorte
 	for r in 2:
-		var kind := "board" if r == 0 else "sail"
-		var row := _row_tiles(kind)
+		var row: Array = []
+		var cols: Array = []       # colonne de chaque objet : un écart sépare les sortes d'objets
+		var next := 0.0
+		for kind in ROWS[r]:
+			var group := _kind_tiles(kind)
+			if group.is_empty():
+				continue
+			next += GROUP_GAP if not row.is_empty() else 0.0
+			var row_sc := 99.0
+			for t in group:
+				if not t.fitted:
+					_fit(t)
+				row_sc = minf(row_sc, float(t.fit))
+			for t in group:
+				t["scale"] = row_sc
+				row.append(t)
+				cols.append(next)
+				next += 1.0
 		var n := row.size()
 		var rail: MeshInstance3D = _rails[r]
 		rail.visible = false   # rack_fixe_a : plus de lignes sous les rangées
 		var y_floor: float = (0.5 - float(ROW_FLOOR[r])) * VIEW_H
 		(rail.mesh as BoxMesh).size = Vector3(view_w * 0.9, 0.07, 0.5)
 		rail.position = Vector3(0, y_floor - 0.04, -0.2)
-		var row_sc := 99.0
-		for t in row:
-			if not t.fitted:
-				_fit(t)
-			row_sc = minf(row_sc, float(t.scale))
-		for t in row:
-			t["scale"] = row_sc
 		for i in n:
 			var t: Dictionary = row[i]
 			# colonnes de COL_PX depuis le bord gauche ; si ça ne tient pas, on resserre
 			var wpp := VIEW_H / sz.y
-			var col := minf(_p(float(COL_PX[r])) * wpp, view_w * 0.9 / float(maxi(n, 1)))
-			var x := -view_w * 0.45 + col * (float(i) + 0.5)
+			var col := minf(_p(float(COL_PX[r])) * wpp, view_w * 0.9 / maxf(next, 1.0))
+			var x := -view_w * 0.45 + col * (float(cols[i]) + 0.5)
 			var root: Node3D = t.root
-			if not t.fitted:
-				_fit(t)
 			var low: float = t.low
 			root.position = Vector3(x, y_floor - low * float(t.scale), 0.0)
 			root.scale = Vector3.ONE * float(t.scale)
@@ -444,12 +477,13 @@ func _fit(t: Dictionary) -> void:
 		var cx := bb.position.x + bb.size.x * 0.5
 		# centre sur l'axe vertical du pivot
 		(t.body as Node3D).position.x -= cx
-		var max_h := VIEW_H * float(ROW_MAXH[0 if t.kind == "board" else 1])
-		# tous à la même échelle dans une rangée (tailles relatives vraies), plafonnée par la hauteur permise
+		var max_h := VIEW_H * float(MAXH[t.kind])
+		# tous à la même échelle dans une sorte (tailles relatives vraies), plafonnée par la hauteur permise
 		sc = max_h / maxf(h, 0.1)
-		sc = minf(sc, 1.5 if t.kind == "board" else 1.0)
+		sc = minf(sc, float(MAX_SCALE[t.kind]))
 	t["low"] = low
 	t["height"] = h
+	t["fit"] = sc
 	t["scale"] = sc
 	t["fitted"] = true
 
@@ -480,8 +514,6 @@ func _process(dt: float) -> void:
 	if _layout_dirty or _cont.size != _last_size:
 		_last_size = _cont.size
 		_do_layout()
-	var bm := str(UITheme.sget("board_model", "slalom"))
-	var sm := str(UITheme.sget("sail_model", "slalom"))
 	for t in _tiles:
 		var piv: Node3D = t.pivot
 		var tag: _Tag = t.tag
@@ -507,6 +539,7 @@ class _Tag extends Button:
 	var title := ""
 	var spec := ""
 	var selected := false
+	var worn := "ÉQUIPÉE"      # mention sous l'objet équipé
 	var foot := 0.0
 	var _hot := 0.0
 
@@ -541,4 +574,4 @@ class _Tag extends Button:
 		UITheme.text(self, UITheme.font_num(), Vector2(w * 0.5, y + 24.0 * sc), title, int(21.0 * sc), ink, 0)
 		UITheme.text(self, UITheme.font_caps(2), Vector2(w * 0.5, y + 42.0 * sc), spec, int(14.0 * sc), Color(1, 1, 1, 0.62 if not selected else 0.85), 0)
 		if selected:
-			UITheme.text(self, UITheme.font_caps(2), Vector2(w * 0.5, y + 62.0 * sc), tr("ÉQUIPÉE"), int(13.0 * sc), Color(0.62, 0.82, 1.0), 0)
+			UITheme.text(self, UITheme.font_caps(2), Vector2(w * 0.5, y + 62.0 * sc), tr(worn), int(13.0 * sc), Color(0.62, 0.82, 1.0), 0)

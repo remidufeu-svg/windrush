@@ -14,6 +14,28 @@ const D := {
 	"Studio mode": "Studio mode",
 	# atelier MY RACK (19 déc.)
 	"CUSTOMISER": "CUSTOMIZE",
+	# wishbones et ailerons vendus à part (25 déc.)
+	"Ailerons": "Fins",
+	"Wishbones": "Booms",
+	"Wishbone": "Boom",
+	"TUBE": "TUBE",
+	"MATIÈRE": "MATERIAL",
+	"ALUMINIUM": "ALUMINIUM",
+	"RÉGLABLE EN NAVIGATION": "ADJUSTABLE WHILE SAILING",
+	"RÉGLÉE À TERRE": "SET ASHORE",
+	"KORRIG CARBONE": "KORRIG CARBON",
+	"AILERON BABOU": "BABOU FIN",
+	"AILERON BRISE": "BREEZE FIN",
+	"AILERON PUISSANCE": "POWER FIN",
+	"Wishbone en aluminium, simple et solide. Offert au départ.": "Aluminium boom, simple and tough. Included at the start.",
+	"Wishbone en carbone tissé, à laquer dans la couleur de ton choix.": "Woven carbon boom, to paint in the colour of your choice.",
+	"Wishbone carbone de course : la bordure se règle en navigation, sans revenir à la plage.": "Carbon race boom: adjust the outhaul while sailing, without going back to the beach.",
+	"Aileron polyvalent en 40 et 44 cm. Offert au départ.": "All-round fin in 40 and 44 cm. Included at the start.",
+	"Petit aileron de 36 cm : du contrôle dans la brise et le clapot, mais moins de remontée au vent.": "Small 36 cm fin: control in strong wind and chop, but less upwind drive.",
+	"Grand aileron de 48 cm : déjauge plus tôt et remonte mieux au vent, pour les grandes voiles.": "Large 48 cm fin: planes earlier and goes upwind better, for big sails.",
+	"Aluminium, simple et solide.": "Aluminium, simple and tough.",
+	"Carbone tissé, à laquer dans CUSTOM.": "Woven carbon, paint it in CUSTOM.",
+	"Carbone de course : la bordure se règle en navigation.": "Race carbon: adjust the outhaul while sailing.",
 	# fiche détail (SURF SHOP et MY RACK)
 	"SURFACE": "AREA",
 	"SURFACES": "AREAS",
@@ -31,6 +53,9 @@ const D := {
 	"Gilet d'impact : réduit d'un quart la perte de FINS après une catapulte, et flotte.": "Impact vest: cuts the FINS lost after a catapult by a quarter, and floats.",
 	"Casquette trucker collector, écusson brodé WINDRUSH lovers. Purement pour le style.": "Collector trucker cap with an embroidered WINDRUSH lovers patch. Purely for style.",
 	"Lunettes de soleil PAOLO : monture acétate, verres miroir. Cinq montures, cinq verres.": "PAOLO sunglasses: acetate frame, mirrored lenses. Five frames, five lenses.",
+>>=======
+	"Ton matériel, à personnaliser": "Your gear, ready to customize",
+>>>>>>> theirs
 	"Debug": "Debug",
 	# passe du 19 déc. (Ciné Studio v2, SURF SHOP, succès, descriptions)
 	"Joueurs": "Players",

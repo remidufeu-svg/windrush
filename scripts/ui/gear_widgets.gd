@@ -7,6 +7,7 @@ const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const INK := Color(0.04, 0.07, 0.13)
 const CARD := Color(0.03, 0.07, 0.15, 0.5)
 const CARD_HOT := Color(0.1, 0.2, 0.36, 0.7)
+const PALE := Color(0.62, 0.72, 0.86, 0.55)
 const ADVICE := Color(0.45, 0.76, 1.0)      # bleu clair : tout ce qui est « conseillé »
 
 
@@ -119,8 +120,10 @@ class PartTab extends FlatButton:
 		var ink := INK if selected else Color.WHITE
 		var box := Rect2(Vector2(10, 9) * sc, Vector2(size.x - 20.0 * sc, 44.0 * sc))
 		if thumb != null:
-			if kind == "board":
-				# planche couchée dans l'onglet
+			if kind == "boom" and not selected:
+				draw_rect(box, PALE)
+			if kind == "board" or kind == "boom":
+				# planche ou wishbone couché dans l'onglet
 				var ts := thumb.get_size()
 				var k := minf(box.size.x / ts.y, box.size.y / ts.x)
 				draw_set_transform(box.get_center(), PI * 0.5, Vector2.ONE * k)
@@ -153,6 +156,7 @@ class ModelCard extends FlatButton:
 	var thumb: Texture2D
 	var selected := false
 	var plus := false           # accès au SURF SHOP
+	var pale := false           # fond clair derrière un objet fin et noir (wishbone)
 
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
@@ -165,6 +169,8 @@ class ModelCard extends FlatButton:
 			draw_line(c - Vector2(l, 0), c + Vector2(l, 0), Color(1, 1, 1, 0.85), 4.0 * sc)
 			draw_line(c - Vector2(0, l), c + Vector2(0, l), Color(1, 1, 1, 0.85), 4.0 * sc)
 		elif thumb != null:
+			if pale:
+				draw_rect(box, PALE)
 			Art.draw_tex(self, thumb, box.grow(3.0 * sc * hot), Color(1, 1, 1, a))
 		var f := UITheme.font_num()
 		var t := tr(title)

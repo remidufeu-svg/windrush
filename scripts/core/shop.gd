@@ -19,7 +19,7 @@ const LEGACY := {"foil_1250": "foil_speed", "foil_1450": "foil_speed", "wfoil_11
 	"wing_3": "wing_pro", "wing_7": "wing_pro"}
 
 ## Catégories (onglets de la boutique).
-const CATS := [["board", "Planches"], ["sail", "Voiles"], ["foil", "Foils"], ["wing", "Wings"], ["acc", "Accessoires"]]
+const CATS := [["board", "Planches"], ["fin", "Ailerons"], ["sail", "Voiles"], ["boom", "Wishbones"], ["foil", "Foils"], ["wing", "Wings"], ["acc", "Accessoires"]]
 
 ## id, cat, nom, famille, niveau, prix FINS, description, set, stats (0 à 10 : vitesse, planing, maniabilité, saut)
 ## Prix et niveaux : tableau materiel_a_faire.xlsx (Club 1 500 / 1 000), les planches et voiles Série et Pro
@@ -46,6 +46,23 @@ const ITEMS := [
 		"desc": "Voile de windfoil sportive : wishbone court, 3 cams. Décolle plus tôt, pompe mieux, stable en vol.", "set": {"sail_model": "foil"}, "stats": [8, 9, 4, 3]},
 	{"id": "sail_race", "cat": "sail", "name": "SHOTSAIL RACE CAM", "family": "Course", "level": 20, "price": 12000,
 		"desc": "7 lattes, 4 cams. Version course, la plus rapide.", "set": {"sail_model": "race"}, "stats": [10, 9, 2, 2]},
+	# --- Wishbones, vendus à part des voiles (remi 25 déc.)
+	{"id": "boom_alu", "cat": "boom", "name": "KORRIG ALU", "family": "Wishbone", "level": 1, "price": 0, "kind": "boom",
+		"desc": "Wishbone en aluminium, simple et solide. Offert au départ.", "set": {"boom_model": "alu"}, "stats": [0, 0, 0, 0]},
+	{"id": "boom_carbon", "cat": "boom", "name": "KORRIG CARBONE", "family": "Wishbone", "level": 5, "price": 1200, "kind": "boom",
+		"desc": "Wishbone en carbone tissé, à laquer dans la couleur de ton choix.", "set": {"boom_model": "carbon"}, "stats": [0, 0, 0, 0]},
+	{"id": "boom_pro", "cat": "boom", "name": "KORRIG PRO", "family": "Wishbone", "level": 14, "price": 5000, "kind": "boom",
+		"desc": "Wishbone carbone de course : la bordure se règle en navigation, sans revenir à la plage.", "set": {"boom_model": "pro"}, "stats": [0, 0, 0, 0]},
+	# --- Ailerons, vendus à part des planches (remi 25 déc.) : un modèle et ses tailles, comme les foils
+	{"id": "fin_babou", "cat": "fin", "name": "AILERON BABOU", "family": "Aileron", "level": 1, "price": 0, "kind": "fin",
+		"desc": "Aileron polyvalent en 40 et 44 cm. Offert au départ.", "set": {"fin_cm": 44.0},
+		"size_key": "fin_cm", "sizes": [40.0, 44.0], "stats": [0, 0, 0, 0]},
+	{"id": "fin_brise", "cat": "fin", "name": "AILERON BRISE", "family": "Aileron", "level": 6, "price": 800, "kind": "fin",
+		"desc": "Petit aileron de 36 cm : du contrôle dans la brise et le clapot, mais moins de remontée au vent.", "set": {"fin_cm": 36.0},
+		"size_key": "fin_cm", "sizes": [36.0], "stats": [0, 0, 0, 0]},
+	{"id": "fin_large", "cat": "fin", "name": "AILERON PUISSANCE", "family": "Aileron", "level": 9, "price": 1000, "kind": "fin",
+		"desc": "Grand aileron de 48 cm : déjauge plus tôt et remonte mieux au vent, pour les grandes voiles.", "set": {"fin_cm": 48.0},
+		"size_key": "fin_cm", "sizes": [48.0], "stats": [0, 0, 0, 0]},
 	# --- Foils (aile avant) : windfoil et wingfoil, vendus à part des planches (remi 19 déc.). "set" = réglage de Settings.
 	# Ailes de foil, wings et planche de wingfoil : on achète un MODÈLE, pas une taille. Toutes les tailles du modèle
 	# ("sizes", valeurs de Settings "size_key") sont débloquées avec lui ; "set" = taille posée à l'équipement.
@@ -109,6 +126,28 @@ static func _file() -> ConfigFile:
 		_cf = ConfigFile.new()
 		_cf.load(SAVE_PATH)
 	return _cf
+
+
+## Passage aux wishbones et ailerons vendus à part (25 déc.), une seule fois, au lancement du jeu. Avant, tous
+## les wishbones allaient avec les voiles et toutes les tailles d'aileron avec les planches : un joueur qui a
+## déjà une partie garde tout, et son wishbone équipé. Un nouveau joueur part avec le matériel offert.
+## Lit les sauvegardes sans en créer : leur présence dit au tutoriel si c'est un premier lancement.
+static func split_parts() -> void:
+	var st := _settings()
+	if st == null or int(st.get("parts_v")) >= 1:
+		return
+	const CustomS := preload("res://scripts/core/custom.gd")
+	var sail: Dictionary = CustomS.section("sail")
+	var rider := ConfigFile.new()
+	rider.load(RiderLevel.SAVE_PATH)
+	Wallet.get_balance()
+	if not sail.is_empty() or _file().has_section("owned") or Wallet.total > 0 or int(rider.get_value("rider", "xp", 0)) > 0:
+		for it in ITEMS:
+			if str(it.cat) in ["boom", "fin"] and int(it.price) > 0:
+				_file().set_value("owned", str(it.id), true)
+		_file().save(SAVE_PATH)
+		st.set("boom_model", SailDesignS.BOOM_IDS[clampi(int(sail.get("boom_model", 1)), 0, 2)])
+	st.call("set_value", "parts_v", 1)
 
 
 static func items(cat: String = "") -> Array:
@@ -234,7 +273,12 @@ static func equipped(id: String) -> bool:
 	return true
 
 
-## Modèles de Settings (clé "board_model" ou "sail_model") qu'on possède, pour le menu Matériel.
+## Mention de l'objet équipé, accordée : une planche, une voile ; un wishbone, un aileron.
+static func equipped_text(id: String) -> String:
+	return "ÉQUIPÉ" if str(item(id).get("cat", "")) in ["boom", "fin"] else "ÉQUIPÉE"
+
+
+## Modèles de Settings (clé "board_model", "sail_model" ou "boom_model") qu'on possède, pour le menu Matériel.
 static func owned_models(key: String) -> Array:
 	var out: Array = []
 	for it in ITEMS:
@@ -259,15 +303,15 @@ static func fix_selection() -> void:
 	var st := _settings()
 	if st == null:
 		return
-	for key in ["board_model", "sail_model"]:
+	for key in ["board_model", "sail_model", "boom_model"]:
 		if not model_owned(key, str(st.get(key))):
 			var list := owned_models(key)
 			if not list.is_empty():
 				if key == "board_model":
 					st.call("set_value", "board_l", 0.0)
 				st.call("set_value", key, list[0])
-	# tailles d'ailes et de wing, planche de wingfoil : repasse sur une taille possédée
-	for key in ["foil_cm2", "wing_foil_cm2", "wing_m2", "wing_board_l"]:
+	# tailles d'ailerons, d'ailes et de wing, planche de wingfoil : repasse sur une taille possédée
+	for key in ["fin_cm", "foil_cm2", "wing_foil_cm2", "wing_m2", "wing_board_l"]:
 		var cur := float(st.get(key))
 		if not size_owned(key, cur):
 			for it in ITEMS:
@@ -281,7 +325,7 @@ static func fix_selection() -> void:
 			CustomS.set_v("rider", acc, false)
 
 
-## Taille possédée pour un réglage (foil_cm2, wing_m2, wing_board_l, wing_foil_cm2) ? Valeur 0 (AUTO) et tailles
+## Taille possédée pour un réglage (fin_cm, foil_cm2, wing_m2, wing_board_l, wing_foil_cm2) ? Valeur 0 (AUTO) et tailles
 ## inconnues de la boutique : toujours permises.
 static func size_owned(key: String, value: float) -> bool:
 	if value <= 0.0:

@@ -1173,6 +1173,16 @@ static func _build_fin(st: SurfaceTool, fin_cm: float) -> void:
 	ring_strip(st, rings, true, true)
 
 
+## Aileron seul, à sa vraie taille (SURF SHOP, MY RACK).
+static func fin_mesh(fin_cm: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_build_fin(st, fin_cm)
+	var mesh := ArrayMesh.new()
+	_commit(st, mesh, carbon_material(5.2, true))
+	return mesh
+
+
 static func _naca(x: float, tc: float) -> float:
 	return 5.0 * tc * (0.2969 * sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x * x * x - 0.1036 * x * x * x * x)
 
