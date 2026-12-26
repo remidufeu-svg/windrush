@@ -565,6 +565,10 @@ var _jb_free := Vector3.BACK      # côté libre du corps pendant le passage (ho
 var _jb_hang := 0.0               # 0..1 : corps pendu aux prises (passage de la voile, puis fondu)
 const JIBE_SPEED := 2.6           # m/s : vitesse maxi du bassin pendant un jibe
 var _jb_soft := 0.0
+const JIBE_SMOOTH := 0.045         # s : temps de réponse du bassin pendant un jibe
+var _jb_vel := Vector3.ZERO
+var _jb_slow := false             # jibe lent (validé par remi le 26 déc. : son bassin garde l'ancien suivi)
+const JIBE_CLEAR_FAST := 0.02     # m : marge en plus en jibe planant et racing (le suivi amorti a un peu de retard)
 var _jb_pel := Vector3.ZERO
 var _jb_pel_ok := false
 
@@ -714,6 +718,8 @@ func update_pose(p: Dictionary) -> void:
 	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_rig_lines = p.get("rig_lines", PackedVector3Array())
 	_lay = clampf(float(p.get("lay", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
+	if _man == "jibe":
+		_jb_slow = bool(p.get("jibe_slow", false))
 	_kf = String(p.get("kf", _man))
 	_kf_k = float(p.get("kf_k", _man_k))
 	_pump = float(p.get("pump", 0.0))
@@ -2277,7 +2283,9 @@ func _drive() -> void:
 		var g_a := boom_g[0] - g_ax * 0.5
 		var g_l := g_ax * 2.0
 		var g_n := Vector3(-g_ax.z, 0.0, g_ax.x)
-		if g_n.x * s < 0.0:
+		# côté du rider : au vent et vers l'arrière. Au vent seul ne suffit pas : voile grande ouverte, le
+		# wishbone est en travers et le corps partait parfois devant lui
+		if g_n.x * s + g_n.z < 0.0:
 			g_n = -g_n
 		if g_n.length_squared() > 1e-4:
 			g_n = g_n.normalized()
@@ -2718,7 +2726,7 @@ func _drive() -> void:
 			var hd := _fk_origin(_idx["Head"], pelvis, r_hips, rot)
 			var pts: Array[Vector3] = [hd, pelvis.lerp(hd, 0.72), pelvis.lerp(hd, 0.4)]
 			for n in 3:
-				var cl := JIBE_CLEAR_HEAD if n == 0 else JIBE_CLEAR_BODY
+				var cl := (JIBE_CLEAR_HEAD if n == 0 else JIBE_CLEAR_BODY) + (0.0 if _jb_slow else JIBE_CLEAR_FAST)
 				var best := INF
 				var bq := Vector3.ZERO
 				for i in range(0, _rig_lines.size() - 1, 2):
@@ -2748,8 +2756,27 @@ func _drive() -> void:
 	# corps changent d'un coup à l'entrée, au passage de la voile et à la sortie (posture de courbe,
 	# corps détaché) : sans cela le bassin sautait de 10 à 30 cm en une à trois images.
 	_jb_soft = 1.0 if _man == "jibe" and on_board else (move_toward(_jb_soft, 0.0, _sm_dt) if on_board and _air_w <= 0.0 else 0.0)
-	if _jb_soft > 0.0 and _jb_pel_ok and _sm_dt > 0.0:
+	if _jb_soft > 0.0 and _jb_pel_ok and _sm_dt > 0.0 and _jb_slow:
 		pelvis = _jb_pel.move_toward(pelvis, lerpf(JIBE_SPEED * 3.0, JIBE_SPEED, _jb_soft) * _sm_dt)
+		_jb_vel = Vector3.ZERO
+	elif _jb_soft > 0.0 and _jb_pel_ok and _sm_dt > 0.0:
+		# jibe planant et racing : suivi amorti (vitesse ET accélération bornées) : une simple borne de vitesse laissait le
+		# bassin faire demi-tour d'une image à l'autre à pleine vitesse (à-coups de 10 à 15 cm).
+		# Temps de réponse court : au-delà, les bras lâchent le tube et le corps se rapproche du gréement.
+		var om := 2.0 / lerpf(JIBE_SMOOTH * 0.3, JIBE_SMOOTH, _jb_soft)
+		var xx := om * _sm_dt
+		var ex := 1.0 / (1.0 + xx + 0.48 * xx * xx + 0.235 * xx * xx * xx)
+		var ch := (_jb_pel - pelvis).limit_length(lerpf(JIBE_SPEED * 3.0, JIBE_SPEED, _jb_soft) * 2.0 / om)
+		var tmp := (_jb_vel + om * ch) * _sm_dt
+		_jb_vel = (_jb_vel - om * tmp) * ex
+		pelvis = (_jb_pel - ch) + (ch + tmp) * ex
+		for i in 2:
+			var jt4 := pelvis + r_hips * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+			var jl4 := jt4.length()
+			if jl4 > legs * 0.995:
+				pelvis -= jt4 / jl4 * (jl4 - legs * 0.995)
+	else:
+		_jb_vel = Vector3.ZERO
 	_jb_pel = pelvis
 	_jb_pel_ok = on_board
 

@@ -1189,7 +1189,7 @@ const D := {
 	"retournez entre les bouées": "get back between the buoys",
 	"%s dans %d": "%s in %d",
 	"zone tide bull  ·  %d m": "tide bull zone  ·  %d m",
-	"Tempête et grosses bouées : sauts et figures dans la zone, médailles à la clé.": "Storm and giant buoys: jumps and tricks inside the zone, medals to win.",
+	"Sauts et figures en pleine tempête.": "Jumps and tricks in the storm.",
 	"TIDE BULL CHALLENGE : 4 min de tempête dans la zone des bouées géantes, sauts, figures et BULL PASS.": "TIDE BULL CHALLENGE: 4 min of storm inside the giant buoy zone, jumps, tricks and BULL PASS.",
 	"Vague prise": "Wave caught",
 	"Vague notée %.1f / 10%s": "Wave scored %.1f / 10%s",

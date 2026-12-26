@@ -8,7 +8,7 @@ signal edited(key: String, value: Variant)
 const Proto := preload("res://scripts/net/net_proto.gd")
 const Play := preload("res://scripts/ui/play_widgets.gd")
 
-const MODES := {"free": ["FREE", "res://assets/ui/preview_free.jpg"], "race": ["RACE", "res://assets/ui/preview_race.jpg"]}
+const MODES := {"free": ["FREE", "res://assets/ui/cards/free.jpg"], "race": ["RACE", "res://assets/ui/cards/race.jpg"]}
 const FORMATS := {"classic": "RÉGATE CLASSIQUE", "downwind": "DOWNWIND SLALOM", "fig8": "FIGURE 8 SLALOM"}
 ## Weather.LEVELS jouables à plusieurs (Proto.sanitize_cfg) : de 13 à 30 nœuds.
 const LEVELS := {3: ["13", "Temps moyen"], 4: ["18", "Brise"], 5: ["24", "Forte brise"], 6: ["30", "Grand frais"]}
@@ -40,7 +40,7 @@ func build(s: float, w: float, read_only: bool) -> void:
 	for m in MODES:
 		_card("mode", m, MODES[m][0], MODES[m][1], "", 46.0)
 	for f in FORMATS:
-		_card("format", f, FORMATS[f], "res://assets/ui/preview_race.jpg", f, 24.0)
+		_card("format", f, FORMATS[f], "res://assets/ui/cards/%s.jpg" % ("race" if f == "classic" else f), f, 24.0)
 	for l in LEVELS:
 		_choice("level", l, "%s nds" % LEVELS[l][0], LEVELS[l][1])
 	for n in SEATS:
@@ -79,6 +79,7 @@ func _card(key: String, v: Variant, title: String, img: String, diagram: String,
 	c.title_size = fs
 	c.diagram = diagram
 	c.preview = load(img)
+	c.show_image = true
 	c.flat_select = true
 	c.blue_select = true
 	c.chosen.connect(func() -> void: edited.emit(key, v))
