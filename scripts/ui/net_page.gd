@@ -258,6 +258,7 @@ func _card(title: String, detail: String, img: String, fs: float, cb: Callable, 
 	c.detail = detail
 	c.title_size = fs
 	c.preview = load(img)
+	c.show_image = true
 	c.selected = true          # pleine lumière au repos
 	c.flat_select = true
 	c.plain = true
@@ -314,8 +315,8 @@ func _build_home(keep_ip: String) -> void:
 		c.set_locked(Terrain.is_locked(str(m[0])))
 	_quick = _play_button("Partie rapide", _quick_start, SIDE, 632.0, COL_W, 100.0)
 	var hw := (COL_W - GameMenu.CARD_GAP) * 0.5
-	_card("CRÉER UN LOBBY", "", "res://assets/ui/loading_regate.jpg", 40.0, _open_create, SIDE, 756.0, hw, 244.0)
-	_card("ÉCRAN PARTAGÉ", "", "res://assets/ui/loading_duel.jpg", 40.0, func() -> void: menu.call("_open_split"), SIDE + hw + GameMenu.CARD_GAP, 756.0, hw, 244.0)
+	_card("CRÉER UN LOBBY", "", "res://assets/ui/cards/lobby.jpg", 40.0, _open_create, SIDE, 756.0, hw, 244.0)
+	_card("ÉCRAN PARTAGÉ", "", "res://assets/ui/cards/split.jpg", 40.0, func() -> void: menu.call("_open_split"), SIDE + hw + GameMenu.CARD_GAP, 756.0, hw, 244.0)
 	# à droite : les lobbies trouvés
 	var w := right - RIGHT_X
 	_tabs.clear()
