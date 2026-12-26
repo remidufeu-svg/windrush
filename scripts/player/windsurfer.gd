@@ -3857,6 +3857,11 @@ func _offshore_tack(q: Vector3) -> float:
 
 # --- Visuel -----------------------------------------------------------------
 
+## Vrai si le prochain _update_visuals recalcule la toile et le corps (voir vis_every).
+func vis_due() -> bool:
+	return _vis_n + 1 >= vis_every
+
+
 func _update_visuals(dt: float) -> void:
 	PerfLog.b()
 	global_position = pos
