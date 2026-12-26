@@ -186,8 +186,8 @@ func _stream_of(id: String) -> AudioStream:
 		"zodiac_slap": return ZodiacSound.stream("claque_%d" % randi_range(1, 6))
 		"ferry_engine": return FerryFleet.engine_stream()
 		"ferry_horn": return load(FerryFleet.HORN)
-	if id == "fin" or id.begins_with("shore_"):
-		return load("res://assets/sounds/%s.ogg" % ("fin_mode2" if id == "fin" else id + "_loop"))
+	if id in ["fin", "foil"] or id.begins_with("shore_"):
+		return load("res://assets/sounds/%s.ogg" % ({"fin": "fin_mode2", "foil": "fin_wake"}.get(id, id + "_loop")))
 	var src: String = {"wind_lee": "wind_loop"}.get(id, id)
 	return main.sfx._pick(src) if main.sfx != null else null
 
