@@ -234,6 +234,7 @@ var _speed_record_kts := 20.0
 var _gust_cd := 0.0
 var _safe_hist: Array = []
 var _safe_t := 0.0
+const OPEN_EASE := 20.0         # ° : ouverture en plus de open_fast_max, voile choquée à fond en vitesse
 var _sa_vis := 0.8
 var _ws_sa := 0.0             # waterstart : wishbone tenu bordé (0..1) pendant la sortie de l'eau puis ~3 s après
 const WS_SA_TIGHT := 0.42      # angle du wishbone tenu (rad) : voile bordée, pas ouverte
@@ -4123,7 +4124,11 @@ func _update_visuals(dt: float) -> void:
 	# open_fast remplace open_speed (0,45) : à fond, la voile affichée était deux fois plus fermée que
 	# l'angle d'écoute calculé (10° au lieu de 24° au travers) ; remi 26 déc. : « trop fermée »
 	var sa_t := sheet_angle * lerpf(1.0, float(tv["open_planing"]), planing * clampf(sheet * 1.4, 0.0, 1.0)) * lerpf(1.0, float(tv["open_fast"]), sspd * clampf(sheet * 1.4, 0.0, 1.0))
-	sa_t = minf(sa_t, deg_to_rad(float(tv["open_max"])))
+	# angle maxi plus petit en vitesse (remi 26 déc. : au largue la voile partait trop loin) ; en
+	# choquant, elle peut encore s'ouvrir un peu pour que le geste se voie
+	var op_fast := float(tv["open_fast_max"]) + OPEN_EASE * (1.0 - smoothstep(0.0, 0.5, sheet))
+	var op_max := float(tv["open_max"])
+	sa_t = minf(sa_t, deg_to_rad(lerpf(op_max, minf(op_max, op_fast), clampf(sspd * 2.0, 0.0, 1.0))))
 	# jibe planant / racing : wishbone tenu près de l'axe pendant que le gréement se couche
 	# vers l'intérieur du virage (la toile s'ouvre à plat au-dessus de l'eau)
 	sa_t = lerpf(sa_t, JibeTune.sheet_angle(_jt_open), _jb_rig)
