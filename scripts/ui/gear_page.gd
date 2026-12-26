@@ -67,7 +67,7 @@ const SPOTS := {
 		["mastfoot", "PIED DE MÂT", "fine", 1], ["board", "PLANCHE", "board", 1], ["foil", "FOIL", "foil", 1]],
 	"wingfoil": [["sail", "WING", "wing", 1], ["board", "PLANCHE", "w_board", 1], ["foil", "FOIL", "w_foil", 1]],
 }
-const LEFT_X := 72.0
+const LEFT_X := BackArrow.MARGIN
 const LEFT_W := 456.0
 const RIGHT_X := 64.0
 const RIGHT_W := 456.0
@@ -266,11 +266,11 @@ func _build_left() -> void:
 	_ctx.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0))
 	var bk := BackArrow.new()
 	bk.sc = _s
-	bk.position = Vector2(_p(110), _p(74))   # même place que sur les autres pages
+	bk.position = BackArrow.POS * _s   # même place que sur les autres pages
 	bk.pressed.connect(func() -> void: back.emit())
 	add_child(bk)
 	var ht := _vbox(-4)
-	ht.position = Vector2(_p(202), _p(56))
+	ht.position = Vector2(_p(BackArrow.TITLE_X), _p(56))
 	add_child(ht)
 	ht.add_child(_ctx)
 	ht.add_child(_label("TON MATÉRIEL", "HeaderLabel", 52))
