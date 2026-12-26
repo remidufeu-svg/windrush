@@ -335,11 +335,14 @@ var _dunk := 0.0              # m sous la ligne d'eau normale
 var _dunk_v := 0.0
 var _dunk_out := false        # gerbe à faire quand la carène ressort
 const RIDE_UP := 0.07         # cible du ressort de flottaison au-dessus de la ligne d'eau
+const WET_RATE := 6.0         # 1/s : relevé de la voile qui touche l'eau après un saut
 const TUCK_LIFT := 0.62       # remontée de la planche quand le rider groupe les jambes
 const AIR_TILT := deg_to_rad(13.0)   # saut : gréement presque droit, wishbone au-dessus du rider
 const AIR_RAKE := deg_to_rad(-9.0)  # saut : tirage arrière avant le réglage F4 « En plus en saut »
 const LOOP_PIVOT := Vector3(0.0, 1.6, 0.25)   # centre de rotation des loopings (repère planche)
 var _tuck := 0.0
+var _wet_soft := false        # après un saut : la voile se relève de l'eau en souplesse, pas d'un coup
+var _wet_c := Vector2.ZERO    # ce relevé, lissé (inclinaison, tirage)
 var _air_pose := 0.0          # saut : 0..1, rider pendu au wishbone (voir MeshyRider, pose de saut)
 # sauts_b (22 déc.) : saut moins rigide
 var _air_roll := 0.0            # la planche pend et se balance sous le rider en l'air
@@ -2186,7 +2189,7 @@ func tune_refresh_rig() -> void:
 	if rig == null:
 		return
 	_sp_off = _sail_pose_target() if (state == S.SAILING or state == S.JIBE) else Vector2.ZERO
-	rig.transform = Transform3D(Basis(Vector3.RIGHT, -_shk_p - _rig_pc) * Basis(Vector3.BACK, -roll * (0.5 * _tt + _rig_rc()) - _vis_side * (_rig_tilt + _rl_pt + _sp_off.x) + _lean_off) * Basis(Vector3.RIGHT, _rl_rake + _sp_off.y), mast_foot_pos() - Vector3(0.0, _shk_y - _iso_off, 0.0))
+	rig.transform = Transform3D(Basis(Vector3.RIGHT, -_shk_p - _rig_pc) * Basis(Vector3.BACK, -roll * (0.5 * _tt + _rig_rc()) - _vis_side * (_rig_tilt + _wet_c.x + _rl_pt + _sp_off.x) + _lean_off) * Basis(Vector3.RIGHT, _rl_rake + _sp_off.y), mast_foot_pos() - Vector3(0.0, _shk_y - _iso_off, 0.0))
 	# saut compris (26 déc.) : figé en l'air, les curseurs F4 ne bougeaient ni la voile ni les mains
 	if state == S.SAILING or state == S.JIBE or state == S.AIR:
 		_pose_rider(_vis_side)
@@ -4113,7 +4116,7 @@ func _update_visuals(dt: float) -> void:
 		rake = lerpf(rake, AIR_RAKE + deg_to_rad(float(tv["rake_air"])) * air_back, _air_pose)
 	# jibe : le rider manie le gréement à bras (plus vif que le réglage de navigation)
 	var jb_k := maxf(_jb_rig, _jb_up) if state == S.JIBE else 0.0
-	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-float(tv["tilt_smooth"]) * (2.0 if state == S.WATER else 1.0) * (1.0 + 1.2 * jb_k) * (1.0 + 1.2 * _air_pose) * (2.2 if (state == S.JIBE and jibe_flipped) else 1.0) * dt))
+	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-float(tv["tilt_smooth"]) * (2.0 if state == S.WATER else 1.0) * (1.0 + 1.2 * jb_k) * (1.0 + 1.2 * (_air_pose if state == S.AIR else 0.0)) * (2.2 if (state == S.JIBE and jibe_flipped) else 1.0) * dt))
 	var pc_t := 0.5 * clampf(_shk_lp_p, -0.5, 0.5) if (state == S.SAILING or state == S.JIBE or state == S.TACK) else 0.0
 	_rig_pc = lerpf(_rig_pc, pc_t, 1.0 - exp(-4.0 * dt))
 	# décollage, réception, chute après un saut : l'inclinaison du mât change de règle d'un coup ;
@@ -4121,6 +4124,9 @@ func _update_visuals(dt: float) -> void:
 	if state != _rake_st:
 		if state == S.AIR or _rake_st == S.AIR:
 			_rake_off += _rake_prev - rake
+		_rig_tilt += _wet_c.x   # manœuvre lancée pendant le relevé : la voile repart d'où elle est
+		_wet_soft = _rake_st == S.AIR and state == S.SAILING
+		_wet_c = Vector2.ZERO
 		_rake_st = state
 	_rake_prev = rake
 	_rake_v += (-49.0 * _rake_off - 14.0 * _rake_v) * dt
@@ -4166,6 +4172,8 @@ func _update_visuals(dt: float) -> void:
 		var wt: Vector3 = wts[0]
 		_sail_splash_cd -= dt
 		var it := 0
+		var tilt0 := _rig_tilt
+		var rake0 := rake
 		while wt.x > 0.0 and it < (5 if lod == 0 else 1):
 			_rig_tilt = lerpf(_rig_tilt, 0.05, 0.25)
 			rake = lerpf(rake, 0.0, 0.25)
@@ -4175,11 +4183,21 @@ func _update_visuals(dt: float) -> void:
 				_splash_at(Vector3(wt.y, 0.0, wt.z), clampf(wt.x * 3.0, 0.2, 0.5))
 			wt = _sail_wet2(main.time_s, 0.0, 0.0, true)[0]
 			it += 1
+		if _wet_soft:
+			# réception : la planche s'enfonce et la voile touche ; redressée d'un coup, elle arrachait
+			# les mains et tirait le corps. Elle peut plonger un court instant, puis remonte.
+			_wet_c = _wet_c.lerp(Vector2(_rig_tilt - tilt0, rake - rake0), 1.0 - exp(-WET_RATE * dt))
+			_rig_tilt = tilt0
+			rake = rake0 + _wet_c.y
+			rig.transform = Transform3D(Basis(Vector3.RIGHT, -_shk_p - _rig_pc) * Basis(Vector3.BACK, -roll * (0.5 * _tt + _rig_rc()) - vis_side * (_rig_tilt + _wet_c.x + pt) + _lean_off) * Basis(Vector3.RIGHT, rake), mast_foot_pos() - Vector3(0.0, _shk_y - _iso_off, 0.0))
+			if it == 0 and _wet_c.length() < 0.02 and _land_abs <= 0.0:
+				_wet_soft = false
+				_wet_c = Vector2.ZERO
 		_jibe_dip_cd = maxf(_jibe_dip_cd - dt, 0.0)
 	else:
 		_jibe_dip_cd = 0.4
 	PerfLog.e("v_mouille")
-	_lz_prev = -vis_side * (_rig_tilt + pt)
+	_lz_prev = -vis_side * (_rig_tilt + _wet_c.x + pt)
 	var tw := clampf(float(tv["twist_base"]) + float(tv["twist_sheet"]) * (1.0 - sheet) + float(tv["twist_gust"]) * (gust - 1.0), 0.1, 1.0)
 	# voile lattée : profil tenu, seule la chute vibre un peu
 	# haut de chute sans latte : gigote selon le vent apparent
