@@ -26,9 +26,9 @@ void vertex() {
 	float w = 0.55 + d * 0.014;
 	p += cr / st * UV.y * w * 1.6;
 	// diffusion vers l'avant (Henyey-Greenstein), dilution du pinceau, épaisseur traversée, extinction
-	float g = 0.62;
+	float g = 0.35;   // peu marquée : les deux pinceaux opposés se lisent en même temps
 	float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * dot(ax, to), 1.5);
-	force = min(hg, 5.0) / max(st, 0.18) * pow(w, -0.75);
+	force = 1.7 * min(hg, 5.0) / max(st, 0.18) * pow(w, -0.75);
 	force *= exp(-1.3 * (d + dist_oeil * 0.6) / portee) * (1.0 - UV.x * UV.x);
 	// presque dans l'axe : on voit l'éclat, pas une colonne de brume
 	force *= smoothstep(4.0, 40.0, dist_oeil) * mix(0.05, 1.0, smoothstep(0.08, 0.7, st));
