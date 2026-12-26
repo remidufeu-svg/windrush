@@ -22,6 +22,7 @@ var sky: Node          # SkyEnv
 var _vp: SubViewport
 var _mat: ShaderMaterial
 var _last := Vector3(-1, -1, -1)
+var _last_h := -1.0            # hauteur choisie par le joueur déjà appliquée (m, -1 = auto)
 var _published := false
 var _shown := false             # ombres visibles à l'image précédente
 var _frame := 0
@@ -30,6 +31,8 @@ var _rng := RandomNumberGenerator.new()
 var _base_jit := 0.0            # décalage de la base des cumulus (km) propre à la session
 var _high := Vector3.ZERO       # opacités courantes (cirrus, altocumulus, voile)
 var _high_t := Vector3.ZERO     # cibles tirées au sort
+var _wisp := 0.6                # filaments très hauts (10 km) : toujours un peu, par beau temps
+var _wisp_t := 0.6
 var _high_next := 0.0
 const HIGH_TEX := {"high_cirrus": "res://assets/textures/sky/cirrus_a.png",
 	"high_alto": "res://assets/textures/sky/altocumulus_a.png",
@@ -76,6 +79,7 @@ func _ready() -> void:
 		_rng.randf_range(0.85, 1.2), _rng.randf_range(0.0, TAU)))
 	_roll_high()
 	_high = _high_t
+	_wisp = _wisp_t
 	_apply_layer(true)
 
 ## Tire les opacités des nappes hautes : certains ciels n'en ont aucune, d'autres des cirrus,
@@ -83,6 +87,7 @@ func _ready() -> void:
 func _roll_high() -> void:
 	var r := _rng.randf()
 	_high_t = Vector3.ZERO
+	_wisp_t = _rng.randf_range(0.55, 1.0)
 	if r < 0.3:
 		pass                                   # ciel haut dégagé
 	elif r < 0.6:
@@ -98,9 +103,11 @@ func _roll_high() -> void:
 ## Hauteur de la couche selon la météo : cover (nuages), dark (ciel bas), rain.
 func _apply_layer(force: bool) -> void:
 	var w: Vector3 = sky._last_w
-	if not force and w.is_equal_approx(_last):
+	var choix := -1.0 if sky.menu_mood else float(Settings.nuages_h)
+	if not force and w.is_equal_approx(_last) and is_equal_approx(choix, _last_h):
 		return
 	_last = w
+	_last_h = choix
 	var d := clampf(w.y, 0.0, 1.0)
 	var c := clampf(w.x, 0.0, 1.0)
 	# beau temps : cumulus, base 380 m, sommets 1,6 km ; couvert : stratocumulus plus bas ;
@@ -113,6 +120,11 @@ func _apply_layer(force: bool) -> void:
 	var lk: Dictionary = MapLook.of(Terrain.map_id)
 	base *= float(lk.cloud_base_k)
 	top *= float(lk.cloud_top_k)
+	sky.base_auto = base * 1000.0
+	# hauteur choisie par le joueur : toute la couche monte ou descend, son épaisseur ne change pas
+	if choix >= 0.0:
+		top += choix * 0.001 - base
+		base = choix * 0.001
 	var sm: ShaderMaterial = sky.sky_mat
 	for m in [sm, _mat]:
 		m.set_shader_parameter("cloud_base", base)
@@ -130,6 +142,7 @@ func _process(dt: float) -> void:
 	if _high_next <= 0.0:
 		_roll_high()
 	_high = _high.lerp(_high_t, 1.0 - exp(-dt / 60.0))
+	_wisp = lerpf(_wisp, _wisp_t, 1.0 - exp(-dt / 60.0))
 	var w: Vector3 = sky._last_w
 	var dk := clampf(w.y, 0.0, 1.0)
 	var cv := clampf(w.x, 0.0, 1.0)
@@ -140,7 +153,12 @@ func _process(dt: float) -> void:
 		clampf(_high.z * few + smoothstep(0.55, 0.95, cv) * 0.6, 0.0, 0.9) * (1.0 - 0.4 * smoothstep(0.5, 0.9, dk)))
 	if sky.couche_on and not sky.menu_mood:
 		hk = sky.couche_haut
-	sm.set_shader_parameter("high_k", Vector4(hk.x, hk.y, hk.z, 0.0))
+	# filaments très hauts : même avec peu de cumulus le haut du ciel n'est pas vide ; rien par
+	# ciel couvert ou bas, ni à 0 % de nuages. Couche choisie : seulement avec les cirrus
+	var wisp := _wisp * (1.0 - smoothstep(0.12, 0.4, dk)) * (1.0 - smoothstep(0.55, 0.85, cv)) * smoothstep(-0.5, 0.0, w.x)
+	if sky.couche_on and not sky.menu_mood:
+		wisp = _wisp * sky.couche_haut.x
+	sm.set_shader_parameter("high_k", Vector4(hk.x, hk.y, hk.z, wisp))
 	# couverture, vent, dérive : recopiés du ciel (posés par SkyEnv.apply_weather / apply_settings)
 	for k in ["cover", "cloud_type", "wind_dir", "cloud_speed"]:
 		_mat.set_shader_parameter(k, sm.get_shader_parameter(k))

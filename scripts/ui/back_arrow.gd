@@ -1,17 +1,22 @@
 extends Button
 ## Bouton retour unique du jeu (remi 25 déc.) : la flèche du SURF SHOP, à gauche du titre de chaque page.
+## Plus petite et calée sur le bord gauche du contenu, le même sur toutes les pages (remi 26 déc.).
 ## Pas de class_name : const BackArrow := preload("res://scripts/ui/back_arrow.gd").
 ##   BackArrow.attach(root, s, cb)      # pages plein écran : toujours au même endroit
 ##   BackArrow.place_title(label, s)    # titre posé à sa droite, centré sur la flèche
 ##   var b := BackArrow.new(); b.sc = s # dans un conteneur ou à une position libre
 
 ## Case de la flèche et place sur les pages, en pixels à 1080p.
-const BOX := Vector2(68.0, 68.0)
-const POS := Vector2(110.0, 74.0)
-const GAP := 24.0
+## MARGIN : marge gauche et droite des pages ; la pointe de la flèche touche le bord gauche de sa case.
+const MARGIN := 72.0
+const BOX := Vector2(42.0, 44.0)
+const POS := Vector2(MARGIN, 86.0)
+const GAP := 22.0
+## La zone cliquable déborde du dessin.
+const HIT := 16.0
 const TITLE_X := POS.x + BOX.x + GAP
 ## Haut du contenu quand il commence sous l'en-tête.
-const CONTENT_Y := POS.y + BOX.y + 26.0
+const CONTENT_Y := 168.0
 
 var sc := 1.0:
 	set(v):
@@ -52,9 +57,14 @@ func _init() -> void:
 		add_theme_stylebox_override(st, StyleBoxEmpty.new())
 
 
+func _has_point(p: Vector2) -> bool:
+	return Rect2(Vector2.ZERO, size).grow(HIT * sc).has_point(p)
+
+
 func _draw() -> void:
-	var c := Vector2(33.0, BOX.y * 0.5) * sc
+	var k := sc * 0.64
+	var c := Vector2(21.5, BOX.y * 0.5) * sc
 	var col := Color.WHITE if is_hovered() or has_focus() else Color(0.8, 0.84, 0.9)   # opaque : la tige et la pointe se recouvrent
-	var w := maxf(5.0, 9.7 * sc)
-	draw_polyline(PackedVector2Array([c + Vector2(-1.8, -22.9) * sc, c + Vector2(-26.4, 0.0) * sc, c + Vector2(-1.8, 22.9) * sc]), col, w, true)
-	draw_line(c + Vector2(-24.6, 0.0) * sc, c + Vector2(28.2, 0.0) * sc, col, w, true)
+	var w := maxf(3.0, 6.6 * sc)
+	draw_polyline(PackedVector2Array([c + Vector2(-1.8, -22.9) * k, c + Vector2(-26.4, 0.0) * k, c + Vector2(-1.8, 22.9) * k]), col, w, true)
+	draw_line(c + Vector2(-24.6, 0.0) * k, c + Vector2(28.2, 0.0) * k, col, w, true)
