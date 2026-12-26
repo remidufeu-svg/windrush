@@ -337,7 +337,7 @@ var _dunk_out := false        # gerbe à faire quand la carène ressort
 const RIDE_UP := 0.07         # cible du ressort de flottaison au-dessus de la ligne d'eau
 const WET_RATE := 6.0         # 1/s : relevé de la voile qui touche l'eau après un saut
 const TUCK_LIFT := 0.62       # remontée de la planche quand le rider groupe les jambes
-const AIR_TILT := deg_to_rad(13.0)   # saut : gréement presque droit, wishbone au-dessus du rider
+const AIR_TILT := deg_to_rad(33.0)   # saut : gréement penché au-dessus du rider ; plus penché = wishbone et corps plus bas
 const AIR_RAKE := deg_to_rad(-9.0)  # saut : tirage arrière avant le réglage F4 « En plus en saut »
 const LOOP_PIVOT := Vector3(0.0, 1.6, 0.25)   # centre de rotation des loopings (repère planche)
 var _tuck := 0.0
@@ -4112,7 +4112,7 @@ func _update_visuals(dt: float) -> void:
 	if state == S.AIR:
 		# en l'air le gréement se redresse au-dessus du rider (26 déc.) : couché et reculé, le wishbone
 		# descendait à la taille et le rider ne pouvait pas s'y pendre bras tendus vers le haut
-		tilt_target = lerpf(tilt_target, AIR_TILT, _air_pose) + 0.09 * sin(air_time * 4.7 + _air_drift.x * 3.0) * smoothstep(0.1, 0.4, air_time) * clampf(true_wind.length() / 10.0, 0.3, 1.2)
+		tilt_target = lerpf(tilt_target, AIR_TILT, _air_pose) + lerpf(0.09, 0.03, _air_pose) * sin(air_time * 4.7 + _air_drift.x * 3.0) * smoothstep(0.1, 0.4, air_time) * clampf(true_wind.length() / 10.0, 0.3, 1.2)
 		rake = lerpf(rake, AIR_RAKE + deg_to_rad(float(tv["rake_air"])) * air_back, _air_pose)
 	# jibe : le rider manie le gréement à bras (plus vif que le réglage de navigation)
 	var jb_k := maxf(_jb_rig, _jb_up) if state == S.JIBE else 0.0

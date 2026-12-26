@@ -1086,16 +1086,19 @@ var _land_abs := 0.0         # sauts_b : genoux qui encaissent la réception (co
 const AIR_RATE := 4.0          # 1/s : entrée dans la pose
 const AIR_RATE_OUT := 2.5      # 1/s : retour à la navigation après la réception
 const AIR_LEG_OUT := 0.78      # jambes à l'appel et avant l'impact (1 = tendues)
-const AIR_LEG_IN := 0.42       # jambes groupées
+const AIR_LEG_IN := 0.5       # jambes groupées
 const AIR_LEG_MIN := 0.36      # jambe jamais plus pliée : au-delà le pied sortirait du strap
 const AIR_ARM := 0.985         # bras tendus
 const AIR_BACK := 6.0          # ° : buste en arrière (au vent) sous les mains
 const AIR_OUT := 0.07          # m : corps un peu au vent de l'aplomb des mains
+const AIR_LOW := -0.08           # m : hanches jamais plus bas que ça au-dessus des chevilles
+const AIR_FORE := 1.0
 const AIR_TAIL := 26.0         # ° : bassin basculé, fesses rentrées
 var _air_t := 0.0              # demandée par windsurfer (0..1)
 var _air_w := 0.0              # lissée
 var _air_tuck := 0.0           # genoux groupés (0..1)
 var _air_fix := 0.0            # m : ce qui manque aux bras pour être vraiment tendus (appris d'une image à l'autre)
+var _air_sh := 0.0             # rad : épaules inclinées pour que les deux bras soient tendus (appris)
 var _kfd := {}                 # écarts des keyframes F4 à cet instant
 var _air_twist := 0.0   # -1..1 : le buste se tord dans le sens de la rotation en l'air (hélico)
 var _peer := Vector3.INF
@@ -1342,6 +1345,7 @@ func _drive() -> void:
 	_xf_skip = false
 	if _air_w <= 0.0:
 		_air_fix = 0.0
+		_air_sh = 0.0
 	if not on_board:
 		_air_w = 0.0
 	elif _sm_dt > 0.0:
@@ -1978,21 +1982,27 @@ func _drive() -> void:
 		var a_r := sqrt(maxf(a_arm * a_arm - pow(a_hh - M_SHOULDER_HALF, 2.0), 0.04))
 		# les épaules du squelette ne tombent pas pile sur la ligne calculée : écart mesuré et rendu
 		if _sm_dt > 0.0 and _air_w > 0.3 and _g.size() > 0:
-			var a_ext := 0.0
-			for sd: String in ["Left", "Right"]:
-				a_ext = maxf(a_ext, _g[_idx[sd + "Arm"]].origin.distance_to(_g[_idx[sd + "Hand"]].origin))
-			_air_fix = clampf(_air_fix + (a_arm * 0.99 - a_ext) * (1.0 - exp(-8.0 * _sm_dt)), -0.05, 0.15)
+			var a_el := _g[_idx["LeftArm"]].origin.distance_to(_g[_idx["LeftHand"]].origin)
+			var a_er := _g[_idx["RightArm"]].origin.distance_to(_g[_idx["RightHand"]].origin)
+			var a_ext := (a_el + a_er) * 0.5
+			# un bras plié, l'autre tendu : la ligne des épaules s'incline jusqu'à les tendre tous les deux
+			_air_sh = clampf(_air_sh + (a_el - a_er) / (2.0 * M_SHOULDER_HALF) * (1.0 - exp(-8.0 * _sm_dt)), -0.5, 0.5)
+			_air_fix = clampf(_air_fix + (a_arm - a_ext) * (1.0 - exp(-12.0 * _sm_dt)), -0.05, 0.15)
 		a_r += _air_fix
 		var a_leg := legs * clampf(lerpf(AIR_LEG_OUT, AIR_LEG_IN, _air_tuck) + float(_kfd.get("leg_ext", 0.0)), 0.36, 0.98)
 		var a_up := Vector3.UP.rotated(Vector3.BACK, -s * deg_to_rad(AIR_BACK + float(_kfd.get("torso_lean", 0.0)))).rotated(Vector3.RIGHT, -_kf_fwd)
 		var a_foot := (ank[0] + ank[1]) * 0.5
-		# bassin à l'aplomb des mains, ramené à la longueur des jambes
+		# bassin aussi bas que les bras tendus le laissent pendre ; les jambes pliées le poussent au vent,
+		# à côté de la planche, au lieu de le remonter
 		var a_p := a_wm - Vector3.UP * a_r - a_up * TORSO_LEN
-		a_p += Vector3(s * float(_kfd.get("hip_out", 0.0)), 0.0, float(_kfd.get("hip_back", 0.0)) * (ank[1].z - ank[0].z))
-		var a_dir := a_p - a_foot
-		a_dir.y = maxf(a_dir.y, 0.2)
 		var a_half := (ank[0] - ank[1]).length() * 0.5 - HIP_JOINT.x
-		a_p = a_foot + a_dir.normalized() * sqrt(maxf(a_leg * a_leg - a_half * a_half, 0.01)) - Vector3.UP * HIP_JOINT.y
+		var a_l := sqrt(maxf(a_leg * a_leg - a_half * a_half, 0.01))
+		var a_d := a_p + Vector3.UP * HIP_JOINT.y - a_foot
+		a_d.z *= AIR_FORE
+		a_d.y = clampf(a_d.y, AIR_LOW, a_l)
+		a_d.x = s * sqrt(maxf(a_l * a_l - a_d.y * a_d.y - a_d.z * a_d.z, 0.0))
+		a_p = a_foot + a_d - Vector3.UP * HIP_JOINT.y
+		a_p += Vector3(s * float(_kfd.get("hip_out", 0.0)), 0.0, float(_kfd.get("hip_back", 0.0)) * (ank[1].z - ank[0].z))
 		var a_to := a_wm - a_p
 		var a_t := a_up
 		if a_to.length() > 1e-4:
@@ -2032,6 +2042,8 @@ func _drive() -> void:
 		var a_ax := lft_c.normalized()
 		tup_c = (tup - a_ax * (tup.dot(a_ax) * 0.8 * air_k)).normalized()
 	var r_chest := _basis_lu(tup_c, lft_c)
+	if on_board and air_k > 0.0:
+		r_chest = Basis(r_chest.z.normalized(), _air_sh * air_k) * r_chest
 	if absf(_air_twist) > 0.01:
 		r_chest = Basis(Vector3.UP, 0.7 * _air_twist) * r_chest
 	if absf(_air_ctr.x) > 0.002 or absf(_air_ctr.y) > 0.002:
