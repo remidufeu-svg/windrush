@@ -183,6 +183,8 @@ func _apply_shop() -> void:
 
 ## Un réglage a changé (ici ou ailleurs) : la vue 3D et les chiffres suivent, une seule fois par image.
 func setting_changed(key: String) -> void:
+	if _ctx == null:
+		return   # build() en cours (ShopData.fix_selection) : la page lit les valeurs corrigées juste après
 	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "boom_model", "boom_h",
 			"foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2"]:
 		_queue_rebuild()
