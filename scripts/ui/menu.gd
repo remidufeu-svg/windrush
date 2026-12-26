@@ -1078,7 +1078,7 @@ const GFX_EXTRA := {"render_auto": "Résolution dynamique", "cloud_shadows": "Om
 const GFX_GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "breakers_3d", "ocean_ssr", "rig_reflect"]],
 	["Ciel et lumière", ["shadows", "ssao", "glow", "auto_exposure", "sun_rays", "clouds", "clouds_hq", "cloud_shadows", "fog", "volumetric_fog", "volfog_dist"]],
-	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "msaa", "fxaa", "taa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
+	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "fxaa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
 	["Vitesse", ["speed_feel", "speed_fov", "speed_shake", "speed_zoom", "speed_wind"]],
 	["Décor", ["props", "rocks_detail", "veg_trees", "veg_mass", "veg_bush", "veg_oyat", "veg_debris", "rocks_coast", "shore_blocks"]],
 ]
@@ -1454,8 +1454,6 @@ func _tab_graphismes(c: VBoxContainer) -> void:
 			match str(k):
 				"ocean_detail":
 					_choice(c, lbl, k, ["Bas", "Moyen", "Haut"], [0, 1, 2])
-				"msaa":
-					_choice(c, lbl, k, ["Non", "2x", "4x"], [0, 1, 2])
 				"render_scale":
 					_slider(c, lbl, k, 0.5, 1.0, 0.05, _pct)
 				"look":

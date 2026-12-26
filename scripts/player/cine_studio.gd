@@ -766,7 +766,6 @@ func _export_start() -> void:
 		var vp := get_viewport()
 		vp.scaling_3d_scale = 1.0
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-		vp.msaa_3d = Viewport.MSAA_4X
 	main.paused = false
 	_run_state(true)
 	_rec_bar_show()
@@ -1827,7 +1826,7 @@ func _fill_frame_adv() -> void:
 	_body.add_child(_tog("GRILLE DES TIERS", bool(F["grid"]), func(on: bool) -> void:
 		F["grid"] = on
 		_changed()))
-	_body.add_child(_tog("QUALITÉ MAX À L'EXPORT (rendu 100 %, MSAA 4x)", bool(F["hq"]), func(on: bool) -> void:
+	_body.add_child(_tog("QUALITÉ MAX À L'EXPORT (rendu 100 %)", bool(F["hq"]), func(on: bool) -> void:
 		F["hq"] = on
 		_changed()))
 
