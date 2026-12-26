@@ -4,7 +4,7 @@ extends RefCounted
 ## Maillages : assets/bretagne/epaves_bois/*.glb (tools/epaves_bois/bake_epaves.py), étrave vers -Z.
 ## Seuls CENTRE et EPAVES sont à changer si la carte bouge (décalages en mètres, à ne pas resserrer).
 
-const CENTRE := Vector2(-1590.0, 1035.0)
+const CENTRE := Vector2(-1351.5, 879.75)
 const NOM := "le cimetière de bateaux"
 const MSG := "Dans une épave !"
 const DIR := "res://assets/bretagne/epaves_bois/"

@@ -1,4 +1,5 @@
 extends SceneTree
+## Date d'avant la réduction de 15 % (tools/bretagne_echelle.gd) : ses positions sont les anciennes, ne plus la lancer telle quelle.
 ## Retouche de la Bretagne déjà précalculée (le script de génération d'origine n'existe plus).
 ## Déforme ensemble le relief, les falaises, les rochers, la végétation, la grille de hauteur, la mer,
 ## les obstacles, la carte marine, puis repose les lieux déplacés. Demandes de remi du 25 déc. 2026.

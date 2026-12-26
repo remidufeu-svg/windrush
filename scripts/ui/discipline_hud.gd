@@ -86,7 +86,7 @@ func _draw_zone(vp: Vector2) -> void:
 	var edge := tb.zone_dist(p) - (230.0 if Terrain.is_bretagne() else TideBullChallenge.TideBuoy.ZONE_R)
 	if edge < 0.0:
 		return
-	var to := (Vector2(816.0, -562.0) if Terrain.is_bretagne() else TideBullChallenge.TideBuoy.ZONE_C) - Vector2(p.pos.x, p.pos.z)
+	var to := (Vector2(693.6, -477.7) if Terrain.is_bretagne() else TideBullChallenge.TideBuoy.ZONE_C) - Vector2(p.pos.x, p.pos.z)
 	var fwd := Vector2(-sin(p.yaw), -cos(p.yaw))
 	var right := Vector2(cos(p.yaw), -sin(p.yaw))
 	var rel := atan2(to.dot(right), to.dot(fwd))

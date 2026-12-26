@@ -3,7 +3,7 @@ extends Node
 ##   godot --headless --fixed-fps 60 --path . res://tools/cpu_bench.tscn -- [ia=12] [meteo=7] [lieu=port|large|x,z] [sport=windsurf] [duree=20]
 ## Les noeuds sont mesurés en coupant leur _process tour à tour ; « reste » = moteur et scripts non chronométrés.
 
-const PLACES := {"port": Vector2(1120, 1000), "large": Vector2(-600, -200)}
+const PLACES := {"port": Vector2(952, 850), "large": Vector2(-510, -170)}
 
 var main: Node
 var opt := {"ia": "12", "meteo": "7", "lieu": "port", "sport": "windsurf", "duree": "20"}

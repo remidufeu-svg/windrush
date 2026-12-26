@@ -73,7 +73,7 @@ const JUMP_NAMES := {"LE GRAND BULL": "LE GRAND BULL", "FACE A FACE": "FACE À F
 ## Instance active (une seule par partie) : lue par WaveField et TideBullChallenge.
 static var current = null
 ## Decalage de tout le parcours (bancs d'essai) ; reste a zero dans la map Bretagne.
-static var origin := Vector2.ZERO
+static var origin := Vector2(-122.4, 84.3)   # réduction de la carte de 15 % : le parcours garde sa taille, il est déplacé d'un bloc
 
 signal passed(kind: String, pts: int)
 
