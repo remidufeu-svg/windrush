@@ -4,7 +4,7 @@ extends "res://tools/cam_bench.gd"
 ##   xvfb-run godot --path . res://tools/tack_bench.tscn -- img=/dossier    + images (POV, avant, dessus)
 ## Options : foil, libre (corps détaché, F4 > CORPS), vent=20, bord=1|-1, pas=0.1 (écart entre images), film (images serrées)
 ## Mesures : face = angle entre le regard du corps et le mât (0 = il regarde le mât),
-##   mât = distance du bassin à l'axe du mât, cam = angle caméra / mât, croise = pieds croisés.
+##   mât = distance du bassin à l'axe du mât, cam = angle caméra / mât, main = écart paume / tube.
 
 var _img := ""
 var _foil := false
@@ -123,6 +123,9 @@ func _tack(side: float) -> void:
 		var ft := _bone("LeftFoot").origin - _bone("RightFoot").origin
 		if tk and ft.dot(hips.basis.orthonormalized() * (_restb("Hips").inverse() * Vector3.RIGHT)) < 0.0:
 			crossed += 1
+		var hd := _hand_gap()
+		if not prev.is_empty() and i < int(w._tk_dur * 60.0) + 90:
+			worst["main cm"] = maxf(worst["main cm"], hd)
 		if not prev.is_empty() and i < int(w._tk_dur * 60.0) + 90:
 			worst["bassin m/s"] = maxf(worst["bassin m/s"], hips.origin.distance_to(prev["p"]) * 60.0)
 			worst["corps deg/s"] = maxf(worst["corps deg/s"], rad_to_deg(hf.angle_to(prev["h"])) * 60.0)
@@ -133,7 +136,6 @@ func _tack(side: float) -> void:
 		prev = {"p": hips.origin, "h": hf, "t": Quaternion(head.basis.orthonormalized()), "c": Quaternion(cb.orthonormalized())}
 		if tk:
 			dmin = minf(dmin, Vector2(to.x, to.z).length())
-			worst["main cm"] = maxf(worst["main cm"], (w.rider as MeshyRider).reach_error * 100.0)
 			worst["pied cm"] = maxf(worst["pied cm"], (w.rider as MeshyRider).foot_error * 100.0)
 			if k > 0.25 and k < 0.75:
 				worst["face"] = maxf(worst["face"], face)
@@ -141,14 +143,33 @@ func _tack(side: float) -> void:
 		var gk := float(i) / 60.0 / w._tk_dur
 		if gk >= next:
 			next += _step
-			print("  %.2f %-7s bord %+d | bassin %5.2f %5.2f %5.2f | mât %.2f | corps %4.0f° face %3.0f° | cam cap %4.0f° cam/mât %4.0f° | main %.0f pied %.0f cm" % [gk, w.state_name(), int(w.side),
-				hips.origin.x, hips.origin.y, hips.origin.z, Vector2(to.x, to.z).length(), rad_to_deg(atan2(-cf.x, -cf.z)), face, rad_to_deg(atan2(cb.z.x, cb.z.z)), ca, (w.rider as MeshyRider).reach_error * 100.0, (w.rider as MeshyRider).foot_error * 100.0])
+			print("  %.2f %-7s bord %+d | bassin %5.2f %5.2f %5.2f | mât %.2f | corps %4.0f° face %3.0f° | cam cap %4.0f° cam/mât %4.0f° | main %.1f pied %.0f cm" % [gk, w.state_name(), int(w.side),
+				hips.origin.x, hips.origin.y, hips.origin.z, Vector2(to.x, to.z).length(), rad_to_deg(atan2(-cf.x, -cf.z)), face, rad_to_deg(atan2(cb.z.x, cb.z.z)), ca, hd, (w.rider as MeshyRider).foot_error * 100.0])
 			if _img != "" and gk <= 1.21:
 				await _views("%s%s_%03d" % ["tri" if side > 0.0 else "bab", "_libre" if _free else "", roundi(gk * 100.0)])
 	var o := "BILAN bord %+d : bassin/mât mini %.2f m, pieds croisés %d images" % [int(side), dmin, crossed]
 	for q: String in worst:
 		o += ", %s %.1f" % [q, worst[q]]
 	print(o)
+
+## Écart le plus grand entre une paume et l'axe du tube du wishbone (cm).
+func _hand_gap() -> float:
+	var r := w.rider as MeshyRider
+	var sk: Skeleton3D = r._sk
+	var worst := 0.0
+	for sd: String in ["Left", "Right"]:
+		var h := sk.get_bone_global_pose(sk.find_bone(sd + "Hand"))
+		var c := sk.get_bone_global_pose(sk.find_bone(sd + "HandMiddle1")).origin
+		var x := (c - h.origin).normalized()
+		var y := h.basis * r._rest[sk.find_bone(sd + "Hand")].basis.inverse() * r._palm(sd)
+		y = (y - x * y.dot(x)).normalized()
+		var q := sk.global_transform * (c - x * 0.0145 + y * 0.0403)
+		var pts := w.rig.tube_near(q)
+		var b := INF
+		for j in pts.size() - 1:
+			b = minf(b, q.distance_to(Geometry3D.get_closest_point_to_segment(q, pts[j], pts[j + 1])))
+		worst = maxf(worst, b * 100.0)
+	return worst
 
 func _restb(n: String) -> Basis:
 	var r := w.rider as MeshyRider

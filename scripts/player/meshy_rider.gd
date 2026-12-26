@@ -376,6 +376,18 @@ var _tan: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _tube_pts: Array[PackedVector3Array] = [PackedVector3Array(), PackedVector3Array()]
 
 
+## Point du tube que la main k tiendra : la prise voulue, sinon le point à portée le plus proche
+## d'elle, sinon (rien à portée) le point du tube le plus proche de l'épaule.
+func _tube_reach(k: int, want: Vector3, sh: Vector3, reach: float, fallback: Vector3) -> Vector3:
+	var ta := _tube_at(k, want)
+	if ta.is_empty():
+		return fallback
+	if (ta[0] as Vector3).distance_to(sh) <= reach:
+		return ta[0]
+	var sl := _tube_slide(k, ta[0], sh, reach, Vector3.ZERO)
+	return sl[0] if not sl.is_empty() else _tube_at(k, sh)[0]
+
+
 ## Point de l'axe du tube le plus proche de p sous la main k et tangente : [centre, tangente],
 ## ou [] si le tracé n'est pas connu (on retombe alors sur la tangente + courbure).
 ## Prise hors de portée : point du tube (décalé de off) le plus proche de la prise voulue qui
@@ -535,7 +547,7 @@ func _tack_step(s: float) -> void:
 	# changement de bord en plein tour : la main avant devient la main arrière (pieds pareil), mais
 	# c'est le même membre ; les valeurs lissées suivent le membre et non le rang
 	if _tack_w > 0.0 and _tack_side != 0.0 and s != _tack_side:
-		for a: Array in [_away, _kp_s, _ep_s, _kn_s, _fa_lp, _ch_lp, _gr_ang, _reach_fix, _off_w, _pn_prev, _wr_prev]:
+		for a: Array in [_away, _kp_s, _ep_s, _kn_s, _fa_lp, _ch_lp, _gr_ang, _reach_fix, _off_w, _pn_prev, _wr_prev, _wg_prev]:
 			a.reverse()
 	_tack_side = s
 
@@ -1224,8 +1236,13 @@ const REACH_FIX_MAX := 0.10    # m
 const REACH_SPEED := 5.0      # m/s : vitesse maxi du bassin tiré par les mains
 var _reach_pel := Vector3.ZERO  # bassin à l'image d'avant (repère du rider)
 var _reach_on := false
+var _jibe_v2 := false          # jibe planant en cours avec « corps détaché »
+const WG_RATE := 6.0           # 1/s : lissage du poignet réel repris à l'image suivante
+var _wg_prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # poignet - centre du tube tenu, image d'avant
+var _reach_need := 0.0         # corps détaché : ce qui manquerait aux bras si le corps ne bougeait pas (m)
 const REACH_LEAN := 0.9      # rad : buste penché au plus vers la prise
 const REACH_SPINE := {"Spine02": 0.35, "Spine01": 0.7, "Spine": 1.0, "neck": 0.5}
+const ARM_GIVE_FREE := 0.08  # idem, « corps détaché » : le corps est réglé à la main, plus loin de la voile
 const ARM_GIVE := 0.06       # étirement maxi du bras (fraction) pour que la main reste sur le tube
 const SLIDE_PALM := 0.045    # m : du poignet au centre du tube tenu, compté dans la portée
 const DETACH_GAP := 0.015     # m hors de portée au-delà duquel la main est « décrochée »
@@ -1339,6 +1356,13 @@ func _drive() -> void:
 			_bp[sk] = clampf(float(_bp.get(sk, 1.0)) * float(_style[sk]), 0.0, 1.0)
 		else:
 			_bp[sk] = float(_bp.get(sk, 0.0)) + float(_style[sk])
+	# courbe du jibe planant avec « corps détaché » : la posture de courbe remplace la retouche, avec
+	# le calcul qui suit la voile (sinon le corps reste au vent et les mains lâchent)
+	# jusqu'à la fin du jibe : pendant le passage de la voile le corps doit rester près du mât
+	_jibe_v2 = _man == "jibe" and (_jibe_v2 or _carve > 0.02)
+	if _jibe_v2 and _tune_w == 0 and float(_bp.get("free_body", 0.0)) > 0.5:
+		_bp["free_body"] = 0.0
+		_bp["pose_v2"] = 1.0
 	# courbe du jibe : le corps ne pend plus au vent, bras et jambes tendus, comme en navigation ;
 	# il s'assied au-dessus de la planche, genoux et bras fléchis, buste presque droit
 	if _carve > 0.001:
@@ -1972,8 +1996,12 @@ func _drive() -> void:
 	# s'approche d'elle du strict nécessaire, tant que les jambes suivent. Les retouches F4 des
 	# mains n'entrent pas dans le calcul.
 	var reach_now := false
-	if on_board and v2 and (not free_b or _tack_out > 0.0) and hand_w < 1.0 and arms_on:
-		var gk2 := clampf(float(_bp.get("seat_reach", 1.0)), 0.0, 1.0) * (1.0 - hand_w) * (_tack_out if free_b else 1.0)
+	_reach_need = 0.0
+	# 26 déc. : « corps détaché » aussi. Le corps reste où la retouche F4 le met tant que les bras
+	# atteignent le tube (la main y glisse d'abord) ; sinon il s'approche juste de ce qui manque.
+	var free_s := free_b and _tune_w == 0
+	if on_board and ((v2 and not free_b) or free_s) and hand_w < 1.0 and arms_on:
+		var gk2 := (1.0 if free_s else clampf(float(_bp.get("seat_reach", 1.0)), 0.0, 1.0)) * (1.0 - hand_w)
 		if gk2 > 0.0:
 			var fb2 := "Right" if s > 0.0 else "Left"
 			var bb2 := "Left" if s > 0.0 else "Right"
@@ -1988,6 +2016,7 @@ func _drive() -> void:
 			var rot0 := rot.duplicate()
 			var gain2 := 1.0
 			var worst0 := INF
+			var grip2: Array[Vector3] = [grip[0], grip[1]]
 			for _p2 in REACH_ITER:
 				var worst2 := 0.0
 				var pull2 := Vector3.ZERO
@@ -1997,16 +2026,25 @@ func _drive() -> void:
 						continue
 					# portée comptée au POIGNET réel de la prise (pas au centre du tube) : la main ferme le tube
 					var sh2 := _fk_origin(_idx[bn2], pelvis, r_hips, rot)
-					var gw2: Array = _grip_wrist(k, grip[k], tn_g, _fa_k(k, (grip[k] - sh2).normalized()), _ch_k(k, pelvis + tup * TORSO_LEN - grip[k]), ml_g)
+					if free_s and _p2 == 0:   # choisi une fois par image : recalculé à chaque passe, il oscillait
+						# main au mât (passage de la voile) : la prise reste au mât
+						var on_tube := _tube_at(k, grip[k])
+						var tw2 := 1.0 - smoothstep(0.25, 0.45, grip[k].distance_to(on_tube[0])) if not on_tube.is_empty() else 0.0
+						grip2[k] = grip[k].lerp(_tube_reach(k, grip[k] + g_off[k], sh2, reach2 + SLIDE_PALM, grip[k]), tw2)
+					var gw2: Array = _grip_wrist(k, grip2[k], tn_g, _fa_k(k, (grip2[k] - sh2).normalized()), _ch_k(k, pelvis + tup * TORSO_LEN - grip2[k]), ml_g)
 					# courbe du jibe : poignet de l'image d'avant. L'estimation ci-dessus suppose le bras
 					# droit ; bras plié elle le voyait 10 cm trop loin et collait le corps au wishbone
-					var wr2: Vector3 = (gw2[0] as Vector3).lerp(grip[k] + _wr_prev[k], _carve if _wr_prev[k] != Vector3.ZERO else 0.0)
+					var wr2: Vector3 = (gw2[0] as Vector3).lerp(grip2[k] + _wr_prev[k], _carve if _wr_prev[k] != Vector3.ZERO else 0.0)
+					if free_s and _wg_prev[k] != Vector3.ZERO:
+						wr2 = grip2[k] + _wg_prev[k]   # poignet réel : le corps ne bouge pas plus que nécessaire
 					var d2 := wr2 - sh2
 					var dl2 := d2.length()
 					var over2 := dl2 + _reach_fix[k] - reach2
 					if over2 > 0.0:
 						pull2 += d2 / dl2 * over2
 						worst2 = maxf(worst2, over2)
+				if free_s and _p2 == 0:
+					_reach_need = worst2
 				if worst2 <= 0.0005:
 					break
 				# jambes tendues : chaque passe ne gagne presque rien, on allonge le pas
@@ -2022,7 +2060,8 @@ func _drive() -> void:
 						lean_q = lq
 						for part: String in REACH_SPINE:
 							rot[part] = Basis(Quaternion.IDENTITY.slerp(lean_q, REACH_SPINE[part])) * (rot0[part] as Basis)
-				pelvis += pull2
+				# corps détaché : buste et bassin font chacun la moitié du chemin, pas plus que nécessaire
+				pelvis += pull2 * (0.5 if free_s else 1.0)
 				for _l in 2:
 					for i in 2:
 						var jt2 := pelvis + r_hips * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
@@ -2196,7 +2235,8 @@ func _drive() -> void:
 	var curl := {}
 	var fing := {}
 	var arm_o := {}   # main sur le tube : positions imposées du coude et du poignet
-	reach_error = 0.0
+	# corps détaché : la voile vient d'abord vers le rider (_reach_tilt), le corps ne fait que le reste
+	reach_error = _reach_need
 	foot_error = 0.0
 	knee_fwd = 1.0
 	var n := _rest.size()
@@ -2271,7 +2311,7 @@ func _drive() -> void:
 					# prise sur le vrai tube : centre et tangente du tracé au plus près de la prise
 					var gck := grip[k]
 					var ta_k := _tube_at(k, gck)
-					if not free_b and not ta_k.is_empty() and tn != Vector3.ZERO:
+					if not ta_k.is_empty() and tn != Vector3.ZERO:
 						# collage au tube en fondu : le seuil sec à 12 cm faisait sauter la main de 12 cm
 						# d'une image à l'autre quand la prise passait de part et d'autre du seuil
 						var snap_w := 1.0 - smoothstep(0.25, 0.45, gck.distance_to(ta_k[0]))
@@ -2296,10 +2336,12 @@ func _drive() -> void:
 					# prise hors de portée du bras : la main glisse le long du wishbone jusqu'au point
 					# le plus proche qu'elle peut tenir (le corps ne bouge pas pour autant) ; elle ne
 					# lâche que si aucun point du tube n'est à portée
-					if on_board and not free_b and hand_w < 1.0 and tn != Vector3.ZERO:
+					if on_board and hand_w < 1.0 and tn != Vector3.ZERO:
 						var reach_g := (_m_uarm + _m_farm) * 0.985 + SLIDE_PALM
 						if sh.distance_to(gck) > reach_g:
 							var sl := _tube_slide(k, gck, sh, reach_g, off_free)
+							if sl.is_empty() and free_s and g_snap[k] > 0.99:
+								sl = _tube_at(k, sh)   # rien à portée : le point le plus proche, pas la prise voulue (la main sautait)
 							if not sl.is_empty():
 								var sw_g := 1.0 - hand_w
 								gck = gck.lerp(sl[0], sw_g)
@@ -2329,7 +2371,7 @@ func _drive() -> void:
 							hdir[k] = (gw[1] as Vector3).rotated(tn, roll_o)
 							hpalm[k] = (gw[2] as Vector3).rotated(tn, roll_o)
 							# bras un peu trop court (jusqu'à 3 cm) : il s'étire au lieu de décoller la main
-							give = lerpf(1.0, clampf(sh.distance_to(wt[k]) / (_m_uarm + _m_farm - 0.001), 1.0, 1.0 + ARM_GIVE), g_snap[k])
+							give = lerpf(1.0, clampf(sh.distance_to(wt[k]) / (_m_uarm + _m_farm - 0.001), 1.0, 1.0 + (ARM_GIVE_FREE if free_s else ARM_GIVE)), g_snap[k])
 							elbow = _ik(sh, wt[k], _m_uarm * give, _m_farm * give, epole[k])
 							var nf2 := wt[k] - elbow
 							if nf2.length_squared() > 1e-6:
@@ -2346,6 +2388,8 @@ func _drive() -> void:
 							arm_o[sd + "Hand"] = elbow + (wt[k] - elbow).limit_length(_m_farm * give)
 						_pn_prev[k] = hpalm[k]
 						_wr_prev[k] = wt[k] - grip[k]
+						# lissé : le poignet suit le corps et le corps le poignet, sans cela les deux oscillent
+						_wg_prev[k] = _wg_prev[k].lerp(wt[k] - gck, 1.0 - exp(-WG_RATE * _sm_dt)) if _wg_prev[k] != Vector3.ZERO else wt[k] - gck
 						# v2 : prise hors de portée = main décrochée (le corps ne vient pas la chercher)
 						# 22 déc. 21h51 (« les mains font que clignoter ») : seuil sec = main qui s'ouvre et
 						# se referme à chaque image à la limite de portée. Plus d'état : poids continu selon
