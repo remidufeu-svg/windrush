@@ -1319,6 +1319,14 @@ func _sea_y(p: Vector3) -> float:
 	var d := w.basis * p
 	return w.water_h - w.pos.y + w._last_ws.y * d.x + w._last_ws.z * d.z
 
+## Wing réduite à un triangle (deux oreilles, bord de fuite) pour son ombre sur l'eau.
+func shadow_tri() -> PackedVector3Array:
+	if wing == null or not wing.is_visible_in_tree():
+		return PackedVector3Array([w.pos, w.pos, w.pos])
+	var x := wing.global_transform
+	var k := sqrt(m2 / 5.0)
+	return PackedVector3Array([x * (Vector3(-1.7, 0.44, 0.6) * k), x * (Vector3(1.7, 0.44, 0.6) * k), x * (Vector3(0.0, 0.1, 2.0) * k)])
+
 func _half_span() -> float:
 	return 0.5 * sqrt(Gear.WFOIL_AR * foil_s)
 
