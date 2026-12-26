@@ -55,6 +55,7 @@ var _score_shown := 0.0
 var _gain := 0                  # points gagnés récemment, cumulés
 var _gain_t := 9.0
 var _main: Node = null
+var tuto_on := false          # tutoriel en cours : ses propres touches remplacent les 4 flèches du départ
 var _fall_msg: Dictionary = {}     # cause de la chute, en grand au centre {head, sub, t}
 const FALL_MSG_LIFE := 3.4
 var hold_override: Dictionary = {}   # bulle de maintien imposée (ex. R = recommencer)
@@ -1553,6 +1554,8 @@ func _draw_hints(vp: Vector2) -> void:
 ## Tuto du lancement : les 4 flèches en croix à droite du planchiste, avec leur action.
 ## Disparaît après quelques secondes, ou peu après la première utilisation des flèches.
 func _draw_arrows_tuto(vp: Vector2) -> void:
+	if tuto_on:
+		return
 	var a := clampf((TUTO_SHOW - _hint_t) / 0.8, 0.0, 1.0)
 	if _tuto_used >= 0.0:
 		a = minf(a, clampf((_tuto_used + 3.0 - _hint_t) / 0.8, 0.0, 1.0))

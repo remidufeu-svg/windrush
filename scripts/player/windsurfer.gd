@@ -158,6 +158,7 @@ var side := 1.0
 var lean := 0.0
 var force_ratio := 0.0
 var planing := 0.0
+var no_plane := false         # tutoriel : planing (ou vol en foil) impossible avant sa leçon
 var hooked := false
 var _seat := 0.0             # assise au harnais pilotée par le planing
 var _hook_manual_off := false   # le joueur a décroché exprès : pas d'accroche auto
@@ -1198,7 +1199,7 @@ func _step(dt: float) -> void:
 	if state != S.AIR:
 		if foil:
 			pass
-		elif vf > plane_on and drive > 120.0:
+		elif vf > plane_on and drive > 120.0 and not no_plane:
 			var was := planing
 			planing = minf(planing + 1.8 * dt, 1.0)
 			# déjaugeage : la planche « décolle » de sa vague d'étrave, vraie accélération
@@ -1209,7 +1210,7 @@ func _step(dt: float) -> void:
 				surge.emit(1.1)
 				feel.emit(0.5)
 				_vib(0.25, 0.6, 0.25)
-		elif vf < plane_on - 0.8:
+		elif vf < plane_on - 0.8 or no_plane:
 			planing = maxf(planing - 2.5 * dt, 0.0)
 		var k := lerpf(k_disp, k_plane, planing)
 		var hull_drag := k * vf * absf(vf) + LIN_DRAG * vf + absf(yaw_rate) * vf * 14.0 * _b_tdrag
@@ -3585,6 +3586,9 @@ func _bounds(dt: float) -> void:
 	# zone navigable de la map (Porz Gwenn : le large jusqu'à 3,3 km au nord)
 	var pb := Terrain.play_bounds()
 	var out := pos.z < pb.position.y or pos.x < pb.position.x or pos.x > pb.end.x
+	var tu = main.get("tuto")
+	if tu != null and tu.active:
+		out = false   # le tutoriel se passe exprès au large de la zone
 	if out:
 		if out_t == 0.0:
 			notify.emit("Trop au large : revenez", "warn")
@@ -4778,7 +4782,7 @@ func _prompt() -> Dictionary:
 					"fill": 0.0, "urgent": lee, "jibe_win": jg}
 			if not hooked and lean > 0.35 and (stamina < 0.6 or force_ratio > 0.7):
 				return {"id": "hook", "action": "harnais", "text": "Harnais", "fill": 1.0 - stamina, "urgent": stamina < 0.25}
-			if planing < 0.5 and vf > plane_on - 1.3 and vf < plane_on + 0.3 and stamina > 0.1:
+			if not no_plane and planing < 0.5 and vf > plane_on - 1.3 and vf < plane_on + 0.3 and stamina > 0.1:
 				return {"id": "pump", "action": "pomper", "text": "Pompez", "fill": clampf((vf - plane_on + 1.3) / 1.6, 0.0, 1.0), "urgent": false}
 			# approche de la fenêtre (130-140°) : la jauge apparaît, curseur à gauche
 			if not jg.is_empty() and absf(twa) > deg_to_rad(133.0):
@@ -4915,7 +4919,7 @@ func _foil_forces(dt: float) -> void:
 ## portance seule en vol, touchdown quand la coque retombe.
 func _foil_vertical(dt: float, rt: float, sv: float) -> void:
 	_foil_sv = sv
-	var lz := _foil_l * cos(foil_pitch) + foil_up
+	var lz := (0.0 if no_plane else _foil_l * cos(foil_pitch)) + foil_up
 	var top := rt + RIDE_UP
 	var acc := -G
 	if pos.y < top:
@@ -4972,7 +4976,7 @@ func _foil_ground(rocky: bool) -> void:
 func _foil_prompt() -> Dictionary:
 	var v_to := _foil_v_to()
 	if foil_fly < 0.5:
-		if vf < 1.5:
+		if vf < 1.5 or no_plane:
 			return {}
 		return {"id": "foil_up", "action": "pomper", "text": "Pompez",
 				"fill": clampf(vf / v_to, 0.0, 1.0), "urgent": false}

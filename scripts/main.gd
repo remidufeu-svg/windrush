@@ -777,8 +777,64 @@ func start_wing(level: int = -1) -> void:
 	split.on_mode_started()
 	hud.notify("Wingfoil  ·  %s m²  ·  %s" % [str(player.area), weather.label()], "info")
 
+## Départ du tutoriel : le point d'eau le plus loin de toute terre, avec de la place devant (au travers).
+const TUTO_RUN := 900.0        # m d'eau libre devant le départ
+const TUTO_NORD := 1000.0      # m au-delà de la limite nord : la mer y est libre, et « Trop au large » se tait
+static var _tuto_spots := {}   # map et vent -> départ (cherché une seule fois)
+func _tuto_spawn() -> Dictionary:
+	var to := Settings.wind_to_dir()
+	var key := "%s|%d" % [Terrain.map_id, roundi(rad_to_deg(to.angle()))]
+	if _tuto_spots.has(key):
+		return _tuto_spots[key]
+	var pb := Terrain.play_bounds()
+	var land := PackedVector2Array()
+	var x := pb.position.x
+	while x <= pb.end.x:
+		var z := pb.position.y
+		while z <= pb.end.y:
+			if terrain.height_fast(x, z) > -3.0:
+				land.append(Vector2(x, z))
+			z += 60.0
+		x += 60.0
+	for o: Array in props.obstacles:
+		land.append_array([o[0], o[1]])   # segment : ses deux bouts
+	var inner := pb.grow_side(SIDE_TOP, TUTO_NORD)
+	var best := -1.0
+	var out := free_spawn()
+	for sg: float in [1.0, -1.0]:
+		var dv := (-to).rotated(deg_to_rad(100.0) * sg)
+		x = inner.position.x
+		while x <= inner.end.x:
+			var z := inner.position.y
+			while z <= inner.end.y:
+				var s := Vector2(x, z)
+				z += 150.0
+				var e := s + dv * TUTO_RUN
+				if not inner.has_point(e):
+					continue
+				var near := INF
+				for l in land:
+					near = minf(near, l.distance_squared_to(Geometry2D.get_closest_point_to_segment(l, s, e)))
+					if near <= best:
+						break
+				if near > best:
+					best = near
+					out = {"pos": Vector3(s.x, 0.0, s.y), "yaw": atan2(-dv.x, -dv.y)}
+			x += 150.0
+	_tuto_spots[key] = out
+	return out
+
+## Eau plate du tutoriel : ni houle ni zone de vagues, juste des rides. Rendue par _tuto_stop.
+func _tuto_sea(on: bool) -> void:
+	waves.swell_boost = 0.0 if on else 1.0
+	waves.swell_zone = 0.0 if on else 1.0
+	waves.chop = 0.15 if on else 1.0
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if ocean:
+		ocean.update_waves()
+
 ## TUTORIEL : Brise régulière (pas de dérive de la météo), voile conseillée imposée, pas
-## d'autres planchistes, départ à l'eau pour commencer par le waterstart.
+## d'autres planchistes, très au large sur eau plate, départ à l'eau pour commencer par le waterstart.
 func start_tutorial() -> void:
 	_foil_restore()
 	split.stop()
@@ -798,19 +854,20 @@ func start_tutorial() -> void:
 	var sail: float = Settings.SailSizes.nearest(Settings.sail_model, want, AiGear.SIZES)
 	player.area = sail
 	player.rig.configure(sail, Settings.outhaul, Settings.sail_model)
-	player.respawn(free_spawn())
+	_tuto_sea(true)
+	tuto.auto_exit = _onboarding
+	tuto.start()
+	player.respawn(_tuto_spawn())
 	player._safe_hist.clear()
 	# à l'eau, voile à plat de son côté : comme après une chute
 	player.state = Windsurfer.S.FALL
 	player._fall_reset()
 	# respawn() ne change que pos : sans ce recalage le noeud (donc la caméra et le rider) restait
-	# à l'ancien endroit tant que la simulation était figée par le premier arrêt sur image
+	# à l'ancien endroit tant que la simulation attend (écran de lancement)
 	player.global_position = player.pos
 	player.tick(0.016)
 	camera.reset()
 	camera.follow(0.016)
-	tuto.auto_exit = _onboarding
-	tuto.start()
 
 ## Mode Nazaré : mode libre sur une houle géante qui arrive en séries.
 func start_nazare() -> void:
@@ -1042,6 +1099,7 @@ func _tuto_stop() -> void:
 	if tuto == null or not tuto.active:
 		return
 	tuto.stop()
+	_tuto_sea(false)
 	weather._next_drift = 240.0
 	player.apply_gear()
 
