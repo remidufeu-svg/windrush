@@ -9,8 +9,6 @@ signal done
 signal back
 ## Lien « SURF SHOP » (menu uniquement, pas en pleine session)
 signal shop
-## STUDIO PHOTO du matériel (photo_studio.gd), ouvert depuis CUSTOM
-signal studio
 ## Bouton CUSTOMISER d'un objet de l'atelier -> espace de personnalisation (id d'onglet de CustomPage, nom)
 signal customize(tab: int, title: String)
 
@@ -199,7 +197,6 @@ func _build_rack() -> void:
 	_workshop.connect("picked", _on_workshop_pick)
 	_workshop.connect("customize", func(tab: int, title: String) -> void: customize.emit(tab, title))
 	_workshop.connect("shop", func() -> void: shop.emit())
-	_workshop.connect("studio", func() -> void: studio.emit())
 	lc.add_child(_workshop)
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, _p(23))

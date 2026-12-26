@@ -493,7 +493,6 @@ func _build() -> void:
 	setup_panel.back.connect(_setup_back)
 	setup_panel.shop.connect(_setup_to_shop)
 	setup_panel.customize.connect(_setup_to_custom)
-	setup_panel.studio.connect(_open_photo_studio)
 	debug_menu = DebugMenu.new()
 	debug_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(debug_menu)
@@ -908,6 +907,10 @@ func start_race() -> void:
 	_map_wind()
 	if menu and "race_format" in menu:
 		race.format = menu.race_format
+	# STORM DOWNWIND : le parcours du Downwind Slalom, dans la mer et le vent du Storm
+	race.storm = race.format == "storm" and _sport() == "windsurf"
+	if race.format == "storm":
+		race.format = "downwind"
 	# windfoil et wingfoil : une seule course, le Foil Race (le wingfoil part contre des IA en windfoil)
 	if _sport() != "windsurf":
 		race.format = "foil"
@@ -923,6 +926,9 @@ func start_race() -> void:
 	weather.set_level(int(Settings.meteo))
 	mode = "race"
 	_enter_game()
+	if race.storm:   # après _enter_game, qui remet la mer du joueur à la place de celle des menus
+		_storm_race = true
+		_storm_env(true)
 	race.start()
 	player.respawn(race.get_spawn())
 	crowd.start_race(int(Settings.q.get("ai_race", 2)))
@@ -976,7 +982,13 @@ func start_discipline(id: String) -> void:
 func _storm_level() -> int:
 	return int(Settings.meteo) if Settings.meteo_custom else 6
 
+## STORM DOWNWIND en cours : la tempête sans le défi de figures. Coupée par _set_storm(false), comme le Storm.
+var _storm_race := false
+
 func _set_storm(on: bool) -> void:
+	if _storm_race and not on:
+		_storm_race = false
+		_storm_env(false)
 	if storm == on:
 		return
 	storm = on
@@ -985,6 +997,10 @@ func _set_storm(on: bool) -> void:
 	# remi 16h50 : plus de sticker du logo sur la voile (on le revoyait en petit après l'intro)
 	if player and player.rig:
 		player.rig.set_sticker(null)
+	_storm_env(on)
+
+## Mer, ciel, vent et petite voile de la tempête (on), ou ceux du joueur.
+func _storm_env(on: bool) -> void:
 	waves.shore_on = true if on else Settings.get_q("shore_waves")
 	# remi 16h22 : vagues bien plus grosses, tempête plus forte, plus de brume
 	# remi 20h58 : le Storm était trop gentil -> houle et shorebreak bien plus gros, clapot fort
@@ -1134,7 +1150,7 @@ func to_menu() -> void:
 
 func _bilan_title() -> String:
 	if mode == "race":
-		return str(Race.FORMATS.get(str(race.format), "Course")) if race != null else "Course"
+		return race.format_name() if race != null else "Course"
 	if disc != null and disc.is_active():
 		match str(disc.id):
 			"speed": return "Vitesse"
@@ -1296,6 +1312,10 @@ func open_launch(sig: String) -> void:
 		"start_race":
 			weather.set_level(int(Settings.meteo))
 			title = "RACE"
+			if menu.race_format == "storm" and _sport() == "windsurf":
+				weather.storm = 0.85
+				weather.set_level(_storm_level())
+				_launch_sail = STORM_SAIL_M2
 		"start_storm":
 			weather.storm = 0.85
 			weather.set_level(_storm_level())
@@ -1726,22 +1746,6 @@ func _setup_to_custom(tab: int, title: String) -> void:
 	ScreenTransition.run(func() -> void:
 		_setup_back_now()
 		menu._open_custom_space(tab, title))
-
-## STUDIO PHOTO (remi 20 déc.) : par dessus CUSTOM, le panneau est remis en place à la fermeture.
-var _studio_photo: Control
-
-func _open_photo_studio() -> void:
-	if _studio_photo == null:
-		_studio_photo = preload("res://scripts/ui/photo_studio.gd").new()
-		_studio_photo.set_anchors_preset(Control.PRESET_FULL_RECT)
-		_ui_layer.add_child(_studio_photo)
-		_studio_photo.call("build", UITheme.ui_scale(_studio_photo))
-		_studio_photo.connect("closed", func() -> void:
-			setup_panel.visible = true
-			if home != null:
-				home.call("set_actors_visible", true))
-	setup_panel.visible = false
-	_studio_photo.call("open")
 
 func _setup_back() -> void:
 	ScreenTransition.run(_setup_back_now)
@@ -2601,7 +2605,7 @@ func _process(delta: float) -> void:
 	post_mat.set_shader_parameter("flash", _fade)
 	post_mat.set_shader_parameter("death", _death)
 	post_mat.set_shader_parameter("gopro", 1.0 if (camera.mode == 3 and (mode == "free" or mode == "race")) else 0.0)
-	_murk = move_toward(_murk, 1.0 if storm and mode != "setup" else 0.0, dt * 0.5)
+	_murk = move_toward(_murk, 1.0 if (storm or _storm_race) and mode != "setup" else 0.0, dt * 0.5)
 	post_mat.set_shader_parameter("murk", _murk)
 	if not paused:
 		PerfLog.b()

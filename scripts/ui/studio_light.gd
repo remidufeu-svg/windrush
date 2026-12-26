@@ -1,6 +1,6 @@
 extends RefCounted
-## Lumière neutre des vues 3D du matériel (TON MATÉRIEL, SURF SHOP, CUSTOM, atelier) : les couleurs
-## affichées sont celles du matériel.
+## Lumière neutre de toutes les vues 3D des menus (TON MATÉRIEL, SURF SHOP, CUSTOM, atelier, rider, salle
+## d'attente ; remi 26 déc. : TON MATÉRIEL fait référence) : les couleurs affichées sont celles du matériel.
 ## - rendu linéaire : la courbe « filmic » délavait les couleurs et relevait les noirs
 ## - ambiance blanche et égale : l'ancien ciel bleu clair teintait tout, surtout les parties sombres
 ## - reflets d'un ciel gris foncé : les noirs brillants restent noirs
