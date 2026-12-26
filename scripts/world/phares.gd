@@ -156,14 +156,14 @@ func _mi(mesh: Mesh, mat: Material, r: float) -> MeshInstance3D:
 	add_child(mi)
 	return mi
 
-## Une bande de 12 tronçons par pinceau ; tout le placement est fait par le shader.
+## Une bande de 24 tronçons par pinceau ; tout le placement est fait par le shader.
 static func _bandes(angles: Array[float]) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for a in angles:
-		for i in 12:
+		for i in 24:
 			for e in [[i, -1.0], [i + 1, -1.0], [i + 1, 1.0], [i, -1.0], [i + 1, 1.0], [i, 1.0]]:
-				st.set_uv(Vector2(float(e[0]) / 12.0, e[1]))
+				st.set_uv(Vector2(float(e[0]) / 24.0, e[1]))
 				st.set_uv2(Vector2(a, 0.0))
 				st.add_vertex(Vector3(e[0], e[1], 0.0))
 	return st.commit()
@@ -218,6 +218,7 @@ func _meteo() -> void:
 			m.set_shader_parameter("brume", brume)
 			m.set_shader_parameter("portee", maxf(fin, 350.0))
 		f["bm"].set_shader_parameter("nuit", _nuit)
+		f["em"].set_shader_parameter("nuit", _nuit)
 		f["em"].set_shader_parameter("jour", lerpf(0.8, 1.0, _nuit))
 		(f["pinceaux"] as Node3D).visible = _nuit > 0.01
 		for m: ShaderMaterial in f["nuits"]:
