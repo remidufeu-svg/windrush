@@ -249,6 +249,25 @@ static func play_bounds() -> Rect2:
 static func race_zone() -> Rect2:
 	return ai_box()
 
+## Manches du mode TOURNOI : [nom, décor visé, obstacles naturels (course_nature.gd)]. Le parcours se pose au plus
+## près du décor, à MANCHE_R au plus. Tous les lieux acceptent les trois parcours (slalom, huit, foil) par vent
+## d'ONO à ±10° : à revérifier avec tools/tournament_test.tscn si la carte bouge.
+const MANCHE_R := 430.0
+const MANCHES := [
+	["le fort", Vector2(571.2, -892.0), ["tetes", "aiguilles"]],
+	["parc éolien", Vector2(1275.0, -875.5), ["bois"]],
+	["Phare carré", Vector2(-1700.0, -544.0), ["aiguilles"]],
+	["Phare à damier", Vector2(108.8, -680.0), ["ilot", "tetes"]],
+	["Phare de pierre", Vector2(-986.0, -817.7), ["ilot", "aiguilles"]],
+	["Phare rouge", Vector2(1713.6, -598.4), ["goemon", "tetes"]],
+	["le château", Vector2(-606.05, -136.0), ["goemon"]],
+	["les arches", Vector2(1368.5, -280.5), ["aiguilles", "bois"]],
+	["l'épave", Vector2(-17.45, 14.3), ["bois", "goemon"]],
+	["la réserve", Vector2(-1727.2, -25.5), ["ilot", "goemon"]],
+	["la chapelle", Vector2(680.0, -11.9), ["tetes"]],
+	["le manoir", Vector2(-1115.2, -300.9), ["ilot"]],
+]
+
 ## Ports du bourg et de l'île, entrées comprises (x, z) : aucun parcours n'y passe.
 const RACE_CLOSED := [Rect2(-556.3, 626.5, 390.0, 320.0), Rect2(1333.1, 350.0, 280.0, 255.0)]
 

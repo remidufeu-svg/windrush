@@ -164,6 +164,7 @@ varying float v_depth;
 varying float v_crest;
 varying float v_height;
 varying float v_dist;
+varying float v_bw;      // > 0 : un bateau remue l'eau près d'ici (évite le calcul au pixel partout ailleurs)
 varying vec2 v_world;   // position monde (x, z) de l'eau, houle comprise : les sillages y sont dessinés
 
 float water_depth(vec2 p) {
@@ -357,45 +358,49 @@ float boat_shadow(vec2 p) {
 	return s * clamp(sun_dir.y * 4.0, 0.0, 1.0);
 }
 
-// Eau repoussée par les ferries et les zodiacs (boat_wake.gd) : bourrelet devant l'étrave, deux grosses vagues en V, creux et
-// seconde vague derrière. Mêmes formules que BoatWake.bump() (physique) : toute retouche se fait des DEUX côtés.
-// Places 0 et 1 : ferries ; 2 à 6 : zodiacs.
+// Eau repoussée par les ferries et les zodiacs : lame d'étrave, bosse d'hélice et crêtes en V de Kelvin. Formules et réglages
+// expliqués dans boat_wake.gd, identiques ici : toute retouche se fait des DEUX côtés.
 const int BW_SLOTS = 7;
 const int BW_N = 16;
-const float BW_OFF_W[2] = {5.4, 1.25};
+const float BW_U[2] = {10.0, 15.0};
+const float BW_OFF_W[2] = {5.4, 1.15};
 const float BW_OFF_R[2] = {1.5, 5.0};
-const float BW_OFF_V[2] = {2.1, 2.6};
-const float BW_SG_0[2] = {1.9, 0.9};
-const float BW_SG_A[2] = {0.13, 0.24};
-const float BW_H[2] = {1.5, 0.9};
-const float BW_RISE[2] = {1.1, 0.35};
-const float BW_DECAY[2] = {11.0, 3.4};
-const float BW_LIFE[2] = {23.0, 7.0};
-const float BW_BOW_H[2] = {1.25, 0.35};
-const float BW_BOW_S[2] = {1.0, 0.3};
-const float BW_STERN[2] = {4.0, 0.25};    // s entre l'étrave et l'hélice
-const float BW_CHURN[2] = {4.2, 1.0};     // m : largeur du remous des hélices
-const float BW_CHURN_T[2] = {13.0, 3.2};  // s : durée de ce remous
+const float BW_OFF_V[2] = {1.3, 1.5};
+const float BW_SG_0[2] = {1.7, 0.6};
+const float BW_SG_A[2] = {0.35, 0.5};
+const float BW_H[2] = {1.5, 0.45};
+const float BW_RISE[2] = {0.9, 0.2};
+const float BW_DECAY[2] = {3.2, 1.0};
+const float BW_KA[2] = {1.5, 1.7};
+const float BW_KC[2] = {0.8, 1.2};
+const float BW_KM[2] = {0.15, 0.6};
+const float BW_KS[2] = {60.0, 22.0};
+const float BW_KR[2] = {0.3535, 0.26};
+const float BW_STERN[2] = {42.0, 4.0};
+const float BW_HUMP[2] = {0.45, 0.2};
+const float BW_HUMP_L[2] = {6.0, 1.8};
+const float BW_HUMP_W[2] = {3.6, 0.75};
+const float BW_LIFE[2] = {17.0, 5.5};
+const float BW_BOW_H[2] = {0.9, 0.3};
+const float BW_BOW_S[2] = {0.8, 0.3};
+// écume seulement (pas dans boat_wake.gd)
+const float BW_CHURN[2] = {4.6, 0.8};     // m : demi-largeur de l'eau battue par l'hélice
+const float BW_CHURN_T[2] = {4.5, 1.3};   // s : durée du blanc plein, trois fois plus pour la dentelle
+const float BW_GRAIN[2] = {0.11, 0.42};   // 1/m : taille des morsures du bord de la mousse
 uniform vec4 bw_pts[112];   // x, z, âge (s), force ; l'étrave en premier
 uniform vec4 bw_box[7];     // x min, z min, x max, z max
 uniform vec4 bw_bow[7];     // cap x, z, force du bourrelet
 uniform int bw_n[7];
 uniform bool bw_on = false;
-float bw_cut(float d, float off, float sg) {
-	float u = (d - off) / sg;
-	float v = u + 2.1;
-	float w = u + 4.2;
-	return exp(-0.5 * u * u) + (0.5 * exp(-0.5 * w * w) - 0.42 * exp(-0.5 * v * v)) * smoothstep(0.0, sg * 1.5, d);
-}
 // (hauteur, pente x, pente z, écume). cell : pas du maillage (m), 0 au pixel ; une vague plus fine que le maillage est
 // élargie et abaissée, sinon elle clignote en dents de scie au loin.
 vec4 boat_wake(vec2 p, float cell) {
-	vec4 res = vec4(0.0);
+	vec4 res = vec4(0.0);   // au sommet (cell > 0), .w = 1 à portée d'un sillage, marge de deux mailles comprise
 	if (!bw_on) return res;
 	for (int i = 0; i < BW_SLOTS; i++) {
 		int n = bw_n[i];
 		vec4 bx = bw_box[i];
-		if (n < 1 || p.x < bx.x || p.y < bx.y || p.x > bx.z || p.y > bx.w) continue;
+		if (n < 1 || p.x < bx.x - 2.0 * cell || p.y < bx.y - 2.0 * cell || p.x > bx.z + 2.0 * cell || p.y > bx.w + 2.0 * cell) continue;
 		int f = i < 2 ? 0 : 1;
 		int i0 = i * BW_N;
 		float foam = 0.0;
@@ -417,6 +422,7 @@ vec4 boat_wake(vec2 p, float cell) {
 		}
 		float bd = 1e9;
 		vec2 bv = vec2(0.0);
+		vec2 aft = vec2(0.0);
 		float age = 0.0;
 		float k = 0.0;
 		for (int j = 0; j < BW_N - 1; j++) {
@@ -430,6 +436,7 @@ vec4 boat_wake(vec2 p, float cell) {
 			if (d < bd) {
 				bd = d;
 				bv = dv;
+				aft = s;
 				age = mix(a.z, b.z, t);
 				k = mix(a.w, b.w, t);
 			}
@@ -437,27 +444,65 @@ vec4 boat_wake(vec2 p, float cell) {
 		float dist = sqrt(bd);
 		float off = BW_OFF_W[f] * (1.0 - exp(-age * BW_OFF_R[f])) + BW_OFF_V[f] * age;
 		float sg0 = BW_SG_0[f] + BW_SG_A[f] * age;
-		if (n > 1 && dist < off + 3.0 * max(sg0, cell * 0.8)) {
+		float sd = BW_U[f] * age;
+		float reach = max(off + 3.0 * max(sg0, cell * 0.8), 2.2 + (BW_KR[f] + 0.055) * sd);
+		if (cell > 0.0 && (n < 2 || dist < max(reach, 14.0 * BW_BOW_S[f]) + 2.0 * cell)) res.w = 1.0;
+		if (n > 1 && dist < reach) {
+			float up = k * (1.0 - smoothstep(0.7, 1.0, age / BW_LIFE[f]));
+			vec2 g = vec2(0.0);   // pente vers l'arrière, vers le côté
+			// lame d'étrave
 			float sg = max(sg0, cell * 0.8);
-			float tail = 1.0 - smoothstep(0.7, 1.0, age / BW_LIFE[f]);
-			float up = k * smoothstep(0.0, BW_RISE[f], age) * tail;
-			float amp = BW_H[f] * up * exp(-age / BW_DECAY[f]) * sg0 / sg;
-			float h = bw_cut(dist, off, sg);
-			res.x += amp * h;
-			if (dist > 0.01) res.yz += bv / dist * amp * (bw_cut(dist + 0.05, off, sg) - h) / 0.05;
-			// écume : crêtes qui déferlent (surtout leur face extérieure), nappe battue entre la coque et la vague, remous
-			// des hélices, puis voile troué qui s'étire derrière
-			float ua = (dist - off) / sg0;
-			float ta = age / BW_DECAY[f];
-			float arm = exp(-ua * ua * (ua > 0.0 ? 0.7 : 1.5)) * exp(-ta * 1.1) * 1.6;
-			float arm2 = exp(-(ua + 4.2) * (ua + 4.2) * 1.4) * smoothstep(0.0, sg0 * 1.5, dist) * exp(-ta * 1.5) * 0.9;
-			float ts = max(age - BW_STERN[f], 0.0);
-			float wc = BW_CHURN[f] * (1.0 + 0.09 * ts * (f == 0 ? 1.0 : 3.0));
-			float churn = exp(-dist * dist / (wc * wc)) * smoothstep(0.0, 0.3 * BW_STERN[f], ts) * exp(-ts / BW_CHURN_T[f]) * 1.5;
-			float veil = (1.0 - smoothstep(off * 0.75, off + sg0 * 0.5, dist)) * (0.75 * exp(-ta * 3.0) + 0.32);
-			foam = max(foam, max(max(arm, arm2), max(churn, veil)) * up);
+			float u = (dist - off) / sg;
+			if (abs(u) < 3.5) {
+				float h = BW_H[f] * up * smoothstep(0.0, BW_RISE[f], age) * exp(-age / BW_DECAY[f] - 0.5 * u * u) * sg0 / sg;
+				res.x += h;
+				g.y -= u / sg * h;
+			}
+			// bosse derrière l'hélice
+			float v = (sd - BW_STERN[f] - BW_HUMP_L[f] * 1.4) / BW_HUMP_L[f];
+			float w = dist / BW_HUMP_W[f];
+			if (abs(v) < 2.5 && w < 2.5) {
+				float h = BW_HUMP[f] * up * exp(-v * v - w * w) * min(1.0, BW_HUMP_W[f] / max(cell, 0.01));
+				res.x += h;
+				g -= 2.0 * h * vec2(v / BW_HUMP_L[f], w / BW_HUMP_W[f]);
+			}
+			// crêtes en V de Kelvin
+			float r = clamp(dist / max(sd, 0.5), 0.02, 0.35355);
+			float t = (1.0 + sqrt(max(1.0 - 8.0 * r * r, 0.0))) / (4.0 * r);
+			float k0 = 9.81 / (BW_U[f] * BW_U[f]);
+			float c = sqrt(1.0 + t * t);
+			float kn = k0 * c * c;
+			float q = kn / BW_KC[f];
+			float caps = 0.0;
+			if (q < 2.6) {
+				float over = max(dist - BW_KR[f] * sd, 0.0) / (1.0 + 0.025 * sd);
+				float a = BW_KA[f] * up * kn / (kn + BW_KM[f]) * exp(-q * q - over * over) * smoothstep(0.0, BW_KS[f] * 0.6, sd) / sqrt(1.0 + sd / BW_KS[f]);
+				a = min(a, 0.3 / kn) * clamp(2.5 - 1.2 * kn * cell, 0.0, 1.0);
+				float ph = k0 * c * (sd - dist * t);
+				float dh = -a * (sin(ph) + 0.4 * sin(2.0 * ph)) * kn / c;
+				res.x += a * (cos(ph) + 0.2 * cos(2.0 * ph));
+				g += vec2(dh, -dh * t);
+				caps = smoothstep(0.75, 1.0, cos(ph)) * smoothstep(0.16, 0.3, a * kn) * exp(-sd / BW_KS[f]);
+			}
+			res.yz += aft / max(length(aft), 0.01) * g.x + (dist > 0.01 ? bv / dist * g.y : vec2(0.0));
+			// écume, au pixel seulement et là où il y en a
+			if (cell == 0.0 && dist < off + 3.0 * sg0) {
+				float e = textureLod(smooth_tex, p * BW_GRAIN[f], 0.0).r * 0.6 + textureLod(smooth_tex, p.yx * BW_GRAIN[f] * 0.29 + 0.37, 0.0).r * 0.7 - 0.65;
+				// lame qui s'écroule : bord extérieur net et mordu, mousse qui traîne vers la coque
+				float ua = (dist - off) / sg0 + e * 1.6;
+				float lame = (1.0 - smoothstep(0.1, 0.9, ua)) * exp(min(ua, 0.0) * 0.5) * exp(-age / BW_DECAY[f] * (f == 0 ? 0.8 : 1.15)) * 1.45 * smoothstep(0.0, BW_RISE[f] * 0.5, age);
+				// eau battue par l'hélice : bande étroite aux bords plus blancs, qui s'élargit très peu et se troue en dentelle
+				float ts = (sd - BW_STERN[f]) / BW_U[f];
+				float churn = 0.0;
+				if (ts > 0.0) {
+					float x = dist / (BW_CHURN[f] * pow(1.0 + ts * 2.0, 0.2)) + e * 0.55;
+					churn = (1.0 - smoothstep(0.8, 1.1, x)) * (0.6 + 0.5 * x * x + e * 0.7) * smoothstep(0.0, 0.25, ts)
+						* (0.95 * exp(-ts / BW_CHURN_T[f]) + 0.5 * exp(-ts / (3.0 * BW_CHURN_T[f])));
+				}
+				foam = max(foam, max(max(lame, churn), caps * 0.6) * up);
+			}
 		}
-		res.w = max(res.w, foam * 0.72);
+		if (cell == 0.0) res.w = max(res.w, foam);
 	}
 	return res;
 }
@@ -862,7 +907,9 @@ void vertex() {
 	v_crest = crest;
 	v_height = disp.y;
 	v_dist = dist;
-	float fh = boat_wake(v_world, max(mesh_s0, dist * mesh_k)).x;
+	vec4 bwv = boat_wake(v_world, max(mesh_s0, dist * mesh_k));
+	float fh = bwv.x;
+	v_bw = bwv.w;
 	VERTEX.y += fh;
 	v_height += fh;
 }
@@ -1150,7 +1197,7 @@ void fragment() {
 	ai_far *= ai_fk;
 	wk.y = max(wk.y, ai_far);
 	// eau repoussée par les ferries et les zodiacs
-	vec4 bwk = boat_wake(pw, 0.0);
+	vec4 bwk = v_bw > 0.0 ? boat_wake(pw, 0.0) : vec4(0.0);
 	grad += bwk.yz;
 	if (bwk.w > 0.05 && v_dist < 90.0) {
 		// eau battue : bosses et bouillons sous la mousse, qui avancent un peu
@@ -1571,6 +1618,8 @@ void fragment() {
 			float bfoam = smoothstep(bth - 0.15, bth + 0.35, tex) * smoothstep(0.03, 0.3, bw);
 			// creux bleutés entre les paquets de bulles, même dans le blanc plein
 			foam = max(foam, bfoam * mix(1.0, 0.62 + 0.5 * tex, bnear) * 0.97);
+			// bulles sous la surface : l'eau reste laiteuse et bleutée entre les trous de la dentelle
+			water = mix(water, foam_col * vec3(0.15, 0.33, 0.35), 0.38 * smoothstep(0.12, 0.7, bwk.w));
 		}
 		// traînées des IA : restent blanches de loin (la moyenne ci-dessus les rendait grises)
 		foam = max(foam, clamp(ai_far, 0.0, 1.0) * 0.85);

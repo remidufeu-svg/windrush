@@ -206,10 +206,10 @@ func _build_rack() -> void:
 	_fins.sc = _s
 	_fins.anchor_left = 1.0
 	_fins.anchor_right = 1.0
-	_fins.offset_right = -_p(64)
+	_fins.offset_right = -_p(BackArrow.MARGIN)
 	_fins.offset_left = _fins.offset_right - _p(640)
-	_fins.offset_top = _p(44)
-	_fins.offset_bottom = _p(114)
+	_fins.offset_top = _p(BackArrow.MID_Y - 35.0)
+	_fins.offset_bottom = _p(BackArrow.MID_Y + 35.0)
 	add_child(_fins)
 
 	upper_buttons(self)

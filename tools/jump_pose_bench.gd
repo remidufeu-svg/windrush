@@ -5,7 +5,7 @@ extends "res://tools/tack_bench.gd"
 ## Options : celles de tack_bench (foil, libre, vent=, bord=, pas= en secondes), appel=0.9 (jauge d'appel),
 ##   touche=border|gauche|manoeuvre|harnais : tenue pendant le vol (looping, hélico, table top, pied sorti),
 ##   mains : avec img=, gros plan de chaque main en plus,
-##   grab : main au footstrap à chaque saut (sinon jamais ici),
+##   grab : main au footstrap à chaque saut s'il est assez haut et long (sinon jamais ici),
 ##   f4 : vérifie que chaque curseur des keyframes du saut change la pose, jeu en pause.
 ## Mesures : bras = extension (1 = tendu), leve = angle bras / verticale (0 = droit vers le haut),
 ##   mat = angle de profil entre le mât et l'arrière de la planche, nez = nez au-dessus de l'horizon,
@@ -54,7 +54,9 @@ func _tack(side: float) -> void:
 		_frame()
 	print("BORD %+d  %s, %.1f nds" % [int(side), w.state_name(), w.vh.length() * 1.944])
 	_line("appel", 0.0)
-	fi.s.erase("saut")
+	# toutes les touches relâchées : « border », restée enfoncée, lançait un looping (pas de main au footstrap)
+	fi.s.clear()
+	Tuning.set_sail("air_grab_p", 1.0 if "grab" in OS.get_cmdline_user_args() else 0.0)
 	var next := 0.0
 	var prev := Vector3.INF
 	var vmax := 0.0
@@ -69,7 +71,6 @@ func _tack(side: float) -> void:
 		_free_on()
 		if _key != "":
 			fi.s[_key] = 1.0 if w.state_name() == "air" else 0.0
-		w._grab_roll = 1 if "grab" in OS.get_cmdline_user_args() else 0
 		_frame()
 		var t := float(i) / 60.0
 		if w._air_hand >= 1.0:

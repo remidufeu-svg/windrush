@@ -64,11 +64,15 @@ var rec: Control   # enregistrement vidéo (touche B), scripts/player/video_rec.
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 const WalletScript := preload("res://scripts/core/wallet.gd")
 var _onboarding := false   # tutoriel du tout premier lancement : sortie vers l'accueil, FINS à 0
+const TournamentScript := preload("res://scripts/game/tournament.gd")
+var tour := TournamentScript.new()   # mode TOURNOI : manches et classement général
 const RaceVictoryScript := preload("res://scripts/game/race_victory.gd")
 const SessionBilanScript := preload("res://scripts/game/session_bilan.gd")
 const LevelUpFxScript := preload("res://scripts/game/level_up_fx.gd")
 const AchievementsScript := preload("res://scripts/game/achievements.gd")
 var levelfx: CanvasLayer   # annonces de niveau et de succès (scripts/game/level_up_fx.gd)
+const RadioVinylsScript := preload("res://scripts/ui/radio_vinyls.gd")
+var radio_vinyls: RadioVinylsScript   # petits vinyles de la radio, affichée quand on change de musique
 var achievements: Node     # succès et badges (scripts/game/achievements.gd)
 var bilan: CanvasLayer   # bilan de fin de session : FINS et XP gagnés animés (scripts/game/session_bilan.gd)
 var victory: Control   # fin de course : écran de victoire + cinématique (scripts/game/race_victory.gd)
@@ -229,6 +233,24 @@ func _home_prebuild() -> void:
 		n += 1
 		await _step(0.975 + 0.02 * float(n) / 6.0, "Décor de l'accueil")
 	await home.setup_async(self, step)
+
+## Zodiacs et dauphins construits puis montrés quelques images derrière l'écran de chargement : avant, tout se
+## faisait en pleine partie, au moment de l'apparition (remi, 26 déc. : chute de FPS).
+func _events_warmup() -> void:
+	while zodiacs.prepare():
+		await _step(0.99, "Zodiacs et dauphins")
+	var n := 0
+	while dolphins.prepare():
+		n += 1
+		if n % 4 == 0:
+			await _step(0.99, "Zodiacs et dauphins")
+	for i in 3:
+		var cam := get_viewport().get_camera_3d().global_transform
+		zodiacs.warm_up(cam, true)
+		dolphins.warm_up(cam, true)
+		await _step(0.99, "Zodiacs et dauphins")
+	zodiacs.warm_up(Transform3D.IDENTITY, false)
+	dolphins.warm_up(Transform3D.IDENTITY, false)
 
 func _home_warmup() -> void:
 	if (HOME_3D and home == null) or not _home_wanted() or _menu_demo:
@@ -562,6 +584,9 @@ func _build() -> void:
 	add_child(bilan)
 	levelfx = LevelUpFxScript.new()
 	add_child(levelfx)
+	radio_vinyls = RadioVinylsScript.new()
+	radio_vinyls.main = self
+	add_child(radio_vinyls)
 	achievements = AchievementsScript.new()
 	add_child(achievements)
 	achievements.setup(self, levelfx)
@@ -586,10 +611,12 @@ func _build() -> void:
 	# direct (tutoriel de départ, session après un changement de map) : l'accueil n'est pas montré.
 	_load_lowres(true)
 	await _home_prebuild()
+	await _events_warmup()
 	await _home_warmup()
 	_load_lowres(false)
 	_pmark("accueil pret")
-	add_child(preload("res://scripts/core/perf_log.gd").new())
+	perf = PerfLog.new()
+	add_child(perf)
 
 # --- Modes ------------------------------------------------------------------
 
@@ -904,8 +931,12 @@ func _set_nazare(on: bool) -> void:
 		ocean.update_waves()
 
 func start_race() -> void:
+	race.venue = {}
+	race.heat = ""
+	if tour.active:   # avant _map_wind : le tirage de la manche fixe aussi le vent
+		tour.setup_race(race, _sport())
 	_map_wind()
-	if menu and "race_format" in menu:
+	if menu and "race_format" in menu and not tour.active:
 		race.format = menu.race_format
 	# STORM DOWNWIND : le parcours du Downwind Slalom, dans la mer et le vent du Storm
 	race.storm = race.format == "storm" and _sport() == "windsurf"
@@ -931,7 +962,8 @@ func start_race() -> void:
 		_storm_env(true)
 	race.start()
 	player.respawn(race.get_spawn())
-	crowd.start_race(int(Settings.q.get("ai_race", 2)))
+	var lvl := int(Settings.q.get("ai_race", 2))
+	crowd.start_race(maxi(lvl, 1) if tour.active else lvl)   # un tournoi se court toujours contre des IA
 	camera.reset()
 	split.on_mode_started()
 
@@ -1052,6 +1084,7 @@ func _enter_game(intro: bool = true) -> void:
 	_hold_pipes = -1
 	_hold_calm = 0
 	_hold_n = 0
+	_hold_fit = false
 
 ## remi 25 déc. (3 à 4 s de freeze au début d'un mode) : le spot de départ se remplissait en pleine partie,
 ## un rider à la fois, et les shaders de la session se compilaient à la première image visible. Tout se
@@ -1062,6 +1095,8 @@ var _hold_ms := -1           # -1 : rien à préparer
 var _hold_total := 0
 var _hold_pipes := -1
 var _hold_calm := 0
+var perf: PerfLog            # résolution dynamique, réglée à couvert avant de découvrir la map
+var _hold_fit := false       # shaders prêts, résolution en cours d'ajustement
 var _hold_n := 0             # images passées à attendre les shaders
 func _launch_hold() -> float:
 	if _hold_ms < 0:
@@ -1075,6 +1110,11 @@ func _launch_hold() -> float:
 		if left > 0:
 			return 0.7 * (1.0 - float(left) / float(_hold_total))
 		_hold_ms = Time.get_ticks_msec()
+	if _hold_fit:
+		if perf != null and not perf.fit():
+			return 0.97
+		_hold_ms = -1
+		return 1.0
 	var n := 0
 	for m in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH,
 			Performance.PIPELINE_COMPILATIONS_SURFACE, Performance.PIPELINE_COMPILATIONS_DRAW,
@@ -1084,8 +1124,10 @@ func _launch_hold() -> float:
 	_hold_pipes = n
 	_hold_n += 1
 	if _hold_calm >= HOLD_CALM or (_hold_n > HOLD_CALM and Time.get_ticks_msec() - _hold_ms > HOLD_MAX_MS):
-		_hold_ms = -1
-		return 1.0
+		_hold_fit = true
+		if perf != null:
+			perf.fit_begin()
+		return 0.96
 	return 0.7 + 0.05 * float(_hold_calm)
 
 ## Pendant cette attente la partie ne tourne pas : rider, IA et caméra sont seulement mis à leur place de
@@ -1150,6 +1192,8 @@ func to_menu() -> void:
 
 func _bilan_title() -> String:
 	if mode == "race":
+		if tour.active:
+			return "Tournoi"
 		return race.format_name() if race != null else "Course"
 	if disc != null and disc.is_active():
 		match str(disc.id):
@@ -1232,6 +1276,7 @@ func _to_menu_now() -> void:
 		_onboarding_finish()   # fin ou « Quitter le tutoriel » du premier lancement
 	_tuto_stop()
 	race.stop()
+	tour.stop()
 	crowd.stop()
 	disc.stop()
 	_set_storm(false)
@@ -1336,6 +1381,8 @@ func open_launch(sig: String) -> void:
 			if r[0] == menu.race_format:
 				title = "RACE  ·  " + str(r[1])
 		foil_race = menu.race_format == "foil"
+		if GameMenu.tour_n > 0:
+			title = "TOURNOI  ·  %d MANCHES" % GameMenu.tour_n
 	# Foil Race et tout le windfoil : la planche BABOU SKYFISH est imposée
 	if foil_race or _sport() == "windfoil":
 		_foil_take()
@@ -1356,6 +1403,10 @@ func _run_launch() -> void:
 		"start_free":
 			start_free(_launch_level)
 		"start_race":
+			if GameMenu.tour_n > 0:
+				tour.begin(GameMenu.tour_n)
+			else:
+				tour.stop()
 			start_race()
 		"start_storm":
 			start_storm()
@@ -1788,6 +1839,8 @@ func _restart_now() -> void:
 	if tuto.active:
 		start_tutorial()
 	elif mode == "race":
+		if tour.active:
+			tour.advance()   # manche déjà courue : la suivante ; sinon la même
 		start_race()
 	elif disc.is_active():
 		start_discipline(disc.id)
@@ -2079,6 +2132,11 @@ func _after_death() -> void:
 		_death_screen = null
 	_dying = false
 	player._dead = false
+	# tournoi : la manche se recourt, le classement est gardé (choc pendant la cinématique d'arrivée : on passe à la suite)
+	if tour.active and mode == "race" and not (tour.recorded and tour.last()):
+		tour.advance()
+		start_race()
+		return
 	_to_menu_now_main()
 
 func _to_menu_now_main() -> void:
@@ -2292,12 +2350,9 @@ func _apply_quality() -> void:
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs_now < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.fsr_sharpness = FSR_SHARPNESS
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if Settings.get_q("fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
-	vp.use_taa = Settings.get_q("taa")
-	var ms := int(Settings.get_q("msaa"))
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][clampi(ms, 0, 2)]
-	# FXAA seul suffit quand le rendu est sous-échantillonné ; le MSAA y coûte sans rien apporter
-	if rs < 0.99:
-		vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.use_taa = false
+	# jamais de MSAA en jeu (26 déc., essai de remi) : il pose un halo de points blancs sur le contour du rider et de la planche
+	vp.msaa_3d = Viewport.MSAA_DISABLED
 	# Plein écran : on ne touche à la fenêtre QUE quand le réglage change vraiment. Avant, chaque
 	# réglage modifié (donc la plupart des boutons) relançait cette comparaison : avec
 	# fullscreen=false sauvegardé et une fenêtre démarrée en plein écran (project.godot), la
@@ -2473,6 +2528,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			camera.cycle()
 			# vue CINÉ : image propre pour la vidéo, sans HUD (il revient en quittant la vue)
 			hud.visible = camera.mode != 5 and Settings.q.get("dbg_hud", true)
+		elif e.is_action_pressed("radio_suiv") or e.is_action_pressed("radio_prec"):
+			radio_vinyls.turn(1 if e.is_action_pressed("radio_suiv") else -1)
+			get_viewport().set_input_as_handled()
 		elif e.is_action_pressed("photo"):
 			_open_photo(false)
 		elif e.is_action_pressed("interface"):

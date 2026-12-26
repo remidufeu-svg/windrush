@@ -37,6 +37,7 @@ enum Page { NONE, MAIN, PAUSE, SETTINGS, RACES, FREE, RECORDS, TUTO, WEIGHT, CUS
 ## Page SOLO (scripts/ui/solo_page.gd), aussi pour l'écran partagé
 const SoloPage := preload("res://scripts/ui/solo_page.gd")
 ## Page MULTIJOUEUR (maps, lobbies, serveurs, écran partagé) : scripts/ui/net_page.gd
+const Radio := preload("res://scripts/audio/radio.gd")
 const NetPage := preload("res://scripts/ui/net_page.gd")
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 
@@ -97,12 +98,12 @@ const CUSTOM_SEA := false
 ## home_blue_a : la page CUSTOM prend le fond bleu dégradé + texture carte comme l'accueil (rider et planche devant). false = flou de la pause.
 const CUSTOM_BLUE := true
 ## home_blue_a : TOUTES les pages (menus, setup, pause, CUSTOM) = fond bleu dégradé + texture carte, plus de scène 3D floue.
-## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a). Le SURF SHOP garde son illustration par-dessus.
+## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a).
 ## Exception (remi 25 déc.) : la pause, et les Réglages ouverts depuis la pause, laissent voir le jeu flouté (_over_game).
 const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
-## Pages qui prennent ce fond (SHOP le dessine lui-même, CUSTOM attend l'image de remi).
+## Pages qui prennent ce fond (CUSTOM attend l'image de remi).
 const SETUP_BG_PAGES := [Page.SETTINGS, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.WEIGHT, Page.SPORT, Page.NET]
 var _setup_bg: Control
 var _home_blue: TextureRect
@@ -114,6 +115,8 @@ var race_format := "downwind"
 ## Survit au rechargement de la scène (changement de map) : format et map de course choisis,
 ## page d'où l'on a lancé une session (RETOUR de Matériel y ramène).
 static var race_fmt := "downwind"
+## Manches du tournoi à lancer (3, 5 ou 7) ; 0 : course simple.
+static var tour_n := 0
 static var sport := "windsurf"             # sport choisi : windsurf | windfoil | wingfoil (lu par main.gd)
 static var race_map := Terrain.DEFAULT_MAP   # id de map ("shuffle" = au hasard parmi les maps jouables)
 var launch_from: int = Page.SPORT
@@ -388,6 +391,7 @@ const MODE_TEXT := {
 	"races": "Arrive premier.",
 	"freestyle": "Marque des points avec tes sauts et tes figures.",
 	"free": "Navigue où tu veux, sans chrono.",
+	"tournament": "Une course par lieu, des points à chaque manche.",
 }
 const SPORT_MODES := {
 	"windsurf": [
@@ -452,6 +456,7 @@ func _make_races() -> Control:
 	w2.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_race_step2.add_child(w2)
 	# réglages de la course (remi 13 déc.) : tuiles dessinées plutôt que des boutons identiques.
+	# TOURNOI : pas de fantôme ni de course sans adversaire (_race_refresh cache ces tuiles).
 	# Rangée 1 : joueurs (silhouettes, écran coupé), type (drapeau / fantôme), nombre d'IA
 	# (petites voiles). Rangée 2 : niveau (jauge en escalier), map (vignettes de la map).
 	var sp = preload("res://scripts/game/split_screen.gd")
@@ -464,7 +469,7 @@ func _make_races() -> Control:
 	w2.add_child(r1)
 	var th1 := _p(100)
 	# etapes_b : joueurs choisis dans TYPE DE PARTIE (SOLO / MULTI LOCAL)
-	_tile_group(r1, "Type de course", "type", [[false, "Normale", "Contre les IA"], [true, "Fantôme", "Votre meilleur temps"]],
+	var ty := _tile_group(r1, "Type de course", "type", [[false, "Normale", "Contre les IA"], [true, "Fantôme", "Votre meilleur temps"]],
 		bool(gp.ghost_on), func(x) -> void: gp.set_ghost_on(bool(x)), 2.0, th1)
 	_tile_group(r1, "Nombre d'adversaires", "count", [[5, "5", ""], [7, "7", ""], [9, "9", ""]],
 		int(UITheme.qget("ai_n", 5)), func(x) -> void: UITheme.sset("ai_n", int(x)), 2.6, th1)
@@ -477,7 +482,7 @@ func _make_races() -> Control:
 	var lv_opts: Array = []
 	for o in OPPONENTS:
 		lv_opts.append([o[0], o[1], ""])
-	_tile_group(r2, "Niveau des adversaires", "level", lv_opts,
+	var lv := _tile_group(r2, "Niveau des adversaires", "level", lv_opts,
 		int(UITheme.qget("ai_race", 2)), func(x) -> void: UITheme.sset("ai_race", int(x)), 4.0, _p(100))
 	# remi 16 déc. : une seule map jouable (Port Gwen) -> plus de Shuffle ; Hookoka et Dakala
 	# restent affichées, grisées avec un cadenas (futures extensions)
@@ -508,19 +513,26 @@ func _make_races() -> Control:
 			for pth in paths:
 				if ResourceLoader.exists(pth):
 					(t as _OptTile).texs.append(load(pth))
-	_race_go = _next_button(root, func() -> void: _start_race_format(race_fmt))
+	_race_solo_only = [ty[0].get_parent().get_parent(), lv[0]]
+	_race_go = _next_button(root, func() -> void:
+		_start_race_format(race_fmt if tour_n == 0 else ("downwind" if sport == "windsurf" else "foil")))
 	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
 	return root
 
 var _race_head: Label
 var _race_step2: VBoxContainer
 var _race_go: Button
+var _race_solo_only: Array = []      # réglages sans effet en tournoi
 
 ## Titre des réglages de course : le format choisi sur la page SOLO.
 func _race_refresh() -> void:
 	for r in RACES:
 		if str(r[0]) == race_fmt:
 			_race_head.text = str(r[1]).to_upper()
+	if tour_n > 0:
+		_race_head.text = "TOURNOI  ·  %d MANCHES" % tour_n
+	for c: Control in _race_solo_only:
+		c.visible = tour_n == 0
 	ScreenTransition.stagger(_race_step2.get_children())
 	_race_go.grab_focus.call_deferred()
 
@@ -688,6 +700,7 @@ static func last_session() -> Dictionary:
 	if not Terrain.is_playable(lm):   # dernière session sur une map retirée
 		lm = Terrain.DEFAULT_MAP
 	return {"sig": sig, "map": lm,
+		"tour": int(cf.get_value("last", "tour", 0)),
 		"sport": str(cf.get_value("last", "sport", "windsurf")), "fmt": str(cf.get_value("last", "fmt", "downwind"))}
 
 func _remember(sig: String, map_id: String) -> void:
@@ -696,6 +709,7 @@ func _remember(sig: String, map_id: String) -> void:
 	cf.set_value("last", "map", map_id)
 	cf.set_value("last", "sport", sport)
 	cf.set_value("last", "fmt", race_fmt)
+	cf.set_value("last", "tour", tour_n if sig == "start_race" else 0)
 	cf.save(LAST_FILE)
 
 ## Texte sous CONTINUER : sport · map de la dernière session.
@@ -721,6 +735,7 @@ func _continue_last() -> void:
 		return
 	sport = str(d.sport)
 	race_fmt = str(d.fmt)
+	tour_n = int(d.tour)
 	race_format = race_fmt
 	_launch_on(str(d.sig), str(d.map))
 
@@ -1077,7 +1092,7 @@ const GFX_EXTRA := {"render_auto": "Résolution dynamique", "cloud_shadows": "Om
 const GFX_GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "breakers_3d", "ocean_ssr", "rig_reflect"]],
 	["Ciel et lumière", ["shadows", "ssao", "glow", "auto_exposure", "sun_rays", "clouds", "clouds_hq", "cloud_shadows", "fog", "volumetric_fog", "volfog_dist"]],
-	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "msaa", "fxaa", "taa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
+	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "fxaa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
 	["Vitesse", ["speed_feel", "speed_fov", "speed_shake", "speed_zoom", "speed_wind"]],
 	["Décor", ["props", "rocks_detail", "veg_trees", "veg_mass", "veg_bush", "veg_oyat", "veg_debris", "rocks_coast", "shore_blocks"]],
 ]
@@ -1453,8 +1468,6 @@ func _tab_graphismes(c: VBoxContainer) -> void:
 			match str(k):
 				"ocean_detail":
 					_choice(c, lbl, k, ["Bas", "Moyen", "Haut"], [0, 1, 2])
-				"msaa":
-					_choice(c, lbl, k, ["Non", "2x", "4x"], [0, 1, 2])
 				"render_scale":
 					_slider(c, lbl, k, 0.5, 1.0, 0.05, _pct)
 				"look":
@@ -1505,6 +1518,19 @@ func _tab_son(c: VBoxContainer) -> void:
 	_check(c, "Musique", "music_on")
 	_check(c, "Sons du jeu", "sound_on")
 	_check(c, "Sifflement de l'aileron", "fin_whistle")
+	_sec(c, "Radio en navigation")
+	var ob := OptionButton.new()
+	ob.add_item("Musique du mode")
+	for f: String in Radio.WHEEL:
+		ob.add_item(Radio.title(f) if f != "off" else "Radio coupée")
+	ob.custom_minimum_size = Vector2(0, _p(40))
+	ob.item_selected.connect(func(i: int) -> void: UITheme.sset("radio", Radio.WHEEL[i - 1] if i > 0 else "auto"))
+	var sync := func() -> void:
+		if is_instance_valid(ob):
+			ob.select(Radio.index() + 1)
+	sync.call()
+	_syncers.append(sync)
+	c.add_child(ob)
 	_sec(c, "Volumes")
 	_slider(c, "Volume général", "vol_master", 0.0, 1.0, 0.05, _pct)
 	_slider(c, "Musique", "vol_music", 0.0, 1.0, 0.05, _pct)
