@@ -18,6 +18,7 @@ const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
 const SetupBgScript := preload("res://scripts/ui/setup_bg.gd")
 const ShopData := preload("res://scripts/core/shop.gd")
+const ModeGear := preload("res://scripts/core/mode_gear.gd")
 const RIDER_TAB := 1          # espace RIDER de CustomPage
 
 var _s := 1.0
@@ -254,6 +255,7 @@ func _on_workshop_pick(kind: String, model: String) -> void:
 	if kind == "board" and not (Gear.BOARD_VOLUMES.get(model, []) as Array).has(float(UITheme.sget("board_l", 0.0))):
 		UITheme.sset("board_l", Gear.default_volume(model))
 	UITheme.sset(key, model)
+	ModeGear.prefer(key, model)
 
 func _on_setting_changed(key: String) -> void:
 	if not visible:
