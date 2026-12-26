@@ -4,7 +4,6 @@ extends Node3D
 
 var terrain: Terrain
 var weather: Weather
-var _wipe := 0.0
 var waves: WaveField
 var wind: Wind
 var time_s := 0.0
@@ -436,6 +435,7 @@ func _build() -> void:
 	post_mat = ShaderMaterial.new()
 	post_mat.shader = load("res://shaders/post.gdshader")
 	post.material = post_mat
+	post_mat.set_shader_parameter("lens_map", weather.lens.texture())
 	post_layer.add_child(post)
 
 	await _step(0.88, "Instruments")
@@ -2514,11 +2514,14 @@ func _process(delta: float) -> void:
 				hour = 9.0
 	var vps := get_viewport().get_visible_rect().size
 	post_mat.set_shader_parameter("aspect", vps.x / maxf(vps.y, 1.0))
-	_wipe += dt * player.vh.length() * 0.004
-	post_mat.set_shader_parameter("wipe", _wipe)
-	post_mat.set_shader_parameter("lens_size", float(Settings.q.get("lens_size", 0.6)))
-	post_mat.set_shader_parameter("lens_density", float(Settings.q.get("lens_density", 1.3)))
-	post_mat.set_shader_parameter("wet", weather.wet if Settings.get_q("weather_fx") and Settings.fx() and mode != "setup" else 0.0)
+	# gouttes sur l'objectif : carte d'eau (LensRain) lue par le post-traitement
+	var lens: LensRain = weather.lens
+	if Settings.get_q("weather_fx") and Settings.fx() and mode != "setup" and mode != "menu":
+		lens.size_k = float(Settings.q.get("lens_size", 0.6)) / 0.6
+		lens.tick(0.0 if paused or _sim_frozen else dt, weather.wet, float(Settings.q.get("lens_density", 1.3)), s01 * player.planing, vps)
+	else:
+		lens.clear()
+	post_mat.set_shader_parameter("wet", 1.0 if lens.active() else 0.0)
 	var sun_pos := camera.global_position - sun * 2000.0
 	var sv := 0.0
 	if not camera.is_position_behind(sun_pos):
