@@ -15,31 +15,31 @@ render_mode diffuse_burley, specular_schlick_ggx;
 uniform sampler2D splat_tex : filter_linear_mipmap, repeat_disable;
 uniform vec4 splat_rect = vec4(-1736.0, -2296.0, 3472.0, 3632.0);
 
-uniform vec3 sand_col : source_color = vec3(0.70, 0.65, 0.54);
+uniform vec3 sand_col : source_color = vec3(0.60, 0.55, 0.445);
 uniform vec3 wet_col : source_color = vec3(0.40, 0.37, 0.31);
 uniform vec3 floor_col : source_color = vec3(0.60, 0.58, 0.49);
 uniform vec3 gal_col : source_color = vec3(0.52, 0.50, 0.47);
-uniform vec3 lande_col : source_color = vec3(0.33, 0.36, 0.22);
+uniform vec3 lande_col : source_color = vec3(0.30, 0.34, 0.18);
 uniform vec3 heather_col : source_color = vec3(0.36, 0.30, 0.29);
 uniform vec3 gorse_col : source_color = vec3(0.19, 0.24, 0.13);
 uniform vec3 bloom_col : source_color = vec3(0.64, 0.57, 0.27);
-uniform vec3 field_a : source_color = vec3(0.42, 0.46, 0.27);
-uniform vec3 field_b : source_color = vec3(0.52, 0.50, 0.33);
+uniform vec3 field_a : source_color = vec3(0.33, 0.37, 0.21);
+uniform vec3 field_b : source_color = vec3(0.42, 0.42, 0.26);
 uniform vec3 hedge_col : source_color = vec3(0.16, 0.20, 0.11);
 uniform vec3 algae_a : source_color = vec3(0.10, 0.085, 0.04);
 uniform vec3 algae_b : source_color = vec3(0.05, 0.07, 0.045);
 uniform vec3 soil_col : source_color = vec3(0.36, 0.31, 0.25);
 
-uniform vec3 sec_col : source_color = vec3(0.60, 0.54, 0.34);     // herbe sèche, fétuque
+uniform vec3 sec_col : source_color = vec3(0.48, 0.45, 0.27);     // herbe sèche, fétuque
 uniform vec3 foug_col : source_color = vec3(0.30, 0.36, 0.15);    // fougères
 uniform vec3 roux_col : source_color = vec3(0.45, 0.33, 0.19);    // fougères roussies
-uniform vec3 arene_col : source_color = vec3(0.56, 0.45, 0.33);   // terre et arène à nu au bord de l'eau
+uniform vec3 arene_col : source_color = vec3(0.50, 0.41, 0.30);   // terre et arène à nu au bord de l'eau
 uniform sampler2D cote_carte : filter_linear_mipmap, repeat_disable;
 uniform sampler2D cote_detail : filter_linear_mipmap_anisotropic, repeat_enable;
 // photos (tools/bretagne_matieres_tex.py) : r clarté, g teinte (vert -> paille, herbe -> caillou), b et a relief
 uniform sampler2D herbe_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D sol_tex : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec3 paille_col : source_color = vec3(0.62, 0.55, 0.36);
+uniform vec3 paille_col : source_color = vec3(0.52, 0.47, 0.29);
 
 uniform bool use_sand = false;
 uniform bool use_gal = false;
@@ -59,11 +59,11 @@ uniform vec3 roc_gris : source_color = vec3(0.52, 0.51, 0.49);
 uniform vec3 roc_beige : source_color = vec3(0.62, 0.55, 0.46);
 // teintes du sable et de la lande par paysage (multiplicateurs, beige = 1)
 uniform vec3 sab_rose = vec3(1.08, 1.00, 1.03);     // arène granitique claire, à peine rosée
-uniform vec3 sab_penhir = vec3(1.16, 1.20, 1.30);   // sable coquillier presque blanc
+uniform vec3 sab_penhir = vec3(1.10, 1.12, 1.18);   // sable coquillier clair
 uniform vec3 sab_raz = vec3(0.92, 0.85, 0.76);      // beige soutenu
 uniform vec3 sab_gris = vec3(0.76, 0.80, 0.88);     // gris ardoise
 uniform vec3 lan_rose = vec3(0.86, 1.08, 0.72);     // fougères vertes
-uniform vec3 lan_penhir = vec3(1.24, 1.15, 1.12);   // herbe rase claire
+uniform vec3 lan_penhir = vec3(1.10, 1.08, 0.98);   // herbe rase claire
 uniform vec3 lan_raz = vec3(1.04, 0.90, 0.80);      // bruyère
 uniform vec3 lan_gris = vec3(0.82, 0.96, 1.06);     // lande gris-vert
 uniform float time_s = 0.0;
