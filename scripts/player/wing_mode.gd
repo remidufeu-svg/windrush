@@ -566,6 +566,14 @@ func _bottom_check(dt: float) -> void:
 			fly = false
 		return
 	w.vf = move_toward(w.vf, 0.0, dt * 4.0)
+	# la planche elle-même est au sec : elle ne monte pas sur la terre (avant, la wing glissait sur l'herbe)
+	if gnd > w.water_h - 0.12:
+		var back := w.pos - w.vh * dt
+		if gnd >= main.terrain.height_fast(back.x, back.z):
+			w.pos.x = back.x
+			w.pos.z = back.z
+			w.vf = 0.0
+			w.vh = Vector3.ZERO
 	if drop_msg_cd <= 0.0:
 		w.notify.emit("Pas assez de fond : au large", "warn")
 		drop_msg_cd = 4.0

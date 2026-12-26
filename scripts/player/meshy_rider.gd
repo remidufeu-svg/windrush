@@ -1164,6 +1164,9 @@ const PALM_AFT := 0.06       # m : du majeur vers l'auriculaire
 const REACH_ITER := 12       # passes de « mains cramponnées » (seulement si une prise est hors de portée)
 const REACH_FIX_RATE := 12.0  # 1/s : correction apprise de la portée des bras
 const REACH_FIX_MAX := 0.10    # m
+const REACH_SPEED := 5.0      # m/s : vitesse maxi du bassin tiré par les mains
+var _reach_pel := Vector3.ZERO  # bassin à l'image d'avant (repère du rider)
+var _reach_on := false
 const REACH_LEAN := 0.9      # rad : buste penché au plus vers la prise
 const REACH_SPINE := {"Spine02": 0.35, "Spine01": 0.7, "Spine": 1.0, "neck": 0.5}
 const ARM_GIVE := 0.06       # étirement maxi du bras (fraction) pour que la main reste sur le tube
@@ -1900,6 +1903,7 @@ func _drive() -> void:
 	# quand tout bouge vite (saut, réception), si une prise reste hors de portée le bassin
 	# s'approche d'elle du strict nécessaire, tant que les jambes suivent. Les retouches F4 des
 	# mains n'entrent pas dans le calcul.
+	var reach_now := false
 	if on_board and v2 and not free_b and hand_w < 1.0 and arms_on:
 		var gk2 := clampf(float(_bp.get("seat_reach", 1.0)), 0.0, 1.0) * (1.0 - hand_w)
 		if gk2 > 0.0:
@@ -1957,6 +1961,14 @@ func _drive() -> void:
 						var jl2 := jt2.length()
 						if jl2 > legs * 0.995:
 							pelvis -= jt2 / jl2 * (jl2 - legs * 0.995)
+			# bassin borné en vitesse : la correction s'allumait et s'éteignait d'une image à l'autre, et le
+			# corps sautait de 20 à 40 cm (réceptions de travers)
+			if _reach_on and _sm_dt > 0.0:
+				pelvis = _reach_pel.move_toward(pelvis, REACH_SPEED * _sm_dt)
+			_reach_pel = pelvis
+			reach_now = true
+
+	_reach_on = reach_now
 
 	# remi 13 déc. : les mains ne quittent jamais le wishbone. Épaules exactes (même calcul que
 	# le squelette) : si une prise est hors de portée, tout le corps avance vers elle.

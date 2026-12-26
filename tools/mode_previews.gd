@@ -146,7 +146,7 @@ func _menu_steps() -> void:
 		11:
 			if _t > 0.8:
 				_shot("2c_formats_race_survol")
-				m._show(m.Page.MODES)
+				m._show(m.Page.SPORT)
 				m._cards[2].grab_focus()
 				_t = 0.0
 				_step = 2
