@@ -388,6 +388,8 @@ func _build_mosaic(s: float) -> void:
 				t.tex = _MosaicTile.load_tex("res://assets/ui/shop_bg")   # image de remi (22 déc.)
 			if t.tex == null:
 				t.tex = _MosaicTile.load_tex("res://assets/ui/" + str(d[7]))
+			if str(d[1]) == "Custom":
+				t.focus_y = 0.6   # voile en 6 coloris de remi (26 déc.) : SHOTSAIL reste au-dessus du titre
 		t.anchor_left = 1.0
 		t.anchor_right = 1.0
 		t.anchor_top = 0.5
@@ -537,6 +539,7 @@ class _MosaicTile extends Button:
 	var kicker := ""
 	var badge := ""
 	var tex: Texture2D = null
+	var focus_y := 0.5              # hauteur de l'image placée au centre de la tuile (0 haut, 1 bas)
 	var body := Vector2(100, 100)   # largeur / hauteur de la tuile (sans le débord de la pente)
 	var pad := 0.0
 	var k := 0.1051
@@ -550,6 +553,7 @@ class _MosaicTile extends Button:
 		focus_mode = Control.FOCUS_ALL
 		if kind == "play":
 			set_meta("ui_sfx_kind", "play")
+		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # grandes images réduites : pas de crénelage
 		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
 			add_theme_stylebox_override(st, StyleBoxEmpty.new())
 		mouse_entered.connect(func() -> void:
@@ -643,7 +647,7 @@ class _MosaicTile extends Button:
 			var ctr := Vector2((bx0 + bx1) * 0.5, h * 0.5)
 			var uvs := PackedVector2Array()
 			for p in pts:
-				uvs.append(((p - ctr) / cs + ts * 0.5) / ts)
+				uvs.append(((p - ctr) / cs + ts * Vector2(0.5, focus_y)) / ts)
 			var b := 0.88 + 0.12 * _hot
 			var col := Color(b, b, b, 1.0)
 			draw_polygon(pts, PackedColorArray([col, col, col, col]), uvs, tex)
