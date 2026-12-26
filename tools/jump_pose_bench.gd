@@ -5,6 +5,7 @@ extends "res://tools/tack_bench.gd"
 ## Options : celles de tack_bench (foil, libre, vent=, bord=, pas= en secondes), appel=0.9 (jauge d'appel),
 ##   touche=border|gauche|manoeuvre|harnais : tenue pendant le vol (looping, hélico, table top, pied sorti),
 ##   mains : avec img=, gros plan de chaque main en plus,
+##   grab : main au footstrap à chaque saut (sinon jamais ici),
 ##   f4 : vérifie que chaque curseur des keyframes du saut change la pose, jeu en pause.
 ## Mesures : bras = extension (1 = tendu), leve = angle bras / verticale (0 = droit vers le haut),
 ##   mat = angle de profil entre le mât et l'arrière de la planche, nez = nez au-dessus de l'horizon,
@@ -60,14 +61,20 @@ func _tack(side: float) -> void:
 	var hand := 0.0
 	var foot := 0.0
 	var land := -1.0
+	var held := 0
+	var sgap := 0.0
 	var hmax := 0.0
 	var done_f4 := false
 	for i in 60 * 7:
 		_free_on()
 		if _key != "":
 			fi.s[_key] = 1.0 if w.state_name() == "air" else 0.0
+		w._grab_roll = 1 if "grab" in OS.get_cmdline_user_args() else 0
 		_frame()
 		var t := float(i) / 60.0
+		if w._air_hand >= 1.0:
+			held += 1
+			sgap = maxf(sgap, (w.rider as MeshyRider).strap_error * 100.0)
 		var air := w.state_name() == "air"
 		hmax = maxf(hmax, w.pos.y - w.water_h)
 		var hp := _bone("Hips").origin
@@ -91,7 +98,7 @@ func _tack(side: float) -> void:
 				land = t
 			if t > land + 1.0:
 				break
-	print("BILAN bord %+d : hauteur %.1f m, vol %.2f s, bassin %.1f m/s maxi, main %.1f cm, pied %.1f cm" % [int(side), hmax, land, vmax, hand, foot])
+	print("BILAN bord %+d : hauteur %.1f m, vol %.2f s, bassin %.1f m/s maxi, main %.1f cm, pied %.1f cm, footstrap tenu %.2f s (écart %.1f cm)" % [int(side), hmax, land, vmax, hand, foot, held / 60.0, sgap])
 
 func _cruise(side: float) -> void:
 	_hold(95.0 * side)
@@ -183,5 +190,7 @@ func _views(n: String) -> void:
 		for sd: String in ["Left", "Right"]:
 			var gp := sk.global_transform * sk.get_bone_global_pose(sk.find_bone(sd + "Hand")).origin
 			_ext.global_position = gp + f * 0.2 + ww * 0.65 + Vector3(0.0, 0.1, 0.0)
+			if w._air_hand > 0.0 and sd == ("Left" if w.side > 0.0 else "Right"):
+				_ext.global_position = gp - f * 0.55 - ww * 0.35 + Vector3(0.0, 0.4, 0.0)   # de derrière, sous le vent : le corps cache la main
 			_ext.look_at(gp, Vector3.UP)
 			await _save(n + "_main" + sd)
