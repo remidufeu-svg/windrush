@@ -1406,13 +1406,14 @@ void fragment() {
 				// contour déformé : jamais un cercle parfait
 				float wob = (texture(smooth_tex, p * 0.09 + ra.xy * 0.013).r - 0.5) * (1.5 + 0.12 * ra.z);
 				float dw = dd + wob;
-				float rim = (1.0 - smoothstep(0.2, 1.6 + 0.9 * ra.w, dw)) * smoothstep(0.0, 0.25, ra.w) * (0.45 + 0.35 * blob);
+				float rim = (1.0 - smoothstep(0.2, 0.3 + 1.7 * ra.w, dw)) * smoothstep(0.0, 0.25, ra.w) * (0.45 + 0.35 * blob);
 				float hit = 0.0;
 				float core = 0.0;
 				if (age >= 0.0 && age < 14.0) {
-					float rad = 1.0 + (3.0 + 2.5 * ra.w) * (1.0 - exp(-age * 0.7)) + age * 0.35;
+					// taille proportionnelle à la vague (ra.w), sans plancher
+					float rad = ra.w * (0.8 + 3.8 * (1.0 - exp(-age * 0.7)) + age * 0.25);
 					float fade = exp(-age * 0.26);
-					hit = (1.0 - smoothstep(rad * 0.75, rad + 1.5, dw)) * fade * clamp(ra.w, 0.0, 1.2)
+					hit = (1.0 - smoothstep(rad * 0.75, rad + 0.2 + 1.1 * ra.w, dw)) * fade * clamp(ra.w, 0.0, 1.2)
 						* clamp(0.35 + 1.1 * (blob - 0.25) + 0.6 * exp(-age * 0.8), 0.0, 1.0);
 					core = (1.0 - smoothstep(rad * 0.45, rad * 0.9, dw)) * exp(-age * 0.9) * clamp(ra.w * 1.3, 0.0, 1.0);
 				}
