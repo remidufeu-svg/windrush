@@ -128,7 +128,7 @@ func open(id: String, opts: Dictionary = {}) -> void:
 	# la vue 3D se construit après la première image : la fiche s'affiche tout de suite
 	_free_view()
 	_view_pending = true
-	var cols: Array = ShopStyle.card_colors(_id)
+	var cols: Array = ShopStyle.CARD_BLUE
 	var g := Gradient.new()
 	var c: Color = (cols[0] as Color).lightened(0.3)
 	g.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
@@ -283,8 +283,7 @@ func _build_item(id: String, holder: Node3D, info: Dictionary) -> Node3D:
 		return rig
 	var model := str(info.get("model", "slalom"))
 	var vol: float = float(info.get("vol", GearS.default_volume(model)))
-	var cols: Array = ShopStyle.card_colors(id)
-	var accent: Color = (cols[0] as Color).lightened(0.25)
+	var accent: Color = (ShopStyle.BOARD_ACCENT.get(id, ShopStyle.CARD_BLUE[0]) as Color).lightened(0.25)
 	var node: Node3D = GearS.build_board(accent, 44.0, model, vol)
 	holder.add_child(node)
 	# la forme active de Gear sert à placer le rider : on remet celle du joueur
@@ -613,7 +612,7 @@ func _celebrate(price: int) -> void:
 	_parts.clear()
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	var cols: Array = ShopStyle.card_colors(_id)
+	var cols: Array = ShopStyle.CARD_BLUE
 	var base: Color = cols[0]
 	for i in 70:
 		var a := rng.randf() * TAU
@@ -682,7 +681,7 @@ func _draw() -> void:
 	var t := _t
 	var out := 1.0 - clampf(_ct / 0.18, 0.0, 1.0) if _closing else 1.0
 	var a_bg := clampf(t / 0.2, 0.0, 1.0) * out
-	var cols: Array = ShopStyle.card_colors(_id)
+	var cols: Array = ShopStyle.CARD_BLUE
 	var c1: Color = cols[0]
 	var shake := Vector2.ZERO
 	if _bt >= 0.0 and _bt < 0.5:
