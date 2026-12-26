@@ -37,7 +37,9 @@ void fragment() {
 		discard;
 	}
 	vec4 c = texture(tex, UV);
-	vec3 al = c.rgb * vtint * tone;
+	// rameaux et tiges bruns de la texture : la teinte des feuilles les rougirait, ils gardent un brun neutre
+	float bois = smoothstep(0.0, 0.015, c.r - c.g) * (1.0 - smoothstep(0.12, 0.25, c.g));
+	vec3 al = c.rgb * vtint * mix(tone, vec3(0.9, 1.05, 1.25) * tone.g, bois);
 	if (fleur.a > 0.0) {
 		// p = part de pétale dans le texel : les mipmaps mêlent fleurs et tiges, on les sépare pour ne pas tout jaunir au loin
 		float p = clamp((c.r - 0.06) / 0.70, 0.0, 1.0);

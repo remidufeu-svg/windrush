@@ -20,6 +20,8 @@ const PORTEES := [110.0, 320.0, 2600.0]     # fin des niveaux 0 (feuilles), 1 et
 const PRES_ROCHERS := 90.0
 const PORTEE_ROCHERS := 1500.0
 ## Endroits laissés nus : page matériel, grande plage, ports et leurs quais (x, z, demi-largeurs).
+const PAS_DUNE := 2.2        # m entre deux touffes d'oyats possibles
+const CELLULE_DUNE := 80.0
 const NUS := [Rect2(780.0, 780.0, 560.0, 175.0), Rect2(-556.3, 640.0, 440.0, 260.0), Rect2(1385.0, 380.0, 200.0, 130.0)]
 
 static var _carte := PackedByteArray()
@@ -40,6 +42,7 @@ static func appliquer(scene: Node3D) -> void:
 	_interdits()
 	_vegetation(scene)
 	_rochers(scene)
+	_dunes(scene)
 	_carte = PackedByteArray()
 	_det = PackedByteArray()
 	_interdit = {}
@@ -293,3 +296,49 @@ static func _rochers(scene: Node3D) -> void:
 			_lot(parent, "CotePres%d_%d_%d" % [cle.z, cle.x, cle.y], m[0], lots[cle], 0.0, PRES_ROCHERS, false)
 			_lot(parent, "CoteLoin%d_%d_%d" % [cle.z, cle.x, cle.y], m[1], lots[cle], PRES_ROCHERS, PORTEE_ROCHERS, false)
 	print("Côtes : ", n, " rochers")
+
+## Dunes (remi, 26 déc.) : oyats en touffes serrées puis clairsemées sur le haut des plages, taches nues entre elles.
+## Même règle de hauteur que le sable herbeux du sol (variable dune de terrain_bretagne.gdshader).
+static func _dunes(scene: Node3D) -> void:
+	var src := scene.get_node_or_null("Oyats")
+	if src == null:
+		return
+	var splat: Image = (load(Bretagne.DIR + "tex/splat.res") as Texture2D).get_image()
+	if splat.is_compressed():
+		splat.decompress()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2712
+	var lots := {}
+	for bz in int(_rect.size.y / (PAS_DUNE * 4.0)):
+		for bx in int(_rect.size.x / (PAS_DUNE * 4.0)):
+			var cx := _rect.position.x + (bx + 0.5) * PAS_DUNE * 4.0
+			var cz := _rect.position.y + (bz + 0.5) * PAS_DUNE * 4.0
+			var hc := Bretagne.height(cx, cz)
+			if hc < 1.6 or hc > 13.0 or _sable(splat, cx, cz) < 0.05:
+				continue
+			for k in 16:
+				var x := cx + (k % 4 - 2 + rng.randf()) * PAS_DUNE
+				var z := cz + (k / 4 - 2 + rng.randf()) * PAS_DUNE
+				var h := Bretagne.height(x, z)
+				var amas := _tache(x, z, 48.0) * 0.6 + _tache(z, x, 230.0) * 0.4
+				var d := smoothstep(2.0, 4.2, h + (amas - 0.5) * 3.0) * smoothstep(0.28, 0.50, amas) * smoothstep(0.06, 0.25, _sable(splat, x, z))
+				if rng.randf() > d * 0.9 + 0.04 * smoothstep(1.8, 2.6, h) or not _libre(x, z):
+					continue
+				var t := rng.randf_range(0.5, 0.8) + 0.4 * d * rng.randf()
+				var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(t, t * rng.randf_range(1.1, 1.7), t))
+				var cle := Vector3i(floori(x / CELLULE_DUNE), floori(z / CELLULE_DUNE), rng.randi() % 3)
+				if not lots.has(cle):
+					lots[cle] = []
+				lots[cle].append(Transform3D(b, Vector3(x, h - 0.05, z)))
+	var n := 0
+	for cle: Vector3i in lots:
+		n += lots[cle].size()
+		for niv in 3:
+			var s := _source(src, "Oyats", str(cle.z), "L%d" % niv)
+			if s != null:
+				_lot(src, "Dune%d_%d_%d_L%d" % [cle.z, cle.x, cle.y, niv], s.multimesh.mesh, lots[cle], s.visibility_range_begin, s.visibility_range_end, false)
+	print("Côtes : ", n, " oyats de dune, ", lots.size(), " lots")
+
+static func _sable(splat: Image, x: float, z: float) -> float:
+	return splat.get_pixel(clampi(int((x - _rect.position.x) / _rect.size.x * splat.get_width()), 0, splat.get_width() - 1),
+		clampi(int((z - _rect.position.y) / _rect.size.y * splat.get_height()), 0, splat.get_height() - 1)).a
