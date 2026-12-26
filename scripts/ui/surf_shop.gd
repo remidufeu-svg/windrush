@@ -669,18 +669,13 @@ func _draw_card(i: int) -> void:
 	var art := FEAT_ART if feat else CAT_ART
 	var plate := FEAT_PLATE if feat else CAT_PLATE
 	var k := (22.0 if feat else 12.0)
-	var cols: Array = ShopStyle.CARD_BLUE
-	var c1: Color = cols[0]
-	var c2: Color = cols[1]
-	if locked:
-		c1 = ShopStyle.LOCK_FILL
-		c2 = Color(0.03, 0.06, 0.11)
+	var cols: Array = ShopStyle.CARD_FILL_LOCK if locked else ShopStyle.CARD_FILL
 	var pr := _pr(r)
-	ShopStyle.draw_card(self, pr, k * _sc, c1, c2, 0.0, false)
+	ShopStyle.draw_card(self, pr, k * _sc, cols[0], cols[1], 0.0, false)
 	var wide := feat and bool(c.wide)
 	var photo: Texture2D = _photo(id) if feat else null
 	if photo != null:
-		_draw_photo(photo, pr, k * _sc, wide, c2)
+		_draw_photo(photo, pr, k * _sc, wide, ShopStyle.CARD_BLUE[1])
 	if wide:
 		var df := UITheme.font_num()
 		df.draw_multiline_string(get_canvas_item(), _pt(Vector2(r.position.x + 36.0, r.position.y + 94.0)),
