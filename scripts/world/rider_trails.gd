@@ -14,6 +14,7 @@ const PTS := 20          # points par planchiste : la tête (poupe) + 19 posés 
 const STEP := 2.5        # un point tous les 2,5 m -> 45 m de trace
 const RANGE := 410.0     # au-delà, la traînée n'est plus envoyée
 const AGE_MAX := 9.0     # s (le shader l'a déjà éteinte)
+const HOP := 0.25        # m au-dessus de l'eau : en dessous, un rebond ne coupe pas la trace
 const WRAP := 1000.0     # m : le motif d'écume se répète exactement sur cette longueur
 
 var _trk: Array = []     # par planchiste : Array de [pos, instant, force, s] ; le plus récent en dernier
@@ -37,7 +38,10 @@ static func breath(s: float) -> float:
 	return 0.825 + 0.175 * sin(s * 0.37) * sin(s * 0.11 + 1.0)
 
 static func _wet(w: Windsurfer) -> bool:
-	return w.state != Windsurfer.S.AIR and w.state != Windsurfer.S.FALL and w.state != Windsurfer.S.WATER
+	# petits rebonds sur le clapot : la trace reste accrochée à la planche (HOP, comme le joueur)
+	if w.state == Windsurfer.S.AIR:
+		return w.pos.y - w.water_h < HOP
+	return w.state != Windsurfer.S.FALL and w.state != Windsurfer.S.WATER
 
 ## Tête du sillage : point fixe au tiers avant de la planche.
 static func _tail(w: Windsurfer) -> Vector2:
@@ -64,11 +68,17 @@ func clear(ocean: Ocean) -> void:
 func track(i: int, w: Windsurfer, now: float) -> void:
 	if i >= MAX:
 		return
-	if not _wet(w):
-		_gap[i] = true
-		return
 	var trk: Array = _trk[i]
 	var p := _tail(w)
+	if not _wet(w):
+		# décollage : dernier point là où la planche quitte l'eau
+		if not _gap[i] and not trk.is_empty() and p.distance_to(trk[trk.size() - 1][0]) < STEP * 1.5:
+			var se: float = float(trk[trk.size() - 1][3]) + p.distance_to(trk[trk.size() - 1][0])
+			trk.append([p, now, _force(w) * breath(se), se])
+			if trk.size() > PTS - 1:
+				trk.pop_front()
+		_gap[i] = true
+		return
 	var s := 0.0
 	var cut := false
 	if not trk.is_empty():
