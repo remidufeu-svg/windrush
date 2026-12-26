@@ -1186,13 +1186,13 @@ func _open_setup() -> void:
 	hud.visible = false
 	player.visible = false
 	_setup_beach(_setup_from != "pause")
-	# MY RACK propre à chaque sport (windsurf, windfoil, wingfoil) ; la planche de foil n'est prise
+	# matériel propre à chaque sport (windsurf, windfoil, wingfoil) ; la planche de foil n'est prise
 	# que pour le windfoil, et rendue dès qu'on ouvre le matériel d'un autre sport
 	if _setup_from != "pause":
-		if _sport() == "windfoil":
+		if _sport() == "windfoil" and not _setup_home:
 			_foil_take()
 		else:
-			_foil_restore()
+			_foil_restore()   # CUSTOM (accueil) : toujours la planche à voile du joueur
 	setup_panel.set_rack(_setup_home and _setup_from == "menu")
 	setup_panel.set_sport(_sport())
 	if _setup_on_beach and home != null:
@@ -1576,7 +1576,7 @@ func _menu_camera(_shot: int, dt: float) -> void:
 	camera.fov = home.cam_fov
 	camera.h_offset = 0.0
 
-## Matériel ouvert depuis le menu : la scène d'accueil continue derrière (fond de MY RACK). Depuis la
+## Matériel ouvert depuis le menu : la scène d'accueil continue derrière (fond de CUSTOM). Depuis la
 ## pause, c'est le jeu figé. TON MATÉRIEL a son propre studio 3D (scripts/ui/gear_stage.gd).
 var _setup_on_beach := false
 
@@ -1651,19 +1651,19 @@ func _safe_water(x: float, z: float) -> bool:
 			return false
 	return true
 
-## Lien SURF SHOP de MY RACK : on quitte l'écran comme avec RETOUR, puis la boutique s'ouvre.
+## Lien SURF SHOP de CUSTOM : on quitte l'écran comme avec RETOUR, puis la boutique s'ouvre.
 func _setup_to_shop() -> void:
 	ScreenTransition.run(func() -> void:
 		_setup_back_now()
 		menu._open_shop())
 
-## Bouton CUSTOMISER d'un objet de MY RACK : on ouvre son espace de personnalisation, RETOUR revient dans MY RACK.
+## Bouton CUSTOMISER d'un objet de CUSTOM, ou onglet RIDER : on ouvre son espace de personnalisation, RETOUR revient à l'atelier.
 func _setup_to_custom(tab: int, title: String) -> void:
 	ScreenTransition.run(func() -> void:
 		_setup_back_now()
 		menu._open_custom_space(tab, title))
 
-## STUDIO PHOTO (remi 20 déc.) : par dessus MY RACK, le panneau est remis en place à la fermeture.
+## STUDIO PHOTO (remi 20 déc.) : par dessus CUSTOM, le panneau est remis en place à la fermeture.
 var _studio_photo: Control
 
 func _open_photo_studio() -> void:
@@ -2420,7 +2420,7 @@ func _process(delta: float) -> void:
 	elif launching and mode != "setup":
 		_hold_view()
 	elif mode == "setup":
-		# fond de MY RACK : la scène d'accueil (depuis le menu) ou le jeu figé (depuis la pause), floutée
+		# fond de CUSTOM : la scène d'accueil (depuis le menu) ou le jeu figé (depuis la pause), floutée
 		if _setup_on_beach:
 			_menu_scene(dt)
 		camera.h_offset = lerpf(camera.h_offset, 0.0, 1.0 - exp(-3.0 * dt))

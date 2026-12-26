@@ -3,7 +3,7 @@ extends Control
 ## Vue 3D du matos qui tourne (glisser pour tourner, molette pour zoomer), description, fiche technique,
 ## jauges VIT / PLAN / VIR / SAUT, roue de performance selon le vent, bouton ÉQUIPER / ACHETER.
 ## Ouverture animée (panneau, texte, jauges, roue). Données : scripts/core/shop.gd + INFO ci-dessous.
-## Sert aussi à MY RACK (rack_workshop.gd) : open(id, opts) montre alors l'objet du joueur (son décor, sa
+## Sert aussi à l'atelier de CUSTOM (rack_workshop.gd) : open(id, opts) montre alors l'objet du joueur (son décor, sa
 ## taille) et ajoute le bouton CUSTOMISER.
 ## Pas de class_name.
 
@@ -76,7 +76,7 @@ var _msg := ""
 var _msg_t := 0.0
 var _hover := ""                  # "primary" | "close" | ""
 var _btn_primary := Rect2()
-var _btn_custom := Rect2()        # CUSTOMISER (MY RACK), vide sinon
+var _btn_custom := Rect2()        # CUSTOMISER (atelier), vide sinon
 var _opts: Dictionary = {}        # voir open()
 var _sc := 1.0
 var _off := Vector2.ZERO
@@ -103,8 +103,8 @@ var _spent := 0
 var _parts: Array = []            # éclats : {p, v, rot, w, c, life}
 
 
-## opts (MY RACK) : mine = objet du joueur, vol = volume (L), area = surface (m²), custom = bouton CUSTOMISER,
-## equip = Callable appelé à la place de Shop.equip.
+## opts (atelier de CUSTOM) : mine = objet du joueur, vol = volume (L), area = surface (m²), custom = bouton CUSTOMISER,
+## equip = Callable appelé à la place de Shop.equip, worn = toujours montré comme équipé.
 func open(id: String, opts: Dictionary = {}) -> void:
 	_id = id
 	_opts = opts
@@ -233,7 +233,7 @@ static func _info_of(id: String) -> Dictionary:
 	return out
 
 
-## Infos de l'objet ouvert, avec la taille du joueur quand la fiche vient de MY RACK.
+## Infos de l'objet ouvert, avec la taille du joueur quand la fiche vient de l'atelier.
 func _info() -> Dictionary:
 	var info: Dictionary = _info_of(_id)
 	if _opts.is_empty():
@@ -293,7 +293,7 @@ func _build_item(id: String, holder: Node3D, info: Dictionary) -> Node3D:
 	if str(it.cat) == "sail":
 		var rig: Node3D = SailRigS.new()
 		holder.add_child(rig)
-		var mine := bool(_opts.get("mine", false))   # MY RACK : la voile garde le décor du joueur
+		var mine := bool(_opts.get("mine", false))   # atelier : la voile garde le décor du joueur
 		if not mine:
 			rig.set("follow_player", false)
 		rig.call("configure", float(info.get("area", 6.5)), 0.5, str(info.get("sail_model", "slalom")), 0.5)
@@ -593,11 +593,15 @@ func _gui_input(e: InputEvent) -> void:
 	accept_event()
 
 
+func _worn() -> bool:
+	return bool(_opts.get("worn", false)) or Shop.equipped(_id)
+
+
 func _primary() -> void:
 	var st: String = Shop.status(_id)
 	match st:
 		"owned":
-			if not Shop.equipped(_id):
+			if not _worn():
 				if _opts.has("equip"):
 					(_opts.equip as Callable).call()
 				else:
@@ -893,7 +897,7 @@ func _draw_buttons(it: Dictionary, t: float) -> void:
 	var coin := false
 	match st:
 		"owned":
-			if Shop.equipped(_id):
+			if _worn():
 				fill = Color(0.47, 0.9, 0.67, 0.25)
 				tc = ShopStyle.OWNED_GREEN
 				label = Shop.equipped_text(_id)

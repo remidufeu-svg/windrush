@@ -55,7 +55,7 @@ func _notification(what: int) -> void:
 		queue_redraw()
 
 
-## Fond bleu dégradé commun (même dégradé que menu.gd : _home_blue), utilisé par MY RACK (setup_panel.gd).
+## Fond bleu dégradé commun (même dégradé que menu.gd : _home_blue), utilisé par CUSTOM (setup_panel.gd).
 static var _blue: GradientTexture2D = null
 
 static func blue_tex() -> Texture2D:

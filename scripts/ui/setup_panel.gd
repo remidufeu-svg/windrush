@@ -1,7 +1,7 @@
 class_name SetupPanel
 extends Control
-## Matériel. Deux écrans, choisis par set_rack et set_sport :
-## - MY RACK (accueil) : l'atelier 3D de tout ce qu'on possède (rack_workshop.gd), à personnaliser ;
+## Matériel. Deux écrans, choisis par set_rack :
+## - CUSTOM (accueil), un onglet par sport et RIDER : l'atelier 3D de tout ce qu'on possède (rack_workshop.gd), à personnaliser ;
 ## - TON MATÉRIEL (avant une partie, ou depuis la pause) : gear_page.gd.
 ## Ce fichier est l'unique interlocuteur de main ; il garde aussi les styles de boutons communs.
 
@@ -9,7 +9,7 @@ signal done
 signal back
 ## Lien « SURF SHOP » (menu uniquement, pas en pleine session)
 signal shop
-## STUDIO PHOTO du matériel (photo_studio.gd), ouvert depuis MY RACK
+## STUDIO PHOTO du matériel (photo_studio.gd), ouvert depuis CUSTOM
 signal studio
 ## Bouton CUSTOMISER d'un objet de l'atelier -> espace de personnalisation (id d'onglet de CustomPage, nom)
 signal customize(tab: int, title: String)
@@ -20,6 +20,7 @@ const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
 const SetupBgScript := preload("res://scripts/ui/setup_bg.gd")
 const ShopData := preload("res://scripts/core/shop.gd")
+const RIDER_TAB := 1          # espace RIDER de CustomPage
 
 var _s := 1.0
 var _built_h := -1.0
@@ -32,8 +33,9 @@ var _go_label := "NAVIGUER"
 var _show_shop := true
 var _rack := false
 var _sport := "windsurf"      # windsurf | windfoil | wingfoil : chaque sport a ses pièces
-var _page: GearPage           # TON MATÉRIEL, null dans MY RACK
-var _workshop: Control        # atelier de MY RACK, sinon null
+var _page: GearPage           # TON MATÉRIEL, null dans CUSTOM
+var _workshop: Control        # atelier de CUSTOM, sinon null
+var _rack_sport := "windsurf" # onglet ouvert dans CUSTOM, gardé en revenant de la personnalisation d'un objet
 var _fins: Control
 
 func _ready() -> void:
@@ -79,13 +81,13 @@ func set_shop_visible(on: bool) -> void:
 	if _page != null:
 		_page.set_shop_visible(on)
 
-## MY RACK (true, depuis l'accueil) ou TON MATÉRIEL (false). À poser avant open.
+## CUSTOM (true, depuis l'accueil) ou TON MATÉRIEL (false). À poser avant open.
 func set_rack(on: bool) -> void:
 	if on != _rack:
 		_rack = on
 		_built_h = -1.0
 
-## Sport dont on règle le matériel. À poser avant open.
+## Sport dont on règle le matériel avant une partie (CUSTOM a ses propres onglets). À poser avant open.
 func set_sport(sp: String) -> void:
 	if sp != _sport:
 		_sport = sp
@@ -96,10 +98,6 @@ func open() -> void:
 	_build()
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-
-## L'atelier de MY RACK ? Le wingfoil n'en a pas : il ouvre TON MATÉRIEL.
-func _is_rack() -> bool:
-	return _rack and _sport != "wingfoil"
 
 # --- Construction -----------------------------------------------------------
 
@@ -139,7 +137,7 @@ func _build() -> void:
 	theme = UITheme.make(_s)
 	_whiten(theme, _s)
 	queue_redraw()
-	if _is_rack():
+	if _rack:
 		_build_rack()
 	else:
 		_page = GearPage.new()
@@ -174,14 +172,15 @@ func _build_rack() -> void:
 	add_child(lc)
 	BackArrow.attach(self, _s, func() -> void: back.emit())
 	var ttl := Label.new()
-	ttl.text = "MY RACK"
+	ttl.text = "CUSTOM"
 	ttl.theme_type_variation = "HeaderLabel"
 	BackArrow.place_title(ttl, _s, 68.0)
 	add_child(ttl)
+	_build_rack_tabs(BackArrow.TITLE_X * _s + ttl.get_combined_minimum_size().x + _p(44))
 	_workshop = RackWorkshop.new()
 	_workshop.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_workshop.custom_minimum_size = Vector2(0, _p(380))
-	_workshop.call("build", _s, _sport)
+	_workshop.call("build", _s, _rack_sport)
 	_workshop.connect("picked", _on_workshop_pick)
 	_workshop.connect("customize", func(tab: int, title: String) -> void: customize.emit(tab, title))
 	_workshop.connect("shop", func() -> void: shop.emit())
@@ -205,9 +204,33 @@ func _build_rack() -> void:
 	_workshop.call("set_shop_visible", _show_shop)
 	_workshop.call("refresh")
 
+## Onglets de CUSTOM, à droite du titre : le matériel d'un sport, ou le rider (qui n'est pas un objet de l'atelier).
+func _build_rack_tabs(x: float) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", roundi(_p(14)))
+	row.position = Vector2(x, _p(BackArrow.POS.y + (BackArrow.BOX.y - 46.0) * 0.5))
+	for d in [["windsurf", "PLANCHE À VOILE"], ["windfoil", "WINDFOIL"], ["wingfoil", "WINGFOIL"], ["rider", "RIDER"]]:
+		var id: String = d[0]
+		var b := Button.new()
+		b.text = d[1]
+		b.theme_type_variation = "BigButton"
+		b.custom_minimum_size = Vector2(_p(150), _p(46))
+		if id == "rider":
+			b.pressed.connect(func() -> void: customize.emit(RIDER_TAB, "RIDER"))
+		else:
+			b.toggle_mode = true
+			b.set_pressed_no_signal(id == _rack_sport)
+			b.pressed.connect(func() -> void:
+				_rack_sport = id
+				_build())
+		row.add_child(b)
+	add_child(row)
+
 ## Clic sur un objet de l'atelier : il est équipé, avec un volume de sa gamme pour une planche.
 func _on_workshop_pick(kind: String, model: String) -> void:
-	if kind == "fin":
+	if model == "foil" and kind == "board":
+		return   # la planche de windfoil se monte seule dans ce sport, elle ne remplace pas la planche à voile
+	if kind == "fin" or kind == "wboard" or kind == "wing":
 		ShopData.equip(model)
 		return
 	if kind == "boom":
@@ -361,20 +384,20 @@ static func switch_icon(on: bool, s: float) -> ImageTexture:
 			img.set_pixel(x, y, c)
 	return ImageTexture.create_from_image(img)
 
-## Fond de MY RACK, assombri sur les bords (TON MATÉRIEL dessine le sien).
+## Fond de CUSTOM, assombri sur les bords (TON MATÉRIEL dessine le sien).
 func _draw() -> void:
-	if not _is_rack():
+	if not _rack:
 		return
 	var w := size.x
 	var h := size.y
-	if GameMenu.ALL_BLUE:   # home_blue_a : MY RACK = fond bleu dégradé + texture carte (l'atelier est dans sa SubViewport)
+	if GameMenu.ALL_BLUE:   # home_blue_a : CUSTOM = fond bleu dégradé + texture carte (l'atelier est dans sa SubViewport)
 		draw_texture_rect(SetupBgScript.blue_tex(), Rect2(Vector2.ZERO, size), false)
 		if ResourceLoader.exists("res://assets/ui/chart_tex.png"):
 			var ct: Texture2D = load("res://assets/ui/chart_tex.png")
 			var cc := maxf(w / ct.get_size().x, h / ct.get_size().y)
 			var cr := ct.get_size() * cc
 			draw_texture_rect(ct, Rect2((size - cr) * 0.5, cr), false, Color(1, 1, 1, 0.10))
-	elif SetupBgScript.ON:   # setup_bg_a : MY RACK = fond du SURF SHOP (l'atelier est dans sa propre SubViewport)
+	elif SetupBgScript.ON:   # setup_bg_a : CUSTOM = fond du SURF SHOP (l'atelier est dans sa propre SubViewport)
 		var bt: Texture2D = SetupBgScript.texture()
 		if bt != null:
 			var cs := maxf(w / bt.get_size().x, h / bt.get_size().y)

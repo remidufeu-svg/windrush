@@ -1,9 +1,9 @@
 extends Control
-## Atelier de MY RACK (remi 19 déc.) : tout le matériel possédé en 3D, les planches et les ailerons sur une
+## Atelier de CUSTOM (remi 19 déc., page unique le 25) : tout le matériel possédé en 3D, les planches et les ailerons sur une
 ## ligne, les voiles et les wishbones sur une autre, posés sur un râtelier. Cliquer un objet ouvre sa fiche
 ## détail, celle du SURF SHOP (shop_popup.gd), d'où on l'équipe ; sous
 ## chaque objet personnalisable, un bouton CUSTOMISER ouvre l'espace de personnalisation.
-## Le fond est celui de CUSTOM : la scène d'accueil floutée, vue 3D transparente par dessus.
+## En wingfoil : la planche sur une ligne, les wings sur l'autre.
 ## Pas de class_name : const RackWorkshop := preload("res://scripts/ui/rack_workshop.gd").
 
 signal picked(kind: String, model: String)
@@ -16,14 +16,19 @@ const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 const ShopModels := preload("res://scripts/ui/shop_models.gd")
+const WingRig := preload("res://scripts/player/wing_rig.gd")
 
 ## Onglet de CUSTOMISER par modèle (ids de CustomPage : 0 voile, 2 foil, 3 planche de vague, 6 à 8
-## planches de slalom et freeride, voir CustomPage.DECK_TABS).
+## planches de slalom et freeride, voir CustomPage.DECK_TABS ; 4 wing, 12 planche de wingfoil).
 const BOARD_TAB := {"wave": 3, "foil": 2, "slalom": 6, "rocket": 7, "bernard": 8}
 const SAIL_TAB := 0
+const WING_TAB := 4
+const WBOARD_TAB := 12
 const BOOM_TAB := {"alu": 9, "carbon": 10, "pro": 11}
-## Réglage de Settings qui porte le modèle, par sorte d'objet (un aileron n'a que des tailles : son modèle est son id).
+## Réglage de Settings qui porte le modèle, par sorte d'objet (aileron, wing et planche de
+## wingfoil n'ont que des tailles : leur modèle est leur id, voir BY_ID).
 const MODEL_KEY := {"board": "board_model", "sail": "sail_model", "boom": "boom_model"}
+const BY_ID := {"fin": "fin_cm", "wing": "wing_m2", "wboard": "wing_board_l"}
 ## Taille d'affichage de chaque voile quand ce n'est pas la voile équipée (m²).
 const SAIL_SHOW := {"slalom": 6.3, "race": 7.8, "rafale": 7.3, "foil": 6.8, "wave": 4.7}
 const VIEW_H := 7.6            # hauteur du cadre à la distance de la rangée (m)
@@ -31,16 +36,17 @@ const CAM_DIST := 19.0
 ## Position verticale du sol de chaque rangée (fraction de la hauteur, 0 = haut) ; MAXH : hauteur max des objets (fraction)
 const ROW_FLOOR := [0.31, 0.80]
 ## Sortes d'objets de chaque rangée, de gauche à droite.
-const ROWS := [["board", "fin"], ["sail", "boom"]]
-const MAXH := {"board": 0.29, "fin": 0.15, "sail": 0.27, "boom": 0.24}
-const MAX_SCALE := {"board": 1.5, "fin": 9.0, "sail": 1.0, "boom": 1.5}
+const ROWS := [["board", "wboard", "fin"], ["sail", "wing", "boom"]]
+const MAXH := {"board": 0.29, "fin": 0.15, "sail": 0.27, "boom": 0.24, "wboard": 0.25, "wing": 0.2}
+const MAX_SCALE := {"board": 1.5, "fin": 9.0, "sail": 1.0, "boom": 1.5, "wboard": 1.5, "wing": 1.0}
+const COL_W := {"wing": 1.6}    # largeur d'un objet plus large qu'une colonne (en colonnes)
 const GROUP_GAP := 0.35        # écart entre deux sortes d'objets (en colonnes)
-## Colonnes régulières alignées à gauche (maquette MY RACK v3, 176 px à 1080p ; 200 pour les voiles)
+## Colonnes régulières alignées à gauche (maquette v3, 176 px à 1080p ; 200 pour les voiles)
 const COL_PX := [176.0, 200.0]
 const TAG_PX := 172.0
 
 var sport := "windsurf"
-## MY RACK (accueil) : CUSTOMISER et SURF SHOP visibles ; MY SETUP (avant la partie) : choix du matériel seulement
+## CUSTOM (accueil) : CUSTOMISER et SURF SHOP visibles ; MY SETUP (avant la partie) : choix du matériel seulement
 var customizable := true
 var _shop_on := true
 
@@ -97,9 +103,7 @@ func build(s: float, sp: String) -> void:
 	_pop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_pop.visible = false
 	_pop.connect("closed", _on_pop_closed)
-	_pop.connect("customize", func() -> void:
-		picked.emit(_pop_tile.kind, _pop_tile.model)
-		customize.emit(int(_pop_tile.tab), str(_pop_tile.name)))
+	_pop.connect("customize", func() -> void: _customize(_pop_tile))
 	add_child(_pop)
 	resized.connect(func() -> void: _layout_dirty = true)
 	_layout_dirty = true
@@ -146,16 +150,18 @@ func refresh() -> void:
 
 
 func _selected(kind: String, model: String) -> bool:
-	return Shop.equipped(model) if kind == "fin" else str(UITheme.sget(MODEL_KEY[kind], "")) == model
+	if kind == "board" and sport == "windfoil":
+		return true   # seule planche du sport, montée d'office
+	return Shop.equipped(model) if BY_ID.has(kind) else str(UITheme.sget(MODEL_KEY[kind], "")) == model
 
 
 func _spec(kind: String, model: String, sel: bool) -> String:
 	if kind == "boom":
 		return ""
-	if kind == "fin":
-		var sizes: Array = [UITheme.sget("fin_cm", 44.0)] if sel else Shop.item(model).sizes
-		return " / ".join(sizes.map(func(x: float) -> String: return str(roundi(x)))) + " cm"
-	# rack_rangees_a : taille affichée aussi dans MY RACK (maquette v3)
+	if BY_ID.has(kind):
+		var sizes: Array = [UITheme.sget(BY_ID[kind], 0.0)] if sel else Shop.item(model).sizes
+		return " / ".join(sizes.map(func(x: float) -> String: return str(roundi(x)))) + str({"fin": " cm", "wing": " m²", "wboard": " L"}[kind])
+	# rack_rangees_a : taille affichée aussi dans l'atelier (maquette v3)
 	if kind == "board":
 		return "%d L" % roundi(_board_vol(model, sel))
 	return "%s m²" % UITheme.fr(_sail_area(model, sel))
@@ -208,27 +214,11 @@ func _build_world() -> void:
 
 ## Matériel possédé du sport : planches et ailerons d'une rangée, voiles et wishbones de l'autre.
 func _populate() -> void:
-	var boards: Array = []
-	for m in Shop.owned_models("board_model"):
-		var mm := str(m)
-		if sport == "windfoil":
-			if mm == "foil":
-				boards.append(mm)
-		elif mm != "foil" and mm != "wingfoil":
-			boards.append(mm)
-	var sails: Array = []
-	for m in Shop.owned_models("sail_model"):
-		sails.append(str(m))
-	for m in boards:
-		_add_tile("board", str(m))
-	for m in sails:
-		_add_tile("sail", str(m))
-	for m in Shop.owned_models("boom_model"):
-		_add_tile("boom", str(m))
-	if sport != "windfoil":
-		for it in Shop.items("fin"):
-			if Shop.owned(str(it.id)):
-				_add_tile("fin", str(it.id))
+	if sport == "wingfoil":
+		_add_owned("wboard")
+		_add_owned("wing")
+	else:
+		_populate_sail()
 	for r in 2:
 		var bar := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -243,13 +233,41 @@ func _populate() -> void:
 		_rails.append(bar)
 
 
+## Objets possédés d'une sorte rangée par id (BY_ID).
+func _add_owned(kind: String) -> void:
+	for it in Shop.items():
+		if str(it.get("kind", "")) == kind and Shop.owned(str(it.id)):
+			_add_tile(kind, str(it.id))
+
+
+func _populate_sail() -> void:
+	var boards: Array = []
+	if sport == "windfoil":
+		boards.append("foil")   # prêtée d'office dans ce sport : là même si elle n'est pas achetée
+	for m in Shop.owned_models("board_model"):
+		var mm := str(m)
+		if sport != "windfoil" and mm != "foil" and mm != "wingfoil":
+			boards.append(mm)
+	var sails: Array = []
+	for m in Shop.owned_models("sail_model"):
+		sails.append(str(m))
+	for m in boards:
+		_add_tile("board", str(m))
+	for m in sails:
+		_add_tile("sail", str(m))
+	for m in Shop.owned_models("boom_model"):
+		_add_tile("boom", str(m))
+	if sport != "windfoil":
+		_add_owned("fin")
+
+
 func _item_name(kind: String, model: String) -> String:
 	var id := _item_id(kind, model)
 	return str(Shop.item(id).name) if id != "" else model.to_upper()
 
 
 func _item_id(kind: String, model: String) -> String:
-	if kind == "fin":
+	if BY_ID.has(kind):
 		return model
 	var key := str(MODEL_KEY[kind])
 	for it in Shop.items(kind):
@@ -270,6 +288,8 @@ func _open_detail(t: Dictionary) -> void:
 	var sel := _selected(kind, model)
 	var opts := {"mine": true, "custom": customizable and int(t.tab) >= 0,
 		"equip": func() -> void: picked.emit(kind, model)}
+	if kind == "board" and sport == "windfoil":
+		opts["worn"] = true
 	if kind == "board":
 		opts["vol"] = _board_vol(model, sel)
 	elif kind == "sail":
@@ -278,6 +298,14 @@ func _open_detail(t: Dictionary) -> void:
 		opts["size"] = float(UITheme.sget("fin_cm", 44.0))
 	UI_SFX.play("click")
 	_pop.call("open", id, opts)
+
+
+## Espace de personnalisation d'un objet, qui est équipé au passage. Pas la wing ni sa planche : ça figerait
+## leur taille, choisie seule selon le vent par défaut.
+func _customize(t: Dictionary) -> void:
+	if not BY_ID.has(str(t.kind)):
+		picked.emit(t.kind, t.model)
+	customize.emit(int(t.tab), str(t.name))
 
 
 func _on_pop_closed() -> void:
@@ -294,16 +322,23 @@ func _add_tile(kind: String, model: String) -> void:
 	t["root"] = root
 	t["pivot"] = pivot
 	var tab := -1
-	if kind == "board":
-		var vol := Gear.snap_volume(model, 0.0)
-		var b: Node3D = Gear.build_board(Color(1.0, 0.42, 0.18), 44.0, model, vol)
+	if kind == "board" or kind == "wboard":
+		var shape := "wingfoil" if kind == "wboard" else model
+		var vol := Gear.snap_volume(shape, 0.0)
+		var b: Node3D = Gear.build_board(Color(1.0, 0.42, 0.18), 44.0, shape, vol)
 		# la forme active de Gear sert à placer le rider : on remet celle du joueur
 		Gear.use_shape(str(UITheme.sget("board_model", "slalom")), float(UITheme.sget("board_l", 0.0)))
 		if b != null:
 			b.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 			pivot.add_child(b)
 			t["body"] = b
-		tab = int(BOARD_TAB.get(model, -1))
+		tab = WBOARD_TAB if kind == "wboard" else int(BOARD_TAB.get(model, -1))
+	elif kind == "wing":
+		var w: Node3D = WingRig.build(float(Shop.item(model).area), WingRig.saved_palette())
+		w.basis = Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, -1.2)   # toile face à la caméra, bord d'attaque en haut
+		pivot.add_child(w)
+		t["body"] = w
+		tab = WING_TAB
 	elif kind == "boom" or kind == "fin":
 		t["body"] = ShopModels.build(Shop.item(_item_id(kind, model)), pivot, true)
 		tab = int(BOOM_TAB.get(model, -1))
@@ -330,9 +365,7 @@ func _add_tile(kind: String, model: String) -> void:
 		btn.text = "CUSTOMISER"
 		btn.theme_type_variation = "BigButton"
 		btn.custom_minimum_size = Vector2(_p(170), _p(36))
-		btn.pressed.connect(func() -> void:
-			picked.emit(kind, model)
-			customize.emit(tab, str(t["name"])))
+		btn.pressed.connect(_customize.bind(t))
 		add_child(btn)
 	t["btn"] = btn
 	_tiles.append(t)
@@ -392,8 +425,9 @@ func _do_layout() -> void:
 			for t in group:
 				t["scale"] = row_sc
 				row.append(t)
-				cols.append(next)
-				next += 1.0
+				var cw := float(COL_W.get(kind, 1.0))
+				cols.append(next + (cw - 1.0) * 0.5)
+				next += cw
 		var n := row.size()
 		var rail: MeshInstance3D = _rails[r]
 		rail.visible = false   # rack_fixe_a : plus de lignes sous les rangées
