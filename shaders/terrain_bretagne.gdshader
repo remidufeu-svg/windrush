@@ -261,10 +261,14 @@ void fragment() {
 	// brin sert aussi aux champs, aux cours et au milieu des chemins
 	float brin = 1.0;
 	float paille = 0.5;
+	vec4 so = vec4(0.5);
+	vec4 h2 = vec4(0.5);
+	bool plage = sp.a > 0.02 && h > -0.3 && wn.y > 0.5;
+	if (herbu || plage) {
+		so = texture(sol_tex, wp.xz / 19.0);
+		h2 = texture(herbe_tex, vec2(wp.x * 0.8 - wp.z * 0.6, wp.x * 0.6 + wp.z * 0.8) / 7.3);
+	}
 	if (herbu) {
-		vec4 so = texture(sol_tex, wp.xz / 19.0);
-		vec2 q2 = vec2(wp.x * 0.8 - wp.z * 0.6, wp.x * 0.6 + wp.z * 0.8);
-		vec4 h2 = texture(herbe_tex, q2 / 7.3);
 		brin = 1.14 * (0.45 + 1.1 * so.r) * (0.35 + 1.3 * h2.r);
 		paille = h2.g;
 		vec2 hg = (so.ba * 2.0 - 1.0) * 0.9 + (h2.ba * 2.0 - 1.0) * 0.7;
@@ -284,6 +288,10 @@ void fragment() {
 	// champs : une nuance par parcelle, talus plantés entre elles
 	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * cm.a * (1.0 - vol);
 	vec3 field = mix(field_a, field_b, smoothstep(0.15, 0.8, cm.r)) * (0.86 + 0.24 * dt.r) * brin;
+	// pré jamais uni : plaques plus grasses, plus sèches, et ronds de terre (26 déc., remi : « éviter les zones lisses »)
+	field = mix(field, lande_col * vec3(0.80, 0.95, 0.70) * brin, smoothstep(0.52, 0.72, dt.a) * 0.65);
+	field = mix(field, sec_col * brin, smoothstep(0.50, 0.70, 1.0 - dt.a + (dl.r - 0.5) * 0.6) * 0.45);
+	field = mix(field, soil_col * (0.5 + 0.9 * so.r), smoothstep(0.62, 0.9, so.g + (dt.r - 0.5) * 0.8) * 0.5);
 	field = mix(field, paille_col * brin, smoothstep(0.5, 1.0, paille) * 0.3);
 	field = mix(field, soil_col * brin, smoothstep(0.86, 0.9, cm.r) * 0.6);
 	float hedge = (1.0 - smoothstep(0.12, 0.34, cm.g + (dt.r - 0.5) * 0.2)) * fieldk;
@@ -312,6 +320,24 @@ void fragment() {
 		float ronge = smoothstep(1.8, 2.6, h + (dt.a - 0.5) * 1.6) * (1.0 - smoothstep(3.4, 5.0, h + (dt.r - 0.5) * 2.5 + (dl.a - 0.5) * 2.0));
 		ronge *= mix(0.2, 1.0, smoothstep(0.015, 0.09, slope));
 		lande = mix(lande, arene_col * (0.6 + 0.6 * dt.r) * mix(1.0, brin, 0.8), ronge * 0.8);
+	}
+
+	// --- sable jamais uni (26 déc., remi : « j'aime les jeux de textures pour éviter les zones lisses ») : grandes nuances,
+	// graviers et coquillages par bancs, débris fins, plaques encore humides, et sable herbeux de la dune
+	if (plage) {
+		vec4 da = herbu ? dt : texture(cote_detail, wp.xz / 48.0);
+		vec4 db = herbu ? dl : texture(cote_detail, wp.zx / 230.0 + 0.37);
+		float sec_k = 1.0 - wet;
+		sand *= (0.92 + 0.36 * da.a) * mix(vec3(0.95, 0.99, 1.05), vec3(1.06, 1.0, 0.92), smoothstep(0.3, 0.7, db.a));
+		sand *= mix(1.0, 0.62 + 0.76 * so.r, 0.75) * mix(1.0, 0.72 + 0.56 * h2.r, 0.7 * sec_k + 0.2);
+		float moite = smoothstep(0.50, 0.66, da.a * 0.5 + db.r * 0.3 + n2 * 0.2) * (1.0 - smoothstep(1.4, 2.8, h)) * sec_k;
+		sand = mix(sand, wet_col * sab_t * (0.7 + 0.6 * so.r), moite * 0.4);
+		float gravier = smoothstep(0.58, 0.86, so.g * 0.55 + (1.0 - da.a) * 0.35 + db.r * 0.25);
+		vec3 grv = mix(gal_col * 0.95, sand_col * 1.35, smoothstep(0.45, 0.75, so.r)) * (0.45 + 1.1 * h2.r) * (0.6 + 0.8 * so.r);
+		sand = mix(sand, grv * mix(vec3(1.0), sab_t, 0.6), gravier * 0.5);
+		float dune = smoothstep(2.4, 4.4, h + (da.a - 0.5) * 3.0) * smoothstep(0.30, 0.50, da.a * 0.6 + db.a * 0.4 + (so.r - 0.5) * 0.3);
+		sand = mix(sand, mix(paille_col, lande_col, smoothstep(0.4, 0.8, 1.0 - h2.g)) * (0.45 + 1.1 * h2.r) * (0.6 + 0.8 * so.r), dune * 0.62);
+		snd += ((so.ba * 2.0 - 1.0) * (0.55 + 0.7 * gravier) + (h2.ba * 2.0 - 1.0) * (0.25 + 0.5 * max(gravier, dune))) * (1.0 - 0.6 * wet);
 	}
 
 	// --- mélange
