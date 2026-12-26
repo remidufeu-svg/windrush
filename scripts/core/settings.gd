@@ -156,6 +156,8 @@ var q := {
 	"fullscreen": true,
 	"show_fps": true,
 	"rec_lock": true,           # touche B : prise lisse 30 FPS fixes avec le son (le jeu ralentit si besoin)
+	"rec_clean": true,          # touche B : ni flou de vitesse ni grain dans la vidéo
+	"rec_mp4": true,            # touche B : copie .mp4 à côté de l'AVI, si ffmpeg est installé
 	"rec_monitor": true,        # fenêtre de contrôle (REC, FPS) hors de la vidéo pendant la prise
 	"hud_mode": 0,              # interface en jeu : 0 complète, 1 épurée, 2 masquée (touche I)
 	"weather_fx": true,        # pluie, embruns arrachés, gouttes sur l'objectif

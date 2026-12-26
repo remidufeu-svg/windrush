@@ -1,7 +1,7 @@
 extends Control
 ## Enregistrement vidéo en jeu : B lance, B arrête. On filme ce qui est à l'écran (vue choisie
 ## avec C, HUD compris, sans le compteur FPS) dans un fichier .avi rangé dans Vidéos/WINDRUSH :
-## image MJPEG en 1080 px de haut (1920x1080 en 16/9) + son du jeu (PCM 16 bits stéréo).
+## image MJPEG à la taille de l'écran (1080 px de haut en temps réel) + son du jeu (PCM 16 bits stéréo).
 ##
 ## Coût minimal pour le jeu : l'écran est d'abord réduit à 1080 px sur la carte graphique (un
 ## SubViewport qui affiche la texture de l'écran, créé seulement pendant la prise), relu sans
@@ -18,10 +18,15 @@ extends Control
 var FPS := 30                # 30 par défaut ; le Ciné Studio peut demander 60
 const OUT_H := 1080          # hauteur de la vidéo (remi 13 déc. : 1080p)
 const JPG_Q := 0.92
+# Prise de la touche B à 30 FPS garantis (remi 26 déc. : « la qualité est médiocre, ça compresse ») :
+# taille réelle de l'écran, presque sans compression. Le jeu ralentit si l'encodage ne suit pas.
+const LOCK_Q := 0.96
+const LOCK_H_MAX := 2160
 # Ciné Studio : prise recadrée (ex. 9:16 pour TikTok) sans HUD ni témoin REC dans l'image
 var crop_px := Rect2()            # zone de l'écran à filmer (pixels), vide = tout l'écran
 var out_size := Vector2i.ZERO     # taille de la vidéo, vide = 1080 px de haut
 var jpg_q := JPG_Q
+var _q := JPG_Q                   # qualité de la prise en cours
 var quiet := false                # pas de carré rouge ni de « REC » (ils seraient filmés)
 const MAX_PENDING := 4       # relectures GPU en vol au-delà desquelles on saute
 # Prise verrouillée (Ciné Studio) : une image capturée par image rendue, jamais d'image sautée ni
@@ -132,8 +137,9 @@ func start() -> bool:
 	if recording:
 		return false
 	var vs := get_viewport().get_texture().get_size()
-	_h = OUT_H
-	_w = int(round(vs.x * float(OUT_H) / maxf(vs.y, 1.0))) & ~1
+	_h = mini(int(vs.y), LOCK_H_MAX) & ~1 if self_pace else OUT_H
+	_w = int(round(vs.x * float(_h) / maxf(vs.y, 1.0))) & ~1
+	_q = LOCK_Q if self_pace else jpg_q
 	if out_size.x > 0 and out_size.y > 0:
 		_w = out_size.x & ~1
 		_h = out_size.y & ~1
@@ -154,7 +160,10 @@ func start() -> bool:
 	_last_off = -1
 	_pending = 0
 	_gen += 1
-	_skip = 2   # les premières images relues datent d'avant la prise (FPS encore affichés)
+	_skip = 4   # les premières images relues datent d'avant la prise (FPS et message encore affichés)
+	_msg = ""   # le message de la prise précédente ne doit pas être filmé
+	_msg_t = 0.0
+	queue_redraw()
 	_uniq = 0
 	_make_scaler()
 	_queue.clear()
@@ -193,6 +202,8 @@ func start() -> bool:
 	_pace_v = 1.0
 	_base_ts = Engine.time_scale
 	_set_ts = _base_ts
+	if self_pace and main != null:
+		main.rec_look(true)
 	if bool(UITheme.qget("rec_monitor", true)):
 		_mon_open()
 	return true
@@ -205,8 +216,11 @@ func stop() -> void:
 	_pull_audio()
 	locked = false
 	hold = false
+	var by_key := self_pace
 	if self_pace:
 		self_pace = false
+		if main != null:
+			main.rec_look(false)
 		if is_equal_approx(Engine.time_scale, _set_ts):
 			Engine.time_scale = _base_ts
 		Engine.max_fps = _saved_max_fps
@@ -243,6 +257,8 @@ func stop() -> void:
 		_toast("Vidéo enregistrée (%d s) : %s" % [roundi(secs), _path])
 	else:
 		_toast("Vidéo enregistrée (%d s, %d %% d'images répétées) : %s" % [roundi(secs), lost, _path])
+	if by_key and bool(UITheme.qget("rec_mp4", true)):
+		_mp4()
 	print("VIDEO ", _path, " images=", _frames, " uniques=", _uniq, " ", _w, "x", _h, " son=", _a_frames)
 
 func _exit_tree() -> void:
@@ -626,7 +642,7 @@ func _encode(item: Array) -> void:
 		img.convert(Image.FORMAT_RGB8)
 	if img.get_width() != _w or img.get_height() != _h:
 		img.resize(_w, _h, Image.INTERPOLATE_BILINEAR)
-	var jpg := img.save_jpg_to_buffer(jpg_q)
+	var jpg := img.save_jpg_to_buffer(_q)
 	_wmutex.lock()
 	if not jpg.is_empty():
 		_uniq += 1
@@ -653,6 +669,35 @@ func _flush_locked() -> void:
 		else:
 			_to_pcm(a)
 	_write_audio(false)
+
+## Copie .mp4 à côté de l'AVI (Windows, si ffmpeg est installé), en tâche de fond : encodeur de la carte
+## NVIDIA, sinon processeur. Les morceaux d'une longue prise sont réunis. L'AVI d'origine reste.
+func _mp4() -> void:
+	if OS.get_name() != "Windows":
+		return
+	var dir := _path.get_base_dir()
+	var lst := PackedStringArray()
+	for k in range(1, _part + 1):
+		lst.append("file '%s'" % (_stem + ("" if k == 1 else "_%d" % k) + ".avi"))
+	var txt := dir.path_join(_stem + ".txt")
+	var f := FileAccess.open(txt, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string("\n".join(lst) + "\n")
+	f.close()
+	OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", mp4_script(txt, dir.path_join(_stem + ".mp4"))])
+
+static func mp4_script(txt: String, out: String) -> String:
+	var ps := "$l='%s';$o='%s';" % [txt.replace("'", "''"), out.replace("'", "''")]
+	ps += "(Get-Process -Id $PID).PriorityClass='BelowNormal';"
+	ps += "$e=(Get-Command ffmpeg -ErrorAction SilentlyContinue).Source;"
+	ps += "if(-not $e){$e=(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\\WinGet\\Packages') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue|Select-Object -First 1).FullName};"
+	ps += "if($e){$i=@('-y','-hide_banner','-loglevel','error','-f','concat','-safe','0','-i',$l);"
+	ps += "$t=@('-vf','scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv','-c:a','aac','-b:a','256k','-movflags','+faststart',$o);"
+	ps += "& $e @i -c:v h264_nvenc -preset p7 -tune hq -rc vbr -cq 16 -b:v 0 -maxrate 200M -bufsize 400M -spatial-aq 1 -profile:v high @t;"
+	ps += "if($LASTEXITCODE -ne 0){& $e @i -c:v libx264 -preset medium -crf 14 @t}};"
+	ps += "Remove-Item -LiteralPath $l"
+	return ps
 
 # --- Fichier AVI (MJPEG) ---------------------------------------------------------------
 
