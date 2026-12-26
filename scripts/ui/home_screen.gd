@@ -390,7 +390,7 @@ func _build_mosaic(s: float) -> void:
 			if t.tex == null:
 				t.tex = _MosaicTile.load_tex("res://assets/ui/" + str(d[7]))
 			if str(d[1]) == "Custom":
-				t.vertical = true
+				t.focus_y = 0.65   # voile en 6 coloris de remi (26 déc.) : SHOTSAIL reste au-dessus du titre
 		t.anchor_left = 1.0
 		t.anchor_right = 1.0
 		t.anchor_top = 0.5
@@ -539,7 +539,7 @@ class _MosaicTile extends Button:
 	var label := ""
 	var kicker := ""
 	var tex: Texture2D = null
-	var vertical := false           # titre écrit de bas en haut, sur toute la hauteur de la tuile
+	var focus_y := 0.5              # hauteur de l'image placée au centre de la tuile (0 haut, 1 bas)
 	var body := Vector2(100, 100)   # largeur / hauteur de la tuile (sans le débord de la pente)
 	var pad := 0.0
 	var k := 0.1051
@@ -647,7 +647,7 @@ class _MosaicTile extends Button:
 			var ctr := Vector2((bx0 + bx1) * 0.5, h * 0.5)
 			var uvs := PackedVector2Array()
 			for p in pts:
-				uvs.append(((p - ctr) / cs + ts * 0.5) / ts)
+				uvs.append(((p - ctr) / cs + ts * Vector2(0.5, focus_y)) / ts)
 			var b := 0.88 + 0.12 * _hot
 			var col := Color(b, b, b, 1.0)
 			draw_polygon(pts, PackedColorArray([col, col, col, col]), uvs, tex)
@@ -655,9 +655,6 @@ class _MosaicTile extends Button:
 			var f0 := Color(0.20, 0.34, 0.52)
 			var f1 := Color(0.08, 0.16, 0.28)
 			draw_polygon(pts, PackedColorArray([f0, f0, f1, f1]))
-		if vertical:
-			_draw_vertical_title(w, h)
-			return
 		var y0 := h * 0.5
 		var sh0 := Color(0.02, 0.06, 0.12, 0.0)
 		var sh1 := Color(0.02, 0.06, 0.12, 0.78)
@@ -671,22 +668,6 @@ class _MosaicTile extends Button:
 		if kicker != "":
 			UITheme.text(self, UITheme.font_caps(2), Vector2(tx, base_y - float(fs2) - 10.0 * sc), tr(kicker).to_upper(), int(17.0 * sc), Color(0.61, 0.77, 1.0))
 		UITheme.text(self, UITheme.font_title(2), Vector2(tx, base_y), tr(label).to_upper(), fs2, Color.WHITE)
-
-	## Titre le long du bord gauche, parallèle à la pente, avec la même marge en haut, en bas et à gauche.
-	func _draw_vertical_title(w: float, h: float) -> void:
-		var f := UITheme.font_title(2)
-		var t := tr(label).to_upper()
-		var side := 30.0 * sc
-		var x1 := w * 0.62
-		var c0 := Color(0.02, 0.06, 0.12, 0.72)
-		var c1 := Color(0.02, 0.06, 0.12, 0.0)
-		draw_polygon(PackedVector2Array([Vector2(_edge(0.0), 0.0), Vector2(_edge(0.0) + x1, 0.0), Vector2(_edge(h) + x1, h), Vector2(_edge(h), h)]), PackedColorArray([c0, c1, c1, c0]))
-		var room := (h - 2.0 * side) * sqrt(1.0 + k * k)
-		var fs := int(100.0 * room / f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 100).x)
-		var caps := float(fs) * 0.7   # hauteur des capitales
-		draw_set_transform(Vector2(_edge(h - side) + side + caps, h - side), -PI * 0.5 + atan(k))
-		UITheme.text(self, f, Vector2.ZERO, t, fs, Color.WHITE)
-		draw_set_transform(Vector2.ZERO)
 
 
 ## Bouton JOUER (remi 13 déc. : plus sobre) : aplat bleu penché sans liseré, texte blanc,

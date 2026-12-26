@@ -9,10 +9,10 @@ extends Node3D
 ##  - Physique d'un bateau : 3 points d'eau (étrave, milieu, poupe), ressort à sens unique (il ne tire jamais vers le bas :
 ##    décollage sur une crête, réception, claquement), tangage en oscillateur qui suit la pente des vagues, rebond du nez quand
 ##    il retouche l'eau, roulis dans les virages. Les bateaux loin du joueur n'échantillonnent la mer qu'au milieu.
-##  - Sillage : points posés derrière la poupe ; chacun porte DEUX gaussiennes (une par bourrelet) qui s'écartent en V,
-##    s'élargissent et s'éteignent avec l'âge. ZodiacFleet.bump(x, z) renvoie (hauteur, pente x, pente z) : WaveField.sample()
-##    l'ajoute, donc le joueur, la caméra et les IA flottent sur ce relief. Le ruban visuel (zodiac_wake.gdshader) recalcule
-##    les mêmes gaussiennes dans son vertex shader.
+##  - Nez (26 déc., remi : « l'avant du zodiac doit rebondir sur l'eau ») : il tape, rebondit, vole une demi-seconde et
+##    retombe, arrière dans l'eau (NOSE_*). Chaque choc fait une gerbe de chaque côté de l'étrave.
+##  - Sillage : la même eau repoussée que les ferries, en plus petit (boat_wake.gd) : bourrelet d'étrave, deux vagues en V,
+##    mousse. Relief et écume dans la mer elle-même, donc le joueur, la caméra et les IA flottent dessus.
 ##  - Son : scripts/audio/zodiac_sound.gd (moteur selon le régime, eau sous la coque, claquements), en 3D sur le bus Effets.
 ##  - Apparition : menu debug (spawn_ahead) et en naturel (patrouilles aléatoires loin de la côte, des rochers et du joueur).
 
@@ -34,35 +34,24 @@ const MODELS := [
 			"hand_r": Vector3(0.10, 0.58, 1.30), "lean": 0.05}},
 ]
 const SprayScript := preload("res://scripts/player/spray_fx.gd")
-const WakeShader := "res://shaders/zodiac_wake.gdshader"
-const NoisePath := "res://assets/fx/spray_noise.png"
+const BoatWake := preload("res://scripts/world/boat_wake.gd")
 
 const MAX_TOTAL := 5
 const MAX_NATURAL := 2
 const CRUISE := 15.0            # m/s (~29 nds) : à fond
 const R_MIN := 24.0             # rayon de virage mini (m)
-const SPACING := 2.0            # m entre deux points du sillage
-const LIFE := 7.0               # s de vie du sillage
-const MAX_PTS := 56
-const OFF0 := 1.25              # décalage initial des bourrelets (m)
-const OFF_V := 4.0              # m/s d'écartement : angle ~ 15 deg
-const SIG0 := 0.95
-const SIG_V := 0.35
-const H0 := 1.1                 # hauteur d'un bourrelet à pleine vitesse (m)
-const DECAY := 2.8              # s (décroissance e)
 const Z_BOW := -2.2
 const Z_MID := 0.2
 const Z_STERN := 2.0
 const SEA_RIDE := 0.07          # m : la coque touche l'eau quand elle passe sous mer + 0,07
+# rebond du nez : il quitte l'eau avec une vitesse de NOSE_KICK (rad/s, au hasard entre les deux) et retombe avec NOSE_G
+const NOSE_REST := 0.10         # rad : assiette quand le nez porte sur l'eau plate
+const NOSE_G := 4.6             # rad/s²
+const NOSE_KICK := Vector2(0.35, 0.85)
+const NOSE_PIVOT := 1.35        # m derrière le centre : la coque se cabre autour de l'arrière, qui reste dans l'eau
 
-## Réglages à la main (tests) : multiplient la hauteur du sillage et la vitesse de croisière.
-static var wake_gain := 1.0
+## Réglage à la main (tests) : multiplie la vitesse de croisière.
 static var speed_gain := 1.0
-
-# --- relief du sillage (lu par WaveField.sample) ---------------------------------------------------------------------
-static var _boats: Array = []
-static var _active := false
-static var skip_id := -1        # -2 : ignorer tous les sillages (échantillonnage de la mer nue)
 static var _next_id := 1
 
 
@@ -70,9 +59,10 @@ class ZBoat extends RefCounted:
 	var id := 0
 	var natural := false
 	var root: Node3D
-	var ribbon: MeshInstance3D
-	var rib_mesh := ArrayMesh.new()
-	var rib_mat: ShaderMaterial
+	var slot := -1               # place dans BoatWake
+	var trail := BoatWake.Trail.new()
+	var nose_c := 0.1            # assiette à laquelle le nez touche l'eau, lissée
+	var nose := 0.0              # nez dans l'eau (1) ou en l'air (0), lissé
 	# état
 	var p := Vector2.ZERO
 	var yaw := 0.0
@@ -116,22 +106,6 @@ class ZBoat extends RefCounted:
 	var sea_s := 0.0
 	var impact := 0.0            # force du dernier claquement (pour la gerbe)
 	var low_t := 0.0
-	# sillage : un point toutes les SPACING (px, pz, nx, nz, naissance, force)
-	var px := PackedFloat32Array()
-	var pz := PackedFloat32Array()
-	var nx := PackedFloat32Array()
-	var nz := PackedFloat32Array()
-	var tb := PackedFloat32Array()
-	var tk := PackedFloat32Array()
-	var c_off := PackedFloat32Array()
-	var c_sig := PackedFloat32Array()
-	var c_amp := PackedFloat32Array()
-	var cn := 0
-	var last_p := Vector2(INF, INF)
-	var bx0 := 0.0
-	var bx1 := 0.0
-	var bz0 := 0.0
-	var bz1 := 0.0
 	# sons
 	var snd: ZodiacSound
 	# embruns
@@ -139,6 +113,8 @@ class ZBoat extends RefCounted:
 	var em_drop: Array = []
 	var em_mist: GPUParticles3D
 	var burst: Array = []        # [nappes, gouttes, brume] à usage unique
+	var nose_burst: Array = []   # deux jeux de gerbes d'étrave, utilisés à tour de rôle
+	var nose_i := 0
 	var pivot_cache := Basis.IDENTITY
 
 
@@ -146,10 +122,6 @@ class ZBoat extends RefCounted:
 var main = null
 var boats: Array = []
 var _spawn_t := 12.0
-var _env_t := 0.0
-var _mat_ok := false
-var _noise: Texture2D = null
-var _wake_shader: Shader = null
 var _rng := RandomNumberGenerator.new()
 var _fx: Node3D = null            # fabrique de particules (SprayFX)
 var _enabled := true
@@ -160,24 +132,18 @@ var _shown := true
 func setup(m) -> void:
 	main = m
 	name = "ZodiacFleet"
-	_boats.clear()
-	_active = false
-	skip_id = -1
+	for i in range(BoatWake.FERRIES, BoatWake.SLOTS):
+		BoatWake.clear(i)
 	_rng.randomize()
 	if ResourceLoader.exists(RibPath):
 		_rib_script = load(RibPath)
-	if ResourceLoader.exists(WakeShader):
-		_wake_shader = load(WakeShader)
-	if ResourceLoader.exists(NoisePath):
-		_noise = load(NoisePath)
 	_fx = SprayScript.new()
 	add_child(_fx)
 
 
 func _exit_tree() -> void:
-	_boats.clear()
-	_active = false
-	skip_id = -1
+	for i in range(BoatWake.FERRIES, BoatWake.SLOTS):
+		BoatWake.clear(i)
 
 # --- API ----------------------------------------------------------------------------------------------------------------
 
@@ -211,86 +177,7 @@ func clear_all() -> void:
 	for b in boats:
 		_free_boat(b)
 	boats.clear()
-	_boats.clear()
-	_active = false
-
-
-# --- relief du sillage ----------------------------------------------------------------------------------------------
-
-## (hauteur, pente en x, pente en z) du sillage de tous les zodiacs au point (x, z). Appelé par WaveField.sample().
-static func bump(x: float, z: float) -> Vector3:
-	if skip_id == -2:
-		return Vector3.ZERO
-	var h := 0.0
-	var gx := 0.0
-	var gz := 0.0
-	for b in _boats:
-		if b.id == skip_id or b.cn == 0:
-			continue
-		if x < b.bx0 or x > b.bx1 or z < b.bz0 or z > b.bz1:
-			continue
-		for i in b.cn:
-			var sg: float = b.c_sig[i]
-			var off: float = b.c_off[i]
-			var px: float = b.px[i]
-			var pz: float = b.pz[i]
-			var dx0 := x - px
-			var dz0 := z - pz
-			var lim := off + 3.0 * sg
-			if dx0 * dx0 + dz0 * dz0 > lim * lim:
-				continue
-			var nx: float = b.nx[i]
-			var nz: float = b.nz[i]
-			var a: float = b.c_amp[i]
-			var s2 := sg * sg
-			for k in 2:
-				var s := 1.0 if k == 0 else -1.0
-				var dx := dx0 - s * nx * off
-				var dz := dz0 - s * nz * off
-				var d2 := dx * dx + dz * dz
-				if d2 < 9.0 * s2:
-					var g := a * exp(-d2 / (2.0 * s2))
-					h += g
-					gx -= g * dx / s2
-					gz -= g * dz / s2
-	return Vector3(h, gx, gz)
-
-static func is_active() -> bool:
-	return _active
-
-static func _off_at(age: float) -> float:
-	return OFF0 + OFF_V * age
-
-static func _sig_at(age: float) -> float:
-	return SIG0 + SIG_V * age
-
-func _refresh_cache(b: ZBoat, now: float) -> void:
-	var n := b.cn
-	if b.c_off.size() < MAX_PTS + 2:
-		b.c_off.resize(MAX_PTS + 2)
-		b.c_sig.resize(MAX_PTS + 2)
-		b.c_amp.resize(MAX_PTS + 2)
-	var x0 := 1.0e9
-	var x1 := -1.0e9
-	var z0 := 1.0e9
-	var z1 := -1.0e9
-	for i in n:
-		var age := maxf(now - b.tb[i], 0.0)
-		var off := _off_at(age)
-		var sg := _sig_at(age)
-		b.c_off[i] = off
-		b.c_sig[i] = sg
-		var h := H0 * wake_gain * b.tk[i] * exp(-age / DECAY) * smoothstep(0.12, 0.6, age)
-		b.c_amp[i] = h * SPACING / (sg * 2.5066)
-		var r := off + 3.0 * sg
-		x0 = minf(x0, b.px[i] - r)
-		x1 = maxf(x1, b.px[i] + r)
-		z0 = minf(z0, b.pz[i] - r)
-		z1 = maxf(z1, b.pz[i] + r)
-	b.bx0 = x0
-	b.bx1 = x1
-	b.bz0 = z0
-	b.bz1 = z1
+	_push_wake()
 
 
 # --- création / suppression -------------------------------------------------------------------------------------------
@@ -319,44 +206,43 @@ func _make_boat(pos: Vector2, yaw: float, natural: bool) -> ZBoat:
 	b.yaw = yaw
 	b.spd = CRUISE * 0.8 * speed_gain
 	b.phase = _rng.randf() * TAU
-	b.y = _sea_h(pos.x, pos.y, b.id) + SEA_RIDE
+	b.slot = _free_slot()
+	b.y = _sea_h(pos.x, pos.y, b.slot) + SEA_RIDE
 	b.hc_prev = b.y
 	_build_visual(b)
-	_build_ribbon(b)
 	_build_audio(b)
 	_build_spray(b)
 	boats.append(b)
-	_boats.append(b)
-	_active = true
 	b.obs = [Vector2.ZERO, Vector2.ZERO, b.obs_half, b.y + b.obs_top, "Zodiac percuté !"]
 	if main != null and main.get("props") != null:
 		main.props.dyn_obstacles.append(b.obs)
-	b.last_p = Vector2(INF, INF)
 	_apply_pose(b)
 	return b
 
 func _remove(b: ZBoat) -> void:
 	boats.erase(b)
-	_boats.erase(b)
-	_active = not _boats.is_empty()
 	_free_boat(b)
 
+func _free_slot() -> int:
+	for i in range(BoatWake.FERRIES, BoatWake.SLOTS):
+		if boats.all(func(o: ZBoat) -> bool: return o.slot != i):
+			return i
+	return BoatWake.SLOTS - 1
+
 func _free_boat(b: ZBoat) -> void:
+	BoatWake.clear(b.slot)
 	if main != null and main.get("props") != null:
 		main.props.dyn_obstacles.erase(b.obs)
 	if b.root != null and is_instance_valid(b.root):
 		b.root.queue_free()
-	if b.ribbon != null and is_instance_valid(b.ribbon):
-		b.ribbon.queue_free()
-	for e in b.burst:
+	for e in b.burst + b.nose_burst[0] + b.nose_burst[1]:
 		if is_instance_valid(e):
 			e.queue_free()
 
-func _sea_h(x: float, z: float, id: int) -> float:
-	var s := skip_id
-	skip_id = id
+func _sea_h(x: float, z: float, slot: int) -> float:
+	BoatWake.skip = slot
 	var h: float = main.waves.sample(x, z, main.time_s).x
-	skip_id = s
+	BoatWake.skip = -1
 	return h
 
 func _build_visual(b: ZBoat) -> void:
@@ -453,30 +339,6 @@ func _set_range(n: Node, far: float) -> void:
 	for c in n.get_children():
 		_set_range(c, far)
 
-func _build_ribbon(b: ZBoat) -> void:
-	var mi := MeshInstance3D.new()
-	mi.name = "Sillage%d" % b.id
-	mi.top_level = true
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.ignore_occlusion_culling = true
-	mi.mesh = b.rib_mesh
-	mi.extra_cull_margin = 60.0
-	var m := ShaderMaterial.new()
-	if _wake_shader != null:
-		m.shader = _wake_shader
-	if _noise != null:
-		m.set_shader_parameter("noise_tex", _noise)
-	m.render_priority = -50
-	var pa := PackedVector4Array()
-	pa.resize(64)
-	m.set_shader_parameter("pts", pa)
-	m.set_shader_parameter("cf", pa.duplicate())
-	m.set_shader_parameter("count", 0)
-	mi.material_override = m
-	add_child(mi)
-	b.ribbon = mi
-	b.rib_mat = m
-
 func _build_spray(b: ZBoat) -> void:
 	var fx = _fx
 	for s in [-1.0, 1.0]:
@@ -558,6 +420,24 @@ func _build_spray(b: ZBoat) -> void:
 		epm.direction = Vector3.UP
 		add_child(e)
 		b.burst.append(e)
+	# choc du nez : de chaque côté de l'étrave, une nappe basse et large, des gouttes, un peu de brume
+	for i in 2:
+		var jets: Array = []
+		for s in [-1.0, 1.0]:
+			for d: Array in [[34, 0.8, SprayScript.K_SHEET, 0.95, 3.0, 6.5, 0.75], [60, 0.8, SprayScript.K_DROP, 0.075, 3.5, 8.0, 1.0], [7, 1.3, SprayScript.K_MIST, 1.2, 1.2, 2.6, 0.5]]:
+				var e: GPUParticles3D = fx._make(d[0], d[1], d[2], d[3], true)
+				e.top_level = true
+				var npm := e.process_material as ParticleProcessMaterial
+				npm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+				npm.emission_box_extents = Vector3(0.12, 0.05, 0.7)
+				npm.direction = Vector3(s, d[6], -0.35)
+				npm.spread = 26.0
+				npm.initial_velocity_min = d[4]
+				npm.initial_velocity_max = d[5]
+				e.set_meta("side", s)
+				add_child(e)
+				jets.append(e)
+		b.nose_burst.append(jets)
 
 
 # --- audio ----------------------------------------------------------------------------------------------------------------
@@ -601,10 +481,6 @@ func _process(delta: float) -> void:
 	var now: float = main.time_s
 	var pl = main.player
 	var ppos := Vector2(pl.pos.x, pl.pos.z)
-	_env_t -= dt
-	if _env_t <= 0.0:
-		_env_t = 0.6
-		_sync_env()
 	SprayScript.sync_env(main.get("ocean"), dt)
 	# apparition naturelle : au large, hors de vue, seulement en mode libre
 	if mode == "free" and _enabled:
@@ -632,14 +508,13 @@ func _process(delta: float) -> void:
 		b.frame += 1
 		_steer(b, dt, ppos, pl)
 		_sim(b, dt, now)
-		_wake_emit(b, now)
-		_refresh_cache(b, now)
+		_wake(b, now)
 		_apply_pose(b)
-		_update_ribbon(b, now)
 		_update_fx(b, dt)
 		_update_audio(b, dt)
 	for b in to_remove:
 		_remove(b)
+	_push_wake()
 
 func _spawn_natural(ppos: Vector2) -> void:
 	for tries in 14:
@@ -670,29 +545,6 @@ func _lane_ok(from: Vector2, dir: Vector2, len: float, min_depth: float) -> bool
 		if not _water_ok(q, min_depth):
 			return false
 	return true
-
-func _sync_env() -> void:
-	var om = main.get("ocean")
-	if om == null:
-		return
-	var mat := om.get("mat") as ShaderMaterial
-	if mat == null:
-		return
-	var sss = mat.get_shader_parameter("sss_col")
-	var ins = mat.get_shader_parameter("inscatter")
-	var fc = mat.get_shader_parameter("foam_col")
-	var st = mat.get_shader_parameter("storm")
-	var storm := clampf(float(st) if st != null else 0.0, 0.0, 1.0)
-	var c_sss: Color = sss if sss is Color else Color(0.08, 0.3, 0.26)
-	var c_ins: Color = ins if ins is Color else Color(0.03, 0.2, 0.27)
-	var c_foam: Color = fc if fc is Color else Color(0.86, 0.89, 0.88)
-	var wc := Color(c_sss.r * 1.2 + c_ins.r * 0.9 + 0.03, c_sss.g * 1.2 + c_ins.g * 0.9 + 0.03, c_sss.b * 1.2 + c_ins.b * 0.9 + 0.03)
-	var foam := Color(maxf(c_foam.r, 0.86), maxf(c_foam.g, 0.88), maxf(c_foam.b, 0.89)).lerp(Color(0.74, 0.77, 0.79), storm * 0.4)
-	for b in boats:
-		b.rib_mat.set_shader_parameter("water_col", Vector3(wc.r, wc.g, wc.b))
-		b.rib_mat.set_shader_parameter("foam_col", Vector3(foam.r, foam.g, foam.b))
-		b.rib_mat.set_shader_parameter("sky_k", 1.0 - 0.5 * storm)
-
 
 # --- pilotage automatique -----------------------------------------------------------------------------------------------
 
@@ -779,10 +631,9 @@ func _depth_at(q: Vector2) -> float:
 func _sample(b: ZBoat, lz: float, now: float) -> Vector4:
 	var s := Vector2(-sin(b.yaw), -cos(b.yaw))
 	var q := b.p + s * (-lz)
-	var sv := skip_id
-	skip_id = b.id
+	BoatWake.skip = b.slot
 	var r: Vector4 = main.waves.sample(q.x, q.y, now)
-	skip_id = sv
+	BoatWake.skip = -1
 	return r
 
 func _sim(b: ZBoat, dt: float, now: float) -> void:
@@ -855,27 +706,10 @@ func _sim(b: ZBoat, dt: float, now: float) -> void:
 			force = maxf(force, clampf(b.air_t * 1.2, 0.25, 1.0))
 		b.slap_cd = 0.18
 		b.impact = force
-		b.thv += 1.3 * force            # arrière d'abord : le nez se lève
+		b.thv += 0.8 * force            # arrière d'abord : le nez se lève
 		_slap(b, force, force > 0.55)
 		_burst(b, force)
-	# --- tangage : oscillateur (≈1,3 Hz) autour d'un assiette de planing qui suit la pente des vagues
-	var th_t := lerpf(0.05, 0.15, plane) + 0.55 * atan(slope_f) * (1.0 if not b.air else 0.35)
-	if b.air:
-		th_t = 0.11 + clampf(-b.vy * 0.045, -0.12, 0.18)
-	th_t = clampf(th_t, 0.02, 0.32)
-	var w2 := 64.0
-	b.thv += (w2 * (th_t - b.th) - 2.0 * 0.42 * sqrt(w2) * b.thv) * dt
-	b.th += b.thv * dt
-	# nez qui retombe trop bas : il tape l'eau et rebondit
-	if b.th < 0.03 and b.thv < -0.5 and not b.air and b.spd > 5.0 and b.slap_cd <= 0.0:
-		var fb := clampf(-b.thv / 2.2, 0.2, 1.0)
-		b.thv = 1.3 + 0.8 * fb
-		b.th = 0.03
-		b.slap_cd = 0.22
-		b.impact = fb
-		_slap(b, fb * 0.85, false)
-		_burst(b, fb * 0.6)
-	b.th = clampf(b.th, -0.12, 0.45)
+	_nose(b, dt, slope_f, maxf(b.y - level, 0.0), plane)
 	# --- roulis : pente latérale + inclinaison dans les virages + bascule des vagues
 	var lean := clampf(b.yaw_rate * b.spd * 0.034, -0.32, 0.32)
 	var rt := -atan(slope_r) * 0.8 + lean * plane
@@ -887,9 +721,38 @@ func _sim(b: ZBoat, dt: float, now: float) -> void:
 	var rpm_t := 0.3 + 0.55 * plane + (0.35 if b.air else 0.0) + 0.04 * sin(now * 5.0 + b.phase)
 	b.rpm = lerpf(b.rpm, rpm_t, clampf(dt * (6.0 if b.air else 2.5), 0.0, 1.0))
 
+## Tangage : le nez est une balle qui rebondit. En l'air il retombe (NOSE_G) ; quand il touche l'eau il tape, fait sa gerbe et
+## repart vers le haut, d'autant plus fort qu'il tombait vite ou que la vague montait. À basse vitesse il flotte simplement.
+func _nose(b: ZBoat, dt: float, slope_f: float, up: float, plane: float) -> void:
+	# assiette pour laquelle l'étrave touche l'eau (plus basse quand toute la coque a décollé)
+	var c := clampf(NOSE_REST * lerpf(0.5, 1.0, plane) + 0.7 * atan(slope_f), -0.08, 0.3) - minf(up, 0.6) / (NOSE_PIVOT - Z_BOW)
+	var before := b.nose_c
+	b.nose_c = lerpf(b.nose_c, c, 1.0 - exp(-dt / 0.07))
+	var rate := clampf((b.nose_c - before) / maxf(dt, 0.001), -1.5, 1.5)
+	b.thv -= NOSE_G * dt
+	b.th += b.thv * dt
+	if b.th <= b.nose_c:
+		var hit := maxf(rate - b.thv, 0.0)
+		b.th = b.nose_c
+		b.thv = rate
+		if plane > 0.25 and hit > 0.25:
+			b.thv = minf((_rng.randf_range(NOSE_KICK.x, NOSE_KICK.y) + 0.3 * hit) * plane + maxf(rate, 0.0) * 0.4, 1.9)
+			var force := clampf(hit / 2.0, 0.0, 1.0) * plane
+			_nose_splash(b, force)
+			if force > 0.3 and b.slap_cd <= 0.0:
+				b.slap_cd = 0.22
+				b.impact = force
+				_slap(b, force * 0.75, false)
+	if b.th > 0.42:
+		b.th = 0.42
+		b.thv = minf(b.thv, 0.0)
+	b.nose = lerpf(b.nose, 1.0 if b.th < b.nose_c + 0.06 else 0.0, 1.0 - exp(-dt * 14.0))
+
 func _apply_pose(b: ZBoat) -> void:
 	var bas := Basis(Vector3.UP, b.yaw) * Basis(Vector3.RIGHT, b.th) * Basis(Vector3.BACK, b.roll)
-	b.root.global_transform = Transform3D(bas, Vector3(b.p.x, b.y, b.p.y))
+	# la coque se cabre autour de son arrière : sans ça, nez en l'air, le moteur coulerait
+	var lift := NOSE_PIVOT * (sin(b.th) - sin(NOSE_REST + 0.04))
+	b.root.global_transform = Transform3D(bas, Vector3(b.p.x, b.y + maxf(lift, 0.0), b.p.y))
 	if b.obs.size() >= 4:
 		var f := Vector2(-sin(b.yaw), -cos(b.yaw)) * b.obs_hl
 		b.obs[0] = b.p - f
@@ -897,178 +760,20 @@ func _apply_pose(b: ZBoat) -> void:
 		b.obs[3] = b.y + b.obs_top
 
 
-# --- sillage ---------------------------------------------------------------------------------------------------------------
+# --- eau repoussée --------------------------------------------------------------------------------------------------------
 
-func _wake_emit(b: ZBoat, now: float) -> void:
-	# retirer les points trop vieux
-	while b.cn > 0 and now - b.tb[0] > LIFE:
-		b.px.remove_at(0)
-		b.pz.remove_at(0)
-		b.nx.remove_at(0)
-		b.nz.remove_at(0)
-		b.tb.remove_at(0)
-		b.tk.remove_at(0)
-		b.cn -= 1
-	var back := Vector2(sin(b.yaw), cos(b.yaw))
-	var stern := b.p + back * 2.0
-	if b.spd < 2.0:
-		return
-	if b.last_p.x == INF or stern.distance_to(b.last_p) >= SPACING:
-		var k := clampf(pow(b.spd / CRUISE, 1.4), 0.25, 1.2)
-		if b.air:
-			k *= 0.4
-		b.last_p = stern
-		b.px.append(stern.x)
-		b.pz.append(stern.y)
-		b.nx.append(cos(b.yaw))
-		b.nz.append(-sin(b.yaw))
-		b.tb.append(now)
-		b.tk.append(k)
-		b.cn += 1
-		while b.cn > MAX_PTS:
-			b.px.remove_at(0)
-			b.pz.remove_at(0)
-			b.nx.remove_at(0)
-			b.nz.remove_at(0)
-			b.tb.remove_at(0)
-			b.tk.remove_at(0)
-			b.cn -= 1
+func _wake(b: ZBoat, now: float) -> void:
+	var f := Vector2(-sin(b.yaw), -cos(b.yaw))
+	var bow := b.p + f * 1.2
+	var v := clampf((b.spd - 2.0) / (CRUISE - 2.0), 0.0, 1.0)
+	# coque ou nez en l'air : moins d'eau déplacée, le sillage sort par paquets
+	var k := v * (0.45 + 0.55 * b.wet) * b.hb
+	b.trail.add(1, bow, now, k)
+	BoatWake.set_boat(b.slot, b.trail, bow, f, now, k, v * b.wet * (0.3 + 0.9 * b.nose))
 
-func _update_ribbon(b: ZBoat, now: float) -> void:
-	if b.rib_mat == null:
-		return
-	var every := 3 if b.lod == 0 else (5 if b.lod == 1 else 9)
-	if (b.frame + b.id) % every != 0:
-		return
-	b.ribbon.visible = b.cn >= 1
-	if b.cn < 1:
-		return
-	# uniformes : les mêmes gaussiennes que bump()
-	var pa := PackedVector4Array()
-	var ca := PackedVector4Array()
-	pa.resize(64)
-	ca.resize(64)
-	for i in b.cn:
-		pa[i] = Vector4(b.px[i], b.pz[i], b.nx[i], b.nz[i])
-		ca[i] = Vector4(b.c_off[i], b.c_sig[i], b.c_amp[i], 0.0)
-	b.rib_mat.set_shader_parameter("pts", pa)
-	b.rib_mat.set_shader_parameter("cf", ca)
-	b.rib_mat.set_shader_parameter("count", b.cn)
-	b.rib_mat.set_shader_parameter("t", now)
-	# maillage : 3 rangées de coque (étrave, milieu, quart arrière : l'eau repoussée le long des boudins), la poupe, puis une
-	# rangée par point du sillage ; K colonnes
-	var K := 13
-	var HN := 3
-	var rows := b.cn + HN + 1
-	var back := Vector2(sin(b.yaw), cos(b.yaw))
-	var cxs := PackedFloat32Array()
-	var czs := PackedFloat32Array()
-	var rxs := PackedFloat32Array()
-	var rzs := PackedFloat32Array()
-	var ags := PackedFloat32Array()
-	var sts := PackedFloat32Array()
-	var hws := PackedFloat32Array()
-	cxs.resize(rows)
-	czs.resize(rows)
-	rxs.resize(rows)
-	rzs.resize(rows)
-	ags.resize(rows)
-	sts.resize(rows)
-	hws.resize(rows)
-	var spd_k := clampf(pow(b.spd / CRUISE, 1.2), 0.3, 1.1)
-	var rgt := Vector2(cos(b.yaw), -sin(b.yaw))
-	var hz := [-2.6, -0.8, 0.9, 2.0]          # position le long de la coque (z local, + vers l'arrière)
-	var hw_head := [1.8, 2.6, 3.0, 3.0]
-	var st_head := [0.75, 0.95, 1.0, 1.0]
-	for r in HN + 1:
-		var q: Vector2 = b.p + back * float(hz[r])
-		cxs[r] = q.x
-		czs[r] = q.y
-		rxs[r] = rgt.x
-		rzs[r] = rgt.y
-		ags[r] = 0.0
-		sts[r] = float(st_head[r]) * spd_k
-		hws[r] = float(hw_head[r])
-	for r in range(HN + 1, rows):
-		var i := b.cn - (r - HN)
-		cxs[r] = b.px[i]
-		czs[r] = b.pz[i]
-		rxs[r] = b.nx[i]
-		rzs[r] = b.nz[i]
-		var age := maxf(now - b.tb[i], 0.0)
-		ags[r] = age
-		sts[r] = clampf(b.tk[i] * 1.05 * exp(-age / 3.4) - 0.04, 0.0, 1.0)
-		hws[r] = _off_at(age) + 2.6 * _sig_at(age) + 0.6
-	# mer nue (sans sillage) : un échantillon toutes les `step` rangées, interpolé entre deux
-	var step := 5 if b.lod == 0 else 8
-	var hs := PackedFloat32Array()
-	var gxs := PackedFloat32Array()
-	var gzs := PackedFloat32Array()
-	hs.resize(rows)
-	gxs.resize(rows)
-	gzs.resize(rows)
-	var sv := skip_id
-	skip_id = -2
-	var samp: Array = []
-	for r in rows:
-		if r == 0 or r == HN or (r > HN and (r - HN) % step == 0) or r == rows - 1:
-			var sm: Vector4 = main.waves.sample(cxs[r], czs[r], now)
-			hs[r] = sm.x
-			gxs[r] = sm.y
-			gzs[r] = sm.z
-			samp.append(r)
-	skip_id = sv
-	for k in range(samp.size() - 1):
-		var r0: int = samp[k]
-		var r1: int = samp[k + 1]
-		for r in range(r0 + 1, r1):
-			var f := float(r - r0) / float(r1 - r0)
-			hs[r] = lerpf(hs[r0], hs[r1], f)
-			gxs[r] = lerpf(gxs[r0], gxs[r1], f)
-			gzs[r] = lerpf(gzs[r0], gzs[r1], f)
-	var verts := PackedVector3Array()
-	var cols := PackedColorArray()
-	var uvs := PackedVector2Array()
-	var nrm := PackedVector3Array()
-	var idx := PackedInt32Array()
-	verts.resize(rows * K)
-	cols.resize(rows * K)
-	uvs.resize(rows * K)
-	nrm.resize(rows * K)
-	for r in rows:
-		var age := ags[r]
-		var off := _off_at(age)
-		var hw := hws[r]
-		var arm_u := off / hw
-		var age01 := clampf(age / LIFE, 0.0, 1.0)
-		for j in K:
-			var u := -1.0 + 2.0 * float(j) / float(K - 1)
-			var x := cxs[r] + rxs[r] * u * hw
-			var z := czs[r] + rzs[r] * u * hw
-			var vi := r * K + j
-			verts[vi] = Vector3(x, hs[r] + gxs[r] * (x - cxs[r]) + gzs[r] * (z - czs[r]), z)
-			cols[vi] = Color(age01, arm_u, sts[r], clampf(hw / 48.0, 0.0, 1.0))
-			uvs[vi] = Vector2(u, age01)
-			nrm[vi] = Vector3.UP
-	for r in rows - 1:
-		for j in K - 1:
-			var a := r * K + j
-			idx.append(a)
-			idx.append(a + 1)
-			idx.append(a + K)
-			idx.append(a + 1)
-			idx.append(a + K + 1)
-			idx.append(a + K)
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_NORMAL] = nrm
-	arr[Mesh.ARRAY_COLOR] = cols
-	arr[Mesh.ARRAY_TEX_UV] = uvs
-	arr[Mesh.ARRAY_INDEX] = idx
-	b.rib_mesh.clear_surfaces()
-	b.rib_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-
+func _push_wake() -> void:
+	if main != null and main.get("ocean") != null:
+		BoatWake.push(main.ocean.mat)
 
 # --- embruns et sons ------------------------------------------------------------------------------------------------------
 
@@ -1119,6 +824,19 @@ func _burst(b: ZBoat, force: float) -> void:
 		e.amount_ratio = clampf(0.35 + 0.65 * force, 0.2, 1.0)
 		e.restart()
 		e.emitting = true
+
+## Gerbe du nez qui tape l'eau : deux jeux à tour de rôle, pour ne pas couper la précédente.
+func _nose_splash(b: ZBoat, force: float) -> void:
+	if b.lod >= 2 or force < 0.12:
+		return
+	var f := Vector3(-sin(b.yaw), 0.0, -cos(b.yaw))
+	var bas := Basis.looking_at(f, Vector3.UP)
+	b.nose_i = 1 - b.nose_i
+	for e: GPUParticles3D in b.nose_burst[b.nose_i]:
+		var side: float = e.get_meta("side")
+		e.global_transform = Transform3D(bas, Vector3(b.p.x, b.sea_b + 0.05, b.p.y) + f * 1.5 + bas.x * side * 0.5 * b.hb)
+		e.amount_ratio = clampf(0.3 + 0.8 * force, 0.2, 1.0)
+		e.restart()
 
 func _update_audio(b: ZBoat, dt: float) -> void:
 	if b.snd == null:

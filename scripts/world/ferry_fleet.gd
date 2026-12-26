@@ -7,12 +7,14 @@ extends Node3D
 ##    déroute pour passer à côté de lui, puis reprend son service.
 ##  - Le ferry ne vise jamais le joueur : il passe à PASS_SIDE m, corne et ralentit si quelqu'un traîne devant l'étrave.
 ##    La coque est un obstacle mobile (Props.dyn_obstacles).
-##  - Sillage : deux vagues en V et l'eau blanche des hélices, dessinées par ocean.gdshader (ferry_wake) et ressenties par
-##    la planche (WaveField.sample -> bump) avec les mêmes formules : on peut sauter dessus.
+##  - Eau repoussée (26 déc., remi) : gros bourrelet blanc devant l'étrave, deux vagues de 2 m en V qui servent de rampes,
+##    remous des hélices : boat_wake.gd (relief et écume dans la mer), gerbes et brume d'étrave ici.
 ## Rien en course, au menu ni sur les autres maps. Créé par main (preload, sans class_name).
 
 const Model := preload("res://scripts/world/ferry_model.gd")
 const Route := preload("res://scripts/world/ferry_route.gd")
+const BoatWake := preload("res://scripts/world/boat_wake.gd")
+const Spray := preload("res://scripts/player/spray_fx.gd")
 const HORN := "res://assets/sounds/horn_long.ogg"
 
 const COUNT := 2
@@ -26,14 +28,8 @@ const PASS_MAX := 700.0          # m : écart accepté quand le joueur est dans 
 const REPLAN := 14.0             # s entre deux corrections de route vers le joueur
 const FIRST_DIST := Vector2(380.0, 900.0)   # distance du premier ferry au début d'une session
 
-# --- sillage : constantes identiques à ferry_wake() dans ocean.gdshader -------------------------------------------------
-const WK_N := 16                 # points par ferry, le premier est l'étrave
-const WK_STEP := 14.0            # m entre deux points
-const WK_LIFE := 23.0            # s
-const WK_H := 0.85               # m : hauteur des vagues d'étrave
-static var active := false
-static var _pts: Array[PackedVector4Array] = []    # x, z, âge, force
-static var _box: Array[Rect2] = []
+const BOW := 21.0                # m : étrave à la flottaison, devant le centre
+const FX_FAR := 420.0            # m : portée des gerbes d'étrave
 
 class Ferry extends RefCounted:
 	var id := 0
@@ -48,7 +44,11 @@ class Ferry extends RefCounted:
 	var path := PackedVector2Array()
 	var k := 0
 	var dest := Vector2.ZERO
-	var trail: Array[Vector4] = []   # x, z, instant, force ; le plus récent en premier
+	var trail := BoatWake.Trail.new()
+	var dip := 0.0                   # m : enfoncement de l'étrave dans la houle
+	var burst_cd := 0.0
+	var jets: Array[GPUParticles3D] = []     # gerbes continues de l'étrave
+	var bursts: Array[GPUParticles3D] = []   # paquet d'eau quand l'étrave plonge
 	var obs: Array = []
 	var horn_cd := 0.0
 	var blocked := 0.0
@@ -71,12 +71,13 @@ var _pass_len := 0.0             # m : longueur de route jusqu'à ce point
 var _pass_dist := 0.0            # m : distance de passage prévue
 var _on := false
 var _frame := 0
+var _fx: Node3D                  # fabrique de particules (SprayFX)
 static var _engine_wav: AudioStreamWAV
 
 func setup(p_main: Node) -> void:
 	main = p_main
 	name = "Ferries"
-	active = false
+	BoatWake.clear_all()
 	visible = false
 	if not Terrain.is_bretagne():
 		return
@@ -89,11 +90,14 @@ func setup(p_main: Node) -> void:
 	if route.stops.size() < 2:
 		push_warning("Ferries : pas assez d'escales navigables")
 		return
+	_fx = Spray.new()
+	add_child(_fx)
 	for i in COUNT:
 		ferries.append(_make(i))
 
 func _exit_tree() -> void:
-	active = false
+	for i in COUNT:
+		BoatWake.clear(i)
 
 func _make(i: int) -> Ferry:
 	var f := Ferry.new()
@@ -109,7 +113,37 @@ func _make(i: int) -> Ferry:
 	f.horn.position = Vector3(0.0, 11.0, -5.0)
 	f.root.add_child(f.horn)
 	SoundTune.attach(f.horn, "ferry_horn")
+	_make_spray(f)
 	return f
+
+## Eau arrachée par l'étrave : de chaque côté, nappes, gouttes et brume. Proue vers -Z.
+func _make_spray(f: Ferry) -> void:
+	for s: float in [-1.0, 1.0]:
+		# [nombre, durée, genre, taille, vitesse mini, maxi, montée]
+		for d: Array in [[150, 1.1, Spray.K_SHEET, 0.6, 3.0, 7.0, 0.95], [110, 1.2, Spray.K_DROP, 0.13, 4.0, 8.5, 1.2], [64, 2.0, Spray.K_MIST, 2.6, 2.0, 4.5, 0.75]]:
+			var e := _emitter(d, s, false)
+			e.position = Vector3(s * 1.5, 0.9, -BOW + 2.2)
+			f.root.add_child(e)
+			f.jets.append(e)
+		for d: Array in [[170, 1.6, Spray.K_SHEET, 0.8, 5.0, 11.0, 1.3], [150, 1.7, Spray.K_DROP, 0.16, 6.0, 12.5, 1.5], [60, 2.6, Spray.K_MIST, 3.8, 3.0, 7.5, 1.0]]:
+			var e := _emitter(d, s, true)
+			e.position = Vector3(s * 1.2, 1.0, -BOW + 1.2)
+			f.root.add_child(e)
+			f.bursts.append(e)
+
+func _emitter(d: Array, s: float, once: bool) -> GPUParticles3D:
+	var e: GPUParticles3D = _fx._make(d[0], d[1], d[2], d[3], once)
+	e.visibility_aabb = AABB(Vector3(-26, -6, -26), Vector3(52, 26, 52))
+	var pm := e.process_material as ParticleProcessMaterial
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(0.5, 0.35, 2.4)
+	pm.direction = Vector3(s, d[6], -0.25)
+	pm.spread = 24.0
+	if d[2] == Spray.K_MIST:
+		pm.color_ramp = Spray._ramp(1.0)   # brume d'un gros bateau : visible de loin
+	pm.initial_velocity_min = d[4]
+	pm.initial_velocity_max = d[5]
+	return e
 
 func _sound(st: AudioStream, unit: float, db: float, far: float) -> AudioStreamPlayer3D:
 	var a := AudioStreamPlayer3D.new()
@@ -147,11 +181,13 @@ func tick(dt: float) -> void:
 	_frame += 1
 	var pp := _player()
 	_meet(pp, dt)
+	var cam := get_viewport().get_camera_3d()
 	for f in ferries:
 		_steer(f, pp, dt)
 		_float(f, pp, dt)
-		_trail(f)
-	_push_wake()
+		_wake(f)
+		_spray(f, cam, dt)
+	BoatWake.push(main.ocean.mat)
 
 func _player() -> Vector2:
 	return Vector2(main.player.pos.x, main.player.pos.z)
@@ -159,7 +195,6 @@ func _player() -> Vector2:
 func _set_on(on: bool) -> void:
 	_on = on
 	visible = on
-	active = on
 	for f in ferries:
 		if on:
 			main.props.dyn_obstacles.append(f.obs)
@@ -168,8 +203,11 @@ func _set_on(on: bool) -> void:
 			main.props.dyn_obstacles.erase(f.obs)
 			f.engine.stop()
 			f.horn.stop()
+			BoatWake.clear(f.id)
+			for e in f.jets + f.bursts:
+				e.emitting = false
 	if not on:
-		_push_wake()
+		BoatWake.push(main.ocean.mat)
 		return
 	# début de session : un ferry déjà en vue qui vient vers le joueur, l'autre en service ailleurs
 	_meet_t = 0.0
@@ -192,7 +230,8 @@ func _place(f: Ferry, path: PackedVector2Array, dest: Vector2) -> void:
 	f.pitch = 0.0
 	f.roll = 0.0
 	f.blocked = 0.0
-	f.trail.clear()
+	f.trail.pts.clear()
+	f.dip = 0.0
 	_pose(f)
 
 func _place_at_stop(f: Ferry) -> void:
@@ -370,15 +409,16 @@ func _float(f: Ferry, pp: Vector2, dt: float) -> void:
 		var fw := f.fwd()
 		var rt := Vector2(-fw.y, fw.x)
 		var t: float = main.time_s
-		active = false            # la mer nue, sans le sillage des ferries
+		BoatWake.skip = BoatWake.SEA_ONLY
 		var bow := _sea(f.p + fw * 15.0, t)
 		var stern := _sea(f.p - fw * 15.0, t)
 		var pt := _sea(f.p - rt * 4.0, t)
 		var sb := _sea(f.p + rt * 4.0, t)
-		active = true
+		BoatWake.skip = -1
 		var a := 1.0 - exp(-h * 0.9)
 		f.y = lerpf(f.y, (bow + stern + pt + sb) * 0.25 * 0.6, a)
 		f.pitch = lerpf(f.pitch, clampf((bow - stern) / 30.0, -0.05, 0.05), a)
+		f.dip = lerpf(f.dip, bow - f.y - f.pitch * 15.0, 1.0 - exp(-h * 4.0))
 		f.roll = lerpf(f.roll, clampf((sb - pt) / 8.0 * 0.35 - f.rate * 0.35, -0.07, 0.07), a)
 	_pose(f)
 
@@ -392,85 +432,30 @@ func _pose(f: Ferry) -> void:
 	f.obs[1] = f.p + ax
 	f.obs[3] = f.y + Model.TOP
 
-# --- sillage --------------------------------------------------------------------------------------------------------------
+# --- eau repoussée --------------------------------------------------------------------------------------------------------
 
-func _trail(f: Ferry) -> void:
-	var bow := f.p + f.fwd() * (Model.L * 0.5 - 2.0)
+func _wake(f: Ferry) -> void:
+	var fw := f.fwd()
+	var bow := f.p + fw * BOW
+	var k := clampf(f.spd / CRUISE, 0.0, 1.0)
 	var now: float = main.time_s
-	if f.trail.is_empty() or bow.distance_to(Vector2(f.trail[0].x, f.trail[0].y)) >= WK_STEP:
-		f.trail.push_front(Vector4(bow.x, bow.y, now, clampf(f.spd / CRUISE, 0.0, 1.0)))
-	while f.trail.size() > WK_N - 1 or (not f.trail.is_empty() and now - f.trail[-1].z > WK_LIFE):
-		f.trail.pop_back()
+	f.trail.add(0, bow, now, k)
+	# l'étrave qui plonge dans la houle pousse plus d'eau, celle qui déjauge en pousse moins
+	BoatWake.set_boat(f.id, f.trail, bow, fw, now, k, k * k * clampf(1.0 + f.dip * 0.5, 0.65, 1.4))
 
-func _push_wake() -> void:
-	_pts.clear()
-	_box.clear()
-	var all := PackedVector4Array()
-	all.resize(COUNT * WK_N)
-	var boxes := PackedVector4Array()
-	boxes.resize(COUNT)
-	var ns := Vector2i.ZERO
-	var now: float = main.time_s
-	for i in ferries.size() if _on else 0:
-		var f := ferries[i]
-		var bow := f.p + f.fwd() * (Model.L * 0.5 - 2.0)
-		var a := PackedVector4Array([Vector4(bow.x, bow.y, 0.0, clampf(f.spd / CRUISE, 0.0, 1.0))])
-		var r := Rect2(bow, Vector2.ZERO)
-		for q in f.trail:
-			a.append(Vector4(q.x, q.y, now - q.z, q.w))
-			r = r.expand(Vector2(q.x, q.y))
-		r = r.grow(wake_off(WK_LIFE) + 12.0)
-		_pts.append(a)
-		_box.append(r)
-		for k in a.size():
-			all[i * WK_N + k] = a[k]
-		boxes[i] = Vector4(r.position.x, r.position.y, r.end.x, r.end.y)
-		ns[i] = a.size()
-	var m: ShaderMaterial = main.ocean.mat
-	m.set_shader_parameter("ferry_pts", all)
-	m.set_shader_parameter("ferry_box", boxes)
-	m.set_shader_parameter("ferry_n", ns)
-
-static func wake_off(age: float) -> float:
-	return 5.4 * (1.0 - exp(-age * 1.5)) + 2.1 * age
-
-## (hauteur, pente en x, pente en z) du sillage des ferries au point (x, z). Appelé par WaveField.sample().
-static func bump(x: float, z: float) -> Vector3:
-	var out := Vector3.ZERO
-	var p := Vector2(x, z)
-	for i in _pts.size():
-		if not _box[i].has_point(p):
-			continue
-		var a := _pts[i]
-		var bd := INF
-		var bc := Vector2.ZERO
-		var age := 0.0
-		var k := 0.0
-		for j in a.size() - 1:
-			var q := Vector2(a[j].x, a[j].y)
-			var s := Vector2(a[j + 1].x, a[j + 1].y) - q
-			var t := clampf((p - q).dot(s) / maxf(s.length_squared(), 0.01), 0.0, 1.0)
-			var c := q + s * t
-			var d := p.distance_squared_to(c)
-			if d < bd:
-				bd = d
-				bc = c
-				age = lerpf(a[j].z, a[j + 1].z, t)
-				k = lerpf(a[j].w, a[j + 1].w, t)
-		if bd == INF:
-			continue
-		var dist := sqrt(bd)
-		var sg := 1.2 + 0.13 * age
-		var u := (dist - wake_off(age)) / sg
-		if absf(u) > 3.0:
-			continue
-		var h := WK_H * k * smoothstep(0.1, 1.4, age) * exp(-age / 9.0) * (1.0 - smoothstep(0.7, 1.0, age / WK_LIFE)) * exp(-0.5 * u * u)
-		out.x += h
-		if dist > 0.01:
-			var g := (p - bc) / dist * (-h * u / sg)
-			out.y += g.x
-			out.z += g.y
-	return out
+func _spray(f: Ferry, cam: Camera3D, dt: float) -> void:
+	var k := clampf(f.spd / CRUISE, 0.0, 1.0)
+	var on := cam != null and k > 0.35 and Settings.fx() and Vector2(cam.global_position.x, cam.global_position.z).distance_to(f.p) < FX_FAR
+	for e in f.jets:
+		e.emitting = on
+		e.amount_ratio = clampf(k * (0.75 + f.dip * 0.5), 0.2, 1.0)
+	f.burst_cd -= dt
+	if on and f.burst_cd <= 0.0 and f.dip > 0.12:
+		var force := clampf(0.45 + f.dip * 0.6, 0.0, 1.0) * k
+		f.burst_cd = _rng.randf_range(2.6, 4.4)
+		for e in f.bursts:
+			e.amount_ratio = force
+			e.restart()
 
 # --- son --------------------------------------------------------------------------------------------------------------------
 
