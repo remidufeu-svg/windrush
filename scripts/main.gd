@@ -17,6 +17,7 @@ var props: Props
 var zodiacs: ZodiacFleet   # zodiacs_a : zodiacs qui planent (menu debug + patrouilles)
 var reefs: Array = Terrain.reefs()   # Vector4(x, z, rayon, profondeur du plateau) ; vide sur Dakala
 var ocean: Ocean
+var sargasses: Node3D     # amas d'algues flottantes (scripts/world/sargassum.gd)
 var sky: SkyEnv
 var hud: Hud
 var menu: GameMenu
@@ -429,6 +430,9 @@ func _build() -> void:
 	race = Race.new()
 	add_child(race)
 	race.setup(self)
+	sargasses = load("res://scripts/world/sargassum.gd").new()
+	add_child(sargasses)
+	sargasses.setup(self)
 	race.message.connect(_on_notify)
 	race.sound.connect(_on_sound)
 	challenge = StormChallenge.new()
@@ -2689,6 +2693,7 @@ func _process(delta: float) -> void:
 			crowd.tick(dt)
 			PerfLog.e("crowd")
 			netgame.frame(dt)
+			sargasses.update(dt)
 			if mode == "race":
 				race.update(dt, player.pos)
 				if race.phase == "finished":

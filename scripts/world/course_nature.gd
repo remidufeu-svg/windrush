@@ -1,38 +1,33 @@
 extends Node3D
 ## Obstacles naturels d'une manche de tournoi (remi 26 déc.) : têtes de roche, aiguilles, îlot rocheux,
-## champ de goémon, bois flotté. Posés sur la route entre deux bouées, loin des bouées et des lignes ;
+## amas de sargasses, bois flotté. Posés sur la route entre deux bouées, loin des bouées et des lignes ;
 ## la liste change avec le lieu (Terrain.PG_BRETAGNE.MANCHES). Roche et troncs arrêtent la planche,
-## le goémon accroche l'aileron et la ralentit. On passe toujours à côté.
+## les sargasses accrochent l'aileron et la ralentissent. On passe toujours à côté.
 ## Créé par race.gd (preload, pas de class_name) ; les IA les contournent avec detour().
 
 const BeaconRocks := preload("res://scripts/world/beacon_rocks.gd")
 const NAMES := {"tetes": "têtes de roche", "aiguilles": "aiguilles de granit", "ilot": "îlot rocheux",
-	"goemon": "champ de goémon", "bois": "bois flotté"}
+	"goemon": "amas de sargasses", "bois": "bois flotté"}
 ## Rayon de chaque groupe (m) : ce que les IA contournent, et ce que montre la mini-carte.
-const RADIUS := {"tetes": 9.0, "aiguilles": 10.0, "ilot": 12.0, "goemon": 13.0, "bois": 9.0}
+const RADIUS := {"tetes": 9.0, "aiguilles": 10.0, "ilot": 12.0, "goemon": 17.0, "bois": 9.0}
 const SCANS := ["namaqualand_boulder_04", "namaqualand_boulder_03", "namaqualand_boulder_06", "namaqualand_boulder_05"]
 const SINK := 3.0             # m de roche sous l'eau
 const CLEAR_BUOY := 60.0      # du bord du groupe à la bouée : le jibe reste libre
 const CLEAR_LINE := 32.0      # du bord du groupe aux lignes de départ et d'arrivée
 const GAP := 26.0             # entre deux groupes
 const MAX_GROUPS := 7
-const KELP_V := 4.5           # m/s : le goémon ne freine plus en dessous
-const KELP_K := 0.55          # freinage dans le goémon (1/s)
 
 var main = null
 var groups: Array = []        # {kind, c: Vector2, r}
 var _obs: Array = []          # entrées de Props.dyn_obstacles posées ici
 var _foam: Array = []         # Vector4 pour rock_surf
 var _float: Array = []        # nœuds qui suivent la mer : {n, p, yaw, lift, up, obs}
-var _in_kelp := false
 var _rng := RandomNumberGenerator.new()
 
 static var _rock_mat := {}
 static var _rock_mesh := {}
 static var _log_mesh: Array = []
-static var _raft_mesh: Array = []
 static var _bark: StandardMaterial3D
-static var _weed: StandardMaterial3D
 
 
 ## Pose les groupes de la manche. `race` : parcours déjà placé ; `kinds` : obstacles du lieu.
@@ -74,7 +69,9 @@ func clear() -> void:
 	_obs = []
 	_foam = []
 	_float = []
-	_in_kelp = false
+	var weed = main.get("sargasses") if main != null else null
+	if weed != null:
+		weed.clear_groups()
 
 
 ## Emplacements : un groupe sur la route de chaque bord, puis quelques-uns en bordure.
@@ -134,7 +131,7 @@ func _free(race: Race, c: Vector2, r: float, placed: Array) -> bool:
 const LOOK := 80.0            # m : distance à laquelle on commence à s'écarter
 const MARGIN := 7.0           # m d'eau gardés entre la planche et le groupe
 
-## But corrigé pour passer à côté du premier groupe sur la route pp -> goal. Le goémon ne se voit
+## But corrigé pour passer à côté du premier groupe sur la route pp -> goal. Les sargasses ne se voient
 ## que de près : les débutants (skill faible) y entrent.
 func detour(pp: Vector2, goal: Vector2, skill: float) -> Vector2:
 	var d := goal - pp
@@ -181,40 +178,6 @@ func update(dt: float) -> void:
 		(f.n as Node3D).transform = Transform3D(Basis(Quaternion(Vector3.UP, f.up)) * Basis(Vector3.UP, f.yaw), Vector3(p.x, s.x + float(f.lift), p.y))
 		if f.obs != null:
 			f.obs[3] = s.x + 0.5      # un tronc se saute
-	if dt > 0.0:
-		_kelp(dt)
-
-
-## Goémon : l'aileron accroche, la planche ralentit sans s'arrêter.
-func _kelp(dt: float) -> void:
-	var beds: Array = groups.filter(func(g: Dictionary) -> bool: return str(g.kind) == "goemon")
-	if beds.is_empty():
-		return
-	var pl: Windsurfer = main.player
-	var inside := _brake(pl, beds, dt)
-	if inside and not _in_kelp and main.get("hud") != null:
-		main.hud.notify("Aileron dans le goémon", "warn")
-	_in_kelp = inside
-	var cr: AiCrowd = main.crowd
-	if cr != null and cr.mode == "race":
-		for i in cr._active:
-			if _brake(cr.riders[i], beds, dt) and cr._kin[i]:
-				cr._kin_v[i] = _slow(float(cr._kin_v[i]), dt)
-
-
-static func _slow(v: float, dt: float) -> float:
-	return KELP_V + (v - KELP_V) * exp(-KELP_K * dt) if v > KELP_V else v
-
-
-func _brake(w: Windsurfer, beds: Array, dt: float) -> bool:
-	if w == null or (w.state != Windsurfer.S.SAILING and w.state != Windsurfer.S.JIBE and w.state != Windsurfer.S.TACK):
-		return false
-	var p := Vector2(w.pos.x, w.pos.z)
-	for g: Dictionary in beds:
-		if p.distance_to(g.c) < float(g.r) - 1.0:
-			w.vf = _slow(w.vf, dt)
-			return true
-	return false
 
 
 # --- Roche --------------------------------------------------------------------------------------
@@ -303,7 +266,14 @@ func _ilot(c: Vector2) -> void:
 		_rock(_around(c, 7.5, 9.0, i, 5), _rng.randf_range(1.5, 2.5), _rng.randf_range(0.7, 1.8), i)
 
 
-# --- Bois flotté et goémon ----------------------------------------------------------------------
+# --- Sargasses et bois flotté ----------------------------------------------------------------------
+
+## Un ou deux amas : dessin, touffes et frein dans sargassum.gd.
+func _goemon(c: Vector2) -> void:
+	var weed = main.get("sargasses")
+	if weed != null:
+		weed.add_group(c, RADIUS.goemon, _rng)
+
 
 func _floater(mesh: Mesh, mat: Material, p: Vector2, yaw: float, lift: float, obs) -> void:
 	var mi := MeshInstance3D.new()
@@ -393,56 +363,3 @@ static func _tube(st: SurfaceTool, path: Array, seg: int, rng: RandomNumberGener
 			for v: Vector3 in tri:
 				st.set_uv(Vector2(v.x, v.y) * 0.8)
 				st.add_vertex(v)
-
-
-## Champ de goémon : des paquets d'algues brunes à la surface.
-func _goemon(c: Vector2) -> void:
-	if _raft_mesh.is_empty():
-		_weed = StandardMaterial3D.new()
-		_weed.vertex_color_use_as_albedo = true
-		_weed.vertex_color_is_srgb = true
-		_weed.roughness = 0.38                           # mouillé
-		_weed.cull_mode = BaseMaterial3D.CULL_DISABLED
-		for i in 4:
-			_raft_mesh.append(_raft(31 + i))
-	var n := 16
-	for i in n:
-		# spirale de tournesol : le champ est couvert sans grille visible
-		var d := sqrt((i + 0.5) / n) * (float(RADIUS.goemon) - 1.8)
-		var p := c + Vector2.from_angle(i * 2.39996 + _rng.randf_range(-0.2, 0.2)) * d
-		_floater(_raft_mesh[i % _raft_mesh.size()], _weed, p, _rng.randf() * TAU, 0.05, null)
-
-
-## Paquet de 5 m : lanières souples qui rampent sur l'eau, quelques boucles dépassent.
-static func _raft(sd: int) -> ArrayMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = sd
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for f in 90:
-		var a := rng.randf() * TAU
-		var p := Vector2.from_angle(a) * sqrt(rng.randf()) * 2.2
-		var dir := rng.randf() * TAU
-		var turn := rng.randf_range(-0.5, 0.5)
-		var w := rng.randf_range(0.04, 0.13)
-		var bump := rng.randf_range(0.0, 0.2) if rng.randf() < 0.35 else rng.randf_range(0.0, 0.05)
-		var col := Color(0.20, 0.15, 0.05).lerp(Color(0.42, 0.33, 0.10), rng.randf()) * rng.randf_range(0.7, 1.15)
-		var seg := 7
-		var pl := Vector3.ZERO
-		var pr := Vector3.ZERO
-		for i in seg + 1:
-			var u := float(i) / seg
-			var side := Vector2.from_angle(dir + PI * 0.5) * w * (1.0 - 0.75 * u * u)
-			var y := 0.02 + 0.03 * rng.randf() + bump * sin(u * PI)
-			var l := Vector3(p.x + side.x, y, p.y + side.y)
-			var r := Vector3(p.x - side.x, y + rng.randf_range(-0.015, 0.015), p.y - side.y)
-			if i > 0:
-				for v: Vector3 in [pl, pr, l, pr, r, l]:
-					st.set_color(col)
-					st.add_vertex(v)
-			pl = l
-			pr = r
-			dir += turn + rng.randf_range(-0.2, 0.2)
-			p += Vector2.from_angle(dir) * 0.24
-	st.generate_normals()
-	return st.commit()

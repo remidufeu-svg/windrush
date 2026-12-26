@@ -1,6 +1,7 @@
 extends "res://tools/race_duel_test.gd"
 ## Tournoi complet joué tout seul (banc headless) : lieux, obstacles, classement, IA coincées dans les rochers.
 ##   godot --headless --fixed-fps 30 --path . res://tools/tournament_test.tscn -- [n=3] [sport=windsurf] [lvl=2] [pskill=0.6] [ai=5]
+##   Option « sargasses » : trois groupes de tas posés devant le joueur, vitesse perdue à chaque traversée (30 s) ; avec « temoin », sans algues ; avec « plein », un carré plein de 24 m (pire cas).
 ##   Option « lieux » : pose seulement les trois parcours dans chaque lieu, sans courir (20 s).
 
 const MAX_S := 700.0          # une manche plus longue est abandonnée
@@ -55,6 +56,9 @@ func _process(dt: float) -> void:
 		return
 	if main.tour.heat != _heat or _race_t < 0.0:
 		_new_heat()
+	if "sargasses" in OS.get_cmdline_user_args():
+		_weed_run(dt)
+		return
 	if race.phase == "finished" or main.tour.recorded:
 		_wait += dt
 		if _wait > 3.0:
@@ -66,6 +70,53 @@ func _process(dt: float) -> void:
 	if _race_t > MAX_S:
 		print("  ABANDON : manche trop longue, bord %d, joueur en %s" % [race.leg, main.player.pos])
 		get_tree().quit(1)
+
+var _weed_c := Vector2.INF
+var _weed_t := 0.0
+var _weed_v: Array = []
+var _weed_runs := 0
+var _weed_fell := false
+var _weed_in := 0.0           # s passées dans les algues
+var _weed_st := {}            # états du joueur pendant la traversée
+
+func _weed_run(dt: float) -> void:
+	var w: Windsurfer = main.player
+	var p := Vector2(w.pos.x, w.pos.z)
+	var v := Vector2(w.vh.x, w.vh.z)
+	_pp.set_goal(p + (main.race.headings[0] as Vector2) * 200.0)
+	_pp.lazy = 0.0
+	_pp.update(minf(dt, 0.05))
+	_weed_t += dt
+	if _weed_c == Vector2.INF:
+		if _weed_t > (11.0 if _weed_runs == 0 else 7.0):
+			_weed_c = p + v.normalized() * 45.0
+			main.sargasses.clear_groups()
+			var rng := RandomNumberGenerator.new()
+			rng.seed = _weed_runs
+			if not "temoin" in OS.get_cmdline_user_args():
+				main.sargasses.add_group(_weed_c, 17.0, rng)
+			if "plein" in OS.get_cmdline_user_args():
+				var sg = main.sargasses
+				sg._race.fill_rect(Rect2i(Vector2i((_weed_c - sg._org) / sg.PX) - Vector2i(12, 12), Vector2i(24, 24)), Color.WHITE)
+			_weed_in = 0.0
+			_weed_st = {}
+			_weed_v = []
+			_weed_fell = false
+			_weed_t = 0.0
+	elif p.distance_to(_weed_c) < 17.0:
+		_weed_v.append(v.length())
+		_weed_st[w.state] = true
+		if main.sargasses.thick(p) >= main.sargasses.THICK:
+			_weed_in += dt
+		_weed_fell = _weed_fell or w.state == Windsurfer.S.FALL
+	elif not _weed_v.is_empty() or _weed_t > 15.0:
+		if not _weed_v.is_empty():
+			print("SARGASSES : entrée %.1f m/s, minimum %.1f, perte %.0f %%, %.1f s dont %.1f dans les algues, états %s%s" % [_weed_v[0], _weed_v.min(), 100.0 * (1.0 - _weed_v.min() / _weed_v[0]), _weed_v.size() * dt, _weed_in, _weed_st.keys(), " (chute)" if _weed_fell else ""])
+		_weed_runs += 1
+		_weed_c = Vector2.INF
+		_weed_t = 0.0
+		if _weed_runs == 6:
+			get_tree().quit()
 
 func _new_heat() -> void:
 	_heat = main.tour.heat
