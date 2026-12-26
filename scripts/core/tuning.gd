@@ -617,7 +617,11 @@ static func ensure() -> void:
 		path = RES_PATH if FileAccess.get_modified_time(RES_PATH) > FileAccess.get_modified_time(USER_PATH) else USER_PATH
 	if not FileAccess.file_exists(path):
 		return
-	var txt := FileAccess.get_file_as_string(path)
+	load_text(FileAccess.get_file_as_string(path))
+
+
+## Charge un fichier de réglages (texte JSON) par-dessus les valeurs du code. Rien n'est enregistré.
+static func load_text(txt: String) -> void:
 	var d = JSON.parse_string(txt)
 	if not (d is Dictionary):
 		return
@@ -681,6 +685,11 @@ static func ensure() -> void:
 					pose[pr][pt]["r"] = Vector3.ZERO
 				elif pt.begins_with("doigts_") or pt.begins_with("pouce_"):
 					pose[pr][pt]["r"] = Vector3(rv.x, 0.0, 0.0)
+	# arret_v 1 (26 déc.) : posture à l'arrêt refaite (MeshyRider, « debout à l'arrêt »). Les retouches
+	# du profil ARRÊT corrigeaient l'ancienne pose, curseurs en butée : elles repartent de zéro.
+	if int(d.get("arret_v", 0)) < 1:
+		for pt in pose["lent"]:
+			pose["lent"][pt] = {"t": Vector3.ZERO, "r": Vector3.ZERO}
 	var dkf = d.get("keyframes", {})
 	if dkf is Dictionary:
 		for st in dkf:
@@ -1151,7 +1160,7 @@ static func to_dict() -> Dictionary:
 		for k in kf[st]:
 			e[k] = snappedf(float(kf[st][k]), 0.0001)
 		dkf[st] = e
-	return {"version": 4, "mains_v": 1, "keyframes": dkf, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 2, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
+	return {"version": 4, "mains_v": 1, "arret_v": 1, "keyframes": dkf, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 2, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
 		"camera_perso": _mine_dict(), "wingfoil": _bank_dict(w_cam, w_body, w_body_g, w_pose)}
 
 
