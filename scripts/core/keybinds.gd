@@ -19,7 +19,7 @@ const ACTIONS := [
 	["saut", "Saut (maintenir)", "Navigation"],
 	["manoeuvre", "Virement / jibe", "Navigation"],
 	["harnais", "Harnais", "Navigation"],
-	["figure", "Figure freestyle", "Navigation"],
+	["figure", "Figure (freestyle, wing)", "Navigation"],
 	["bordure_plus", "Bordure plus dure (wishbone PRO)", "Navigation"],
 	["bordure_moins", "Bordure plus molle (wishbone PRO)", "Navigation"],
 	["vue", "Vue", "Caméra et interface"],
@@ -36,8 +36,51 @@ const ACTIONS := [
 	["debug", "Menu debug", "Session"],
 ]
 
+## Combinaisons expliquées sous les touches (non modifiables ici : elles suivent les touches ci-dessus).
+## [titre, précision, [[touches, libellé], ...]] ; {action} = touche réelle de l'action.
+const COMBOS := [
+	["Figures en l'air", "Windsurf et windfoil : touche maintenue pendant le saut.", [
+		["{border}", "Backflip"],
+		["{deborder}", "Frontflip"],
+		["{gauche} / {droite}", "Hélico"],
+		["{manoeuvre}", "Table top"],
+		["{harnais}", "One-footer"],
+		["{harnais} + {saut}", "No-footer"],
+		["{saut}", "Tweak"],
+	]],
+	["Figures freestyle", "Freestyle, vagues et Tide Bull : rappuie sur la touche Figure dans la zone blanche de la jauge.", [
+		["{figure}", "Spock"],
+		["{figure} + {border}", "Vulcan"],
+		["{figure} + {deborder}", "Culo"],
+		["{figure} + {gauche} / {droite}", "Flaka"],
+	]],
+	["Wingfoil, en l'air", "Touche maintenue pendant le saut.", [
+		["{border}", "Backflip"],
+		["{deborder}", "Frontflip"],
+		["{gauche} / {droite}", "360°"],
+		["{harnais} + {border}", "Backloop"],
+		["{harnais} + {deborder}", "Frontloop"],
+		["{manoeuvre}", "Grab"],
+	]],
+	["Wingfoil, en vol", "Rappuie sur la touche Figure dans la zone blanche de la jauge.", [
+		["{figure}", "360° en vol"],
+		["{figure} + {border}", "Duck jibe / duck tack"],
+		["{figure} + {deborder}", "Jibe toeside / tack to toeside"],
+		["{figure} + {gauche} / {droite}", "360° avec la wing"],
+		["{figure} + {manoeuvre}", "Handle pass"],
+		["{figure} + {harnais}", "360° sans les mains"],
+		["{figure} + {harnais} + {border}", "Backwinded 360°"],
+		["{figure} + {harnais} + {deborder}", "Jibe to switch"],
+		["{figure} + {harnais} + {gauche} / {droite}", "Flaka"],
+	]],
+]
+
+## Écran partagé : actions lues au clavier par joueur (touches fixes de split_input.gd).
+const DUO := ["border", "deborder", "gauche", "droite", "pomper", "saut", "manoeuvre", "harnais", "recommencer", "vue", "derriere"]
+
 ## Raccourcis fixes (non modifiables) : [touche, libellé]
 const FIXED := [
+	["Clic droit (maintenir)", "Regarder autour à la souris"],
 	["Ctrl + K  /  F6", "Ciné Studio"],
 	["Ctrl + J  /  F4", "Mode réglage"],
 	["Ctrl + P", "Mode photo"],
@@ -46,6 +89,8 @@ const FIXED := [
 	["Ctrl + N", "Réglage des sons"],
 	["F11  /  Alt + Entrée", "Plein écran"],
 	["Entrée (maintenir)", "Passer une étape du tutoriel"],
+	["Ctrl + H", "Debug de l'accueil (sur l'accueil)"],
+	["F9  /  Ctrl + L", "Mesure des performances"],
 ]
 
 static var _defaults: Dictionary = {}   # action -> Array[InputEvent]
@@ -199,6 +244,13 @@ static func key_name(s: String) -> String:
 			return _t("Page haut")
 		KEY_PAGEDOWN:
 			return _t("Page bas")
+	if code >= KEY_KP_0 and code <= KEY_KP_9:
+		return _t("Pavé") + " %d" % (code - KEY_KP_0)
+	if code == KEY_KP_PERIOD:
+		return _t("Pavé") + " ."
+	# ponctuation : le signe lui-même (« ; ») au lieu de son nom anglais (« SEMICOLON »)
+	if code > 32 and code < 127:
+		return char(code).to_upper()
 	return OS.get_keycode_string(code as Key).to_upper()
 
 const PAD_BUTTONS := {0: "A", 1: "B", 2: "X", 3: "Y", 4: "Back", 6: "Start", 7: "Clic stick G", 8: "Clic stick D",

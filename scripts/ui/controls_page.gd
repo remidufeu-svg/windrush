@@ -4,6 +4,7 @@ extends VBoxContainer
 ## Suppr efface la case, Échap annule. Sauvegarde dans user://controls.cfg (keybinds.gd).
 
 const Keybinds := preload("res://scripts/core/keybinds.gd")
+const SplitInput := preload("res://scripts/game/split_input.gd")
 
 var m: Node                      # menu (briques : _sec, _note, _label, _white_toggle, _p)
 var _rows: Dictionary = {}       # action -> {"k0": Button, "k1": Button, "pad": Button, "rst": Button}
@@ -12,6 +13,7 @@ var _msgs: Dictionary = {}       # action -> Label sous la ligne (message visibl
 var _cap := {}                   # {"action", "slot" (0, 1 ou 2 = manette)}
 var _pending := {}               # {"s", "other"} : conflit en attente de confirmation
 var _t0 := 0.0
+var _combos: Array = []          # [Label, modèle] : combinaisons à réécrire après un remappage
 
 func build(menu: Node) -> void:
 	m = menu
@@ -42,18 +44,56 @@ func build(menu: Node) -> void:
 			add_child(h)
 			add_child(_head_row())
 		add_child(_row(a[0], a[1]))
-	add_child(m._spacer(18))
-	var fh: Label = m._label("RACCOURCIS FIXES", "SubHeader")
-	add_child(fh)
+	for c in Keybinds.COMBOS:
+		_section(str(c[0]))
+		m._note(self, str(c[1]))
+		for t in c[2]:
+			_combos.append([_fixed_row(str(t[1]), [""]), str(t[0])])
+	_section("2 joueurs")
+	_fixed_row("", ["Joueur 1", "Joueur 2"])
+	for id in Keybinds.DUO:
+		_fixed_row(Keybinds.label_of(id), [_duo_key("zqsd", id), _duo_key("fleches", id)])
+	_section("Raccourcis fixes")
 	for f in Keybinds.FIXED:
-		var r := HBoxContainer.new()
-		var k: Label = m._label(str(f[0]), "ValueLabel")
-		k.custom_minimum_size = Vector2(m._p(300), 0)
-		r.add_child(k)
-		r.add_child(m._label(str(f[1]), "DimLabel"))
-		add_child(r)
+		_fixed_row(str(f[1]), [str(f[0])])
 	_refresh()
 	_say("Clique sur une case, puis appuie sur la nouvelle touche ou le bouton de la manette.")
+
+func _section(title: String) -> void:
+	add_child(m._spacer(18))
+	add_child(m._label(title.to_upper(), "SubHeader"))
+
+## Ligne non modifiable, alignée sur les lignes du haut : libellé à gauche, touches à droite.
+## Rend le premier Label de touche.
+func _fixed_row(text: String, keys: Array) -> Label:
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", roundi(m._p(10)))
+	var l: Label = m._label(text, "DimLabel")
+	l.custom_minimum_size = Vector2(m._p(400), 0)
+	r.add_child(l)
+	var first: Label = null
+	for k in keys:
+		var kl: Label = m._label(str(k), "ValueLabel")
+		kl.custom_minimum_size = Vector2(m._p(170), 0)
+		r.add_child(kl)
+		if first == null:
+			first = kl
+	add_child(r)
+	return first
+
+## Touches d'un joueur en écran partagé (« Ctrl droit  ·  Pavé 0 »).
+func _duo_key(side: String, id: String) -> String:
+	var out: Array = []
+	for k in SplitInput.KEYS[side][id]:
+		if k == KEY_CTRL:
+			out.append(tr("Ctrl droit"))
+		elif k == KEY_SHIFT:
+			out.append(tr("Maj droite"))
+		else:
+			# pavé numérique : nom direct, sinon il s'affiche sous ses fonctions sans Verr Num (INSERT, END)
+			var kp: bool = k >= KEY_KP_PERIOD and k <= KEY_KP_9
+			out.append(Keybinds.key_name(("l:%d" if kp else "p:%d") % k))
+	return "  ·  ".join(out)
 
 func _head_row() -> Control:
 	var r := HBoxContainer.new()
@@ -109,6 +149,8 @@ func _row(action: String, text: String) -> Control:
 	return box
 
 func _refresh() -> void:
+	for c in _combos:
+		(c[0] as Label).text = Keybinds.subst(c[1])
 	for id in _rows:
 		var d: Dictionary = _rows[id]
 		var ks := Keybinds.keys_of(id)

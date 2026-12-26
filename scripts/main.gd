@@ -2411,7 +2411,8 @@ func _input(e: InputEvent) -> void:
 	if sound_panel.active:
 		return   # les autres modes attendent qu'on ferme le panneau
 	# Ctrl+M : réglage des matériaux de la map (ouvre / ferme), en jeu comme en pause
-	if ke.ctrl_pressed and ke.physical_keycode == KEY_M:
+	# touche M écrite sur le clavier (en AZERTY elle n'est pas à la place du M QWERTY), ancienne place gardée
+	if ke.ctrl_pressed and (ke.keycode == KEY_M or ke.physical_keycode == KEY_M):
 		if mapt != null and mode != "menu" and mode != "setup":
 			if mapt.active:
 				mapt.close()
