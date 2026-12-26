@@ -394,7 +394,7 @@ func _build_trails() -> void:
 	_trail_mat.shader = load("res://shaders/wind_trail.gdshader")
 	trails = GPUParticles3D.new()
 	trails.amount = 46
-	trails.lifetime = 1.5
+	trails.lifetime = 0.8
 	trails.randomness = 0.6
 	trails.local_coords = false
 	trails.draw_pass_1 = _ribbon(24, _trail_mat)
@@ -403,7 +403,7 @@ func _build_trails() -> void:
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	pm.emission_box_extents = Vector3(24.0, 2.6, 24.0)
-	pm.spread = 3.0
+	pm.spread = 1.5
 	pm.gravity = Vector3.ZERO
 	pm.particle_flag_align_y = true
 	trails.process_material = pm
@@ -459,11 +459,14 @@ func _follow(cam: Camera3D, dt: float) -> void:
 		trails.amount_ratio = 0.35 + 0.65 * k
 		var wy: float = main.waves.sample(cp.x, cp.z, main.time_s).x if main and main.waves else 0.0
 		var wn := Vector3(w.x, 0.0, w.y).normalized()
+		# plus vite que le vent réel, et d'autant plus qu'il forcit : à 20 m de la caméra, la vitesse
+		# exacte paraît molle (remi, 26 déc.). Environ 18 m/s à 20 nds, 31 à 27 nds, 60 à 45 nds.
+		var v := ms * (1.4 + 1.2 * k)
 		# nés au vent du champ de vision, ils le traversent
-		trails.global_position = Vector3(cp.x, wy + 3.2, cp.z) + fwd * 20.0 - wn * ms * 0.7
+		trails.global_position = Vector3(cp.x, wy + 3.2, cp.z) + fwd * 20.0 - wn * v * 0.4
 		var tpm := trails.process_material as ParticleProcessMaterial
 		tpm.direction = wn
-		tpm.initial_velocity_min = ms * 0.85
-		tpm.initial_velocity_max = ms * 1.15
+		tpm.initial_velocity_min = v * 0.88
+		tpm.initial_velocity_max = v * 1.12
 		_trail_mat.set_shader_parameter("trail_len", 3.5 + 5.0 * k)
-		_trail_mat.set_shader_parameter("color", Color(0.93, 0.96, 0.98, clampf((0.24 + 0.08 * k) * kl, 0.0, 0.7)))
+		_trail_mat.set_shader_parameter("color", Color(0.74, 0.80, 0.85, clampf((0.20 + 0.06 * k) * kl, 0.0, 0.5)))
