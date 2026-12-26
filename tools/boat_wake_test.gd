@@ -2,7 +2,7 @@ extends Node3D
 ## Banc de l'eau repoussée par les ferries et les zodiacs, sans charger la carte : mer réelle, bateau réel, ligne droite.
 ##   godot --headless --fixed-fps 60 --path . res://tools/boat_wake_test.tscn -- bateau=zodiac            -> mesures
 ##   xvfb-run godot --fixed-fps 30 --path . --resolution 960x540 res://tools/boat_wake_test.tscn -- bateau=ferry shots=<dossier>
-## Options : bateau=ferry|zodiac, vue=devant|cote|travers|dessus|loin, n=<images>, pas=<s>, t0=<s avant la première image>, vent=<m/s>
+## Options : bateau=ferry|zodiac, vue=devant|cote|travers|dessus|drone|loin, n=<images>, pas=<s>, t0=<s avant la première image>, vent=<m/s>
 
 class FakePlayer:
 	var pos := Vector3(400, 0, 0)
@@ -36,6 +36,8 @@ var _t := 0.0
 var _shot := 0
 var _hits := 0
 var _was_down := false
+var _ms: Array[float] = []   # durée réelle des images dessinées
+var _us := 0
 var _nose: Array[float] = []
 
 func _ready() -> void:
@@ -94,6 +96,10 @@ func _ready() -> void:
 
 func _process(dt: float) -> void:
 	_t += dt
+	var us := Time.get_ticks_usec()
+	if RenderingServer.render_loop_enabled and _us > 0:
+		_ms.append((us - _us) / 1000.0)
+	_us = us
 	# rien n'est dessiné avant les 1,3 s qui précèdent la première image (durée de vie des embruns) ; demande --fixed-fps
 	RenderingServer.render_loop_enabled = o.shots != "" and _t > float(o.t0) - 1.3
 	m.time_s += dt
@@ -137,6 +143,9 @@ func _view() -> void:
 		"dessus":
 			cam.fov = 60.0
 			cam.look_at_from_position(c + Vector3(45, 60, 50) * s * (1.0 if s == 1.0 else 2.0), c + Vector3(0, 0, 35) * s * (1.0 if s == 1.0 else 2.0))
+		"drone":       # tout le sillage, d'en haut
+			cam.fov = 60.0
+			cam.look_at_from_position(c + Vector3(30, 75, -45) * (1.0 if s == 1.0 else 0.4), c + Vector3(0, 0, 48) * (1.0 if s == 1.0 else 0.4))
 		"loin":
 			cam.fov = 60.0
 			cam.look_at_from_position(c + Vector3(150, 5, 60) * (1.0 if s == 1.0 else 0.5), c)
@@ -187,4 +196,6 @@ func _snap(tag: String, last: bool) -> void:
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(o.shots.path_join(tag + ".png"))
 	if last:
+		_ms.sort()
+		print("durée médiane d'une image : %.0f ms" % _ms[_ms.size() / 2])
 		get_tree().quit()
