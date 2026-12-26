@@ -18,40 +18,17 @@ const LOCK_ACCENT := Color(0.35, 0.49, 0.72)
 const LOCK_ICON := Color(0.88, 0.92, 0.98)
 const SKEW := 0.24                                       # pente des boutons et onglets (hauteur x SKEW)
 
-## Teintes des cartes de la boutique : dégradé haut / bas, par objet.
-const CARD_COLORS := {
-	"board_rocket": [Color(0.09, 0.39, 0.67), Color(0.03, 0.09, 0.16)],
-	"board_slalom": [Color(0.63, 0.14, 0.27), Color(0.17, 0.05, 0.12)],
-	"board_bernard": [Color(0.13, 0.36, 0.55), Color(0.04, 0.07, 0.16)],
-	"board_wave": [Color(0.09, 0.5, 0.59), Color(0.03, 0.16, 0.21)],
-	"board_foil": [Color(0.35, 0.27, 0.67), Color(0.1, 0.08, 0.2)],
-	"sail_freeride": [Color(0.75, 0.35, 0.09), Color(0.2, 0.09, 0.04)],
-	"sail_slalom": [Color(0.12, 0.36, 0.8), Color(0.03, 0.1, 0.25)],
-	"sail_race": [Color(0.55, 0.14, 0.14), Color(0.16, 0.05, 0.05)],
-	"sail_foil": [Color(0.4, 0.22, 0.7), Color(0.1, 0.06, 0.2)],
+## Cartes de la boutique et de la fiche : un seul bleu, celui du jeu, pour tout le matériel (remi 26 déc. : les teintes
+## par objet étaient étranges). Dégradé haut / bas, et lueur derrière le produit.
+const CARD_BLUE := [Color(0.09, 0.27, 0.56), Color(0.025, 0.075, 0.19)]
+const CARD_GLOW := Color(0.36, 0.66, 1.0, 0.62)
+
+## Couleur des pièces (straps, inserts) des planches qui n'ont pas la leur.
+const BOARD_ACCENT := {
+	"board_slalom": Color(0.63, 0.14, 0.27),
+	"board_wave": Color(0.09, 0.5, 0.59),
+	"board_foil": Color(0.35, 0.27, 0.67),
 }
-const CARD_DEFAULT := [Color(0.12, 0.3, 0.6), Color(0.03, 0.08, 0.16)]
-
-
-## Familles sans teinte propre : une teinte par préfixe d'identifiant.
-const PREFIX_COLORS := {
-	"boom_": [Color(0.5, 0.57, 0.67), Color(0.12, 0.15, 0.2)],
-	"fin_": [Color(0.12, 0.42, 0.62), Color(0.03, 0.11, 0.18)],
-	"foil_": [Color(0.05, 0.45, 0.45), Color(0.02, 0.13, 0.15)],
-	"wfoil_": [Color(0.7, 0.33, 0.1), Color(0.19, 0.08, 0.04)],
-	"wing_": [Color(0.1, 0.5, 0.58), Color(0.03, 0.15, 0.2)],
-	"wboard_": [Color(0.72, 0.3, 0.08), Color(0.2, 0.07, 0.03)],
-	"acc_": [Color(0.18, 0.28, 0.5), Color(0.05, 0.08, 0.17)],
-}
-
-
-static func card_colors(id: String) -> Array:
-	if CARD_COLORS.has(id):
-		return CARD_COLORS[id]
-	for pre in PREFIX_COLORS:
-		if id.begins_with(pre):
-			return PREFIX_COLORS[pre]
-	return CARD_DEFAULT
 
 
 ## Point du bord gauche / droit d'un parallélogramme penché à la hauteur y (haut décalé vers la droite).
