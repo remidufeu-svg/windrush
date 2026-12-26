@@ -12,6 +12,13 @@ const CUT_X := 0.680
 ## la main ressort de la manche quand le poignet plie.
 const CUFF_X := [0.63, 0.65, 0.67, 0.68, 0.69, 0.70, 0.712]
 const CUFF_W := [0.95, 0.85, 0.70, 0.52, 0.32, 0.18, 0.0]
+## Torsion de l'avant-bras (remi 26 déc. : « poignets affinés, pas réaliste »). La paume tourne de 60 à
+## 120° par rapport au coude ; portée par les 8 cm du poignet, elle l'étranglait de moitié (34 mm au lieu
+## de 60). Os ajoutés dans l'axe de l'avant-bras : chacun prend une part de plus de cette torsion, le
+## dernier la porte en entier et le poignet ne fait plus que plier.
+const TWIST_N := 3
+const TWIST_X0 := 0.47      # |x| au repos : sous le coude, sans torsion
+const TWIST_X1 := 0.63      # |x| au repos : début du poignet, torsion entière
 const ON := true
 static var _mesh: ArrayMesh
 static var _shader: Shader
@@ -44,8 +51,11 @@ static func ensure(body: MeshInstance3D) -> MeshInstance3D:
 		r.origin = sk.get_bone_global_rest(p).affine_inverse() * (rest[sk.get_bone_name(i)] as Vector3)
 		sk.set_bone_rest(i, r)
 		sk.reset_bone_pose(i)
+	_add_twist(body, sk)
 	var skin := Skin.new()
 	for n in (_mesh.get_meta("bone_names") as PackedStringArray):
+		if n.ends_with("ForeArm") and sk.find_bone(twist_bone(n, TWIST_N)) >= 0:
+			n = twist_bone(n, TWIST_N)   # la main suit la torsion entière, comme le bord de la manche
 		var bi := sk.find_bone(n)
 		skin.add_named_bind(n, sk.get_bone_global_rest(maxi(bi, 0)).affine_inverse())
 	body.mesh = _cut_body(body.mesh, _finger_binds(body, sk))
@@ -63,6 +73,35 @@ static func ensure(body: MeshInstance3D) -> MeshInstance3D:
 	m.set_shader_parameter("normal_tex", load(DIR + "hand_normal.png"))
 	mi.material_override = m
 	return mi
+
+
+static func twist_bone(fore_arm: String, i: int) -> String:
+	return "%sTwist%d" % [fore_arm, i]
+
+
+## Os de torsion, enfants de l'avant-bras et confondus avec lui au repos : une scène qui ne les pose
+## pas garde l'ancien rendu. Ajoutés aussi à la peau du corps, avec l'attache de l'avant-bras.
+static func _add_twist(body: MeshInstance3D, sk: Skeleton3D) -> void:
+	if body.skin == null:
+		return
+	body.skin = body.skin.duplicate()
+	for sd in ["Left", "Right"]:
+		var fa := sk.find_bone(sd + "ForeArm")
+		var bind := -1
+		for b in body.skin.get_bind_count():
+			if str(body.skin.get_bind_name(b)) == sd + "ForeArm" or body.skin.get_bind_bone(b) == fa:
+				bind = b
+				break
+		if fa < 0 or bind < 0:
+			continue
+		for i in range(1, TWIST_N + 1):
+			var nm := twist_bone(sd + "ForeArm", i)
+			if sk.find_bone(nm) < 0:
+				sk.add_bone(nm)
+				sk.set_bone_parent(sk.find_bone(nm), fa)
+				sk.set_bone_rest(sk.find_bone(nm), Transform3D.IDENTITY)
+				sk.reset_bone_pose(sk.find_bone(nm))
+			body.skin.add_named_bind(nm, body.skin.get_bind_pose(bind))
 
 
 ## Teinte de peau et mouillé repris du corps (CUSTOM > RIDER, IA).
@@ -109,6 +148,7 @@ static func _finger_binds(body: MeshInstance3D, sk: Skeleton3D) -> Dictionary:
 				out[b] = h
 	for sd in ["Left", "Right"]:
 		out[sd] = [names.find(sd + "ForeArm"), names.find(sd + "Hand")]
+		out[sd + "Twist"] = names.find(twist_bone(sd + "ForeArm", 1))   # les suivants sont à la suite
 	return out
 
 
@@ -117,6 +157,33 @@ static func _cuff_w(x: float) -> float:
 		if x < CUFF_X[i]:
 			return lerpf(CUFF_W[i - 1], CUFF_W[i], (x - CUFF_X[i - 1]) / (CUFF_X[i] - CUFF_X[i - 1]))
 	return 0.0
+
+
+## Part de l'avant-bras (os fa) d'un sommet partagée entre les deux os de torsion voisins.
+## u : 0 au coude, 1 au poignet. tw0 : premier os de torsion.
+static func _twist_w(bo: PackedInt32Array, we: PackedFloat32Array, o: int, nb: int, fa: int, tw0: int, u: float) -> void:
+	var at := -1
+	var low := -1      # emplacement le moins lourd, pour le deuxième os
+	for q in nb:
+		if bo[o + q] == fa and we[o + q] > 0.0:
+			if at < 0:
+				at = q
+			else:      # deux emplacements sur le même os : réunis
+				we[o + at] += we[o + q]
+				we[o + q] = 0.0
+	if at < 0:
+		return
+	for q in nb:
+		if q != at and (low < 0 or we[o + q] < we[o + low]):
+			low = q
+	var w := we[o + at] + (we[o + low] if low >= 0 else 0.0)
+	var f := clampf(u, 0.0, 1.0) * TWIST_N
+	var i := mini(int(f), TWIST_N - 1)
+	bo[o + at] = fa if i == 0 else tw0 + i - 1
+	we[o + at] = w * (1.0 - (f - i))
+	if low >= 0:
+		bo[o + low] = tw0 + i
+		we[o + low] = w * (f - i)
 
 
 ## Corps sans les mains. Bord de manche net : les sommets qui dépassent sont ramenés sur le
@@ -160,11 +227,19 @@ static func _cut_body(src: Mesh, fb: Dictionary = {}) -> Mesh:
 				if fb.has(bo[q]):
 					bo[q] = fb[bo[q]]
 			for v in pv.size():
-				if absf(pv[v].x) <= CUFF_X[0]:
+				if absf(pv[v].x) <= TWIST_X0:
 					continue
-				var pr: Array = fb["Left" if pv[v].x > 0.0 else "Right"]
+				var sd := "Left" if pv[v].x > 0.0 else "Right"
+				var pr: Array = (fb[sd] as Array).duplicate()
+				var tw0: int = fb[sd + "Twist"]
+				if absf(pv[v].x) <= CUFF_X[0]:
+					if tw0 >= 0:
+						_twist_w(bo, we, v * nb, nb, pr[0], tw0, (absf(pv[v].x) - TWIST_X0) / (TWIST_X1 - TWIST_X0))
+					continue
 				if pr[0] < 0 or pr[1] < 0:
 					continue
+				if tw0 >= 0:
+					pr[0] = tw0 + TWIST_N - 1
 				var w := _cuff_w(absf(pv[v].x))
 				for q in nb:
 					bo[v * nb + q] = pr[mini(q, 1)]
