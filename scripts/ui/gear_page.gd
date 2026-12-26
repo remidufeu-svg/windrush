@@ -67,7 +67,7 @@ const SPOTS := {
 		["mastfoot", "PIED DE MÂT", "fine", 1], ["board", "PLANCHE", "board", 1], ["foil", "FOIL", "foil", 1]],
 	"wingfoil": [["sail", "WING", "wing", 1], ["board", "PLANCHE", "w_board", 1], ["foil", "FOIL", "w_foil", 1]],
 }
-const LEFT_X := BackArrow.MARGIN
+const LEFT_X := 72.0
 const LEFT_W := 456.0
 const RIGHT_X := 64.0
 const ADVICE_FINS := 500      # prix du réglage conseillé : dix chutes, ou plus de trois figures simples

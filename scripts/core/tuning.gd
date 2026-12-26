@@ -1187,6 +1187,12 @@ static func restore(snap: Array) -> void:
 	revision += 1
 
 
+## Empreinte de tout ce qui n'est pas la caméra (corps, voile, wing, équipement).
+static func rider_key() -> int:
+	ensure()
+	return snap_key([sail, wing, sail_pose, body, body_g, pose, kf, gear, w_body, w_body_g, w_pose])
+
+
 static func snap_key(snap: Array) -> int:
 	return var_to_str(snap).hash()
 
