@@ -402,6 +402,7 @@ const JB_W := 6.0              # pulsation du ressort de rotation (rad/s) : ~0,3
 const JB_DEC := 1.2            # décélération max de la rotation en fin de courbe (rad/s²)
 const JB_FLIP_LO := -0.05      # racing jibe : zone idéale du flip, en angle après le vent arrière (rad)
 const JB_FLIP_HI := 0.28
+const JB_RACE_LAY := 1.0            # racing jibe : planche plus couchée sur le rail (0 = comme avant, 36° ; 1 = 50° environ)
 const JB_FLIP_RATE := [0.5, 0.7, 1.0]   # vitesse du passage de la voile par jibe (JK_SLOW, JK_CARVE, JK_RACE), 1/s ; avant 0,85 / 1,25 / 1,7
 const JB_FLIP_C := 0.115        # centre du moment idéal du flip (rad après le vent arrière)
 const JB_FLIP_CORE := 0.05      # demi-largeur de la zone parfaite
@@ -3899,12 +3900,17 @@ func _update_visuals(dt: float) -> void:
 		# engagée (même formule tout du long, _jb_lean lissé : pas de saut au passage de la voile)
 		# remi (14 déc.) : en jibe carvé / racing la planche se couche franchement sur la carre
 		# intérieure, 25-30° en carve, 35-40° en racing (avant ~16° et ~25°, pieds tordus)
-		var ck: float = 0.32 + _jb_lean * [0.0, 0.38, 0.6 + 0.25 * _jb_press][_jb_kind]
-		var c_max: float = 0.6 + _jb_lean * [0.0, 0.15, 0.22][_jb_kind]
+		# remi (26 déc.) : racing jibe encore plus couché, pour une sensation plus impressionnante :
+		# environ 50° au lieu de 36° (pas en vol sur foil : l'aile sortirait de l'eau)
+		var lay_more := JB_RACE_LAY * (1.0 - foil_fly) if foil else JB_RACE_LAY
+		var ck: float = 0.32 + _jb_lean * [0.0, 0.38, 0.6 + 0.25 * _jb_press + 0.6 * lay_more][_jb_kind]
+		var c_max: float = 0.6 + _jb_lean * [0.0, 0.15, 0.22 + 0.2 * lay_more][_jb_kind]
 		# angle de la planche réglé par le joueur, engagé et relâché avec la courbe
 		var jh := lerpf(1.0, JibeTune.heel_mult(_jt_edge), _jb_lean)
 		ck *= jh
 		c_max *= jh
+		# réglage « angle de la planche » au maximum : pas plus de 56°, au-delà les mains décrochent
+		c_max = minf(c_max, maxf(0.98, (0.6 + _jb_lean * 0.22) * jh))
 		var carve: float = yaw_rate * ck * clampf(vf / 8.0, 0.0, 1.0)
 		carve = c_max * tanh(carve / c_max)
 		if state == S.FALL or state == S.WATER:
@@ -4763,6 +4769,7 @@ func _pose_rider(vis_side: float) -> void:
 		"crouch": crouch,
 		"carve": _jb_carve,
 		"lay": _jb_lay,
+		"jibe_slow": _jb_kind == JK_SLOW,
 		"air_twist": clampf(air_spin_rate / 4.2, -1.0, 1.0) if state == S.AIR else 0.0,
 		"back_lean": air_back if state == S.AIR else _hang_back,
 		"absorb": _shk_p,
