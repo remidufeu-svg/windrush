@@ -1,44 +1,90 @@
 extends Node3D
 ## Vagues qui percutent les rochers (14 déc., remi : « ajoute de l'écume et des particules sur
 ## les rochers quand une vague percute, dont les rochers de Hookoka »).
-## Chaque rocher à fleur d'eau proche de la caméra suit la vague qui arrive sur lui (houle du
-## large ou vague de bord, la plus grosse des deux) : quand une crête l'atteint, une gerbe d'eau
-## part vers le haut et dans le sens de la vague, et une nappe d'écume s'ouvre autour du rocher
-## puis se dissout (ocean.gdshader, uniformes rk_a / rk_t / rk_box). Le reste du temps il garde
-## un liseré d'écume qui dépend de la taille des vagues.
+## 25 déc. (remi : « pas assez de gros jets de blanc sur les rochers quand il y a de la mer ») :
+##   - toute la côte rocheuse compte, plus seulement les rochers isolés. Les points d'impact sont
+##     lus dans le relief autour de la caméra (trait de côte raide), par cases, au fil du jeu : rien
+##     n'est figé, une île déplacée garde ses gerbes ;
+##   - la vague est lue devant le rocher, côté large. Avant, elle l'était sous le rocher, où le fond
+##     sort de l'eau : hauteur presque nulle, 2 rochers sur 3 ne giclaient jamais ;
+##   - toutes les gerbes tiennent dans un seul appel de dessin (shaders/rock_jet.gdshader).
+## Chaque point est relu environ une fois par seconde : on calcule quand la prochaine crête le touche
+## et la gerbe part à cette heure-là. La nappe d'écume au pied reste dans ocean.gdshader (rk_*).
 ## Créé par main après les props (preload, sans class_name).
 
-const SprayFxScript := preload("res://scripts/player/spray_fx.gd")
-const MAX_ROCKS := 24       # identique au shader
-const NEAR := 230.0         # rayon de recherche autour de la caméra
-const SPRAY_NEAR := 170.0   # gerbes seulement à portée de vue utile
-const POOL := 8
+const JET_SHADER := "res://shaders/rock_jet.gdshader"
+const NOISE_PATH := "res://assets/fx/spray_noise.png"
+const MAX_ROCKS := 24       # identique au shader de la mer
+const NEAR := 230.0         # nappes d'écume : rayon autour de la caméra
+const FAR := 380.0          # gerbes : rayon autour de la caméra
 const CELL := 60.0
+const JETS := 40            # identique à rock_jet.gdshader
+const JET_K := 72           # identique à rock_jet.gdshader
+const SCAN := 4.0           # pas de lecture du relief (m)
+const SPACING := 12.0       # un point d'impact par tronçon de côte de cette longueur
+const STEEP := 0.35         # pente du rivage : au-dessus, c'est de la roche ; en dessous, une plage
+const AHEAD := 8.0          # la vague est lue à cette distance devant la roche
+const CYCLE := 1.0          # chaque point est relu à ce rythme (s)
+const H_MAX := 18.0
 
 var main: Node
 var _rocks: Array[Vector4] = []        # x, z, rayon à fleur d'eau, hauteur du sommet
-var _grid := {}                        # case -> indices de rochers
-var _prev := {}                        # indice -> sinus de phase à la vérif. précédente
-var _hit_t := {}                       # indice -> temps de la dernière percussion
+var _sites: Array = []                 # points d'impact : [position, normale vers la terre (nulle = rocher), rayon]
+var _grid := {}                        # case -> indices de points
+var _scanned := {}                     # cases dont la côte a été lue
+var _ring: Array[Vector2i] = []        # cases autour de la caméra, de la plus proche à la plus loin
+var _hit_t := {}                       # indice -> heure du dernier choc
+var _amp := {}                         # indice -> hauteur de la dernière vague lue
+var _near := PackedInt32Array()        # points à portée
+var _idx := 0
+var _cur := 0.0                        # avancement de la relecture dans _near
+var _due: Array = []                   # chocs à venir : [heure, indice, sens, amplitude]
 var _tick := 0.0
-var _pool: Array = []                  # [nappes, brume]
-var _pi := 0
+var _refresh_in := 0
+var _last_t := 0.0
+var _rng := RandomNumberGenerator.new()
+var _mm: MultiMeshInstance3D
+var _mat: ShaderMaterial
+var _ja := PackedVector4Array()
+var _jb := PackedVector4Array()
+var _jend := PackedFloat32Array()      # heure de fin de chaque gerbe
 var _a := PackedVector4Array()
 var _t := PackedFloat32Array()
 
 func setup(p_main: Node) -> void:
 	main = p_main
 	top_level = true
+	_rng.randomize()
 	_collect()
-	for i in POOL:
-		# colonne : émise sur ~0,3 s (la vague remonte la paroi), couronne et gouttes plus brèves
-		var column := _make(96, 1.7, SprayFxScript.K_SHEET, 0.8, 0.75)
-		var crown := _make(40, 1.1, SprayFxScript.K_SHEET, 0.7, 0.9)
-		var drops := _make(70, 1.5, SprayFxScript.K_DROP, 0.16, 0.7)
-		var mist := _make(16, 3.0, SprayFxScript.K_MIST, 2.6, 0.6)
-		_pool.append([column, crown, drops, mist])
+	var n := ceili(FAR / CELL)
+	for i in range(-n, n + 1):
+		for j in range(-n, n + 1):
+			if Vector2(i, j).length() <= n + 0.5:
+				_ring.append(Vector2i(i, j))
+	_ring.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.length_squared() < b.length_squared())
 	_a.resize(MAX_ROCKS)
 	_t.resize(MAX_ROCKS)
+	_ja.resize(JETS)
+	_jb.resize(JETS)
+	_jend.resize(JETS)
+	_mat = ShaderMaterial.new()
+	_mat.shader = load(JET_SHADER)
+	_mat.set_shader_parameter("noise_tex", load(NOISE_PATH))
+	_mat.render_priority = -1   # après la mer, avant la voile (comme spray_fx)
+	var q := QuadMesh.new()
+	q.material = _mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = q
+	mm.instance_count = JETS * JET_K
+	for i in mm.instance_count:
+		mm.set_instance_transform(i, Transform3D.IDENTITY)
+	_mm = MultiMeshInstance3D.new()
+	_mm.multimesh = mm
+	_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mm.custom_aabb = AABB(Vector3(-FAR - 60.0, -10.0, -FAR - 60.0), Vector3(2.0 * FAR + 120.0, 60.0, 2.0 * FAR + 120.0))
+	_mm.visible = false
+	add_child(_mm)
 
 ## Rochers qui sortent de l'eau ou affleurent : écueils de la carte, têtes de récif, gros blocs
 ## du décor posés dans l'eau (granit de Frénétrat, lave de Hookoka).
@@ -78,127 +124,216 @@ func _collect() -> void:
 				# dans l'eau (fond entre -3 m et la laisse) et assez gros pour faire face aux vagues
 				if s >= 1.6 and h < 0.2 and h > -3.5:
 					_add(Vector4(tr.origin.x, tr.origin.z, s * 0.7, tr.origin.y + tr.basis.y.length()))
+	# roche posée dans l'eau par le décor (fort, phares, digues) : absente du relief et de Terrain.rocks()
+	if props and Terrain.is_porz():
+		for o in props.obstacles:
+			var nm := str(o[4]).to_lower() if o.size() >= 5 else ""
+			if nm == "dans les rochers !" or not (nm.contains("roche") or nm.contains("digue")):
+				continue
+			var c: Vector2 = o[0]
+			if _ground(c.x, c.y) < 0.0:
+				_ring_sites(Vector4(c.x, c.y, float(o[2]), float(o[3])))
 
 func _add(r: Vector4) -> void:
-	var i := _rocks.size()
 	_rocks.append(r)
-	var key := Vector2i(floori(r.x / CELL), floori(r.y / CELL))
-	if not _grid.has(key):
-		_grid[key] = []
-	_grid[key].append(i)
+	_site(Vector2(r.x, r.y), Vector2.ZERO, r.z)
 
-## Émetteurs d'un panache : colonne (nappes qui montent le long de la paroi), couronne (nappes
-## qui partent en éventail au pied), gouttes (éclats nets) et brume (reste en suspension, dérive).
-func _make(amount: int, life: float, kind: int, size: float, expl: float) -> GPUParticles3D:
-	SprayFxScript._ensure_materials()
-	var p := GPUParticles3D.new()
-	p.amount = amount
-	p.lifetime = life
-	p.one_shot = true
-	p.explosiveness = expl
-	p.randomness = 0.6
-	p.local_coords = false
-	p.emitting = false
-	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	p.visibility_aabb = AABB(Vector3(-30, -4, -30), Vector3(60, 40, 60))
-	var q := QuadMesh.new()
-	q.size = Vector2(size, size)
-	q.material = SprayFxScript._material_kind(kind)
-	p.draw_pass_1 = q
-	var pm := ParticleProcessMaterial.new()
-	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.angle_min = 0.0
-	pm.angle_max = 360.0
-	match kind:
-		SprayFxScript.K_MIST:
-			pm.gravity = Vector3(0, -0.6, 0)
-			pm.particle_flag_align_y = false
-			pm.damping_min = 1.5
-			pm.damping_max = 2.8
-			pm.scale_min = 0.6
-			pm.scale_max = 1.3
-			pm.scale_curve = SprayFxScript._curve_tex([Vector2(0, 0.35), Vector2(0.4, 1.4), Vector2(1, 2.6)])
-			pm.color_ramp = SprayFxScript._ramp(0.6)
-		SprayFxScript.K_DROP:
-			pm.gravity = Vector3(0, -9.8, 0)
-			pm.particle_flag_align_y = true
-			pm.damping_min = 0.2
-			pm.damping_max = 0.8
-			pm.scale_min = 0.5
-			pm.scale_max = 1.2
-			pm.scale_curve = SprayFxScript._curve_tex([Vector2(0, 1.0), Vector2(1, 0.7)])
-			pm.color_ramp = SprayFxScript._ramp(1.0)
-		_:
-			pm.gravity = Vector3(0, -9.8, 0)
-			pm.particle_flag_align_y = true
-			pm.damping_min = 0.5
-			pm.damping_max = 1.4
-			pm.scale_min = 0.5
-			pm.scale_max = 1.3
-			# la nappe grandit en montant puis s'effiloche : le shader la déchire avec l'âge
-			pm.scale_curve = SprayFxScript._curve_tex([Vector2(0, 0.45), Vector2(0.35, 1.25), Vector2(1, 1.7)])
-			pm.color_ramp = SprayFxScript._ramp(0.95)
-	p.process_material = pm
-	add_child(p)
-	return p
+## Gros massif rond : un point d'impact par tronçon de son tour, tourné vers son centre.
+func _ring_sites(r: Vector4) -> void:
+	if r.z < 6.0:
+		_add(r)
+		return
+	var n := ceili(TAU * r.z / SPACING)
+	for k in n:
+		var d := Vector2.from_angle(TAU * k / n)
+		_site(Vector2(r.x, r.y) + d * r.z, -d, 3.0)
+
+func _site(p: Vector2, n: Vector2, rad: float) -> void:
+	var key := Vector2i(floori(p.x / CELL), floori(p.y / CELL))
+	if not _grid.has(key):
+		_grid[key] = PackedInt32Array()
+	_grid[key].append(_sites.size())
+	_sites.append([p, n, rad])
+
+## Hauteur du relief pour chercher la côte : la grille de la map si elle existe, sinon l'image du fond.
+func _ground(x: float, z: float) -> float:
+	return Terrain.PG.height(x, z) if (Terrain.is_porz() or Terrain.is_bretagne()) else main.terrain.height_fast(x, z)
+
+## Trait de côte rocheux d'une case : là où le sol sort de l'eau avec une pente raide.
+func _scan(key: Vector2i) -> void:
+	_scanned[key] = true
+	var n := int(CELL / SCAN)
+	var ox := key.x * CELL
+	var oz := key.y * CELL
+	var w := n + 1
+	var h := PackedFloat32Array()
+	h.resize(w * w)
+	for j in w:
+		for i in w:
+			h[j * w + i] = _ground(ox + i * SCAN, oz + j * SCAN)
+	var seen := {}
+	for j in n:
+		for i in n:
+			var a := h[j * w + i]
+			var b := h[j * w + i + 1]
+			var c := h[(j + 1) * w + i]
+			if (a > 0.0) == (b > 0.0) and (a > 0.0) == (c > 0.0):
+				continue
+			var g := Vector2(b - a, c - a) / SCAN
+			var s := g.length()
+			if s < STEEP:
+				continue
+			# au plus une fois par tronçon ; le point est ramené sur la ligne d'eau
+			var p := Vector2(ox + i * SCAN, oz + j * SCAN) - g / s * clampf(a / s, -SCAN, SCAN)
+			var bk := Vector2i(floori(p.x / SPACING), floori(p.y / SPACING))
+			if seen.has(bk):
+				continue
+			seen[bk] = true
+			_site(p, g / s, 3.0)
 
 ## Appelé chaque image par main (après ocean.tick).
 func tick(cam: Vector3, t: float, dt: float) -> void:
-	_tick -= dt
-	if _tick > 0.0 or _rocks.is_empty():
-		return
-	_tick = 0.1
 	var waves = main.waves
 	if waves == null:
 		return
-	# rochers les plus proches de la caméra
-	var near: Array = []
-	var c0 := Vector2i(floori((cam.x - NEAR) / CELL), floori((cam.z - NEAR) / CELL))
-	var c1 := Vector2i(floori((cam.x + NEAR) / CELL), floori((cam.z + NEAR) / CELL))
-	for cx in range(c0.x, c1.x + 1):
-		for cz in range(c0.y, c1.y + 1):
-			var key := Vector2i(cx, cz)
-			if not _grid.has(key):
+	if absf(t - _last_t) > 3.0:   # l'horloge a sauté : plus rien de valable en attente
+		_due.clear()
+		_jb.fill(Vector4.ZERO)
+		_jend.fill(-1.0e6)
+		_hit_t.clear()
+	_last_t = t
+	var spray_on: bool = Settings.qv("embruns", true)
+	_mm.visible = spray_on
+	_tick -= dt
+	if _tick <= 0.0:
+		_tick = 0.15
+		if _refresh_in <= 0:
+			_refresh_in = 0 if _refresh(cam) else 3
+		_refresh_in -= 1
+		_foam(cam)
+	_read(waves, t, dt)
+	var fired := false
+	for k in range(_due.size() - 1, -1, -1):
+		var e: Array = _due[k]
+		if t < e[0]:
+			continue
+		_due.remove_at(k)
+		_hit_t[e[1]] = e[0]
+		if spray_on and _fire(e, waves, cam, t):
+			fired = true
+	if fired:
+		_mat.set_shader_parameter("jet_a", _ja)
+		_mat.set_shader_parameter("jet_b", _jb)
+	_mm.global_position = Vector3(cam.x, 0.0, cam.z)
+	_mat.set_shader_parameter("time_s", t)
+
+## Points d'impact à portée. La côte est lue petit à petit, les cases proches d'abord.
+## Vrai s'il reste des cases à lire.
+func _refresh(cam: Vector3) -> bool:
+	var c := Vector2i(floori(cam.x / CELL), floori(cam.z / CELL))
+	var budget := 3
+	_near.clear()
+	for o in _ring:
+		var key := c + o
+		if budget > 0 and not _scanned.has(key):
+			_scan(key)
+			budget -= 1
+		if _grid.has(key):
+			_near.append_array(_grid[key])
+	var om := main.ocean.mat as ShaderMaterial
+	var st = om.get_shader_parameter("storm")
+	var storm := clampf(float(st) if st != null else 0.0, 0.0, 1.0)
+	_mat.set_shader_parameter("foam_c", Color(0.92, 0.94, 0.95).lerp(Color(0.8, 0.82, 0.84), storm * 0.4))
+	_mat.set_shader_parameter("sky_k", 1.0 - 0.45 * storm)
+	_mat.set_shader_parameter("wind", Settings.wind_to_dir() * Settings.wind_ms())
+	return budget <= 0
+
+## Relit une partie des points (tous en CYCLE secondes) et note les chocs de la seconde qui vient.
+func _read(waves, t: float, dt: float) -> void:
+	var n := _near.size()
+	if n == 0 or dt <= 0.0:
+		return
+	# pulsation et vitesse de la plus grande vague de chaque famille (0 = houle, 1 = mer du vent, 2 = vagues de bord)
+	var om := [0.0, 0.0, 0.0]
+	var sp := [1.0, 1.0, 1.0]
+	var top := [0.0, 0.0, 0.0]
+	for i in waves.a_list.size():
+		var k := int(waves.b_list[i].z + 0.5)
+		if waves.a_list[i].w > top[k]:
+			top[k] = waves.a_list[i].w
+			sp[k] = waves.b_list[i].w
+			om[k] = TAU / waves.a_list[i].z * waves.b_list[i].w
+	_cur += minf(n * dt / CYCLE, 40.0)
+	while _cur >= 1.0:
+		_cur -= 1.0
+		_idx = (_idx + 1) % n
+		var i := _near[_idx]
+		var s: Array = _sites[i]
+		var p: Vector2 = s[0]
+		var nrm: Vector2 = s[1]
+		# parmi les vagues qui le touchent dans la seconde qui vient, on garde la plus haute
+		var amp := 0.0      # plus haute vague lue (liseré d'écume)
+		var hit := 0.0
+		var hit_t := 0.0
+		var dir := Vector2.ZERO
+		for k in 3:
+			if om[k] <= 0.0:
 				continue
-			for i: int in _grid[key]:
-				var r := _rocks[i]
-				var d := Vector2(r.x - cam.x, r.y - cam.z).length()
-				if d < NEAR:
-					near.append(Vector2(d, i))
+			var d: Vector2 = waves.dir_of(k, p.x, p.y).normalized()
+			# une côte ne reçoit que les vagues qui viennent vers elle ; un rocher, toutes
+			var face := 1.0 if nrm == Vector2.ZERO else smoothstep(0.0, 0.6, d.dot(nrm))
+			if face <= 0.0:
+				continue
+			var q: Vector2 = p - (d if nrm == Vector2.ZERO else nrm) * (AHEAD + (s[2] if nrm == Vector2.ZERO else 0.0))
+			var ph: Vector4 = waves.phase_of(k, q.x, q.y, t)
+			var h := ph.z * face
+			amp = maxf(amp, h)
+			if h < 0.25 or h <= hit:
+				continue
+			# heure d'arrivée : la crête (sinus = 1) passe au point de lecture, puis parcourt AHEAD
+			var per: float = TAU / om[k]
+			var te := fposmod((atan2(ph.x, ph.y) - PI * 0.5) / om[k] + AHEAD / sp[k], per)
+			if te > CYCLE * 1.3:
+				continue
+			hit = h
+			hit_t = t + te
+			dir = d
+		_amp[i] = amp
+		if hit <= 0.0 or hit_t - float(_hit_t.get(i, -100.0)) < 2.5:
+			continue
+		var known := false
+		for e: Array in _due:
+			if e[1] == i:
+				known = true
+				break
+		if not known:
+			_due.append([hit_t, i, dir, hit])
+
+## Nappes d'écume au pied des points les plus proches (ocean.gdshader).
+func _foam(cam: Vector3) -> void:
+	var near: Array = []
+	for i in _near:
+		var p: Vector2 = _sites[i][0]
+		var d := Vector2(p.x - cam.x, p.y - cam.z).length()
+		if d < NEAR:
+			near.append(Vector2(d, i))
 	near.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
 	var n := mini(near.size(), MAX_ROCKS)
 	var bmin := Vector2(INF, INF)
 	var bmax := Vector2(-INF, -INF)
-	var spray_on: bool = Settings.qv("embruns", true)
-	var fired := 0
 	for k in MAX_ROCKS:
 		if k >= n:
-			_a[k] = Vector4(0, 0, 0, 0)
+			_a[k] = Vector4.ZERO
 			_t[k] = -1000.0
 			continue
 		var i := int(near[k].y)
-		var r := _rocks[i]
-		# la plus grosse vague qui arrive sur le rocher (houle du large ou vague de bord)
-		var ph0: Vector4 = waves.phase_of(0, r.x, r.y, t)
-		var ph2: Vector4 = waves.phase_of(2, r.x, r.y, t)
-		var kind := 2 if ph2.z > ph0.z else 0
-		var ph := ph2 if kind == 2 else ph0
-		var amp := ph.z
-		# liseré permanent et force des percussions selon la hauteur des vagues
-		var st := clampf(amp / 0.9, 0.0, 1.6)
-		var prev: float = _prev.get(i, ph.x)
-		_prev[i] = ph.x
-		# la crête arrive : le sinus franchit 0,7 en montant (cos < 0 juste avant la crête)
-		if amp > 0.3 and prev < 0.7 and ph.x >= 0.7:
-			_hit_t[i] = t
-			if spray_on and fired < 2 and near[k].x < SPRAY_NEAR:
-				_fire(r, waves.dir_of(kind, r.x, r.y), clampf((amp - 0.2) / 1.0, 0.05, 1.0), waves, t)
-				fired += 1
-		_a[k] = Vector4(r.x, r.y, r.z, st)
+		var p: Vector2 = _sites[i][0]
+		var rad: float = _sites[i][2]
+		_a[k] = Vector4(p.x, p.y, rad, clampf(float(_amp.get(i, 0.0)) / 0.9, 0.0, 1.6))
 		_t[k] = _hit_t.get(i, -1000.0)
-		var ext := r.z + 30.0
-		bmin = Vector2(minf(bmin.x, r.x - ext), minf(bmin.y, r.y - ext))
-		bmax = Vector2(maxf(bmax.x, r.x + ext), maxf(bmax.y, r.y + ext))
+		var ext := Vector2.ONE * (rad + 30.0)
+		bmin = bmin.min(p - ext)
+		bmax = bmax.max(p + ext)
 	var mat: ShaderMaterial = main.ocean.mat
 	mat.set_shader_parameter("rk_a", _a)
 	mat.set_shader_parameter("rk_t", _t)
@@ -206,59 +341,47 @@ func tick(cam: Vector3, t: float, dt: float) -> void:
 		var c := (bmin + bmax) * 0.5
 		mat.set_shader_parameter("rk_box", Vector4(c.x, c.y, (bmax - bmin).length() * 0.5, float(n)))
 	else:
-		mat.set_shader_parameter("rk_box", Vector4(0, 0, 0, 0))
+		mat.set_shader_parameter("rk_box", Vector4.ZERO)
 
-## Panache sur la face du rocher qui reçoit la vague : la vague s'écrase, l'eau monte le long de
-## la paroi en colonne (jusqu'à 6-9 m pour une grosse vague), s'ouvre en éventail au sommet et
-## retombe derrière le rocher dans le sens de la vague ; une couronne part au pied, des gouttes
-## nettes partout, et une brume qui reste quelques secondes et dérive sous le vent.
-func _fire(r: Vector4, dir: Vector2, force: float, waves, t: float) -> void:
-	var grp: Array = _pool[_pi]
-	_pi = (_pi + 1) % POOL
-	var d := dir.normalized() if dir.length() > 0.01 else Vector2(0, 1)
-	var face := Vector2(r.x, r.y) - d * r.z * 0.9
-	var y: float = waves.sample(face.x, face.y, t).x + 0.15
-	var fwd := Vector3(d.x, 0.0, d.y)
-	var b := Basis.looking_at(fwd, Vector3.UP)
-	var top := clampf(r.w, 0.5, 6.0)
-	# vitesse verticale : hauteur du panache ~ v²/2g ; 2 m pour une petite vague, 8 m et plus
-	# pour une grosse vague sur un gros rocher
-	# 17 déc. (remi : de grosses gerbes pour de petites vagues) : la hauteur suit la vague locale,
-	# ~0,6 m pour amp 0,3 jusqu'à 7 m et plus pour une grosse vague
-	var vup := 2.6 + 9.5 * force + top * 0.15 * force
-	var wide := r.z * 0.9 + 0.4
-	for j in grp.size():
-		var e: GPUParticles3D = grp[j]
-		var pm := e.process_material as ParticleProcessMaterial
-		e.global_transform = Transform3D(b, Vector3(face.x, y, face.y))
-		# box en repère local : x le long de la face, z dans le sens de la vague (-z = avant)
-		match j:
-			0: # colonne
-				pm.emission_box_extents = Vector3(wide * 0.6, 0.3, 0.35)
-				pm.direction = Vector3(0, 1.0, -0.22)
-				pm.spread = 14.0
-				pm.initial_velocity_min = vup * 0.7
-				pm.initial_velocity_max = vup * 1.15
-				pm.linear_accel_min = -1.0
-				pm.linear_accel_max = 0.0
-			1: # couronne au pied
-				pm.emission_box_extents = Vector3(wide, 0.25, 0.5)
-				pm.direction = Vector3(0, 0.75, -0.5)
-				pm.spread = 50.0
-				pm.initial_velocity_min = 0.8 + 3.2 * force
-				pm.initial_velocity_max = 1.6 + 7.0 * force
-			2: # gouttes
-				pm.emission_box_extents = Vector3(wide * 0.7, 0.4, 0.4)
-				pm.direction = Vector3(0, 1.0, -0.3)
-				pm.spread = 28.0
-				pm.initial_velocity_min = vup * 0.6
-				pm.initial_velocity_max = vup * 1.3
-			_: # brume
-				pm.emission_box_extents = Vector3(wide * 0.8, 0.6 + top * 0.3, 0.6)
-				pm.direction = Vector3(0, 1.0, -0.5)
-				pm.spread = 45.0
-				pm.initial_velocity_min = 0.5 + 2.2 * force
-				pm.initial_velocity_max = 1.0 + 4.5 * force + top * 0.3 * force
-		e.amount_ratio = clampf(0.08 + 0.92 * force, 0.0, 1.0)
-		e.restart()
-		e.emitting = true
+## Hauteur de la gerbe (m) : elle suit la vague locale (17 déc., remi : pas de grosses gerbes pour
+## de petites vagues) et l'état de la mer. Près des rochers la vague est limitée par le fond et ne
+## dit presque rien du gros temps : c'est la houle du large qui fait exploser l'eau.
+func _height(amp: float, waves) -> float:
+	var sea := lerpf(0.5, 1.9, smoothstep(0.8, 3.2, Settings.swell_m * waves.swell_boost))
+	return 11.0 * pow(maxf(amp - 0.15, 0.0), 1.2) * sea
+
+func _fire(e: Array, waves, cam: Vector3, t: float) -> bool:
+	var s: Array = _sites[e[1]]
+	var p: Vector2 = s[0]
+	var rock: bool = s[1] == Vector2.ZERO
+	var d := Vector2(p.x - cam.x, p.y - cam.z).length()
+	# au loin, une gerbe sur deux ou trois suffit
+	if d > FAR or _rng.randf() > lerpf(0.95, 0.35, d / FAR):
+		return false
+	var hh := _height(e[3], waves) * _rng.randf_range(0.6, 1.35)
+	if rock:
+		hh *= clampf(0.55 + 0.2 * float(s[2]), 0.6, 1.0)   # un petit caillou arrête moins d'eau
+	hh = minf(hh, H_MAX)
+	# invisible de loin
+	if hh < 0.5 or hh / maxf(d, 1.0) < 0.012:
+		return false
+	var slot := -1
+	var worst := d * 1.3
+	for k in JETS:
+		if _jend[k] <= t:
+			slot = k
+			break
+		# plus de place : une gerbe nettement plus lointaine cède la sienne
+		var dk := Vector2(_ja[k].x - cam.x, _ja[k].z - cam.z).length()
+		if dk > worst:
+			worst = dk
+			slot = k
+	if slot < 0:
+		return false
+	var dir: Vector2 = e[2] if rock else s[1]
+	var foot := p - dir * (float(s[2]) * 0.8 if rock else 0.8)
+	var wide := clampf(float(s[2]) * 0.8, 0.5, 5.0) if rock else 1.5 + 0.35 * hh
+	_ja[slot] = Vector4(foot.x, waves.sample(foot.x, foot.y, t).x - 0.2, foot.y, t)
+	_jb[slot] = Vector4(dir.x, dir.y, hh, wide)
+	_jend[slot] = t + maxf(2.0 * sqrt(2.0 * hh / 9.81) * 1.12 + 0.9, 2.9 + 0.18 * hh)
+	return true
