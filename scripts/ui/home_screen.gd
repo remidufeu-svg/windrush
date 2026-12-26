@@ -592,9 +592,9 @@ class _MosaicTile extends Button:
 
 	func _process(dt: float) -> void:
 		var on := is_hovered() or has_focus()
-		var nv := move_toward(_hot, 1.0 if on else 0.0, dt * 6.0)
+		var nv := move_toward(_hot, 1.0 if on else 0.0, dt * (11.0 if kind == "play" else 6.0))
 		if on and kind == "play" and _sweep < 1.0:
-			_sweep = minf(1.0, _sweep + dt * 1.6)
+			_sweep = minf(1.0, _sweep + dt / ShopStyle.SHEEN_S)
 			queue_redraw()
 		elif not on:
 			_sweep = 0.0
@@ -612,12 +612,8 @@ class _MosaicTile extends Button:
 			var c0 := BLUE.darkened(0.46 - 0.16 * _hot) if solo else BLUE.lightened(0.06 + 0.08 * _hot)
 			var c1 := BLUE.darkened(0.6 - 0.16 * _hot) if solo else BLUE.darkened(0.12 - 0.06 * _hot)
 			draw_polygon(pts, PackedColorArray([c0, c0, c1, c1]))
-			if _hot > 0.01:
-				var band := 70.0 * sc
-				var x0 := lerpf(-band, w + 2.0 * pad, _sweep)
-				var sh := PackedVector2Array([Vector2(x0 + band * 0.5, 0), Vector2(x0 + band * 1.5, 0), Vector2(x0 + band, h), Vector2(x0, h)])
-				for poly in Geometry2D.intersect_polygons(sh, pts):
-					draw_colored_polygon(poly, Color(1, 1, 1, 0.16 * _hot))
+			if _sweep > 0.0:
+				ShopStyle.draw_sheen(self, pts, _sweep, sc)
 			var fs := int(h * 0.5)
 			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 34.0 * sc, h * 0.5 - float(fs) * CAPS_UP), tr(label).to_upper(), fs, Color.WHITE)
 			var ax := _edge(h * 0.5) + w - 44.0 * sc + 8.0 * sc * _hot
@@ -694,7 +690,7 @@ class _PlayButton extends Button:
 		var on := is_hovered() or has_focus()
 		var nv := move_toward(_hot, 1.0 if on else 0.0, dt * 5.0)
 		if on and _sweep < 1.0:
-			_sweep = minf(1.0, _sweep + dt * 1.6)
+			_sweep = minf(1.0, _sweep + dt / ShopStyle.SHEEN_S)
 			queue_redraw()
 		elif not on:
 			_sweep = 0.0
@@ -714,13 +710,8 @@ class _PlayButton extends Button:
 			c1 = c0
 		draw_polygon(pts, PackedColorArray([c0, c0, c1, c1]))
 		# survol / focus : reflet qui traverse le bouton une fois, sans trait dessous
-		if _hot > 0.01:
-			var u := _sweep
-			var band := 46.0 * sc
-			var x0 := lerpf(-band - k, w + k, u)
-			var sh := PackedVector2Array([Vector2(x0 + k, 0), Vector2(x0 + k + band, 0), Vector2(x0 + band - k, h), Vector2(x0 - k, h)])
-			for poly in Geometry2D.intersect_polygons(sh, pts):
-				draw_colored_polygon(poly, Color(1, 1, 1, 0.16 * _hot))
+		if _sweep > 0.0:
+			ShopStyle.draw_sheen(self, pts, _sweep, sc)
 		var txt := tr(label).to_upper()
 		var fs := int(h * (fs_k if fs_k > 0.0 else (0.36 if light else 0.5)))
 		var ink := Color(0.04, 0.07, 0.12) if light else Color.WHITE
