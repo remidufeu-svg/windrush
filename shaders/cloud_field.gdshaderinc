@@ -18,6 +18,11 @@ uniform sampler2D cloud_noise : filter_linear_mipmap, repeat_enable;   // carte 
 uniform sampler3D cloud_shape : filter_linear, repeat_enable;          // forme 3D (fbm)
 uniform sampler3D cloud_detail : filter_linear, repeat_enable;         // érosion (bulles de Worley)
 
+// Côte (scripts/world/cloud_shadow.gd) : les amas grossissent en arrivant au-dessus du rivage du continent
+uniform sampler2D coast_map : filter_linear, repeat_disable;
+uniform float coast_k = 0.0;           // renfort de la carte météo au plus fort (0 = aucun)
+uniform vec4 coast_rect = vec4(0.0, 0.0, 1.0, 1.0);   // x0, z0, largeur, hauteur de coast_map (km, monde)
+
 uniform float edge_detail : hint_range(0.0, 1.0) = 1.0;   // 3e octave d'érosion (frisure des bords)
 uniform float billow : hint_range(0.0, 1.0) = 1.0;   // gros choux-fleurs (creux entre les bulles)
 uniform float interior : hint_range(0.0, 1.0) = 1.0;   // relief de densité à l'intérieur des nuages
@@ -61,7 +66,13 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	// par exemple toute une partie au-dessus des terres (les nuages dérivent lentement)
 	float wm = textureLod(cloud_noise, q.xz * 0.036, 0.0).g;
 	float th = mix(0.74, 0.18, cover);
-	float cvg = smoothstep(th, th + 0.3, wm);
+	float wc = wm;
+	// perfs : la carte de la côte n'est lue que là où elle peut changer quelque chose
+	if (coast_k > 0.0 && wm + coast_k > th && wm < th + 0.3) {
+		vec2 g = p.xz + drift.xz - cloud_drift().xz;   // position au sol, sans la dérive
+		wc += coast_k * textureLod(coast_map, (g - coast_rect.xy) / coast_rect.zw, 0.0).r;
+	}
+	float cvg = smoothstep(th, th + 0.3, wc);
 	// couche grise : à forte quantité les trous se bouchent, la nappe devient continue
 	float sheet = cloud_type > 1.5 ? smoothstep(0.55, 0.85, cover) : 0.0;
 	cvg = max(cvg, sheet);
