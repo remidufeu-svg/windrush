@@ -29,6 +29,13 @@ uniform vec3 algae_a : source_color = vec3(0.10, 0.085, 0.04);
 uniform vec3 algae_b : source_color = vec3(0.05, 0.07, 0.045);
 uniform vec3 soil_col : source_color = vec3(0.36, 0.31, 0.25);
 
+uniform vec3 sec_col : source_color = vec3(0.60, 0.54, 0.34);     // herbe sèche, fétuque
+uniform vec3 foug_col : source_color = vec3(0.30, 0.36, 0.15);    // fougères
+uniform vec3 roux_col : source_color = vec3(0.45, 0.33, 0.19);    // fougères roussies
+uniform vec3 arene_col : source_color = vec3(0.56, 0.45, 0.33);   // terre et arène à nu au bord de l'eau
+uniform sampler2D cote_carte : filter_linear_mipmap, repeat_disable;
+uniform sampler2D cote_detail : filter_linear_mipmap_anisotropic, repeat_enable;
+
 uniform bool use_sand = false;
 uniform bool use_gal = false;
 uniform bool use_wet = false;
@@ -241,44 +248,46 @@ void fragment() {
 		fleurs = 1.0 - max(smoothstep(0.0, 50.0, min(bq0.x, bq0.y)), smoothstep(0.0, 25.0, min(bq1.x, bq1.y)));
 	}
 
-	// --- lande : herbe rase olive, bruyère, touffes d'ajonc fleuri ; bocage sur le plateau
-	vec3 lande = lande_col * (0.85 + 0.3 * n2);
-	vec2 lnd = vec2(0.0);
-	// 23 déc. : bruyère, ajonc et fleurs ne comptent que là où le canal lande du splat est présent (sp.b)
-	if (sp.b > 0.002) {
-		float heath = smoothstep(0.45, 0.7, pz_fbm(wp.xz * 0.012 + 5.0));
-		lande = mix(lande_col, heather_col, heath * 0.7) * (0.85 + 0.3 * n2);
-		if (use_gal && near > 0.0) lnd = (texture(nrm_gal, uv * 0.8 + 0.5).xy * 2.0 - 1.0) * lande_nk * near;
-		float gorse = smoothstep(0.58, 0.72, pz_vn(wp.xz * 0.11) * 0.7 + pz_vn(wp.xz * 0.5) * 0.3);
-		lande = mix(lande, gorse_col * (0.8 + 0.4 * n2), gorse * 0.85);
-		lande = mix(lande, bloom_col, gorse * smoothstep(0.7, 0.85, pz_vn(wp.xz * 2.3)) * 0.5 * fleurs);
+	// --- lande (26 déc., remi : « ce type de côte n'est pas assez beau et détaillé vu du board ») : le détail vient
+	// de deux textures à mipmaps (tools/bretagne_cotes_tex.py), donc visible de loin sans grésiller. Prairie rase et
+	// herbe sèche, fougères, fourrés d'ajonc et de ronce sous les buissons en volume de cotes.gd, parcelles et talus.
+	vec4 cm = vec4(0.5, 1.0, 0.0, 0.0);
+	vec4 dt = vec4(0.5);
+	vec4 dl = vec4(0.5);
+	bool herbu = h > 1.2 && wn.y > 0.5;      // rien à lire sur l'estran ni sur les parois
+	if (herbu) {
+		cm = texture(cote_carte, suv);
+		dt = texture(cote_detail, wp.xz / 48.0);
+		dl = texture(cote_detail, wp.zx / 230.0 + 0.37);
 	}
-	// champs : parcelles irrégulières (cellules de Voronoï étirées), talus plantés entre elles
-	vec2 fq = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94)) * wp.xz / vec2(105.0, 70.0);
-	fq += vec2(pz_fbm(wp.xz * 0.004), pz_fbm(wp.xz * 0.004 + 7.0)) * 0.9;
-	vec2 fi = floor(fq);
-	vec2 ff = fract(fq);
-	float d1 = 8.0;
-	float d2 = 8.0;
-	vec2 best = vec2(0.0);
-	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * smoothstep(0.5, 0.62, pz_fbm(wp.xz * 0.003 + 2.0)) * (1.0 - vol);
-	if (fieldk > 0.0) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-		vec2 g = vec2(float(x), float(y));
-		vec2 o = vec2(pz_hash(fi + g), pz_hash(fi + g + 17.1)) * 0.8 + 0.1;
-		float dd = length(g + o - ff);
-		if (dd < d1) { d2 = d1; d1 = dd; best = fi + g; } else if (dd < d2) { d2 = dd; }
+	vec2 lnd = ((dt.gb * 2.0 - 1.0) * vec2(1.0, -1.0) + (dl.bg * 2.0 - 1.0) * vec2(1.0, -1.0) * 0.8) * 0.55;
+	// pente du terrain -> embroussaillement (même règle que cotes.gd : pente 0,10 à 0,30)
+	float brous = cm.b + 0.20 * smoothstep(0.005, 0.045, slope) * (1.0 - vol);
+	float four = smoothstep(0.42, 0.55, brous + (dt.a - 0.5) * 0.12) * smoothstep(3.0, 5.5, h + dl.a * 2.0);
+	float sec = smoothstep(0.38, 0.72, dl.a * 0.65 + dt.a * 0.35);
+	float foug = smoothstep(0.30, 0.44, brous + (dt.a - 0.5) * 0.25) * (1.0 - four);
+	vec3 lande = mix(lande_col * vec3(0.96, 1.0, 0.80), sec_col, sec * 0.75);
+	lande = mix(lande, mix(foug_col, roux_col, smoothstep(0.45, 0.8, 1.0 - dl.a + (dt.a - 0.5) * 0.5)), foug * 0.8);
+	lande = mix(lande, heather_col, smoothstep(0.62, 0.8, dt.a) * smoothstep(0.5, 0.75, bs.b + bs.a + dl.a * 0.5) * 0.45);
+	lande *= (0.5 + 0.95 * dt.r) * (0.82 + 0.36 * dl.r);
+	vec3 fourc = mix(gorse_col, foug_col * 0.6, dl.a * 0.5) * (0.4 + 1.0 * dt.r);
+	fourc = mix(fourc, bloom_col, smoothstep(0.62, 0.8, dt.r) * smoothstep(0.55, 0.7, dl.a) * 0.4 * fleurs);
+	lande = mix(lande, fourc, four);
+	// de près : touffes d'herbe et tiges, à deux échelles plus fines du même motif
+	if (herbu && near > 0.0) {
+		vec4 da = texture(cote_detail, wp.xz / 11.3 + 0.21);
+		vec4 db = texture(cote_detail, wp.zx / 3.1);
+		lande *= mix(1.0, (0.40 + 0.75 * da.r) * (0.55 + 0.75 * db.r) * 1.35, near);
+		lnd += ((da.gb * 2.0 - 1.0) * vec2(1.0, -1.0) + (db.bg * 2.0 - 1.0) * vec2(1.0, -1.0)) * lande_nk * near;
 	}
-	float edge = (d2 - d1) * 80.0;
-	float fh = pz_hash(best);
-	vec3 field = mix(field_a, field_b, fh) * (0.92 + 0.12 * n2);
-	field = mix(field, soil_col, step(0.82, fh) * 0.7);
-	field = mix(lande, field, 0.75);
-	field *= 0.95 + 0.05 * sin(dot(wp.xz, vec2(cos(fh * 6.28), sin(fh * 6.28))) * 1.6) * near;
-	// talus : fins de près, fondus en simple assombrissement de loin (pas de quadrillage noir)
-	float flod = 1.0 - smoothstep(0.004, 0.02, length(fwidth(fq)));
-	float hedge = (1.0 - smoothstep(1.5, 3.5, edge)) * fieldk * mix(0.25, 1.0, flod);
-	lande = mix(lande, field, fieldk);
-	lande = mix(lande, hedge_col * (0.8 + 0.4 * n2), hedge);
+	// champs : une nuance par parcelle, talus plantés entre elles
+	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * cm.a * (1.0 - vol);
+	vec3 field = mix(field_a, field_b, smoothstep(0.15, 0.8, cm.r)) * (0.86 + 0.24 * dt.r);
+	field = mix(field, soil_col, smoothstep(0.86, 0.9, cm.r) * 0.6);
+	float hedge = (1.0 - smoothstep(0.12, 0.34, cm.g + (dt.r - 0.5) * 0.2)) * fieldk;
+	lande = mix(lande, field, fieldk * 0.88);
+	lande = mix(lande, hedge_col * (0.6 + 0.7 * dt.r), hedge);
+	lnd *= 1.0 - 0.6 * fieldk * (1.0 - hedge);
 
 	lande *= lan_t;
 	gal *= mix(vec3(1.0), sab_t, 0.6);
@@ -288,6 +297,18 @@ void fragment() {
 		vec3 algae = mix(algae_a, algae_b, pz_fbm(wp.xz * 0.05 + 4.0)) * (0.7 + 0.6 * n2);
 		algae = mix(algae, gran * 0.55, smoothstep(0.62, 0.76, pz_fbm(wp.xz * 0.02 + 8.0)) * 0.6);
 		lande = mix(lande, algae, under_b);
+	}
+
+	// --- la lande gagne sur les replats de granit et de galets au-dessus des embruns (le roc reste en affleurements),
+	// et le bord de l'eau est rongé : petite falaise de terre claire entre l'estran et l'herbe
+	if (h > 1.5) {
+		float roc = smoothstep(0.60, 0.72, dl.a * 0.5 + dt.a * 0.5 + slope * 0.9);
+		float gazon = smoothstep(3.2, 5.0, h + (dt.a - 0.5) * 3.0) * (1.0 - smoothstep(0.16, 0.34, slope)) * (1.0 - roc);
+		gk *= 1.0 - gazon * 0.9;
+		sp.b = max(sp.b, gazon);
+		sp.g *= 1.0 - gazon;
+		float ronge = smoothstep(1.8, 2.6, h + (dt.a - 0.5) * 1.6) * (1.0 - smoothstep(3.4, 5.0, h + (dt.r - 0.5) * 2.5 + (dl.a - 0.5) * 2.0));
+		lande = mix(lande, arene_col * (0.6 + 0.6 * dt.r), ronge * 0.8);
 	}
 
 	// --- mélange
@@ -339,7 +360,7 @@ void fragment() {
 	// --- flaques de marée basse sur les replats de granit : eau sombre qui reflète le ciel
 	float pool_k = 0.0;
 	float rim_k = 0.0;
-	if (gk > 0.4 && wn.y > 0.88 && h > 0.15 && h < 3.9 && cdist < 520.0) {
+	if (gk > 0.4 && wn.y > 0.88 && h > 0.15 && h < 2.6 && cdist < 520.0) {
 		vec3 pcol;
 		float prim;
 		float pk = sh_pool(wp, wn, col, pcol, prim);
@@ -369,14 +390,15 @@ void fragment() {
 		// vires herbeuses et armérie en haut des parois
 		float vire = smoothstep(0.66, 0.8, wn.y) * smoothstep(5.0, 11.0, h + n * 5.0) * smoothstep(0.30, 0.46, n2 * 0.6 + n * 0.5 + 0.06 * bt5.b) * (1.0 - jt);
 		vire = max(vire, smoothstep(0.8, 0.9, wn.y) * smoothstep(9.0, 14.0, h) * (0.45 + 0.5 * n2));
-		vec3 herbe = mix(lande_col, vec3(0.2, 0.2, 0.09), n2) * (0.8 + 0.4 * n);
+		vec3 herbe = mix(lande, vec3(0.2, 0.2, 0.09), n2 * 0.4);
 		cc = mix(cc, herbe, vire * 0.85 * (1.0 - 0.6 * b4.g));
 		float gg = clamp(max(gk, smoothstep(0.24, 0.42, slope)), 0.0, 1.0);
 		col = mix(soft * mix(0.8, 1.0, vc.b), cc, gg);
 		// arêtes vives : part de la facette du maillage, sauf sur le granit rose arrondi
 		vec3 fn = normalize(cross(dFdy(wp), dFdx(wp)));
 		fn *= sign(dot(fn, wn));
-		nrm = normalize(mix(nrm, gn, gg) + (fn - wn) * gg * mix(0.75, 0.15, b4.r));
+		vec3 hn = normalize(wn + vec3(lnd.x, 0.0, -lnd.y) * 0.8);       // herbe des vires : relief de la lande
+		nrm = normalize(mix(nrm, mix(gn, hn, vire * 0.85), gg) + (1.0 - vire * 0.8) * (fn - wn) * gg * mix(0.75, 0.15, b4.r));
 		occl = mix(mix(1.0, vc.b, 0.5), occl, gg);
 		gk = gg;
 	}
