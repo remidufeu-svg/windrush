@@ -678,6 +678,11 @@ static func load_text(txt: String) -> void:
 	broken_offsets_reset = 0
 	var dp = d.get("pose", {}) if ver >= 4 else {}
 	_load_bank(dc0, dco, dp, cam, body, body_g, pose)
+	# mains_v 2 (26 déc.) : l'ancienne retouche F4 « Main avant » de la pose PLANING la ramenait 19 cm en
+	# arrière sur le wishbone, quelle que soit la prise visée. Remise à zéro une seule fois.
+	if int(d.get("mains_v", 0)) < 2:
+		if (pose["planing"]["main_av"]["t"] as Vector3).z < 0.0:
+			pose["planing"]["main_av"]["t"] = Vector3.ZERO
 	# mains_v 1 (22 déc.) : les rotations F4 des mains (anneaux) et les axes Y / Z des doigts et
 	# du pouce sont enfin appliqués. Les valeurs réglées quand ils ne faisaient rien sont remises
 	# à zéro, sinon la main se tordrait d'un coup.
@@ -1164,7 +1169,7 @@ static func to_dict() -> Dictionary:
 		for k in kf[st]:
 			e[k] = snappedf(float(kf[st][k]), 0.0001)
 		dkf[st] = e
-	return {"version": 4, "mains_v": 1, "arret_v": 1, "keyframes": dkf, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 2, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
+	return {"version": 4, "mains_v": 2, "arret_v": 1, "keyframes": dkf, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 2, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
 		"camera_perso": _mine_dict(), "wingfoil": _bank_dict(w_cam, w_body, w_body_g, w_pose)}
 
 
