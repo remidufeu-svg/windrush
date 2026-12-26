@@ -1111,7 +1111,9 @@ func _step(dt: float) -> void:
 		_award(100, "Record : %d nds" % int(_speed_record_kts), "good", false)
 	_plane_msg_cd -= dt
 	# en jibe la voile passe devant plus lentement (remi 13 déc. : jibe trop brutal)
+	var flip_was := flip_anim
 	flip_anim = maxf(flip_anim - dt * _flip_rate, 0.0)
+	_jibe_feel(dt, flip_was)
 
 	var sailing := state == S.SAILING or state == S.JIBE or state == S.AIR
 	if sailing:
@@ -1854,6 +1856,34 @@ func jibe_gauge() -> Dictionary:
 ## Temps restant pour valider l'empannage (-1 si la fenêtre n'est pas ouverte).
 func jibe_window() -> float:
 	return _jibe_win if state == S.JIBE and not jibe_flipped else -1.0
+
+# --- Sensations du jibe (remi 26 déc. : « l'impression de faire un vrai jibe ») ---------------
+# Joueur seulement. Trois moments qu'on sent en vrai :
+# 1. l'appui sur le rail dans la courbe : grondement continu dans la manette, d'autant plus fort
+#    que la planche est couchée et va vite ;
+# 2. la voile qui s'allège au passage : plus rien dans les mains (le grondement se coupe) ;
+# 3. la voile qui se regonfle sur le nouveau bord : coup sec dans la manette, petite secousse de
+#    caméra, et le champ qui s'ouvre si la planche plane encore (la relance).
+const JF_CARVE_VIB := 0.32       # manette : force maxi du grondement d'appui (moteur léger)
+const JF_REFILL_AT := 0.35       # part du passage restante quand la voile se regonfle
+const JF_REFILL := [0.4, 0.8, 1.0]   # force du regonflement : lent, planant, racing
+var _jf_cd := 0.0
+
+func _jibe_feel(dt: float, flip_was: float) -> void:
+	if ai != null:
+		return
+	_jf_cd -= dt
+	if state == S.JIBE and _jb_kind != JK_SLOW and flip_anim <= 0.0 and not jibe_flipped and on_water and _jf_cd <= 0.0:
+		var load := clampf(absf(roll) / 0.8, 0.0, 1.0) * planing * clampf(vf / 9.0, 0.0, 1.0)
+		if load > 0.08:
+			_jf_cd = 0.08
+			_vib(JF_CARVE_VIB * load, 0.0, 0.12)
+	if jibe_flipped and flip_was > JF_REFILL_AT and flip_anim <= JF_REFILL_AT and (state == S.JIBE or state == S.SAILING):
+		var k: float = float(JF_REFILL[_jb_kind]) * lerpf(0.6, 1.0, planing)
+		_vib(0.35 * k, 0.6 * k, 0.18 + 0.08 * k)
+		feel.emit(0.4 * k)
+		if planing > 0.4:
+			surge.emit(0.45 * k * planing)
 
 ## La voile passe devant le rider : elle pivote autour du mât, wishbone par-dessus le nez.
 func _jibe_flip() -> void:
