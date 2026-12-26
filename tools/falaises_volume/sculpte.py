@@ -19,7 +19,8 @@ YB, YH = -9.0, 27.0                       # hauteurs du volume
 # --- base sous-marine : mêmes valeurs que POS dans base_sous_marine.gd, cap 0
 BASE = (-1122.0, 512.0)
 DEMI_X, DEMI_Z, FOND_BASE = 41.5, 52.0, -4.6
-SAILLIE = 14.0                            # longueur de béton qui dépasse de la falaise, à chaque bout
+TROU = (10.0, 6.0)                        # trou de bombe du toit (repère de la base)
+SAILLIE = (4.0, 6.0)                      # béton qui dépasse de la falaise : moyenne, écart d'un coin à l'autre
 # --- île de la Grotte : cœurs (x, z, rayon), hauteur de la prairie d'ouest en est
 ILE = [(1448, -128, 38), (1492, -141, 50), (1551, -151, 56), (1611, -156, 57), (1652, -153, 46)]
 PLAGE = (1464.0, -82.0)
@@ -278,8 +279,8 @@ def baie(x, z):
     u, v = x - BASE[0], z - BASE[1]
     n = 5.0 * bruit(x.shape, 20, 51) + 2.5 * bruit(x.shape, 9, 52)
     bloc = np.maximum(np.abs(u) - DEMI_X + 0.9, np.abs(v) - DEMI_Z)
-    a = np.abs(v) - DEMI_Z + SAILLIE                                       # avancée devant la falaise
-    large = 45.0 + 0.55 * np.clip(a, 0, 60) + 0.012 * np.clip(a, 0, 60) ** 2
+    a = np.abs(v) - DEMI_Z + SAILLIE[0] + SAILLIE[1] * np.tanh(u / 25) * np.tanh(v / 25)   # devant la falaise
+    large = 41.5 + 0.55 * np.clip(a, 0, 60) + 0.012 * np.clip(a, 0, 60) ** 2
     cr = np.maximum(np.abs(u) - large + n * pas(0, 14, a), -a)
     return np.minimum(bloc, cr), a, u
 
@@ -288,16 +289,22 @@ def cap_base(h):
     x, z, y, forme, b = roche(BOITE_B, 300)
     d, a, u = baie(x, z)
     sol = lit(h, x, z)
-    # la dune s'abaisse vers la base : le béton (24 m, 31 m avec les tours) domine la falaise
+    # la falaise serre la base, juste sous son toit (17 m), plus haute par endroits
     pres = np.hypot(np.maximum(np.abs(u) - DEMI_X, 0), np.maximum(a, 0))
-    cible = 8.0 + 1.6 * bruit(x.shape, 24, 60) + 0.8 * bruit(x.shape, 9, 62) + 0.0032 * pres ** 2
+    cible = 13.6 + 2.0 * np.exp(-pres / 14.0) + 3.0 * bruit(x.shape, 26, 60) + 1.0 * bruit(x.shape, 9, 62) + 0.0032 * pres ** 2
     haut = np.where(sol > 0.3, doux_min(sol, cible, 3.0), sol)
-    haut = np.where((sol > 0.3) & (pres < 30.0), np.maximum(haut, 5.5 * (1.0 - pas(0.0, 30.0, pres))), haut)
+    haut = np.where((sol > 0.3) & (pres < 30.0), np.maximum(haut, sol + (cible - sol) * (1.0 - pas(0.0, 30.0, pres))), haut)
     haut = nd.gaussian_filter(haut, 1.5)
     r = 1.0 * pas(0, 6, a)                                                  # ni bruit ni ressaut contre le béton
     p = d[None] + r * (2.4 * b((9, 12, 12), 11) + 2.0 * b((3.2, 24, 24), 10) + 1.2 * b(5, 12) + 0.5 * b(2.6, 13))
     p = p + r * np.clip(3.0 - y, 0, 12) * 0.9
     dens = doux_min(p * 0.8, haut[None] - y, 2.0)
+    # terre et herbe ont repris le toit, par langues ; restent à nu les façades, le trou de bombe et des plaques de dalle
+    langue = np.minimum(DEMI_Z - 8.0 - np.abs(z - BASE[1]) + 6.0 * bruit(x.shape, 13, 61), np.hypot(u - TROU[0], z - BASE[1] - TROU[1]) - 10.0)
+    langue = np.minimum(langue, DEMI_X + 5.0 - np.abs(u))
+    langue = np.minimum(langue, 14.0 * (bruit(x.shape, 15, 64) + 0.55 + 1.2 * pas(18, 38, np.abs(u))))
+    talus = np.minimum(np.minimum(y - 11.5, 17.0 + 2.6 * pas(0, 7, langue)[None] + 0.5 * bruit(x.shape, 7, 62)[None] - y), langue[None] * 0.7)
+    dens = np.maximum(dens, talus)
     return x, z, dens, haut, d, sol
 
 

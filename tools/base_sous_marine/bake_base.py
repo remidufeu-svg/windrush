@@ -25,9 +25,9 @@ MUR = 1.5                # demi-épaisseur
 QUAI = 1.4               # largeur du quai le long de chaque mur
 QUAI_Y = 1.3
 DEMI_L = 52.0            # demi-longueur (z)
-PLAFOND = 15.0
-TOIT = 24.0
-ETAGE = 27.0             # dessus du second étage du toit
+PLAFOND = 12.0
+TOIT = 17.2
+ETAGE = 18.4             # dessus du second étage du toit
 FOND = -12.0
 PUITS = (10.0, 6.0, 4.2)  # trou de bombe dans le toit : x, z, rayon
 MURS = [TRAVEE * (i - ALVEOLES / 2) for i in range(ALVEOLES + 1)]
@@ -43,27 +43,23 @@ def volume():
         m.plus(m.boite((x - MUR - g, -9, -DEMI_L + 1.0), (x + MUR + d, QUAI_Y, DEMI_L - 1.0)))
         # contreforts des façades, en deux ressauts, jusque sous la corniche
         for s in (-1, 1):
-            for large, avance, y in ((0.9, 2.6, 8.5), (0.5, 1.7, TOIT - 2.0)):
+            for large, avance, y in ((0.9, 2.6, 6.5), (0.5, 1.7, TOIT - 1.5)):
                 a, b = sorted((s * (DEMI_L - 1.4), s * (DEMI_L + avance)))
                 m.plus(m.boite((x - MUR - large, -9, a), (x + MUR + large, y, b)))
     m.plus(m.boite((-lx, PLAFOND, -DEMI_L), (lx, TOIT, DEMI_L)))
     # linteau puis corniche en surplomb, second étage de dalle en retrait
-    m.plus(m.boite((-lx - 0.6, PLAFOND + 1.2, -DEMI_L - 0.9), (lx + 0.6, PLAFOND + 2.8, DEMI_L + 0.9)))
-    m.plus(m.boite((-lx - 1.6, TOIT - 2.6, -DEMI_L - 2.4), (lx + 1.6, TOIT, DEMI_L + 2.4)))
-    m.plus(m.boite((-37, TOIT - 0.3, -44), (37, ETAGE, 38)))
+    m.plus(m.boite((-lx - 0.6, PLAFOND + 1.2, -DEMI_L - 0.9), (lx + 0.6, PLAFOND + 2.4, DEMI_L + 0.9)))
+    m.plus(m.boite((-lx - 1.6, TOIT - 1.9, -DEMI_L - 2.0), (lx + 1.6, TOIT, DEMI_L + 2.0)))
+    m.plus(m.boite((-36, TOIT - 0.3, -38), (36, ETAGE, 38)))
     # poutres de plafond
     for z in np.arange(-46, 47, 9.2):
         m.plus(m.boite((-lx, PLAFOND - 0.55, z - 0.6), (lx, PLAFOND + 0.5, z + 0.6)))
-    # dalles pare-bombes : longrines puis poutres espacées
-    for x in np.arange(-33, 34, 11.0):
-        m.plus(m.boite((x - 0.7, ETAGE - 0.3, -40), (x + 0.7, ETAGE + 1.1, 32)))
-    for z in np.arange(-39.4, 32, 2.9):
-        m.plus(m.boite((-35, ETAGE + 0.9, z - 0.8), (35, ETAGE + 2.2, z + 0.8)))
-    # tours de tir sur le toit, une par façade, en diagonale
-    for x, z in ((-31.0, -46.5), (31.0, 46.5)):
-        m.plus(m.boite((x - 6.5, TOIT - 0.3, z - 5.5), (x + 6.5, 31.0, z + 5.5)), m.boite((x - 7.3, 29.8, z - 6.3), (x + 7.3, 31.2, z + 6.3)))
-        m.moins(m.boite((x - 5.0, 26.6, z - 4.0), (x + 5.0, 29.4, z + 4.0)), m.boite((x - 8, 27.8, z - 3.4), (x + 8, 28.7, z + 3.4)),
-                m.boite((x - 4.4, 27.8, z - 7), (x + 4.4, 28.7, z + 7)))
+    # dalle pare-bombes : poutres espacées
+    for z in np.arange(-36.4, 32, 2.9):
+        m.plus(m.boite((-34, ETAGE - 0.3, z - 0.8), (34, ETAGE + 0.8, z + 0.8)))
+    # poste de tir bas, à un angle
+    m.plus(m.boite((-35, TOIT - 0.3, -47), (-26, 20.0, -39)))
+    m.moins(m.boite((-34, 18.0, -46), (-27, 19.2, -40)), m.boite((-36, 18.4, -45.5), (-25, 19.0, -40.5)), m.boite((-33.5, 18.4, -48), (-27.5, 19.0, -43)))
     # portes et saignées des vannes, dans les murs, des deux côtés
     for x in MURS[1:-1]:
         for z in (-22.0, 20.0):
@@ -71,14 +67,14 @@ def volume():
     for z in (-41.0, -14.0, 14.0, 41.0):
         for s in (-1, 1):
             a, b = sorted((s * (lx - 0.6), s * (lx + 2)))
-            m.moins(m.boite((a, 12.5, z - 2.6), (b, 17.5, z + 2.6)))
+            m.moins(m.boite((a, 12.4, z - 2.0), (b, 14.6, z + 2.0)))
     # ruine : trou de bombe, angle emporté, linteau ébréché, poutres du toit tombées
     x, z, r = PUITS
     m.casser(m.tube(x, z, r, 9, 40), 0.9)
     m.casser(m.tube(x + 1.5, z - 1.0, r + 2.8, ETAGE + 0.6, 40), 1.2)
-    m.casser(m.plan((-0.72, -0.62, 0.55), -61.2), 1.4)
-    m.casser(m.plan((0.80, -0.55, -0.42), -59.3), 1.3)
-    m.casser(m.tube(-24, 24, 7, ETAGE + 0.5, 30), 1.3)
+    m.casser(m.plan((-0.72, -0.62, 0.55), -59.6), 1.4)
+    m.casser(m.plan((0.80, -0.55, -0.42), -56.6), 1.3)
+    m.casser(m.tube(-24, 24, 7, ETAGE - 0.4, 30), 1.3)
     for cx, cz, cr in ((-13, -54, 2.6), (24, -54.3, 3.2), (6, 54.4, 3.0), (-30, 54.2, 2.4)):
         m.casser(np.sqrt((m.x - cx) ** 2 + (m.y - PLAFOND - 0.6) ** 2 + (m.z - cz) ** 2) - cr, 0.8)
     m.user(0.8)

@@ -204,7 +204,7 @@ func _vec3(o: PackedByteArray) -> PackedVector3Array:
 
 ## Bande sans arbres autour de la base sous-marine (m).
 const BASE := Vector2(-1122.0, 512.0)
-const DEGAGE := {"pins": 45.0, "feuillus": 45.0, "masses": 22.0}
+const DEGAGE := {"pins": 24.0, "feuillus": 14.0, "masses": 3.0}
 
 func decor(nom: String) -> void:
 	var r: Node = load(DIR + nom + ".scn").instantiate()

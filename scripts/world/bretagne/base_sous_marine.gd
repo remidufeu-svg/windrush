@@ -1,9 +1,9 @@
 extends RefCounted
-## Base sous-marine abandonnée (remi, 25 déc.) : énorme bloc de béton qui domine une falaise basse, quatre alvéoles
+## Base sous-marine abandonnée (remi, 25 déc.) : grand bloc de béton pris dans une falaise à peine plus basse que lui, quatre alvéoles
 ## ouvertes aux deux bouts. On entre à fond dans le noir et on ressort de l'autre côté. Aucun insigne.
 ## Maillage : assets/bretagne/base_sous_marine/base.glb (tools/base_sous_marine/bake_base.py), alvéoles selon Z.
 ## Encastrée dans la bande de terre entre la mer intérieure et la mer extérieure (remi, 26 déc.) : la brèche, les
-## falaises basses autour sont dans la carte, faits par tools/falaises_volume. Changer POS ou CAP oblige à
+## falaises autour sont dans la carte, faits par tools/falaises_volume. Changer POS ou CAP oblige à
 ## relancer cet outil depuis la carte d'avant.
 
 const POS := Vector2(-1122.0, 512.0)  # x, z monde
@@ -17,8 +17,8 @@ const TRAVEE := 20.0
 const MUR := 1.5
 const QUAI := 1.4
 const DEMI_L := 52.0
-const PLAFOND := 14.4                   # dessous des poutres
-const TOIT := 24.0
+const PLAFOND := 11.4                   # dessous des poutres
+const TOIT := 17.2
 const PUITS := Vector3(10.0, 6.0, 4.2)  # trou de bombe dans le toit : x, z, rayon
 const MAT := 4.9                        # tête de mât au-dessus de la planche
 
