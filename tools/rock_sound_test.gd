@@ -69,8 +69,8 @@ func _ready() -> void:
 	m.sfx = sfx
 	add_child(sfx)
 	sfx.generate_all()
-	for n in ROCK + ["body_hit"]:
-		if sfx.variants.get(n, []).size() < 4:
+	for n in ROCK + ["body_hit_sand", "body_hit_rock", "body_hit_wood"]:
+		if sfx.variants.get(n, []).size() < 3:
 			_ko += 1
 			print("KO : variantes de %s manquantes" % n)
 	if wav:

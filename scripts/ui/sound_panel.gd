@@ -181,12 +181,14 @@ func _stream_of(id: String) -> AudioStream:
 	if id.begins_with("ui_"):
 		return load(UiSfx.path_of(id.trim_prefix("ui_")))
 	match id:
-		"zodiac_engine": return ZodiacSound.stream("moteur_moyen", true)
+		"zodiac_engine": return ZodiacSound.engine()
 		"zodiac_hull": return ZodiacSound.stream("coque", true)
 		"zodiac_slap": return ZodiacSound.stream("claque_%d" % randi_range(1, 6))
 		"ferry_engine": return FerryFleet.engine_stream()
 		"ferry_horn": return load(FerryFleet.HORN)
-	var src: String = {"wind_lee": "wind_loop", "shore": "shore_near_loop", "reefs": "reef_loop", "cliffs": "rocks_loop"}.get(id, id)
+	if id == "fin" or id.begins_with("shore_"):
+		return load("res://assets/sounds/%s.ogg" % ("fin_mode2" if id == "fin" else id + "_loop"))
+	var src: String = {"wind_lee": "wind_loop"}.get(id, id)
 	return main.sfx._pick(src) if main.sfx != null else null
 
 
