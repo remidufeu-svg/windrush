@@ -1116,7 +1116,7 @@ const AIR_LOW := -0.3         # m : hanches jamais plus bas que ça par rapport 
 const AIR_SIDE := 0.2          # m : bassin au moins à cette distance au vent des pieds quand il est bas
 const AIR_ARM_FWD := 0.9      # bras vers l'avant : 0 = à la verticale des épaules
 const AIR_AFT := 42.0          # ° : buste en arrière de la vraie verticale
-const AIR_FREE := Vector3(0.45, -0.75, 0.6)   # direction du bras lâché : au vent, haut, arrière
+const AIR_FREE := Vector3(0.4, -0.9, -0.25)   # direction du bras lâché : au vent, haut, arrière (négatif : vers l'avant, main près de la hanche)
 const AIR_TAIL := 26.0         # ° : bassin basculé, fesses rentrées
 var _air_t := 0.0              # demandée par windsurfer (0..1)
 var _air_w := 0.0              # lissée
@@ -2543,7 +2543,7 @@ func _drive() -> void:
 							var fd := (Vector3(s * AIR_FREE.x, 0.0, AIR_FREE.z) + _air_up * AIR_FREE.y).normalized()
 							# le bras tourne autour de l'épaule, tendu, en passant au large de la tête
 							var f0 := wt[k] - sh
-							var fv := f0.normalized().slerp(Vector3(s * 0.75, 0.1, 0.65).normalized(), minf(fr * 2.0, 1.0)).slerp(fd, maxf(fr * 2.0 - 1.0, 0.0))
+							var fv := f0.normalized().slerp(Vector3(s * 0.85, 0.1, 0.4).normalized(), minf(fr * 2.0, 1.0)).slerp(fd, maxf(fr * 2.0 - 1.0, 0.0))
 							wt[k] = sh + fv * lerpf(f0.length(), (_m_uarm + _m_farm) * 0.93, minf(fr * 2.0, 1.0))
 							elbow = _ik(sh, wt[k], _m_uarm, _m_farm, (epole[k] as Vector3).lerp(Vector3(s * 0.3, -0.2, 1.0), fr))
 							arm_o[sd + "ForeArm"] = elbow
