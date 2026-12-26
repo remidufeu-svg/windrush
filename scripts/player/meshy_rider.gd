@@ -58,14 +58,14 @@ const WRAP_AMAX := 1.55                               # flexion maxi d'une phala
 const WRAP_MCP := 1.2
 const BOOM_R := 0.0205                                 # rayon du tube, mousse comprise (= R_FOAM de boom_build.gd ; poignées de wing : pareil)
 const WRIST_BACK := 0.08                               # poignet en retrait du tube, dans l'axe de l'avant-bras
-const TACK_YAW := 70.0            # virement : rotation max du bassin vers la poupe (deg)
-const TACK_YAW_SGN := -1.0
+const TACK_R := 0.40              # virement : distance du bassin à l'axe du mât pendant le tour (m)
+const TACK_LEG := 0.93            # virement : extension des jambes pendant le tour
+const TACK_RATE := 6.0            # 1/s : vitesse maxi du fondu navigation <-> tour du mât
 const SUPPLE := 1.0              # souplesse globale (0 = rigide)
 const SUS_FY := 2.1
 const SUS_ZY := 0.28
 const SUS_FX := 1.3
 const SUS_ZX := 0.35
-const TACK_FWD := 1.15           # virement : avance max du bassin vers le nez (m)
 const BOOM_MIN_CHEST := 0.2   # distance mini poitrine/épaules - tube du wishbone (m)
 const FEET_MIN_GAP := 0.3      # écart mini pied avant / pied arrière le long de la planche (m)
 const BOOM_MIN_HEAD := 0.18    # distance mini tête - tube
@@ -507,10 +507,59 @@ const CARVE_ARM_MAX := 0.96     # bras le plus tendu dans la courbe avant que le
 const CARVE_LEG_MAX := 0.92     # jambe la plus tendue dans la courbe (1 = droite) : genou vers 135°
 
 
+## Virement : tour du mât donné par windsurfer (« tack » : from = bord de départ, k = phase 0..1,
+## foot / top = deux points de l'axe du mât, repère de la planche). Le corps suit un arc par l'avant
+## du mât et le regarde tout du long : flanc au vent, puis dos à l'étrave, puis l'autre flanc.
+var _tack := {}
+var _tack_on := false
+var _tack_w := 0.0            # 0 = navigation, 1 = tour du mât
+var _tack_side := 0.0
+var _tack_out := 0.0          # 1 pendant le tour, puis retombe : sortie de virement en douceur
+const TACK_OUT_RATE := 1.4    # 1/s
+const TACK_SPEED := 1.6       # m/s : vitesse maxi du bassin pendant le tour et à sa sortie
+
+## Angle parcouru autour du mât (0 = bord de départ, PI/2 = devant le mât, PI = nouveau bord).
+static func tack_angle(k: float) -> float:
+	return PI * smoothstep(0.08, 0.92, k)
+
+## Part du tour du mât dans la pose, selon la phase.
+static func tack_weight(k: float) -> float:
+	return smoothstep(0.0, 0.2, k) * (1.0 - smoothstep(0.8, 1.0, k))
+
+## Axe gauche du corps face au mât, pour l'angle a.
+func _tack_left(a: float) -> Vector3:
+	return Vector3(sin(a), 0.0, float(_tack["from"]) * cos(a))
+
+func _tack_mast(y: float) -> Vector3:
+	var f: Vector3 = _tack["foot"]
+	var t: Vector3 = _tack["top"]
+	return f.lerp(t, (y - f.y) / maxf(t.y - f.y, 0.1))
+
+func _tack_step(s: float) -> void:
+	var w_t := 0.0
+	if _fall_kind != "" or _tack.is_empty():
+		_tack_w = 0.0
+	else:
+		if _tack_on:
+			w_t = tack_weight(float(_tack["k"]))
+		_tack_w = move_toward(_tack_w, w_t, TACK_RATE * _sm_dt)
+	_tack_out = 1.0 if _tack_w > 0.0 else (move_toward(_tack_out, 0.0, TACK_OUT_RATE * _sm_dt) if _fall_kind == "" else 0.0)
+	# changement de bord en plein tour : la main avant devient la main arrière (pieds pareil), mais
+	# c'est le même membre ; les valeurs lissées suivent le membre et non le rang
+	if _tack_w > 0.0 and _tack_side != 0.0 and s != _tack_side:
+		for a: Array in [_away, _kp_s, _ep_s, _kn_s, _fa_lp, _ch_lp, _gr_ang, _reach_fix, _off_w, _pn_prev, _wr_prev, _wg_prev]:
+			a.reverse()
+	_tack_side = s
+
+
 func update_pose(p: Dictionary) -> void:
 	_sheet_pose = float(p.get("sheet_pose", _sheet_pose))
 	_man = String(p.get("man", ""))
 	_man_k = float(p.get("man_k", 0.0))
+	var tk: Dictionary = p.get("tack", {})
+	_tack_on = not tk.is_empty()
+	if _tack_on:
+		_tack = tk   # gardé ensuite : le fondu de sortie s'en sert encore
 	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_kf = String(p.get("kf", _man))
 	_kf_k = float(p.get("kf_k", _man_k))
@@ -670,15 +719,18 @@ func _tb(pt: String) -> Dictionary:
 	var t := Vector3.ZERO
 	var q := Quaternion.IDENTITY
 	var r := Vector3.ZERO
-	if _tw_base > 0.0:
+	# tour du mât : les retouches de la pose de navigation s'effacent (réglées pour un bord, elles
+	# sauteraient de l'autre côté au changement de bord)
+	var bw := _tw_base * (1.0 - _tack_w)
+	if bw > 0.0:
 		var b := Tuning.blended(pt, _tk, _tune_w)
-		t = b["t"] * _tw_base
+		t = b["t"] * bw
 		# courbe du jibe : le recul du corps réglé pour la navigation s'efface ; les retouches des
 		# étapes du jibe (plus bas) restent entières
 		if _carve > 0.0 and (pt == "bassin" or pt == "buste"):
 			t *= 1.0 - _carve
-		r = b["r"] * _tw_base
-		q = Quaternion.IDENTITY.slerp(Tuning.blended_q(pt, _tk, _tune_w), _tw_base)
+		r = b["r"] * bw
+		q = Quaternion.IDENTITY.slerp(Tuning.blended_q(pt, _tk, _tune_w), bw)
 	for st in _mw:
 		var w: float = _mw[st]
 		if w > 0.001:
@@ -888,7 +940,7 @@ func _grip_wrist(k: int, c: Vector3, tn: Vector3, fa: Vector3, chest: Vector3, m
 	# rapport au buste et non à l'avant-bras, sinon la main bascule quand il est presque vertical.
 	# Il ne change que si le buste passe franchement de l'autre côté du tube (8 cm).
 	var over := tn.cross(up_p)
-	if _away[k] == Vector3.ZERO:
+	if _away[k] == Vector3.ZERO or (_tack_w > 0.0 and h_p.length() > 0.12):
 		_away[k] = -h_p.normalized() if h_p.length() > 1e-4 else -nose_dir_fallback()
 		_away_new[k] = Vector3.ZERO
 	elif h_p.length() > 0.12 and _away[k].dot(h_p) > 0.0:
@@ -918,7 +970,7 @@ func _grip_wrist(k: int, c: Vector3, tn: Vector3, fa: Vector3, chest: Vector3, m
 		_gr_ang[k] = tgt
 	nn = nn.rotated(tn, _gr_ang[k] + deg_to_rad(float(_bp.get("hg_roll" + suf, 0.0))))
 	_sg_t[k] = 0.0 if sg > 0.0 else PI
-	if not _gr_init[k]:
+	if not _gr_init[k] or _tack_w > 0.0:
 		_sg_a[k] = _sg_t[k]
 	var dh := tn.cross(nn).rotated(nn, _sg_a[k])
 	# talon de la main relevé : le poignet remonte autour de la base des doigts
@@ -1040,18 +1092,6 @@ func _gaze(s: float, nose: Vector3, head_p: Vector3, chest_f: Vector3) -> Vector
 	# cible : nez + un peu vers la voile (lacet + = vers la gauche du nez, la voile est à -s X)
 	var yaw_t := s * atan(float(_bp["head_sail"])) + _look_turn * float(_bp["head_turn"])
 	var pitch_t := -0.12
-	# 22 déc. virement : le rider REGARDE le mât en le contournant (tête vers le pied de mât, puis
-	# elle revient devant), fondu doux entrée/sortie
-	var tk_w := 0.0
-	if _man == "tack" and _fall_kind == "":
-		tk_w = smoothstep(0.05, 0.22, _man_k) * (1.0 - smoothstep(0.74, 0.94, _man_k))
-	if tk_w > 0.001:
-		var dm := Gear.MAST_FOOT + Vector3(0.0, 0.7, 0.0) - head_p
-		var dflat := Vector3(dm.x, 0.0, dm.z)
-		if dflat.length_squared() > 1e-4:
-			var ym := clampf(nose.signed_angle_to(dflat.normalized(), Vector3.UP), -1.6, 1.6)
-			yaw_t = lerpf(yaw_t, ym, tk_w)
-			pitch_t = lerpf(pitch_t, clampf(atan2(dm.y, dflat.length()), -0.6, 0.2), tk_w)
 	# petits mouvements : sommes de sinus lents (regarde un peu à droite, à gauche, devant)
 	var a := deg_to_rad(float(_bp["head_var"]))
 	yaw_t += a * (0.6 * sin(_gz_t * 0.37 + 1.3) + 0.3 * sin(_gz_t * 0.91 + 0.4) + 0.25 * sin(_gz_t * 0.13))
@@ -1104,6 +1144,18 @@ func _gaze(s: float, nose: Vector3, head_p: Vector3, chest_f: Vector3) -> Vector
 		var vp := clampf(rp.y, -HEAD_V_MAX, HEAD_V_MAX)
 		_gz = Vector2(_gz.x + vy * dt, _gz.y + vp * dt)
 		_gz_v = Vector2(vy, vp)
+	if _tack_w > 0.0 and cf.length_squared() > 1e-6:
+		# virement : le rider regarde le mât en le contournant, donc l'arrière de la planche quand il
+		# passe devant. Angles comptés depuis le buste (depuis le nez ils sauteraient de 180 à -180).
+		cf = cf.normalized()
+		var dm := _tack_mast(1.15) - head_p
+		var df := Vector3(dm.x, 0.0, dm.z)
+		var y0 := cf.signed_angle_to(nose.rotated(Vector3.UP, _gz.x), Vector3.UP)
+		var y1 := clampf(cf.signed_angle_to(df.normalized(), Vector3.UP), -1.2, 1.2) if df.length_squared() > 1e-4 else 0.0
+		var pm := clampf(atan2(dm.y, maxf(df.length(), 0.3)), -0.6, 0.2)
+		var hm := cf.rotated(Vector3.UP, lerpf(y0, y1, _tack_w))
+		var pk := lerpf(_gz.y, pm, _tack_w)
+		return (hm * cos(pk) + Vector3.UP * sin(pk)).normalized()
 	var h := nose.rotated(Vector3.UP, _gz.x)
 	return (h * cos(_gz.y) + Vector3.UP * sin(_gz.y)).normalized()
 
@@ -1122,6 +1174,11 @@ func _smooth_q(i: int, q: Quaternion) -> Quaternion:
 		q = -q
 	_q_s[i] = a.slerp(q, 1.0 - exp(-Q_RATE * (1.6 if _fall_kind != "" else 1.0) * _sm_dt)).normalized()
 	return _q_s[i]
+
+## Direction horizontale entre a et b, en tournant autour de la verticale (jamais par zéro).
+static func _yaw_lerp(a: Vector3, b: Vector3, k: float) -> Vector3:
+	var ah := _hflat(a, b)
+	return ah.rotated(Vector3.UP, ah.signed_angle_to(b, Vector3.UP) * k)
 
 ## Direction « avant » de la jambe = vers le nez, dans le plan du pont.
 static func _hflat(v: Vector3, fallback: Vector3) -> Vector3:
@@ -1338,6 +1395,7 @@ func _drive() -> void:
 	_line_b.visible = false
 
 	var s := _side
+	_tack_step(s)
 	var nose := Vector3(0.0, 0.0, -1.0)
 	var legs := _m_thigh + _m_shin
 	var arm := _m_uarm + _m_farm
@@ -1357,6 +1415,11 @@ func _drive() -> void:
 				sole = deck_inv * sole
 			var fv := FRONT_FOOT_DIR if i == 0 else BACK_FOOT_DIR
 			var fd := Vector3(-s * fv.x, 0.0, -fv.y).normalized()
+			if _tack_w > 0.0:
+				# les pieds tournent avec le corps, pointes vers le mât, un peu ouvertes
+				var tl := _tack_left(tack_angle(float(_tack["k"])))
+				var td := (tl.cross(Vector3.UP) + tl * (0.3 if (i == 0) == (s < 0.0) else -0.3)).normalized()
+				fd = _yaw_lerp(fd, td, _tack_w)
 			if _tuck_d < 0.05:
 				var gap := sole.y - (Gear.deck_y(sole.x, sole.z) + Gear.PAD_H + SOLE_GAP)
 				if gap > 0.0:
@@ -1448,10 +1511,6 @@ func _drive() -> void:
 	if not on_board:
 		front_dir = _hflat(_rx(_thigh[0]).origin - _rx(_thigh[1]).origin, nose)
 	var lft := (-s * front_dir).rotated(Vector3.UP, -s * deg_to_rad(float(_bp["hip_open"])))
-	# remi 19 déc. : au virement le buste doit regarder l'arrière de la planche en passant le
-	# mât (avant il restait de face, « mains dans le dos ») : le bassin tourne vers la poupe
-	if on_board and _man == "tack":
-		lft = lft.rotated(Vector3.UP, TACK_YAW_SGN * s * deg_to_rad(TACK_YAW) * sin(PI * smoothstep(0.15, 0.85, _man_k)))
 	var pelvis: Vector3
 	var tup: Vector3
 	var t_max := deg_to_rad(float(_bp["torso_max"]))
@@ -1485,15 +1544,6 @@ func _drive() -> void:
 		# retouche F4 du bassin : elle déplace la CIBLE ; jambes, harnais (qui ne fait que
 		# tirer) et bras s'y adaptent (le buste se penche pour garder les mains au wishbone)
 		pelvis = pd + _tune_t("bassin") * (hand_w if v2 else 1.0)
-		# remi 19 déc. : au virement le rider traversait le mât (bassin 0,4 m derrière le pied de
-		# mât pendant tout le passage) ; il le contourne maintenant par l'avant : le bassin avance
-		# vers le nez entre 20 % et 80 % de la manoeuvre, au plus fort quand il change de côté
-		if _man == "tack":
-			var tk_c := PI * smoothstep(0.12, 0.88, _man_k)
-			pelvis.z -= TACK_FWD * sin(tk_c)
-			# 22 déc. : vrai tour du mât : le bassin passe par l'axe du mât (x = 0) face au mât,
-			# puis ressort de l'autre côté (s change à mi-parcours : |cos| reste continu)
-			pelvis.x = s * absf(pelvis.x) * absf(cos(tk_c))
 		# buste de base : penché au vent, en arrière en saut (bordé)
 		var lean := deg_to_rad(lerpf(float(_bp["torso_lean"]), float(_bp["ws_lean"]), k_ws))
 		lean_v = lean
@@ -1871,6 +1921,24 @@ func _drive() -> void:
 			var rh3 := _basis_lu(Vector3.UP.slerp(tup, 0.5), lft)
 			line_error = absf((pelvis + rh3 * hook_rel).distance_to(line_mid) - float(_bp["harness_len"]))
 
+	# --- virement : tour du mât ------------------------------------------------------------------
+	# Remplace l'assise de navigation : le bassin suit un arc autour du mât, par l'avant, debout,
+	# face au mât. L'angle ne dépend que de la phase, pas du bord : rien ne saute quand il change.
+	if _tack_w > 0.0:
+		var ta := tack_angle(float(_tack["k"]))
+		var tl2 := _tack_left(ta)
+		var tf := tl2.cross(Vector3.UP)
+		var tp := _tack_mast(0.95) - tf * TACK_R
+		var ty := INF
+		for i in 2:
+			var jh := tp + tl2 * (HIP_JOINT.x if (i == 0) == (s < 0.0) else -HIP_JOINT.x)
+			var dh := Vector2(jh.x - ank[i].x, jh.z - ank[i].z).length()
+			ty = minf(ty, ank[i].y + sqrt(maxf(pow(TACK_LEG * legs, 2.0) - dh * dh, pow(0.5 * legs, 2.0))) - HIP_JOINT.y)
+		tp.y = ty
+		pelvis = pelvis.lerp(tp, _tack_w)
+		tup = tup.slerp((Vector3.UP - tf * 0.06).normalized(), _tack_w).normalized()
+		lft = _yaw_lerp(lft, tl2, _tack_w)
+
 	# --- orientations (quaternions, bornées) ----------------------------------------------------
 	var r_hips: Basis
 	if on_board:
@@ -1886,7 +1954,7 @@ func _drive() -> void:
 	var lft_c := r_hips.x
 	if on_board:
 		var lft_sail := -s * boom_ax
-		lft_c = r_hips.x.slerp(lft_sail, float(_bp["torso_sail"]) * boom_w).normalized()
+		lft_c = r_hips.x.slerp(lft_sail, float(_bp["torso_sail"]) * boom_w * (1.0 - _tack_w)).normalized()
 	else:
 		var tor := _rx(_torso_mi)
 		lft_c = tup.cross(-tor.basis.z)
@@ -2003,7 +2071,7 @@ func _drive() -> void:
 			# bassin borné en vitesse : la correction s'allumait et s'éteignait d'une image à l'autre, et le
 			# corps sautait de 20 à 40 cm (réceptions de travers)
 			if _reach_on and _sm_dt > 0.0:
-				pelvis = _reach_pel.move_toward(pelvis, REACH_SPEED * _sm_dt)
+				pelvis = _reach_pel.move_toward(pelvis, lerpf(REACH_SPEED, TACK_SPEED, _tack_out) * _sm_dt)
 			_reach_pel = pelvis
 			reach_now = true
 

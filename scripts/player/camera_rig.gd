@@ -372,8 +372,8 @@ var _pov_floor := -INF           # plancher POV lissé (m, monde)
 var _pov_loc := Vector3.ZERO     # POV : position de la caméra dans le repère de la planche, filtrée pendant le virement
 var _pov_loc_ok := false
 var _pov_tk := 0.0
-var _pov_my := 0.0
-var _pov_mp := 0.0               # POV : poids du regard vers le mât (virement)
+var _pov_my := 0.0               # POV : cap du regard dans le repère de la planche pendant le virement
+var _pov_mp := 0.0               # POV : tangage vers le mât (virement)
 var _sail_push := 0.0    # POV : écart lissé qui garde la caméra du côté au vent de la voile
 
 func menu_orbit(dt: float) -> void:
@@ -513,6 +513,10 @@ func follow(dt: float) -> void:
 				lat += float(c.get("wind_fast", 0.0)) * fast * (1.0 if player.side > 0.0 else -1.0)
 				desired = head + fwd_b * (float(c["fwd"]) + float(c["fwd_slow"]) * slow) + side_b * lat \
 						+ Vector3(0, float(c["up"]) + float(c["up_slow"]) * slow + float(c["up_fast"]) * fast, 0)
+				# virement : les écarts réglés pour la navigation (côté au vent, avant / arrière) n'ont
+				# plus de sens quand le rider tourne autour du mât : l'oeil est à la place de la tête
+				if _pov_tk > 0.0:
+					desired = desired.lerp(head + Vector3(0, 0.06, 0), _pov_tk)
 				# remi 22 déc. (virement) : la tête fait le tour du mât, la planche tourne : la position
 				# est filtrée dans le repère de la planche (plus de saccades), de moins en moins
 				# raide pendant le virement
@@ -522,7 +526,7 @@ func follow(dt: float) -> void:
 					if not _pov_loc_ok or _snap:
 						_pov_loc = loc
 					else:
-						_pov_loc = _pov_loc.lerp(loc, 1.0 - exp(-exp(lerpf(5.7, 1.25, _tack_k)) * dt))
+						_pov_loc = _pov_loc.lerp(loc, 1.0 - exp(-exp(lerpf(5.7, 3.0, _tack_k)) * dt))
 					_pov_loc_ok = true
 					desired = player.global_position + hbp * _pov_loc
 				# remi 22 déc. : la caméra reste toujours AU-DESSUS de la tête (jamais au niveau du
@@ -672,7 +676,7 @@ func follow(dt: float) -> void:
 				var bw := (d00 * d21 - d01 * d20) / den
 				wgt = smoothstep(-0.1, 0.0, minf(bv, minf(bw, 1.0 - bv - bw)))
 			# marge : creux de la toile et plan proche de la caméra
-			var need_push := maxf(0.0, 0.3 - sd) * wgt
+			var need_push := maxf(0.0, 0.3 - sd) * wgt * (1.0 - _pov_tk)
 			if need_push >= _sail_push:
 				_sail_push = need_push
 			else:
@@ -743,21 +747,29 @@ func follow(dt: float) -> void:
 		# POV : la caméra suit le regard du rider, collée à la planche, y compris en looping,
 		# vrille ou rotation (orientation complète, pas seulement le cap)
 		var hb: Basis = player.hull.global_transform.basis.orthonormalized()
-		# virement : le regard suit le mât que le rider contourne (fondu doux, jamais d'à-coup)
-		var tk_t := 0.0
-		var m_yaw := 0.0
-		var m_pit := 0.0
+		var n_yaw := player.side * deg_to_rad(float(c["yaw"])) + orbit.x + rear_a
+		var n_pit := deg_to_rad(float(c["pitch"]) + float(c["pitch_fast"]) * smoothstep(6.0, 14.0, player.vh.length())) + orbit.y
+		# virement (remi 26 déc.) : on fait le tour du mât EN LE REGARDANT, donc face à l'arrière de
+		# la planche quand on passe devant. Le cap du regard est compté sans repli (0 à un tour
+		# complet du même côté) : l'image tourne toujours dans le même sens, sans demi-tour.
 		if player.state_name() == "tack":
 			var kt: float = player._man_phase()
-			tk_t = smoothstep(0.04, 0.2, kt) * (1.0 - smoothstep(0.76, 0.96, kt))
-			var ml: Vector3 = hb.inverse() * (player.mast_foot_pos() + Vector3(0, 0.9, 0) - global_position)
-			m_yaw = clampf(atan2(-ml.x, -ml.z), -1.3, 1.3)
-			m_pit = clampf(atan2(ml.y, Vector2(ml.x, ml.z).length()), -0.5, 0.15)
-		_pov_tk = lerpf(_pov_tk, tk_t, 1.0 - exp(-3.0 * dt))
-		_pov_my = move_toward(_pov_my, lerpf(_pov_my, m_yaw, 1.0 - exp(-2.2 * dt)), 1.2 * dt)
-		_pov_mp = move_toward(_pov_mp, lerpf(_pov_mp, m_pit, 1.0 - exp(-2.2 * dt)), 0.6 * dt)
-		var want := hb * Basis(Vector3.UP, player.side * deg_to_rad(float(c["yaw"])) + orbit.x + rear_a + 0.6 * _pov_tk * _pov_my) \
-				* Basis(Vector3.RIGHT, deg_to_rad(float(c["pitch"]) + float(c["pitch_fast"]) * smoothstep(6.0, 14.0, player.vh.length())) + orbit.y + _pov_tk * _pov_mp)
+			var fs: float = player.flip_from_side
+			_pov_tk = MeshyRider.tack_weight(kt)
+			var ml: Vector3 = hb.inverse() * (player.rig.to_global(Vector3(0, 1.15, 0)) - global_position)
+			var my := fposmod(fs * atan2(-ml.x, -ml.z) + 0.5, TAU) - 0.5
+			if kt < 0.5:
+				_pov_my = lerpf(n_yaw, fs * my, _pov_tk)
+			else:
+				_pov_my = lerpf(fs * TAU + n_yaw, fs * my, _pov_tk)
+			_pov_mp = clampf(atan2(ml.y, maxf(Vector2(ml.x, ml.z).length(), 0.3)), -0.7, 0.15)
+			n_yaw = _pov_my
+		elif _pov_tk > 0.0:
+			# virement interrompu : retour au regard normal par le plus court chemin
+			_pov_tk = move_toward(_pov_tk, 0.0, 2.5 * dt)
+			n_yaw = lerp_angle(n_yaw, _pov_my, smoothstep(0.0, 1.0, _pov_tk))
+		n_pit = lerpf(n_pit, _pov_mp + orbit.y, _pov_tk)
+		var want := hb * Basis(Vector3.UP, n_yaw) * Basis(Vector3.RIGHT, n_pit)
 		# horizon redressé (F4, 0 = penché comme la planche) : la tête compense la gîte, comme en vrai.
 		# Rien en saut, en chute ni tête en bas : là le regard reste collé à la planche.
 		var hz := float(c.get("horizon", 0.0)) * (1.0 - _air) * smoothstep(0.3, 0.7, want.y.y)
