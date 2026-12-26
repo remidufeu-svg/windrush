@@ -4,7 +4,7 @@ extends RefCounted
 ## poids : il suit le corps dans toutes les poses), découpée par une distance signée (encolure en
 ## V, emmanchures, bas) et arrondie sur les bords. Zip, panneaux de mousse, galon, sangles,
 ## boucles et logo sont dessinés dans shaders/impact_vest.gdshader à partir de la position de
-## repos (UV = x, y ; UV2 = z, distance au bord).
+## repos (UV = x, y ; UV2 = z, distance au bord ; COLOR = normale de repos, pour la maille).
 ## Pas de class_name : const ImpactVest = preload("res://scripts/player/impact_vest.gd").
 
 const SHADER := "res://shaders/impact_vest.gdshader"
@@ -64,6 +64,7 @@ static func build(body: Mesh) -> ArrayMesh:
 	var n := PackedVector3Array()
 	var uv := PackedVector2Array()
 	var uv2 := PackedVector2Array()
+	var rn := PackedColorArray()
 	var b := PackedInt32Array()
 	var w := PackedFloat32Array()
 	var idx := PackedInt32Array()
@@ -79,6 +80,7 @@ static func build(body: Mesh) -> ArrayMesh:
 				var p := sv[i]
 				v.append(p + sn[i] * _thick(p, ev[i]))
 				n.append(sn[i])
+				rn.append(Color(sn[i].x * 0.5 + 0.5, sn[i].y * 0.5 + 0.5, sn[i].z * 0.5 + 0.5))
 				uv.append(Vector2(p.x, p.y))
 				uv2.append(Vector2(p.z, ev[i]))
 				for k in per:
@@ -89,6 +91,7 @@ static func build(body: Mesh) -> ArrayMesh:
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = v
 	arr[Mesh.ARRAY_NORMAL] = n
+	arr[Mesh.ARRAY_COLOR] = rn
 	arr[Mesh.ARRAY_TEX_UV] = uv
 	arr[Mesh.ARRAY_TEX_UV2] = uv2
 	arr[Mesh.ARRAY_BONES] = b

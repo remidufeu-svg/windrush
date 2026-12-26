@@ -2,7 +2,7 @@ shader_type spatial;
 // Wishbone détaillé (scripts/player/boom_build.gd, remi 21 déc.).
 // Matière choisie par l'alpha de la couleur de sommet ; la couleur (RVB) teinte la matière.
 //   0,05 tube intérieur d'extension (carbone, alu brossé ou laqué) : graduations + trous de réglage
-//   0,15 mousse des poignées (couleur CUSTOM) : marque imprimée, hachures, usure
+//   0,15 mousse des poignées (couleur CUSTOM) : losanges moulés, grain, marque imprimée, hachures, usure
 //   0,35 plastique moulé   0,45 acier inox   0,55 corde tressée   0,65 caoutchouc   0,75 sangle
 // UV  : x = longueur le long de la pièce (m), y = tour de la pièce (m).
 // UV2 : x = abscisse d'impression signée (m, signe = côté du wishbone ; tube d'extension : décalée de 1 m),
@@ -37,6 +37,12 @@ uniform float hatch_x0 = 0.95;     // bande de hachures (m depuis le milieu de l
 uniform float hatch_x1 = 1.13;
 uniform float grad_len = 0.30;     // graduations sur le tube d'extension (m depuis le collier)
 uniform float wear = 0.5;
+uniform float grip_relief = 1.0;   // force des losanges moulés dans la mousse
+
+const float DIA_N = 12.0;      // losanges sur le tour (entier : pas de raccord visible)
+const float DIA_L = 0.017;     // longueur d'un losange le long du bras (m)
+const float DIA_W = 0.0022;    // demi-largeur des rainures (m)
+const float DIA_D = 0.0010;    // profondeur apparente (m), la forme du tube ne change pas
 
 varying vec3 o_pos;
 
@@ -65,6 +71,14 @@ float lum(vec3 c) {
 float ink(float d) {
 	float w = max(fwidth(d), 1e-5);
 	return 1.0 - smoothstep(-w, w, d);
+}
+
+// rainure périodique : x = creux (0 à 1), y = pente le long du gradient de la coordonnée c
+vec2 cut(float c, float glen) {
+	float f = fract(c) - 0.5;
+	float d = (0.5 - abs(f)) / glen;        // distance à la rainure (m)
+	float t = clamp(d / DIA_W, 0.0, 1.0);
+	return vec2(1.0 - t * t * (3.0 - 2.0 * t), -sign(f) * 6.0 * t * (1.0 - t) / DIA_W * DIA_D);
 }
 
 void fragment() {
@@ -141,13 +155,39 @@ void fragment() {
 		vec3 c = texture(neo_c, fu).rgb;
 		nm = texture(neo_n, fu).rgb;
 		float g = pow(clamp(lum(c) / 0.17, 0.0, 3.0), 0.8);
-		alb = grip_col * (0.55 + 0.45 * g);
+		alb = grip_col * (0.40 + 0.60 * g);
+		// mouchetis de la mousse EVA
+		float spk = vnoise(o_pos * 780.0);
+		float spf = 1.0 - smoothstep(0.3, 1.2, length(fwidth(o_pos)) * 780.0);
+		alb *= 1.0 + (spk - 0.5) * 0.5 * spf;
+		// losanges moulés entre la marque et les hachures, bordés d'une gorge ; le reste garde le grain seul
+		float z0 = logo_x0 + logo_len + 0.02;
+		float z1 = hatch_x0 - 0.012;
+		float dz = min(sx - z0, z1 - sx);
+		float dia = smoothstep(0.0, 0.002, dz) * grip_relief;
+		vec2 gl = vec2(1.0 / DIA_L, DIA_N / foam_circ);
+		float ca = uv.x / DIA_L + fr * DIA_N;
+		float cb2 = uv.x / DIA_L - fr * DIA_N;
+		vec2 k1 = cut(ca, length(gl));
+		vec2 k2 = cut(cb2, length(gl));
+		float dfade = 1.0 - smoothstep(0.25, 0.7, length(fwidth(uv)) * length(gl));
+		vec2 gd = normalize(gl);
+		vec2 slope = (gd * k1.y + vec2(gd.x, -gd.y) * k2.y) * dia * dfade;
+		float cutd = mix(0.38, max(k1.x, k2.x), dfade) * dia;
+		// gorges aux deux bouts, joint collé dessous
+		float ring = (1.0 - smoothstep(0.0006, 0.0018, abs(dz))) * grip_relief;
+		float glue = (1.0 - smoothstep(0.0003, 0.0011, abs(fr - 0.5) * foam_circ)) * grip_relief;
+		alb *= (1.0 - 0.45 * cutd) * (1.0 - 0.5 * max(ring, glue));
 		// salissure et usure : plus claire et lustrée là où les mains frottent (dessus et extérieur)
 		float worn = smoothstep(0.55, 0.85, dn) * wear * (1.0 - smoothstep(0.08, 0.3, abs(fr - 0.12)));
 		alb = mix(alb, alb * 1.35 + 0.02, worn * 0.5);
 		alb *= 0.92 + 0.16 * vnoise(o_pos * 9.0);
-		rough = mix(0.86, 0.62, worn);
-		nk = 1.1;
+		rough = mix(0.90, 0.62, worn);
+		rough = mix(rough, 0.95, cutd);
+		vec2 nxy = (nm.xy * 2.0 - 1.0) * 2.2 - slope;
+		nxy /= max(1.0, length(nxy) / 0.85);
+		nm = vec3(nxy * 0.5 + 0.5, 1.0);
+		nk = 1.0;
 		// marque sur la partie arrondie de la tête (face extérieure)
 		float a = (fr - 0.25) * foam_circ;
 		float t = sx - logo_x0;
@@ -186,10 +226,14 @@ void fragment() {
 		vec2 pu = uv * vec2(11.0, 11.0);
 		vec3 c = texture(plastic_c, pu).rgb;
 		nm = texture(plastic_n, pu).rgb;
-		alb = tint * (0.85 + 0.3 * clamp(lum(c) / 0.47, 0.0, 2.0) - 0.15);
-		rough = 0.48 + 0.14 * lum(c);
-		nk = 0.7;
-		cc = 0.15;
+		// grain de moulage (la carte du caoutchouc, serrée) par-dessus les défauts du plastique
+		vec2 gu = uv * vec2(8.0, 8.0);
+		float gg = clamp(lum(texture(neo_c, gu).rgb) / 0.17, 0.0, 2.0);
+		nm = vec3((nm.xy + texture(neo_n, gu).rg) - 0.5, 1.0);
+		alb = tint * (0.70 + 0.3 * clamp(lum(c) / 0.47, 0.0, 2.0)) * (0.65 + 0.35 * gg);
+		rough = 0.56 + 0.14 * lum(c);
+		nk = 1.6;
+		cc = 0.05;
 	} else if (id < 0.5) {
 		// ---- inox
 		vec2 su = uv * vec2(14.0, 14.0);
