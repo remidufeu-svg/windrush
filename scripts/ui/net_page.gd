@@ -20,7 +20,7 @@ const DarkCard := preload("res://scripts/ui/dark_card.gd")
 
 const QUICK_WAIT_S := 2.2      # durée de recherche de la partie rapide
 ## Mise en page, en pixels à 1080p.
-const SIDE := 110.0
+const SIDE := BackArrow.MARGIN
 const TOP := 190.0
 const COL_W := 620.0           # colonne de gauche
 const RIGHT_X := SIDE + COL_W + 60.0
