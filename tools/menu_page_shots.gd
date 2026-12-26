@@ -13,6 +13,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("sortie="):
 			out = a.substr(7)
+	Terrain._set_id("bretagne")      # spots de départ de la page CONDITIONS
 	var m := FakeMain.new()
 	add_child(m)
 	m.netgame = load("res://scripts/net/net_game.gd").new()
@@ -31,7 +32,7 @@ func _ready() -> void:
 	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await _wait(1.0)
 	for p in [["solo_windsurf", "SPORT", "windsurf", "races"], ["solo_tidebull", "SPORT", "windsurf", "disc:tidebull"],
-			["solo_windfoil", "SPORT", "windfoil", "free"], ["solo_wingfoil", "SPORT", "wingfoil", "disc:wave"], ["multi", "NET", "windsurf", ""]]:
+			["solo_windfoil", "SPORT", "windfoil", "free"], ["solo_wingfoil", "SPORT", "wingfoil", "disc:wave"], ["conditions", "FREE", "windsurf", ""], ["multi", "NET", "windsurf", ""]]:
 		GameMenu.sport = p[2]
 		if p[3] != "":
 			load("res://scripts/ui/solo_page.gd").mode = p[3]

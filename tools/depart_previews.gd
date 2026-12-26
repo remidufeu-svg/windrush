@@ -1,5 +1,7 @@
 extends Node
 ## Images des départs du mode libre (page CONDITIONS, Bretagne) : assets/ui/departs/<id>.jpg.
+## Depuis le 26 déc., les images du jeu viennent de tools/card_shots.tscn (plans depart_*, beau temps) puis de
+## card_grade.py ; ce banc-ci sert surtout à contrôler les positions et la présence des riders.
 ## À relancer quand la carte ou DEPARTS (scripts/world/bretagne.gd) change :
 ##   godot --path . --resolution 960x540 --fixed-fps 20 res://tools/depart_previews.tscn
 ## Options après « -- » : des id de départ (tous sinon), « leger » = réglages bas (machine sans carte graphique).

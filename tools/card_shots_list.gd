@@ -9,6 +9,7 @@ const NOMS := ["race", "free", "waves", "tidebull", "race_foil", "free_foil", "w
 const MODE := Vector2i(1440, 1200)       # cartes RACE, FREE, WAVES, TIDE BULL, multijoueur
 const SPORT := Vector2i(1680, 960)       # cartes WINDSURF, WINDFOIL, WINGFOIL
 const COURSE := Vector2i(1080, 1260)     # cartes des courses
+const DEPART := Vector2i(1280, 900)      # spots de départ de la page CONDITIONS (assets/ui/departs)
 ## Les deux bords au travers du vent de 300 degrés : bâbord et tribord.
 const N := Vector2(0.5, -0.866)
 const S := Vector2(-0.5, 0.866)
@@ -333,3 +334,40 @@ func port_gwen(b) -> void:
 	await b.sim(75)
 	await b.sim(24, true)
 	await b.shoot("port_gwen")
+
+# --- Les départs du mode libre ---------------------------------------------------------------------
+
+## Un planchiste au point de départ p, le lieu l derrière lui, soleil dans le dos de la caméra. d = recul de la caméra,
+## ecart = angle entre le lieu et l'axe du planchiste (deg).
+func _depart(b, nom: String, sport: String, l: Vector2, p: Vector2, o := {}) -> void:
+	b.size = DEPART
+	var u := (p - l).normalized().rotated(deg_to_rad(float(o.get("ecart", 0.0))))
+	b.scene(sport, float(o.get("kts", 17.0)), float(o.get("swell", 0.5)), 0.15, 15.0, -1.0,
+		{"sol": u.rotated(deg_to_rad(float(o.get("sol", 40.0)))), "chop": 0.8})
+	var dir: Vector2 = o.get("cap", N)
+	var ang := rad_to_deg(atan2(u.dot(_side(dir)), u.dot(dir)))
+	var v := float(o.get("v", 12.0))
+	var a = b.actor(-1, p - dir * v * 3.3, dir, v)      # il arrive en p au moment de la photo
+	print("  fond ", b.main.terrain.depth_at(p.x, p.y))
+	b.cadre(a, ang, float(o.get("d", 17.0)), float(o.get("up", 2.6)), float(o.get("ox", 0.42)), float(o.get("oy", 0.02)), float(o.get("fov", 24.0)))
+	_dof(b, 60.0, 200.0, 0.02)
+	print("  angle ", ang)
+	await b.sim(75)
+	await b.sim(24, true)
+	await b.shoot(nom)
+
+func depart_grande_plage(b) -> void:
+	await _depart(b, "grande_plage", "wingfoil", Vector2(1054.0, 922.25), Vector2(1005.0, 833.0), {"v": 10.0})
+
+func depart_port(b) -> void:
+	await _depart(b, "port", "windsurf", Vector2(-346.3, 791.5), Vector2(-117.99, 527.63))
+
+func depart_recif(b) -> void:
+	await _depart(b, "recif", "windsurf", Vector2(-1624.0, 561.5), Vector2(-1544.0, 127.0), {"swell": 1.4, "ecart": 9.0})
+
+func depart_large(b) -> void:
+	await _depart(b, "large", "windsurf", PHARE_CARRE, Vector2(-1564.0, -654.5), {"swell": 1.6})
+
+## Trois machines : la plus proche à gauche, deux autres plus loin derrière.
+func depart_eoliennes(b) -> void:
+	await _depart(b, "eoliennes", "windfoil", Vector2(1372.0, -801.0), Vector2(1350.0, -660.0), {"fov": 30.0, "d": 14.0, "cap": S})

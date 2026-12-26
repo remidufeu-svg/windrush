@@ -7,7 +7,8 @@ extends Button
 const PAD := 24.0        # px à 1080p, entre le texte et les bords
 const TITLE := 32.0
 const SUB := 18.0
-const DIM := 0.86        # clarté de la photo quand la carte n'est pas choisie
+const SHADE := Color(0.02, 0.07, 0.17)      # ombre bleue sous le texte, pas noire : la photo reste gaie (remi 26 déc.)
+const DIM := 0.94        # clarté de la photo quand la carte n'est pas choisie
 
 var val := ""
 var label := ""
@@ -50,10 +51,10 @@ func _draw() -> void:
 	else:
 		draw_colored_polygon(pts, Color(1, 1, 1, 0.14 + 0.1 * _hot))
 	# ombre en bas pour lire le texte
-	var y0 := h * 0.25
+	var y0 := h * 0.42
 	var s0 := k * (1.0 - y0 / h)
 	draw_polygon(PackedVector2Array([Vector2(s0, y0), Vector2(w - k + s0, y0), Vector2(w - k, h), Vector2(0, h)]),
-		PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0.78), Color(0, 0, 0, 0.78)]))
+		PackedColorArray([Color(SHADE, 0.0), Color(SHADE, 0.0), Color(SHADE, 0.8), Color(SHADE, 0.8)]))
 	# le texte suit la pente du bord gauche
 	var pad := PAD * sc
 	var room := w - k - 2.0 * pad
