@@ -100,6 +100,9 @@ func _ready() -> void:
 		heard.clear()
 		w.wing_ctl.call("_crash", "", "test")
 		_check("wing_rochers" if rocky else "wing_eau", rocky)
+	for c: Array in [["wing_rocher_large", 12.0, -20.0, 0.0, "Dans les rochers !", true], ["wing_bateau", 9.0, -20.0, 0.0, "Dans un bateau !", false]]:
+		w._fall_reset()   # corps de la chute précédente
+		await _run(c, wav)
 	print("RESULTAT ", "OK" if _ko == 0 else "%d KO" % _ko)
 	get_tree().quit(1 if _ko > 0 else 0)
 
