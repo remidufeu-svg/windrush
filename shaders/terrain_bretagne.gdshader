@@ -110,6 +110,12 @@ float caustic(vec2 p, float t) {
 	return c * 0.5;
 }
 
+// Les collines du fond dépassent du cadre des cartes (splat_rect) : lu tel quel, le dernier pixel du bord s'y étirait
+// en longues bandes droites. Au-delà du bord, la carte est relue en miroir : elle continue sans couture.
+vec2 en_miroir(vec2 u) {
+	return 1.0 - abs(1.0 - mod(u, 2.0));
+}
+
 void vertex() {
 	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vc = COLOR;
@@ -147,6 +153,10 @@ void fragment() {
 	float cdist = length(CAMERA_POSITION_WORLD - wp);
 	vec2 suv = (wp.xz - splat_rect.xy) / splat_rect.zw;
 	vec4 sp = texture(splat_tex, suv);
+	// hors du cadre : rien que de la lande et des champs, fondu sur 80 m
+	vec2 dehors = max(abs(suv - 0.5) - 0.5, 0.0) * splat_rect.zw;
+	sp = mix(sp, vec4(0.0, 0.0, 1.0, 0.0), smoothstep(0.0, 80.0, max(dehors.x, dehors.y)) * smoothstep(1.5, 4.0, h));
+	suv = en_miroir(suv);
 	// paysage au sol, transition douce (4 lectures à 35 m)
 	vec2 bo = 35.0 / splat_rect.zw;
 	vec4 bs = 0.25 * (texture(bio_tex, suv + bo) + texture(bio_tex, suv - bo) + texture(bio_tex, suv + vec2(bo.x, -bo.y)) + texture(bio_tex, suv + vec2(-bo.x, bo.y)));
@@ -238,11 +248,17 @@ void fragment() {
 	vec4 cm = vec4(0.5, 1.0, 0.0, 0.0);
 	vec4 dt = vec4(0.5);
 	vec4 dl = vec4(0.5);
+	vec2 pg = wp.xz;
 	bool herbu = h > 1.2 && wn.y > 0.5;      // rien à lire sur l'estran ni sur les parois
 	if (herbu) {
 		cm = texture(cote_carte, suv);
-		dt = texture(cote_detail, wp.xz / 48.0);
-		dl = texture(cote_detail, wp.zx / 230.0 + 0.37);
+		// motifs raccordables gauchis sur les hauteurs, sinon leurs taches se rangent en damier de 48 m sur les
+		// collines. Rien sous 6 m : cotes.gd y pose buissons et oyats d'après le motif droit.
+		vec2 g = vec2(sin(wp.z * 0.0210 + wp.x * 0.0063) + 0.6 * sin(wp.z * 0.0083 - wp.x * 0.0131 + 2.0),
+				sin(wp.x * 0.0187 - wp.z * 0.0071 + 1.0) + 0.6 * sin(wp.x * 0.0094 + wp.z * 0.0117 + 4.0));
+		pg += (g * 22.0 + (cm.b - 0.5) * vec2(24.0, -19.0)) * smoothstep(6.0, 20.0, h);
+		dt = texture(cote_detail, pg / 48.0);
+		dl = texture(cote_detail, pg.yx / 230.0 + 0.37);
 	}
 	vec2 lnd = ((dt.gb * 2.0 - 1.0) * vec2(1.0, -1.0) + (dl.bg * 2.0 - 1.0) * vec2(1.0, -1.0) * 0.8) * 0.55;
 	// pente du terrain -> embroussaillement (même règle que cotes.gd : pente 0,10 à 0,30)
@@ -265,7 +281,7 @@ void fragment() {
 	vec4 h2 = vec4(0.5);
 	bool plage = sp.a > 0.02 && h > -0.3 && wn.y > 0.5;
 	if (herbu || plage) {
-		so = texture(sol_tex, wp.xz / 19.0);
+		so = texture(sol_tex, pg / 19.0);
 		h2 = texture(herbe_tex, vec2(wp.x * 0.8 - wp.z * 0.6, wp.x * 0.6 + wp.z * 0.8) / 7.3);
 	}
 	if (herbu) {
@@ -289,8 +305,10 @@ void fragment() {
 	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * cm.a * (1.0 - vol);
 	vec3 field = mix(field_a, field_b, smoothstep(0.15, 0.8, cm.r)) * (0.86 + 0.24 * dt.r) * brin;
 	// pré jamais uni : plaques plus grasses, plus sèches, et ronds de terre (26 déc., remi : « éviter les zones lisses »)
-	field = mix(field, lande_col * vec3(0.80, 0.95, 0.70) * brin, smoothstep(0.52, 0.72, dt.a) * 0.65);
-	field = mix(field, sec_col * brin, smoothstep(0.50, 0.70, 1.0 - dt.a + (dl.r - 0.5) * 0.6) * 0.45);
+	// de loin, les taches de 48 m feraient un moucheté égal : les grandes taches et la nuance de la parcelle prennent le relais
+	float tache = mix(dt.a, dl.a + (cm.r - 0.5) * 0.7, smoothstep(200.0, 800.0, cdist) * 0.8);
+	field = mix(field, lande_col * vec3(0.80, 0.95, 0.70) * brin, smoothstep(0.52, 0.72, tache) * 0.65);
+	field = mix(field, sec_col * brin, smoothstep(0.50, 0.70, 1.0 - tache + (dl.r - 0.5) * 0.6) * 0.45);
 	field = mix(field, soil_col * (0.5 + 0.9 * so.r), smoothstep(0.62, 0.9, so.g + (dt.r - 0.5) * 0.8) * 0.5);
 	field = mix(field, paille_col * brin, smoothstep(0.5, 1.0, paille) * 0.3);
 	field = mix(field, soil_col * brin, smoothstep(0.86, 0.9, cm.r) * 0.6);
