@@ -1755,19 +1755,16 @@ func _draw_start_count(vp: Vector2) -> void:
 		var last := n <= 5
 		var sz := 84.0 if last else 64.0
 		var a := 1.0 if last else 0.92
-		_t(c + Vector2(0, -_p(sz * 0.95)), "DÉPART DANS", 18, Color(WHITE, 0.8), 0, 2, true)
+		# au-dessus du chiffre même au plus fort du rebond
+		_t(c + Vector2(0, -_p(sz * 1.12)), "DÉPART DANS", 18, Color(WHITE, 0.8), 0, 2, true)
 		draw_set_transform(c, 0.0, Vector2(pop, pop))
 		_t(Vector2.ZERO, str(n), sz, Color(WHITE, a), 0, 0, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		# barre de progression fine sous le chiffre (20 s -> 0)
-		var w := _p(220)
-		var y := c.y + _p(22)
-		var k := clampf(cd / 20.0, 0.0, 1.0)
-		draw_rect(Rect2(Vector2(c.x - w * 0.5, y), Vector2(w, _p(3))), Color(SHADE, 0.45))
-		draw_rect(Rect2(Vector2(c.x - w * 0.5, y), Vector2(w * k, _p(3))), Color(WHITE, 0.85))
+		var y := c.y + _p(20)
+		_draw_start_bar(Vector2(c.x, y), cd)
 		var ls := float(race.get("line_side", -1.0))
 		if ls < 0.0:
-			_t(Vector2(c.x, y + _p(30)), "ligne à %d m" % ceili(-ls), 16, WHITE_DIM, 0, 1)
+			_t(Vector2(c.x, y + _p(36)), "ligne à %d m" % ceili(-ls), 16, WHITE_DIM, 0, 1)
 	elif ph == "racing" and int(race.get("leg", 0)) == 0:
 		var e := float(race.get("elapsed_s", 0.0))
 		if e < 2.0:
@@ -1776,6 +1773,29 @@ func _draw_start_count(vp: Vector2) -> void:
 			draw_set_transform(c, 0.0, Vector2(sc, sc))
 			_t(Vector2.ZERO, "PARTEZ !", 72, Color(WHITE, a2), 0, 2, true)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Barre du départ, même style que les jauges d'énergie et de toilage : un segment penché par
+## seconde. Celui de la seconde en cours se vide, les autres sont pleins ou éteints.
+## top : milieu du bord haut ; cd : secondes restantes.
+const START_N := 20
+func _draw_start_bar(top: Vector2, cd: float) -> void:
+	var gap := _p(3.5)
+	var sw := _p(8.5)
+	var sh := _p(9)
+	var sk := _p(3)
+	var x0 := top.x - (sw * START_N + gap * (START_N - 1)) * 0.5
+	for i in START_N:
+		var x := x0 + (sw + gap) * i
+		# éteint : sombre, et qui déborde un peu en bas pour cerner le blanc sur un ciel clair
+		_start_seg(Vector2(x + _p(0.5), top.y + _p(1.5)), sw, sh, sk, Color(SHADE, 0.5))
+		var f := clampf(cd - i, 0.0, 1.0)
+		# segment presque vide : polygone trop fin, la triangulation de Godot échoue
+		if sw * f >= 0.75:
+			_start_seg(Vector2(x, top.y), sw * f, sh, sk, WHITE)
+
+func _start_seg(p: Vector2, w: float, h: float, sk: float, col: Color) -> void:
+	draw_colored_polygon(PackedVector2Array([p + Vector2(sk, 0), p + Vector2(w + sk, 0), p + Vector2(w - sk, h), p + Vector2(-sk, h)]), col)
 
 
 func _draw_fall_msg(vp: Vector2) -> void:

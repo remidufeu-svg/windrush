@@ -15,6 +15,8 @@ extends Control
 ## vitesse normale : voir « Son de la prise verrouillée ».
 ## Inactif, il ne coûte rien (ni _process, ni dessin, ni effet audio).
 
+const RecMp4 := preload("res://scripts/player/rec_mp4.gd")
+
 var FPS := 30                # 30 par défaut ; le Ciné Studio peut demander 60
 const OUT_H := 1080          # hauteur de la vidéo (remi 13 déc. : 1080p)
 const JPG_Q := 0.92
@@ -670,34 +672,13 @@ func _flush_locked() -> void:
 			_to_pcm(a)
 	_write_audio(false)
 
-## Copie .mp4 à côté de l'AVI (Windows, si ffmpeg est installé), en tâche de fond : encodeur de la carte
-## NVIDIA, sinon processeur. Les morceaux d'une longue prise sont réunis. L'AVI d'origine reste.
+## Copie .mp4 à côté de l'AVI, en tâche de fond. Les morceaux d'une longue prise sont réunis.
 func _mp4() -> void:
-	if OS.get_name() != "Windows":
-		return
-	var dir := _path.get_base_dir()
-	var lst := PackedStringArray()
+	var parts := PackedStringArray()
 	for k in range(1, _part + 1):
-		lst.append("file '%s'" % (_stem + ("" if k == 1 else "_%d" % k) + ".avi"))
-	var txt := dir.path_join(_stem + ".txt")
-	var f := FileAccess.open(txt, FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string("\n".join(lst) + "\n")
-	f.close()
-	OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", mp4_script(txt, dir.path_join(_stem + ".mp4"))])
-
-static func mp4_script(txt: String, out: String) -> String:
-	var ps := "$l='%s';$o='%s';" % [txt.replace("'", "''"), out.replace("'", "''")]
-	ps += "(Get-Process -Id $PID).PriorityClass='BelowNormal';"
-	ps += "$e=(Get-Command ffmpeg -ErrorAction SilentlyContinue).Source;"
-	ps += "if(-not $e){$e=(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\\WinGet\\Packages') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue|Select-Object -First 1).FullName};"
-	ps += "if($e){$i=@('-y','-hide_banner','-loglevel','error','-f','concat','-safe','0','-i',$l);"
-	ps += "$t=@('-vf','scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709','-color_range','tv','-c:a','aac','-b:a','256k','-movflags','+faststart',$o);"
-	ps += "& $e @i -c:v h264_nvenc -preset p7 -tune hq -rc vbr -cq 16 -b:v 0 -maxrate 200M -bufsize 400M -spatial-aq 1 -profile:v high @t;"
-	ps += "if($LASTEXITCODE -ne 0){& $e @i -c:v libx264 -preset medium -crf 14 @t}};"
-	ps += "Remove-Item -LiteralPath $l"
-	return ps
+		parts.append(_stem + ("" if k == 1 else "_%d" % k) + ".avi")
+	RecMp4.launch(parts, _path.get_base_dir().path_join(_stem + ".mp4"), "-preset medium -crf 14", "-c:a aac -b:a 256k",
+		true, float(_frames) / FPS if bool(UITheme.qget("rec_trash", true)) else 0.0)
 
 # --- Fichier AVI (MJPEG) ---------------------------------------------------------------
 

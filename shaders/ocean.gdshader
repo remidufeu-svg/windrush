@@ -118,6 +118,12 @@ uniform vec4 oc_c[16];       // longueur de l'ombre x, z
 uniform int oc_n = 0;
 uniform float oc_soft = 0.02;   // flou par mètre d'ombre (soleil voilé : plus grand)
 // ligne de départ / d'arrivée peinte sur l'eau (Race) : teinte en pointillés, pas de géométrie
+// sargasses (sargassum.gd) : amas d'algues dessinés dans l'eau, ils suivent la houle
+uniform bool weed_on = false;
+uniform vec4 weed_rect = vec4(0.0, 0.0, 1.0, 1.0);   // coin x, z et taille de la carte des amas
+uniform sampler2D weed_map : filter_linear_mipmap, repeat_disable;   // épaisseur des algues
+uniform sampler2D weed_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;   // couleur, hauteur
+uniform sampler2D weed_nm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 rl_geo = vec4(0.0);    // centre x, z ; direction de la ligne x, z
 uniform vec4 rl_par = vec4(0.0);    // demi-longueur, opacité (0 = rien), zone interdite 0..1, arrivée (1 = damier)
 uniform vec3 rl_col : source_color = vec3(0.95, 0.1, 0.08);
@@ -1938,6 +1944,52 @@ void fragment() {
 		emit = mix(emit, tint * rl_lum, ra);
 		rl_mask = ra;
 	}
+	// sargasses : brins bruns et dorés, troués, au bord déchiqueté
+	float wdm = 0.0;
+	if (weed_on && v_dist < 900.0) {
+		vec2 dxp = dFdx(base_xz);
+		vec2 dyp = dFdy(base_xz);
+		float dens = textureGrad(weed_map, (p - weed_rect.xy) / weed_rect.zw, dxp / weed_rect.zw, dyp / weed_rect.zw).r;
+		if (dens > 0.02) {
+			vec2 wd1 = normalize(wind_dir);
+			vec2 sq = vec2(dot(p, wd1), dot(p, vec2(-wd1.y, wd1.x)));
+			float big = textureLod(smooth_tex, sq * vec2(0.05, 0.085), 0.0).r;
+			float mid = textureLod(smooth_tex, sq * vec2(0.17, 0.27) + 0.37, 0.0).r;
+			float cov = clamp(dens * 1.45 - 0.12 + (big - 0.5) * 0.7 + (mid - 0.5) * 1.5, 0.0, 1.0) * smoothstep(0.02, 0.3, dens);
+			if (cov > 0.01) {
+				// deux lectures tournées l'une par rapport à l'autre : le carreau ne se voit pas
+				const mat2 R = mat2(vec2(0.819, 0.574), vec2(-0.574, 0.819));
+				float sw = smoothstep(0.42, 0.58, textureLod(smooth_tex, p * 0.13 + 0.71, 0.0).r);
+				vec2 ua = p * 0.4;
+				vec2 ub = R * p * 0.33 + 0.43;
+				vec4 ta = textureGrad(weed_tex, ua, dxp * 0.4, dyp * 0.4);
+				vec4 tb = textureGrad(weed_tex, ub, R * dxp * 0.33, R * dyp * 0.33);
+				vec4 tw = mix(ta, tb, sw);
+				vec3 na = textureGrad(weed_nm, ua, dxp * 0.4, dyp * 0.4).xyz * 2.0 - 1.0;
+				vec3 nb = textureGrad(weed_nm, ub, R * dxp * 0.33, R * dyp * 0.33).xyz * 2.0 - 1.0;
+				nb.xy = nb.xy * R;
+				vec3 nw = mix(na, nb, sw);
+				// les brins les plus hauts sortent d'abord ; au loin la texture se fond, le seuil s'adoucit
+				float soft = mix(0.07, 0.4, smoothstep(12.0, 70.0, v_dist));
+				float thr = mix(1.05, 0.2, cov);
+				wdm = smoothstep(thr - soft, thr + soft, tw.a);
+				// la planche ouvre un sillon : l'écume du sillage passe par-dessus les algues
+				wdm *= 1.0 - 0.8 * smoothstep(0.15, 0.6, wk.y);
+				// brins sous la surface : l'eau autour du tapis brunit
+				float under = cov * 0.62;
+				vec3 wcol = tw.rgb * mix(0.75, 1.25, smoothstep(0.35, 0.95, tw.a)) * mix(0.6, 1.3, mid);
+				// nuances olive et rouille d'une plaque à l'autre
+				wcol = mix(vec3(dot(wcol, vec3(0.35, 0.5, 0.15))), wcol, 0.8) * mix(vec3(0.82, 1.02, 0.9), vec3(1.05, 0.95, 0.9), smoothstep(0.35, 0.65, big));
+				ALBEDO = mix(ALBEDO, ALBEDO * 0.55 + tw.rgb * 0.22, under);
+				emit *= 1.0 - 0.65 * under;
+				ALBEDO = mix(ALBEDO, wcol * mix(1.0, csun, 0.6) * (1.0 - 0.3 * rshad), wdm);
+				emit *= 1.0 - wdm;
+				foam *= 1.0 - 0.8 * wdm;
+				vec3 nn = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.35) + vec3(nw.x, 0.0, -nw.y) * 0.9);
+				NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(nn, 0.0)).xyz, wdm));
+			}
+		}
+	}
 	// passe transparente : le fond et la profondeur lus plus haut ne contiennent pas l'eau elle-même
 	ALPHA = 1.0;
 	EMISSION = emit * (1.0 - foam * 0.85 * (1.0 - rl_mask));
@@ -1957,6 +2009,9 @@ void fragment() {
 	// rafale : la surface hachée renvoie moins le ciel clair de l'horizon -> plaque sombre
 	SPECULAR *= 1.0 - 0.4 * gp * (1.0 - foam);
 	ROUGHNESS = mix(ROUGHNESS, 0.9, rl_mask);
+	// sargasses : mouillées, un peu luisantes, sans le miroir du ciel
+	ROUGHNESS = mix(ROUGHNESS, 0.75, wdm);
+	SPECULAR *= 1.0 - 0.8 * wdm;
 	METALLIC = 0.0;
 	float jour = abri(p);
 	if (jour < 1.0) {

@@ -186,6 +186,8 @@ class SizePicker extends Control:
 	var current := 0.0
 	var advised := -1.0
 	var value_text := ""
+	var headline := true         # valeur choisie rappelée en grand, à droite du titre
+	var unit := ""               # écrite après chaque taille (« 100 L »)
 	var detail := ""
 	var locked := false
 	var _hover := -1
@@ -239,10 +241,11 @@ class SizePicker extends Control:
 	func _draw() -> void:
 		var tl := tr(title).to_upper()
 		UITheme.text(self, UITheme.font_caps(2), Vector2(0, 24.0 * sc), tl, UITheme.px(16, sc), Color(1, 1, 1, 0.75))
-		var vw := UITheme.font_num().get_string_size(value_text, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.px(32, sc)).x
-		UITheme.text(self, UITheme.font_num(), Vector2(size.x, 28.0 * sc), value_text, UITheme.px(32, sc), Color.WHITE, 1)
-		if detail != "":
-			UITheme.text(self, UITheme.font(), Vector2(size.x - vw - 12.0 * sc, 27.0 * sc), tr(detail), UITheme.px(17, sc), Color(1, 1, 1, 0.7), 1)
+		if headline:
+			var vw := UITheme.font_num().get_string_size(value_text, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.px(32, sc)).x
+			UITheme.text(self, UITheme.font_num(), Vector2(size.x, 28.0 * sc), value_text, UITheme.px(32, sc), Color.WHITE, 1)
+			if detail != "":
+				UITheme.text(self, UITheme.font(), Vector2(size.x - vw - 12.0 * sc, 27.0 * sc), tr(detail), UITheme.px(17, sc), Color(1, 1, 1, 0.7), 1)
 		if values.is_empty():
 			return
 		var top := 40.0 * sc
@@ -270,7 +273,7 @@ class SizePicker extends Control:
 			elif pics.has(v) and pics[v][0] != null:
 				var ds: Vector2 = pics[v][1] * ppu
 				Art.draw_lit(self, pics[v][0], Rect2(Vector2(r.get_center().x - ds.x * 0.5, bottom - 6.0 * sc - ds.y), ds), Color(1, 1, 1, 1.0 if on else (0.95 if i == _hover else 0.75)))
-			var t := "AUTO" if v <= 0.0 else (UITheme.fr(v) if decimals else str(roundi(v)))
+			var t := "AUTO" if v <= 0.0 else (UITheme.fr(v) if decimals else str(roundi(v)) + unit)
 			UITheme.text(self, UITheme.font_bold(), Vector2(r.get_center().x, size.y - 7.0 * sc), t, fs, SOFT if on else Color(SOFT, 0.8), 0)
 			if absf(v - advised) < 0.05:
 				var c := Vector2(r.get_center().x, top + 9.0 * sc)
