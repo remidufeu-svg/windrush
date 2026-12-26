@@ -13,9 +13,10 @@ const GearStage := preload("res://scripts/ui/gear_stage.gd")
 const GearThumbs := preload("res://scripts/ui/gear_thumbs.gd")
 const Widgets := preload("res://scripts/ui/gear_widgets.gd")
 const ForecastStrip := preload("res://scripts/ui/forecast_strip.gd")
+const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
+const Wallet := preload("res://scripts/core/wallet.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const ShopData := preload("res://scripts/core/shop.gd")
-const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
 const Keybinds := preload("res://scripts/core/keybinds.gd")
 const JIBE_TUNE := "res://scripts/player/jibe_tune.gd"
 
@@ -70,6 +71,9 @@ const SPOTS := {
 const LEFT_X := 72.0
 const LEFT_W := 456.0
 const RIGHT_X := 64.0
+const FOOT_Y := 52.0          # bouton NAVIGUER : écart au bas de l'écran, puis hauteur
+const FOOT_H := 82.0
+const ADVICE_FINS := 500      # prix du réglage conseillé : dix chutes, ou plus de trois figures simples
 const RIGHT_W := 456.0
 
 static var _last_tab := {}       # sport -> onglet ouvert, gardé entre deux ouvertures
@@ -87,7 +91,6 @@ var _s := 1.0
 var _stage: GearStage
 var _thumbs: GearThumbs
 var _ctx: Label
-var _fins: Control
 var _tabs := {}                  # id -> Widgets.PartTab
 var _panels := {}                # id -> Control
 var _tab := ""
@@ -98,11 +101,13 @@ var _hints := {}                 # id -> Label
 var _spots: Array = []           # [Widgets.Spot, pièce]
 var _fine_groups: Array = []     # [bouton, conteneur]
 var _shop_btns: Array = []
-var _go: Button
+var _go: HomeScreenScript._PlayButton
 var _gauge: Widgets.PowerGauge
 var _nums := {}
 var _bars := {}
 var _advice: Button
+var _advice_miss: Label
+var _advice_paid := -1.0      # voile conseillée déjà payée : gratuite tant que la page reste ouverte et que le conseil ne change pas
 var _fc: Control
 var _est := {}
 var _refresh_pending := false
@@ -168,7 +173,8 @@ func set_context(title: String, p_sail_lock: float, p_board_lock: String) -> voi
 
 func set_go_label(t: String) -> void:
 	go_label = t
-	_go.text = t.to_upper()
+	_go.label = t
+	_go.queue_redraw()
 
 
 func set_shop_visible(on: bool) -> void:
@@ -183,6 +189,8 @@ func _apply_shop() -> void:
 
 ## Un réglage a changé (ici ou ailleurs) : la vue 3D et les chiffres suivent, une seule fois par image.
 func setting_changed(key: String) -> void:
+	if _ctx == null:
+		return   # build() en cours (ShopData.fix_selection) : la page lit les valeurs corrigées juste après
 	if key in ["sail_m2", "outhaul", "fin_cm", "mast_foot", "board_model", "board_l", "sail_model", "boom_model", "boom_h",
 			"foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2"]:
 		_queue_rebuild()
@@ -299,25 +307,25 @@ func _build_left() -> void:
 			"board":
 				_build_models(v, "board", "board_model")
 				v.add_child(_gap(6))
-				_add_sizes(v, "board_l", "Volume", "board")
+				_add_sizes(v, "board_l", "Volume", [], 150)
 			"sail":
 				_build_models(v, "sail", "sail_model")
 				v.add_child(_gap(6))
-				_add_sizes(v, "sail_m2", "Taille de voile", "sail", SAIL_SIZES, 104)
+				_add_sizes(v, "sail_m2", "Taille de voile", SAIL_SIZES, 130)
 			"fin":
-				_add_sizes(v, "fin_cm", "Taille de l'aileron", "fin", FIN_SIZES, 240)
+				_add_sizes(v, "fin_cm", "Taille de l'aileron", FIN_SIZES, 215)
 			"boom":
 				_build_models(v, "boom", "boom_model")
 				v.add_child(_gap(6))
 				_add_tuner(v, BOOM_H, true)
 			"foil":
-				_add_sizes(v, "foil_cm2", "Aile de foil", "foil", FOIL_SIZES, 130)
+				_add_sizes(v, "foil_cm2", "Aile de foil", FOIL_SIZES, 130)
 			"wing":
-				_add_sizes(v, "wing_m2", "Surface de la wing", "wing", WING_M2, 130)
+				_add_sizes(v, "wing_m2", "Surface de la wing", WING_M2, 130)
 			"w_board":
-				_add_sizes(v, "wing_board_l", "Volume", "board", WING_BOARD, 170)
+				_add_sizes(v, "wing_board_l", "Volume", WING_BOARD, 170)
 			"w_foil":
-				_add_sizes(v, "wing_foil_cm2", "Aile avant du foil", "foil", WING_FOIL, 130)
+				_add_sizes(v, "wing_foil_cm2", "Aile avant du foil", WING_FOIL, 130)
 			"fine":
 				_build_fine(v)
 		if id != "fine":
@@ -339,6 +347,7 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 	grid.add_theme_constant_override("v_separation", roundi(_p(8)))
 	v.add_child(grid)
 	var cw := (_p(LEFT_W) - 2.0 * roundi(_p(8))) / 3.0
+	var ch := _p(184 if kind == "board" else 166)
 	for m in ShopData.owned_models(key):
 		var mdl := str(m)
 		if kind == "board" and (mdl == "wingfoil" or (mdl == "foil") != (sport == "windfoil")):
@@ -346,8 +355,13 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 		var c := Widgets.ModelCard.new()
 		c.sc = _s
 		c.title = str(({"board": BOARD_LABELS, "sail": SAIL_LABELS, "boom": BOOM_LABELS}[kind] as Dictionary).get(mdl, mdl.to_upper()))
-		c.pale = kind == "boom"
-		c.custom_minimum_size = Vector2(cw, _p(166))
+		if kind == "board":
+			# nom de la planche, puis son type : « BERNARD SLALOM » devient BERNARD / SLALOM
+			var it := ShopData.item("board_" + mdl)
+			if not it.is_empty():
+				c.kind_text = str(it.family)
+				c.title = str(it.name).trim_suffix(" " + c.kind_text.to_upper())
+		c.custom_minimum_size = Vector2(cw, ch)
 		c.pressed.connect(_pick_model.bind(kind, key, mdl))
 		grid.add_child(c)
 		_cards[kind][mdl] = c
@@ -357,7 +371,7 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 	sb.sc = _s
 	sb.title = "SURF SHOP"
 	sb.plus = true
-	sb.custom_minimum_size = Vector2(cw, _p(166))
+	sb.custom_minimum_size = Vector2(cw, ch)
 	sb.pressed.connect(func() -> void: shop.emit())
 	grid.add_child(sb)
 	_shop_btns.append(sb)
@@ -373,12 +387,12 @@ func _add_shop_button(v: VBoxContainer) -> void:
 	_shop_btns.append(b)
 
 
-## Tailles en silhouettes à l'échelle : clic, glissement ou flèches.
-func _add_sizes(v: VBoxContainer, key: String, title: String, glyph: String, values: Array = [], h: float = 130.0) -> void:
+## Tailles en images, toutes à la même échelle : clic, glissement ou flèches.
+func _add_sizes(v: VBoxContainer, key: String, title: String, values: Array = [], h: float = 130.0) -> void:
 	var sp := Widgets.SizePicker.new()
 	sp.sc = _s
 	sp.title = title
-	sp.glyph = glyph
+	sp.decimals = key == "sail_m2"
 	sp.custom_minimum_size = Vector2(0, _p(h + 62.0))
 	for x in values:
 		if ShopData.size_owned(key, float(x)):
@@ -407,6 +421,15 @@ func _build_fine(v: VBoxContainer) -> void:
 		b.button_pressed = i == 0
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(_show_fine.bind(i))
+		for sn in ["pressed", "hover_pressed"]:
+			var f := StyleBoxFlat.new()
+			f.bg_color = Widgets.PICK
+			f.border_color = Widgets.EDGE
+			f.set_border_width_all(maxi(1, roundi(_p(2))))
+			f.skew = Vector2(UITheme.BUTTON_SKEW, 0.0)
+			b.add_theme_stylebox_override(sn, f)
+		for cn in ["font_pressed_color", "font_hover_pressed_color"]:
+			b.add_theme_color_override(cn, Widgets.SOFT)
 		bar.add_child(b)
 		var box := _vbox(6)
 		box.visible = i == 0
@@ -447,21 +470,15 @@ func _sync_jibe() -> void:
 
 
 func _build_right() -> void:
-	_fins = HomeScreenScript._FinsChip.new()
-	_fins.sc = _s
-	_fins.anchor_left = 1.0
-	_fins.anchor_right = 1.0
-	_fins.offset_right = -_p(RIGHT_X)
-	_fins.offset_left = _fins.offset_right - _p(640)
-	_fins.offset_top = _p(44)
-	_fins.offset_bottom = _p(114)
-	add_child(_fins)
 	var rc := _vbox(12)
 	rc.anchor_left = 1.0
 	rc.anchor_right = 1.0
 	rc.offset_left = -_p(RIGHT_X + RIGHT_W)
 	rc.offset_right = -_p(RIGHT_X)
-	rc.offset_top = _p(136)
+	# du haut des onglets jusqu'au bouton NAVIGUER : la fiche prend la hauteur qui reste
+	rc.anchor_bottom = 1.0
+	rc.offset_top = _p(158)
+	rc.offset_bottom = -_p(FOOT_Y + FOOT_H + 12)
 	rc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(rc)
 	if sport != "wingfoil":
@@ -472,8 +489,17 @@ func _build_right() -> void:
 	rc.add_child(_fc)
 
 
+## Espace souple : répartit la hauteur libre entre les blocs de la fiche.
+func _stretch() -> Control:
+	var c := Control.new()
+	c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+
 func _build_perf() -> Control:
 	var card := PanelContainer.new()
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var sb := preload("res://scripts/ui/dark_card.gd").new()
 	sb.set_content_margin_all(_p(20))
 	card.add_theme_stylebox_override("panel", sb)
@@ -481,21 +507,27 @@ func _build_perf() -> Control:
 	card.add_child(v)
 	_gauge = Widgets.PowerGauge.new()
 	_gauge.sc = _s
-	_gauge.custom_minimum_size = Vector2(0, _p(116))
+	_gauge.custom_minimum_size = Vector2(0, _p(102))
 	v.add_child(_gauge)
+	v.add_child(_stretch())
 	_advice = Button.new()
 	_advice.theme_type_variation = "BigButton"
 	_advice.pressed.connect(_apply_advice)
 	v.add_child(_advice)
+	_advice_miss = _label("", "", 17)
+	_advice_miss.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(_advice_miss)
+	v.add_child(_stretch())
 	var nums := HBoxContainer.new()
 	nums.add_theme_constant_override("separation", roundi(_p(12)))
 	v.add_child(nums)
+	v.add_child(_stretch())
 	for d in [["top_speed_kts", "Vitesse max"], ["plane_min_kts", "Plane dès"]]:
 		var n := Widgets.BigNumber.new()
 		n.sc = _s
 		n.title = str(d[1])
 		n.lower_better = d[0] == "plane_min_kts"
-		n.custom_minimum_size = Vector2(0, _p(84))
+		n.custom_minimum_size = Vector2(0, _p(80))
 		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nums.add_child(n)
 		_nums[d[0]] = n
@@ -510,31 +542,20 @@ func _build_perf() -> Control:
 
 
 func _build_foot() -> void:
-	_go = Button.new()
-	_go.text = go_label
-	_go.theme_type_variation = "AccentButton"
+	_go = HomeScreenScript._PlayButton.new()   # texte à gauche, flèche à droite, comme SOLO sur l'accueil
+	_go.sc = _s
+	_go.fs_k = 0.46
+	_go.label = go_label
 	_go.anchor_left = 1.0
 	_go.anchor_right = 1.0
 	_go.anchor_top = 1.0
 	_go.anchor_bottom = 1.0
 	_go.offset_left = -_p(RIGHT_X + RIGHT_W)
 	_go.offset_right = -_p(RIGHT_X)
-	_go.offset_top = -_p(52 + 82)
-	_go.offset_bottom = -_p(52)
-	_go.add_theme_font_size_override("font_size", UITheme.px(34, _s))
+	_go.offset_top = -_p(FOOT_Y + FOOT_H)
+	_go.offset_bottom = -_p(FOOT_Y)
 	_go.pressed.connect(func() -> void: done.emit())
 	add_child(_go)
-	var tip := _label("Glisse pour tourner, molette pour zoomer", "DimLabel", 16)
-	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tip.anchor_right = 1.0
-	tip.anchor_top = 1.0
-	tip.anchor_bottom = 1.0
-	tip.offset_left = _p(LEFT_X + LEFT_W)
-	tip.offset_right = -_p(RIGHT_X + RIGHT_W)
-	tip.offset_top = -_p(78)
-	tip.offset_bottom = -_p(54)
-	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(tip)
 
 
 # --- Choix ------------------------------------------------------------------------------
@@ -607,8 +628,21 @@ static func _advised_owned_fin(sail: float) -> float:
 	return _nearest(advised_fin(sail), FIN_SIZES.filter(func(x: float) -> bool: return ShopData.size_owned("fin_cm", x)))
 
 
+func _advice_sail() -> float:
+	return _sail() if sail_lock > 0.0 else _advised_sail()
+
+
+func _advice_bought() -> bool:
+	return absf(_advice_paid - _advice_sail()) < 0.05
+
+
 func _apply_advice() -> void:
-	var a := _sail() if sail_lock > 0.0 else _advised_sail()
+	var a := _advice_sail()
+	if not _advice_bought():
+		if not Wallet.spend(ADVICE_FINS):
+			sync()
+			return
+		_advice_paid = a
 	if sail_lock <= 0.0:
 		UITheme.sset("sail_m2", a)
 	if sport == "windsurf":
@@ -655,10 +689,10 @@ func sync() -> void:
 				sp.values = [cur] if sp.locked else SAIL_SIZES.filter(func(x: float) -> bool: return SailSizes.fits(sm, x))
 				sp.value_text = "%s m²" % UITheme.fr(cur)
 				sp.detail = "IMPOSÉE" if sp.locked else ""
-				sp.advised = -1.0 if sp.locked else adv
+				sp.advised = adv if _advice_bought() and not sp.locked else -1.0   # repère montré une fois le conseil payé
 			"fin_cm":
 				sp.value_text = "%d cm" % roundi(cur)
-				sp.advised = _advised_owned_fin(_sail())
+				sp.advised = _advised_owned_fin(_sail()) if _advice_bought() else -1.0
 			"wing_m2":
 				sp.value_text = "AUTO" if cur <= 0.0 else "%s m²" % UITheme.fr(cur, 0)
 			"wing_board_l":
@@ -666,19 +700,57 @@ func sync() -> void:
 			_:
 				sp.value_text = "AUTO" if cur <= 0.0 else "%d cm²" % roundi(cur)
 		sp.current = cur
+		_sync_pics(key, sp)
 		sp.queue_redraw()
 	for key in _sliders:
 		var x := float(UITheme.sget(key, 0.5))
 		(_sliders[key] as Widgets.Tuner).show_value(x, _fine_value(key, x), _fine_hint(key, x))
 	_sync_tabs(bm, sm)
 	_sync_hints(bm)
-	if _fins != null:
-		_fins.call("refresh")
 	if _advice != null:
 		var fin_ok := sport != "windsurf" or absf(float(UITheme.sget("fin_cm", 44.0)) - _advised_owned_fin(_sail() if sail_lock > 0.0 else adv)) < 0.5
 		var ok := fin_ok and (sail_lock > 0.0 or absf(_sail() - adv) < 0.05)
-		_advice.disabled = ok
-		_advice.text = tr("RÉGLAGE CONSEILLÉ EN PLACE") if ok else tr("METTRE LE RÉGLAGE CONSEILLÉ")
+		var miss := 0 if ok or _advice_bought() else maxi(0, ADVICE_FINS - Wallet.get_balance())
+		_advice.disabled = ok or miss > 0
+		if ok:
+			_advice.text = tr("RÉGLAGE CONSEILLÉ EN PLACE")
+		elif _advice_bought():
+			_advice.text = tr("METTRE LE RÉGLAGE CONSEILLÉ")
+		else:
+			_advice.text = tr("RÉGLAGE CONSEILLÉ : %s FINS") % ShopData.fmt(ADVICE_FINS)
+		_advice_miss.visible = miss > 0
+		_advice_miss.text = tr("Il manque %s FINS") % ShopData.fmt(miss)
+
+
+## Vraies images des tailles : le modèle choisi du joueur pour la planche et la voile, la boutique pour le reste.
+func _sync_pics(key: String, sp: Widgets.SizePicker) -> void:
+	sp.pics.clear()
+	for x in sp.values:
+		var v := float(x)
+		if v <= 0.0:
+			continue
+		match key:
+			"board_l":
+				var bm := str(UITheme.sget("board_model", "slalom"))
+				var bs := Gear.board_specs(bm, v)
+				sp.pics[v] = [_thumbs.get_thumb("board", bm), Vector2(float(bs.width_cm), float(bs.length_cm))]
+			"sail_m2":
+				var t := _thumbs.get_thumb("sail", str(UITheme.sget("sail_model", "slalom")))
+				if t != null:
+					# mât et wishbone suivent la racine de la surface (SailRig)
+					sp.pics[v] = [t, t.get_size() / t.get_size().y * sqrt(v)]
+			_:
+				sp.pics[v] = GearThumbs.size_pic(key, v)
+	sp.queue_redraw()
+
+
+## Image de la taille en cours (celle du milieu en AUTO).
+func _size_tex(key: String) -> Texture2D:
+	var sp: Widgets.SizePicker = _sizes[key]
+	var ks := sp.pics.keys()
+	if ks.is_empty():
+		return null
+	return sp.pics.get(sp.current, sp.pics[ks[ks.size() / 2]])[0]
 
 
 func _sync_tabs(bm: String, sm: String) -> void:
@@ -701,14 +773,19 @@ func _sync_tabs(bm: String, sm: String) -> void:
 				t.value = "NEUTRE" if neutral else "PERSO"
 			"fin":
 				t.value = (_sizes["fin_cm"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("fin_cm")
 			"foil":
 				t.value = (_sizes["foil_cm2"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("foil_cm2")
 			"wing":
 				t.value = (_sizes["wing_m2"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("wing_m2")
 			"w_board":
 				t.value = (_sizes["wing_board_l"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("wing_board_l")
 			"w_foil":
 				t.value = (_sizes["wing_foil_cm2"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("wing_foil_cm2")
 		t.queue_redraw()
 
 
@@ -717,6 +794,9 @@ func _on_thumb(kind: String, mdl: String, tex: Texture2D) -> void:
 		var c: Widgets.ModelCard = _cards[kind][mdl]
 		c.thumb = tex
 		c.queue_redraw()
+	var key := str({"board": "board_l", "sail": "sail_m2"}.get(kind, ""))
+	if _sizes.has(key):
+		_sync_pics(key, _sizes[key])
 	_sync_tabs(str(UITheme.sget("board_model", "slalom")), str(UITheme.sget("sail_model", "slalom")))
 
 
