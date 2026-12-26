@@ -6,6 +6,7 @@ extends RefCounted
 ## Les feuillages visent la couleur que donnaient les réglages Ctrl+M de remi sur l'ancienne map (map_tune.json du 20 déc. :
 ## global x famille x matériau, calculés par tune_col). Écorces : même gris, un peu plus brun. Le sol et le sable ne les
 ## reprennent pas : remi avait refusé le sable rose et l'herbe brune (PR 25).
+## Pins plus clairs que cette cible : toujours vus à contre-jour sur le ciel, ils paraissaient noir bleuté.
 ## À appeler avant cotes.gd (qui copie l'ajonc) et veg_lod.gd (qui convertit les écorces).
 
 ## Couleur moyenne (linéaire) de chaque texture sur sa partie opaque : la teinte posée = couleur voulue / moyenne.
@@ -19,8 +20,8 @@ const MOYENNES := {
 }
 ## Préfixe des lots -> [feuillage voulu (sRGB), ombrage moyen des sommets, écorce voulue (sRGB), lumière à travers].
 const ESSENCES := {
-	"Pins": [Color(0.35, 0.40, 0.22), Vector3(0.87, 0.93, 0.86), Color(0.38, 0.33, 0.29), 0.30],
-	"PinsIsoles": [Color(0.35, 0.40, 0.22), Vector3(0.87, 0.93, 0.86), Color(0.42, 0.38, 0.35), 0.45],
+	"Pins": [Color(0.45, 0.47, 0.23), Vector3(0.87, 0.93, 0.86), Color(0.38, 0.33, 0.29), 0.60],
+	"PinsIsoles": [Color(0.45, 0.47, 0.23), Vector3(0.87, 0.93, 0.86), Color(0.42, 0.38, 0.35), 0.60],
 	"Chenes": [Color(0.36, 0.40, 0.22), Vector3(0.78, 0.88, 0.96), Color(0.43, 0.40, 0.37), 0.30],
 	"Cypres": [Color(0.29, 0.33, 0.21), Vector3(0.71, 0.86, 0.99), Color(0.43, 0.38, 0.35), 0.18],
 	"Sapins": [Color(0.27, 0.32, 0.20), Vector3(0.60, 0.74, 0.91), Color(0.38, 0.34, 0.31), 0.22],
@@ -28,7 +29,7 @@ const ESSENCES := {
 	"Ajonc": [Color(0.33, 0.37, 0.21), Vector3(0.84, 0.81, 0.75), Color(0.33, 0.28, 0.24), 0.25],
 	"Ronces": [Color(0.35, 0.39, 0.23), Vector3(0.85, 0.86, 0.85), Color(0.32, 0.26, 0.22), 0.25],
 	"Buissons": [Color(0.33, 0.37, 0.20), Vector3(0.98, 0.87, 0.52), Color(0.34, 0.30, 0.26), 0.25],
-	"Oyats": [Color(0.51, 0.51, 0.31), Vector3(0.90, 0.93, 0.90), Color(0.38, 0.33, 0.29), 0.30],
+	"Oyats": [Color(0.55, 0.51, 0.31), Vector3(0.90, 0.93, 0.90), Color(0.38, 0.33, 0.29), 0.15],
 	"Branchages": [Color(0.32, 0.36, 0.20), Vector3.ONE, Color(0.44, 0.40, 0.35), 0.3],
 }
 const LIERRE := Color(0.32, 0.36, 0.21)
