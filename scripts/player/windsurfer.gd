@@ -441,6 +441,18 @@ var _jb_carve := 0.0         # 0..1 : courbe du jibe planant avant le passage (p
 var _jb_rig := 0.0             # gréement poussé vers l'intérieur du virage avant le flip (0..1), lissé
 var _jb_up := 0.0              # fin de courbe : gréement redressé (relance) avant le flip (0..1)
 var _jb_rel := 0.0             # main arrière lâchée avant le flip (0..1)
+var _jb_step := 0.0            # courbe : pied arrière sorti du strap, posé sur le rail intérieur (0..1)
+var _jb_hk := 0.0              # mains posées sans lissage pendant le jibe (0..1)
+const JB_FLIP_RAKE := 0.2      # mât incliné vers l'arrière pendant le passage de la voile (rad)
+var _jb_lay := 0.0             # racing : voile couchée dans la courbe (0..1), lissé
+const JB_LAY_TILT := 0.34      # racing : inclinaison ajoutée vers l'intérieur du virage (rad)
+const JB_LAY_RAKE := 0.16      # racing : mât couché vers l'arrière au lieu de l'avant (rad)
+const JB_STEP_FRONT := 0.30    # changement de pieds : nouveau pied avant, derrière le pied de mât (m)
+const JB_STEP_BACK := 0.74     # ... et nouveau pied arrière
+const JB_RAIL_X := 0.13        # pied arrière sur le rail intérieur : écart à l'axe de la planche (m)
+const JB_BACK_END := 0.75   # part du passage où le gréement a fini de revenir au vent
+const JB_NEAR := 0.07     # écart des deux mains à la prise du nouveau côté (part de la longueur du wishbone)
+const JB_HEAD_S := 0.035       # main avant glissée contre la tête du wishbone pendant le passage (abscisse)
 var _jb_phi0 := 0.0            # angle (phi) à l'entrée, pour l'avancement
 var _jb_mute := false          # sortie de jibe : « abattre » encore tenu n'abat pas tout de suite
 var _jb_mute_t := 0.0
@@ -734,6 +746,21 @@ func _ws_dur() -> float:
 func _ws_k() -> float:
 	return clampf(man_t / _ws_dur(), 0.0, 1.0)
 
+## Jibe : tracé du mât et des deux bras du wishbone, dans le repère de la planche, par segments
+## (deux points par segment). Le rider s'en tient à distance (remi 26 déc. : jamais collé au wishbone).
+func _jb_lines() -> PackedVector3Array:
+	var o := PackedVector3Array()
+	o.append(hull.to_local(rig.to_global(Vector3(0.0, 0.9, rig.mast_z(0.9)))))
+	o.append(hull.to_local(rig.to_global(Vector3(0.0, 2.3, rig.mast_z(2.3)))))
+	for sg: float in [-1.0, 1.0]:
+		var p0: Vector3 = hull.to_local(rig.boom_grip(0.0))
+		for k in range(1, 9):
+			var p1: Vector3 = hull.to_local(rig.boom_grip(sg * 0.1 * float(k)))
+			o.append(p0)
+			o.append(p1)
+			p0 = p1
+	return o
+
 func mast_foot_pos() -> Vector3:
 	return Gear.MAST_TRACK_BACK.lerp(Gear.MAST_TRACK_FRONT, mf)
 
@@ -917,6 +944,9 @@ func respawn(spawn: Dictionary) -> void:
 	_jb_rig = 0.0
 	_jb_up = 0.0
 	_jb_rel = 0.0
+	_jb_step = 0.0
+	_jb_hk = 0.0
+	_jb_lay = 0.0
 	_jb_yacc = 0.0
 	_lean_off = 0.0
 	_lean_off_v = 0.0
@@ -4125,9 +4155,11 @@ func _update_visuals(dt: float) -> void:
 		# remi 19 déc. : le gréement se redresse vite puis reprend son inclinaison dès la 2e moitié
 		# du passage (avant, il restait droit presque jusqu'à la fin, rider collé au wishbone)
 		var fp := 1.0 - flip_anim
-		var fk := sin(fp * PI) if fp <= 0.5 else 1.0 - smoothstep(0.5, 0.85, fp)
+		var fk := sin(fp * PI) if fp <= 0.5 else 1.0 - smoothstep(0.5, JB_BACK_END, fp)
 		tilt_target = lerpf(tilt_target, 0.05, fk)
-		rake = lerpf(rake, -0.1, fk)
+		# 26 déc. : mât ramené vers le rider (avant : poussé vers l'avant, prises à 50 cm devant lui et
+		# plus haut que sa tête, il devait se coucher sur le mât pour les tenir)
+		rake = lerpf(rake, JB_FLIP_RAKE, fk)
 	# jibe planant / racing (remi 13 déc.) : 1) à l'entrée du virage, le rider pousse le
 	# gréement vers l'avant et vers l'intérieur de la courbe (côté sous le vent) : le haut du
 	# mât vise le centre du virage, la toile s'ouvre à plat au-dessus de l'eau (jamais dedans :
@@ -4138,7 +4170,7 @@ func _update_visuals(dt: float) -> void:
 	if state == S.JIBE and not jibe_flipped and _jb_kind != JK_SLOW:
 		# redressement juste avant le flip (racing : avant la zone de flip idéale)
 		up_t = smoothstep(-0.3, -0.06, jibe_phi) if _jb_kind == JK_RACE else smoothstep(-0.48, -0.24, jibe_phi)
-		jr_t = (0.65 if _jb_kind == JK_CARVE else 0.8 + 0.2 * _jb_press) * (1.0 - up_t)
+		jr_t = (0.75 if _jb_kind == JK_CARVE else 0.8 + 0.2 * _jb_press) * (1.0 - up_t)
 	elif state == S.JIBE and not jibe_flipped:
 		up_t = smoothstep(-0.5, -0.15, jibe_phi)
 	_jb_rig = lerpf(_jb_rig, jr_t, 1.0 - exp(-(4.0 if jr_t > _jb_rig else 4.5) * dt))
@@ -4149,13 +4181,20 @@ func _update_visuals(dt: float) -> void:
 	elif flip_anim <= 0.0:
 		_jb_rel = 0.0
 	var jc_t := 1.0 if state == S.JIBE and not jibe_flipped and _jb_kind != JK_SLOW else 0.0
+	# le pied arrière va sur le rail intérieur dès l'entrée de la courbe et y reste jusqu'au changement de pieds
+	var js_t := 1.0 if (state == S.JIBE and not jibe_flipped and _jb_kind != JK_SLOW and man_t > 0.15) or (flip_anim > 0.6 and _jb_step > 0.5) else 0.0
+	_jb_step = move_toward(_jb_step, js_t, dt * (2.6 if js_t > _jb_step else 4.0))
 	_jb_carve = lerpf(_jb_carve, jc_t, 1.0 - exp(-5.0 * dt))
 	var jl_t := 1.0 if (state == S.JIBE and (PI - _jb_out) - jibe_phi > 0.35) else 0.0
 	_jb_lean = lerpf(_jb_lean, jl_t, 1.0 - exp(-3.0 * dt))
+	# racing : voile couchée (laydown) vers l'intérieur et l'arrière, toile presque à plat sur l'eau,
+	# tant que la carre est tenue ; elle se relève avec le redressement d'avant passage
+	var lay_t := (0.6 + 0.4 * _jb_press) * (1.0 - up_t) if (state == S.JIBE and not jibe_flipped and _jb_kind == JK_RACE and man_t > 0.25) else 0.0
+	_jb_lay = lerpf(_jb_lay, lay_t, 1.0 - exp(-(2.6 if lay_t > _jb_lay else 4.0) * dt))
 	if _jb_rig > 0.001:
 		# ramené vers le rider si ses mains n'atteignent plus le wishbone (curseurs extrêmes)
-		tilt_target = lerpf(tilt_target, -JibeTune.TILT_IN * JibeTune.rig_mult(_jt_rig) + minf(_reach_tilt, 0.12), _jb_rig)
-		rake = lerpf(rake, JibeTune.RAKE_IN * JibeTune.rig_mult(_jt_rig), _jb_rig)
+		tilt_target = lerpf(tilt_target, -(JibeTune.TILT_IN + JB_LAY_TILT * _jb_lay) * JibeTune.rig_mult(_jt_rig) + minf(_reach_tilt, 0.12), _jb_rig)
+		rake = lerpf(rake, lerpf(JibeTune.RAKE_IN, JB_LAY_RAKE, _jb_lay) * JibeTune.rig_mult(_jt_rig), _jb_rig)
 	if _jb_up > 0.001:
 		# redressé : mât droit, un peu au vent, toile bordée = elle tire
 		tilt_target = lerpf(tilt_target, 0.12, _jb_up * (1.0 - _jb_rig))
@@ -4450,11 +4489,17 @@ func _cast_shadow() -> void:
 ## dans le virage pendant un jibe ou un virement (vers la sortie de la manœuvre).
 func _look_turn() -> float:
 	var g := 0.45
+	# jibe : le regard part vers la sortie pendant la courbe ; dès que la voile passe, il revient devant
+	# (26 déc. : il restait à 55° dans le virage pendant que le buste se retournait, la tête était
+	# entraînée par les épaules à plus de 250°/s)
+	var k := 1.0
+	if state == S.JIBE and jibe_flipped:
+		k = smoothstep(0.35, 0.95, flip_anim)
 	if state == S.JIBE or state == S.TACK or flip_anim > 0.0:
-		g = 1.1
+		g = lerpf(0.45, 1.1, k)
 	var lt := clampf(yaw_rate * g, -1.3, 1.3)
 	if (state == S.JIBE or state == S.TACK) and absf(yaw_rate) > 0.15:
-		lt = signf(yaw_rate) * maxf(absf(lt), 0.75)
+		lt = signf(yaw_rate) * maxf(absf(lt), 0.75 * k)
 	return lt
 
 ## Planchiste le plus proche (repère de la planche) à moins de 12 m, pour le joueur seulement ;
@@ -4554,34 +4599,49 @@ func _pose_rider(vis_side: float) -> void:
 			ff = l2
 			bf = l1
 			hands = {"front": h2, "back": h1}
-	elif flip_anim > 0.0:
-		# empannage : les mains lâchent le wishbone et tiennent le mât pendant que la voile
-		# passe devant, puis reprennent le wishbone de l'autre côté
-		# remi : toujours une main sur le wishbone (sinon la voile partirait seule).
-		# 1re moitié : main avant sur le wishbone près du mât, main arrière lâche et prend le
-		# mât ; 2e moitié (nouveau bord) : la main du mât prend le wishbone côté avant, l'autre
-		# garde l'ancien bras puis recule à sa place.
-		# cibles fondues (aucun saut de cible) : chaque main glisse d'une prise à l'autre
-		var kf := 1.0 - flip_anim
-		# remi 23 déc. : avec le passage de voile ralenti, les mains lâchaient le wishbone (bras tendus
-		# vers le bout de la bôme pointée vers l'avant) puis se cassaient au changement de côté.
-		# Maintenant : les deux mains passent au mât AVANT que la bôme ne parte vers l'avant, y restent
-		# tant que la voile est de face (angle de voile 110..250 deg, soit kf 0,33..0,67), puis
-		# reprennent la bôme du nouveau bord. Mêmes cibles de part et d'autre du changement de côté.
-		var o_h := rig.hand_targets(flip_from_side)
-		var old_f: Vector3 = o_h.get("front", mg)
-		var old_b: Vector3 = o_h.get("back", mg)
-		var n_h := rig.hand_targets(-flip_from_side)
-		var nf: Vector3 = n_h.get("front", mg)
-		var nb: Vector3 = n_h.get("back", mg)
-		var hold_k := smoothstep(0.15, 0.33, kf) * (1.0 - smoothstep(0.67, 0.85, kf))
-		var base_f := old_f if kf < 0.5 else nf
-		var base_b := old_b if kf < 0.5 else nb
-		var hold_b := maxf(hold_k, _jb_rel) if kf < 0.5 else hold_k
-		hands = {"front": base_f.lerp(mg, hold_k), "back": base_b.lerp(mg2, hold_b)}
-	elif state == S.JIBE and _jb_rel > 0.001:
-		# fin de courbe : la main arrière lâche le wishbone et va au mât avant que la voile passe
-		hands["back"] = (hands.get("back", mg) as Vector3).lerp(mg, _jb_rel)
+	elif flip_anim > 0.0 or state == S.JIBE:
+		# jibe (26 déc.) : pieds et mains suivis membre par membre, comme au virement. Le rang avant /
+		# arrière suit le BORD affiché, jamais la phase : avant, les deux pieds et le corps changeaient
+		# de côté en 0,2 s au milieu du passage de la voile.
+		#  courbe  : le pied arrière sort du strap et se pose sur le rail intérieur (planant, racing)
+		#  passage : l'ancien pied arrière avance vers le pied de mât, puis l'ancien pied avant recule ;
+		#            la main arrière lâche et prend le mât, la main avant glisse jusqu'à la tête du
+		#            wishbone ; la main du mât prend le nouveau côté, l'autre la suit. Toujours une main
+		#            posée, et chaque prise est un point du gréement : aucun retard quand la voile tourne.
+		var kf := 1.0 - flip_anim if flip_anim > 0.0 else 0.0
+		var A := flip_from_side if flip_anim > 0.0 else s
+		if kf > 0.4:
+			_jb_step = 0.0   # le pied du rail est reparti vers l'avant : rien à rendre en fin de passage
+		var B := -A
+		var ffA := ff * Vector3(s * A, 1, 1)
+		var bfA := bf * Vector3(s * A, 1, 1)
+		var ffB := ffA * Vector3(-1, 1, 1)
+		var bfB := bfA * Vector3(-1, 1, 1)
+		var rail := _tk_deck(-A * JB_RAIL_X, lerpf(ffA.z, bfA.z, 0.62))
+		var bfR := bfA.lerp(rail, smoothstep(0.0, 1.0, _jb_step))
+		# places du changement de pieds, comptées depuis le pied de mât (les mêmes dans ou hors des straps)
+		var mz := mast_foot_pos().z
+		var nb := _tk_deck(B * 0.04, mz + JB_STEP_BACK)
+		var nf := _tk_deck(A * 0.03, mz + JB_STEP_FRONT)
+		var l1 := _tk_path(kf, [[0.0, ffA], [0.30, ffA], [0.56, nb], [0.86, nb], [1.0, bfB]])
+		var l2 := _tk_path(kf, [[0.0, bfR], [0.04, bfR], [0.31, nf], [0.76, nf], [0.92, ffB]])
+		var hs := rig.hand_s()
+		var hy2 := rig.BOOM_H - 0.22
+		var mast_g: Vector3 = rig.to_global(Vector3(0.0, hy2, rig.mast_z(hy2) + 0.035))
+		var h1: Vector3 = rig.boom_grip(A * _tk_val(kf, [[0.0, hs.x], [0.08, hs.x], [0.30, JB_HEAD_S]]))
+		# nouveau côté : la main prend le wishbone près du mât (voile encore ouverte, le reste du tube est
+		# loin sous le vent), puis glisse à sa place quand la voile se borde
+		h1 = h1.lerp(rig.boom_grip(B * lerpf(minf(hs.y, hs.x + JB_NEAR), hs.y, smoothstep(0.84, 1.0, kf))), smoothstep(0.52, 0.72, kf))
+		var h2: Vector3 = rig.boom_grip(A * hs.y).lerp(mast_g, maxf(_jb_rel, smoothstep(0.04, 0.24, kf)))
+		h2 = h2.lerp(rig.boom_grip(B * hs.x), smoothstep(0.76, 0.94, kf))
+		if s == A:
+			ff = l1
+			bf = l2
+			hands = {"front": h1, "back": h2}
+		else:
+			ff = l2
+			bf = l1
+			hands = {"front": h2, "back": h1}
 	# waterstart (remi) : même pose qu'en navigation, mais corps dans l'eau au vent de la
 	# planche et jambes pliées ; il se relève en dépliant les jambes, sans autre geste
 	var ws_rise := -1.0
@@ -4624,6 +4684,10 @@ func _pose_rider(vis_side: float) -> void:
 	# remi 22 déc. : mains cramponnées. Hors manœuvre la prise EST le point du wishbone (aucun
 	# retard) ; le lissage ne sert plus qu'à passer d'une prise à l'autre pendant les manœuvres.
 	ah = lerpf(1.0, ah, clampf(_man_k * 3.0, 0.0, 1.0))
+	# jibe : les prises sont des points du gréement, déjà continus ; lissées dans le repère de la
+	# planche elles traînaient de 15 à 35 cm derrière le wishbone quand la voile tourne
+	_jb_hk = move_toward(_jb_hk, 1.0 if (flip_anim > 0.0 or state == S.JIBE) else 0.0, dt * 4.0)
+	ah = lerpf(ah, 1.0, _jb_hk)
 	_vfh = _vfh.lerp(fh_t, ah)
 	_vbh = _vbh.lerp(bh_t, ah)
 	ff = _vff
@@ -4640,7 +4704,7 @@ func _pose_rider(vis_side: float) -> void:
 		_pre_crouch = maxf(jump_charge * 0.85, _ramp_c)
 	var crouch := maxf(maxf(maxf(jump_charge, 0.0), _stumble * 0.9), _ramp_c)
 	# jibe : genoux fléchis dans la courbe (racing : bien bas sur le rail), fondu
-	crouch = maxf(crouch, 0.42 * _jb_rig)
+	crouch = maxf(crouch, 0.5 * _jb_rig + 0.35 * _jb_lay)
 	# remi 12 déc. : au waterstart le rider garde la pose de planing (pas accroupi) : il est
 	# seulement plus bas dans l'eau, au vent ; il remonte pendant que la voile se relève
 	if state == S.AIR:
@@ -4680,10 +4744,14 @@ func _pose_rider(vis_side: float) -> void:
 		# étapes de manœuvre réglables dans F4 (scripts/core/tuning.gd MAN_STEPS)
 		"man": _man_name(),
 		"man_k": _man_phase(),
-		"tack": {"from": flip_from_side, "k": _man_phase(), "foot": hull.to_local(rig.global_position),
-			"top": hull.to_local(rig.to_global(Vector3(0.0, rig.BOOM_H, rig.mast_z(rig.BOOM_H))))} if state == S.TACK else {},
+		"tack": {"from": flip_from_side, "k": _man_phase() if state == S.TACK else 1.0 - flip_anim, "jibe": state != S.TACK,
+			"foot": hull.to_local(rig.global_position),
+			"top": hull.to_local(rig.to_global(Vector3(0.0, rig.BOOM_H, rig.mast_z(rig.BOOM_H)))),
+			# axe du wishbone, de sa tête vers le point d'écoute (repère de la planche)
+			"boom": hull.to_local((rig.boom_grip(0.8) + rig.boom_grip(-0.8)) * 0.5) - hull.to_local(rig.boom_grip(0.0))} if (state == S.TACK or flip_anim > 0.0) else {},
 		"kf": _kf_name(),
 		"kf_k": _kf_phase(),
+		"rig_lines": _jb_lines() if (state == S.JIBE or flip_anim > 0.0) and state != S.TACK else PackedVector3Array(),
 		"sheet_pose": clampf(sheet, 0.0, 1.0) if state == S.SAILING or state == S.TACK or state == S.JIBE or state == S.AIR else (1.0 if state == S.WATERSTART else 0.0),
 		"hip_out": lerpf(1.0, 0.8, ws_rise) if ws_rise >= 0.0 else clampf(maxf(lean, _seat), 0.0, 1.0) * smoothstep(3.0, 6.5, vh.length()) * smoothstep(0.15, 0.6, planing) * lerpf(0.8, 1.0, smoothstep(deg_to_rad(55.0), deg_to_rad(85.0), absf(twa))),
 		# posture : debout tant que les pieds ne sont pas dans les straps (jibe et saut gardent leur pose)
@@ -4694,6 +4762,7 @@ func _pose_rider(vis_side: float) -> void:
 		"hooked": hooked,
 		"crouch": crouch,
 		"carve": _jb_carve,
+		"lay": _jb_lay,
 		"air_twist": clampf(air_spin_rate / 4.2, -1.0, 1.0) if state == S.AIR else 0.0,
 		"back_lean": air_back if state == S.AIR else _hang_back,
 		"absorb": _shk_p,
