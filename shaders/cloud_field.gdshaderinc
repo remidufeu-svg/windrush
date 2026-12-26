@@ -14,7 +14,7 @@ uniform float cloud_top = 1.55;        // sommet de la couche (km)
 uniform vec2 cloud_seed = vec2(0.0);   // décalage de session (km) : un ciel différent à chaque partie
 uniform float cloud_scale = 1.0;       // taille des amas de session (0,8 petits cumulus .. 1,3 gros)
 uniform float cloud_type = 0.0;        // couche choisie par le joueur : 0 auto, 1 cumulus, 2 stratus (couche grise)
-uniform sampler2D cloud_noise : filter_linear_mipmap, repeat_enable;   // carte météo 2D (amas)
+uniform sampler2D cloud_noise : filter_linear_mipmap, repeat_enable;   // carte météo 2D (r : bruit, g : amas répartis)
 uniform sampler3D cloud_shape : filter_linear, repeat_enable;          // forme 3D (fbm)
 uniform sampler3D cloud_detail : filter_linear, repeat_enable;         // érosion (bulles de Worley)
 
@@ -57,7 +57,9 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	vec3 q = (p + drift + vec3(cloud_seed.x, 0.0, cloud_seed.y)) * vec3(1.0 / cloud_scale, 1.0, 1.0 / cloud_scale);
 	// carte météo : où sont les amas (tuile de 28 km, amas de 1 à 4 km). Le bruit normalisé
 	// vaut ~0,5 en moyenne : le seuil descend avec la couverture demandée
-	float wm = textureLod(cloud_noise, q.xz * 0.036, 0.0).r;
+	// canal vert : carte répartie (tools/carte_nuages.py), sans gros paquet qui reste d'un seul côté,
+	// par exemple toute une partie au-dessus des terres (les nuages dérivent lentement)
+	float wm = textureLod(cloud_noise, q.xz * 0.036, 0.0).g;
 	float th = mix(0.74, 0.18, cover);
 	float cvg = smoothstep(th, th + 0.3, wm);
 	// couche grise : à forte quantité les trous se bouchent, la nappe devient continue
