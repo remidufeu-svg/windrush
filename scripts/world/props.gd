@@ -13,6 +13,7 @@ const BeaconRocks := preload("res://scripts/world/beacon_rocks.gd")
 const BeaconMussels := preload("res://scripts/world/beacon_mussels.gd")
 const BoatFleet := preload("res://scripts/world/boat_fleet.gd")   # lot bateaux_c
 const TideBuoy := preload("res://scripts/world/tide_buoy.gd")     # bouées géantes TIDE BULL
+const Phares := preload("res://scripts/world/phares.gd")          # feux tournants des phares
 
 var terrain: Terrain
 var flag: MeshInstance3D
