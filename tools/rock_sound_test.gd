@@ -25,6 +25,7 @@ class FakeMain extends Node:
 	var terrain = FakeTerrain.new()
 	var props = FakeProps.new()
 	var player: Windsurfer
+	var sfx: Sfx
 	var time_s := 20.0
 	func fall_fade(change: Callable) -> void:
 		change.call()
@@ -65,9 +66,10 @@ func _ready() -> void:
 	m.player = w
 	sfx = Sfx.new()
 	sfx.main = m
+	m.sfx = sfx
 	add_child(sfx)
 	sfx.generate_all()
-	for n in ROCK:
+	for n in ROCK + ["body_hit"]:
 		if sfx.variants.get(n, []).size() < 4:
 			_ko += 1
 			print("KO : variantes de %s manquantes" % n)

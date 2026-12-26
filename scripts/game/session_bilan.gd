@@ -125,7 +125,8 @@ func gained() -> int:
 	return maxi(Wallet.get_balance() - _b0, 0)
 
 
-## Lance l'animation si la session a rapporté des FINS ou de l'XP. Renvoie false sinon (rien affiché,
+## Lance l'animation si la session a rapporté des FINS (jamais à 0, même avec de l'XP : remi 26 déc.).
+## Renvoie false sinon (rien affiché,
 ## on_done n'est PAS appelé : l'appelant continue seul). blocking = attend une touche (retour au menu) ;
 ## sinon ferme seule (fin de manche). La session suivante repart de zéro.
 func show_bilan(title: String, blocking: bool, on_done: Callable = Callable()) -> bool:
@@ -135,10 +136,9 @@ func show_bilan(title: String, blocking: bool, on_done: Callable = Callable()) -
 	var xp1 := _xp_now()
 	_gain = b1 - _b0
 	_xp_gain = xp1 - _xp0
-	if _gain <= 0 and _xp_gain <= 0:
+	if _gain <= 0:
 		begin()
 		return false
-	_gain = maxi(_gain, 0)
 	_lv1 = RiderLevel.get_level()
 	_lvl_fins = 0
 	for lv in range(_lv0 + 1, _lv1 + 1):
