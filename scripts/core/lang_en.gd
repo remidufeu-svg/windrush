@@ -2206,6 +2206,7 @@ const D := {
 	"Neige": "Snow",
 	"Réinitialiser": "Reset",
 	"Origine": "Original",
+	"Coloris déjà pris par ta %s": "Colours already used by your %s",
 	"Course": "Race",
 	"Soleil": "Sun",
 	"Lagon": "Lagoon",

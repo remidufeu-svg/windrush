@@ -9,6 +9,7 @@ signal back
 
 const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const SailDesign := preload("res://scripts/player/sail_design.gd")
+const GearPage := preload("res://scripts/ui/gear_page.gd")
 const Custom := preload("res://scripts/core/custom.gd")
 const SH_THUMB := preload("res://shaders/sail_thumb.gdshader")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
@@ -62,6 +63,8 @@ var _wing_prev: Control
 var _preview: Control
 var _swatches: Array = []      # [_Swatches]
 var _tiles: Array = []         # [_PatternTile]
+var _styles: Array = []        # [bouton, décor] : un style déjà porté par une autre voile est grisé
+var _taken: Label              # « déjà sur ta SLALOM CAM », après un clic refusé
 var _segs := {}                # clé -> Array[Button]
 var _num_toggle: CheckButton
 var _country_lbl: Label
@@ -183,17 +186,28 @@ func build(s: float) -> void:
 	_sail_root.add_child(pr)
 	for i in SailDesign.PRESETS.size():
 		var k := i
+		if i == 0:
+			_small(pr, "Origine", _reset_sail)
+			continue
 		var pb := _small(pr, str(SailDesign.PRESETS[i][0]), func() -> void: _set_all(SailDesign.preset(k)))
 		Shop.lock_style_button(pb, SailDesign.preset(k))
+		if not pb.disabled:
+			_styles.append([pb, SailDesign.preset(k)])
 	_small(pr, "Aléatoire", func() -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.randomize()
-		var r := Shop.sanitize(SailDesign.random(rng), rng)   # seulement ce qui est débloqué
+		var r := {}
+		for _t in 40:   # jamais le coloris d'une autre voile
+			r = Shop.sanitize(SailDesign.random(rng), rng)   # seulement ce qui est débloqué
+			if SailDesign.clash(r, _model) == "":
+				break
 		# on garde le numéro du joueur
 		for key in ["num_on", "country", "number"]:
 			r[key] = _d.get(key, SailDesign.DEFAULT[key])
 		_set_all(r))
-	_small(pr, "Réinitialiser", func() -> void: _set_all(SailDesign.DEFAULT.duplicate(true)))
+	_small(pr, "Réinitialiser", _reset_sail)
+	_taken = _label("")
+	_sail_root.add_child(_taken)
 
 	# rider, foil, planches, wishbone et wing se construisent à leur première ouverture : _need_tab
 	_col = col
@@ -364,6 +378,8 @@ func refresh() -> void:
 func _load_sail() -> void:
 	_model = str(UITheme.sget("sail_model", "slalom"))
 	_d = SailDesign.player(_model)
+	if _taken != null:
+		_taken.text = ""
 
 
 func _p(v: float) -> float:
@@ -386,7 +402,7 @@ func _make_colors() -> Control:
 		t.sc = _s
 		t.custom_minimum_size = Vector2(_p(104), _p(112))
 		t.pressed.connect(func() -> void:
-			if not Shop.pattern_unlocked(t.idx):
+			if not Shop.pattern_unlocked(t.idx) or _refused({"pattern": t.idx}):
 				_sync()
 				return
 			_set_key("pattern", t.idx))
@@ -448,7 +464,10 @@ func _swatch_row(v: VBoxContainer, title: String, key: String, carbon: bool) -> 
 	sw.key = key
 	sw.carbon = carbon
 	sw.sc = _s
+	sw.taken = _taken_by
 	sw.picked.connect(func(k: String, val: String) -> void:
+		if _refused({k: val}):
+			return
 		UI_SFX.play("click")
 		_set_key(k, val))
 	v.add_child(sw)
@@ -514,6 +533,24 @@ func _set_sub(i: int) -> void:
 		_sub_boxes[k].visible = k == i
 
 
+## Voile qui porte déjà le coloris qu'on aurait avec ces réglages, "" = libre.
+func _taken_by(change: Dictionary) -> String:
+	var d := _d.duplicate()
+	d.merge(change, true)
+	return SailDesign.clash(d, _model)
+
+
+## Coloris déjà pris par une autre voile : rien ne change, on dit laquelle.
+func _refused(change: Dictionary) -> bool:
+	var m := _taken_by(change)
+	_taken.text = "" if m == "" else tr("Coloris déjà pris par ta %s") % tr(str(GearPage.SAIL_LABELS[m]))
+	return m != ""
+
+
+func _reset_sail() -> void:
+	_set_all(SailDesign.origin(_model))
+
+
 func _set_key(key: String, val: Variant) -> void:
 	_d[key] = val
 	SailDesign.save_player(_d, _model)
@@ -521,6 +558,8 @@ func _set_key(key: String, val: Variant) -> void:
 
 
 func _set_all(d: Dictionary) -> void:
+	if _refused(d):
+		return
 	for k in d:
 		if k != "name" and k != "boom_model" and not SailDesign.BOOM_KEYS.has(k):
 			_d[k] = d[k]
@@ -553,6 +592,8 @@ func _sync() -> void:
 		t.design = _d
 		t.button_pressed = int(_d.get("pattern", 0)) == t.idx
 		t.refresh()
+	for st in _styles:
+		(st[0] as Button).disabled = _taken_by(st[1]) != ""
 	for sw in _swatches:
 		sw.value = str(_d.get(sw.key, ""))
 		sw.queue_redraw()
@@ -641,6 +682,7 @@ class _Swatches extends Control:
 	var key := ""
 	var value := ""
 	var carbon := false
+	var taken := Callable()   # {clé: couleur} -> voile qui porte déjà ce coloris
 	var sc := 1.0
 	var _hover := -1
 	const PER_ROW := 13
@@ -722,6 +764,9 @@ class _Swatches extends Control:
 					draw_line(Vector2(x + ins.size.y * 0.12, ins.position.y + 2.0), Vector2(x - ins.size.y * 0.12, ins.end.y - 2.0), Color(1, 1, 1, 0.16), maxf(1.0, sc))
 			else:
 				draw_colored_polygon(q, SailDesign.color_of(_val(i)))
+			if not on and key in ["main", "sec"] and taken.is_valid() and str(taken.call({key: _val(i)})) != "":
+				draw_line(r.position + Vector2(r.size.x * 0.2, r.size.y * 0.85), r.position + Vector2(r.size.x * 0.8, r.size.y * 0.15), Color(0.03, 0.05, 0.09), 5.0 * sc, true)
+				draw_line(r.position + Vector2(r.size.x * 0.2, r.size.y * 0.85), r.position + Vector2(r.size.x * 0.8, r.size.y * 0.15), Color(0.95, 0.96, 0.98), 2.0 * sc, true)
 			if i < SailDesign.PALETTE.size() and not Shop.color_unlocked(i):
 				draw_colored_polygon(q, Color(0.05, 0.07, 0.1, 0.72))
 				var lf := UITheme.font_num()

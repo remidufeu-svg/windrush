@@ -79,7 +79,9 @@ static func choose(rng: RandomNumberGenerator, wind_kts: float, style: String, s
 	var board_l: float = float(vols[clampi(vi, 0, vols.size() - 1)])
 	var sail := "slalom"
 	var r := rng.randf()
-	if style == "speed" or style == "race" or style == "foil":
+	if style == "foil":
+		sail = "foil" if r < 0.7 else ("race" if r < 0.85 else "rafale")   # voile de windfoil pour la plupart
+	elif style == "speed" or style == "race":
 		sail = "race" if r < 0.55 else ("rafale" if r < 0.85 else "slalom")
 	elif style == "free":
 		sail = "slalom" if r < 0.6 else ("race" if r < 0.85 else "rafale")
