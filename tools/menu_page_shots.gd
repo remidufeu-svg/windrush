@@ -31,7 +31,7 @@ func _ready() -> void:
 	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await _wait(1.0)
 	for p in [["solo_windsurf", "SPORT", "windsurf", "races"], ["solo_tidebull", "SPORT", "windsurf", "disc:tidebull"],
-			["solo_windfoil", "SPORT", "windfoil", "free"], ["solo_wingfoil", "SPORT", "wingfoil", "races"], ["multi", "NET", "windsurf", ""]]:
+			["solo_windfoil", "SPORT", "windfoil", "free"], ["solo_wingfoil", "SPORT", "wingfoil", "disc:wave"], ["multi", "NET", "windsurf", ""]]:
 		GameMenu.sport = p[2]
 		if p[3] != "":
 			load("res://scripts/ui/solo_page.gd").mode = p[3]

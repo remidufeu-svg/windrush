@@ -402,9 +402,9 @@ func _lobby_row(d: Dictionary) -> Control:
 	r.pressed.connect(_join.bind(str(d.get("ip", "127.0.0.1")), int(d.get("port", Proto.PORT))))
 	return r
 
-## « Downwind Slalom · 18 nds », « FREE · 24 nds » (réglages d'un lobby en une ligne).
+## « Downwind Slalom · 18 nds », « FREE RIDE · 24 nds » (réglages d'un lobby en une ligne).
 func _cfg_line(c: Dictionary) -> String:
-	var what := "FREE"
+	var what := "FREE RIDE"
 	if str(c.get("mode", "free")) == "race":
 		what = str(LobbySettings.FORMATS.get(str(c.get("format", "")), "RACE"))
 	return "%s  ·  %s nds" % [tr(what), LobbySettings.LEVELS[clampi(int(c.get("level", 4)), 3, 6)][0]]
