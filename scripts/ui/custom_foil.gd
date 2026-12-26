@@ -5,6 +5,7 @@ extends VBoxContainer
 ## sections "foil" / "wingfoil") ; les matériaux suivent en direct (Gear.refresh_foil_design).
 ## make_preview() rend l'aperçu 3D que la page place à droite.
 
+const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const FoilDesign := preload("res://scripts/player/foil_design.gd")
 const CustomPage := preload("res://scripts/ui/custom_page.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
@@ -162,30 +163,7 @@ class _BoardPreview extends SubViewportContainer:
 		_vp.transparent_bg = true
 		_vp.msaa_3d = Viewport.MSAA_4X
 		add_child(_vp)
-		var env := WorldEnvironment.new()
-		var e := Environment.new()
-		var sky := Sky.new()
-		var ps := ProceduralSkyMaterial.new()
-		ps.sky_top_color = Color(0.22, 0.45, 0.82)
-		ps.sky_horizon_color = Color(0.7, 0.8, 0.9)
-		ps.ground_bottom_color = Color(0.1, 0.25, 0.35)
-		ps.ground_horizon_color = Color(0.6, 0.72, 0.82)
-		sky.sky_material = ps
-		e.background_mode = Environment.BG_CLEAR_COLOR
-		e.sky = sky
-		e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-		e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-		env.environment = e
-		_vp.add_child(env)
-		var sun := DirectionalLight3D.new()
-		sun.rotation_degrees = Vector3(-42, -35, 0)
-		sun.light_energy = 1.3
-		_vp.add_child(sun)
-		var fill := DirectionalLight3D.new()
-		fill.rotation_degrees = Vector3(-20, 150, 0)
-		fill.light_energy = 0.5
-		_vp.add_child(fill)
+		StudioLight.add(_vp, Vector3(-42, -35, 0))
 		_pivot = Node3D.new()
 		_vp.add_child(_pivot)
 		_cam = Camera3D.new()
