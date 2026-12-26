@@ -2158,7 +2158,9 @@ func _drive() -> void:
 		var g_a := boom_g[0] - g_ax * 0.5
 		var g_l := g_ax * 2.0
 		var g_n := Vector3(-g_ax.z, 0.0, g_ax.x)
-		if g_n.x * s < 0.0:
+		# côté du rider : au vent et vers l'arrière. Au vent seul ne suffit pas : voile grande ouverte, le
+		# wishbone est en travers et le corps partait parfois devant lui
+		if g_n.x * s + g_n.z < 0.0:
 			g_n = -g_n
 		if g_n.length_squared() > 1e-4:
 			g_n = g_n.normalized()

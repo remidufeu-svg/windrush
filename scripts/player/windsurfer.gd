@@ -295,7 +295,12 @@ var _iso_y := 0.0
 var _iso_v := 0.0
 var _iso_by := 0.0
 var _iso_k := 0.0
+var _iso_was := false       # filtre actif à l'image d'avant
+var _iso_res := 0.0         # m : décalage rendu en douceur quand le foil sort de l'eau (le filtre s'arrête)
+var _iso_res_v := 0.0
+const ISO_RES_W := 5.0      # 1/s : raideur de ce retour
 var _iso_off := 0.0
+var _iso_off_v := 0.0
 var _bounce_s := 0.0      # rebond visuel lissé (pas de saut au décollage)
 var _crash_msg := ""
 var out_t := 0.0
@@ -4012,7 +4017,17 @@ func _update_visuals(dt: float) -> void:
 		_iso_y = by_now
 		_iso_v = clampf(bvy, -6.0, 6.0)
 	_iso_k = lerpf(_iso_k, 1.0 if iso_on else 0.0, 1.0 - exp(-(4.0 if iso_on else 9.0) * dt))
-	_iso_off = clampf((_iso_y - by_now) * iso_gain, -iso_down, iso_up) * _iso_k
+	var iso_new := clampf((_iso_y - by_now) * iso_gain, -iso_down, iso_up) * _iso_k
+	# foil qui sort de l'eau : le filtre s'arrête d'un coup, la voile et le corps sautaient de 10 cm en une image
+	if _iso_was and not iso_on and foil_fly >= 0.5 and (state == S.SAILING or state == S.JIBE or state == S.TACK):
+		_iso_res = _iso_off - iso_new
+		_iso_res_v = clampf(_iso_off_v, -1.0, 1.0)
+	_iso_was = iso_on
+	_iso_res_v += (-ISO_RES_W * ISO_RES_W * _iso_res - 2.0 * ISO_RES_W * _iso_res_v) * dt
+	_iso_res += _iso_res_v * dt
+	iso_new = clampf(iso_new + _iso_res, -iso_down, iso_up)
+	_iso_off_v = (iso_new - _iso_off) / maxf(dt, 0.0001)
+	_iso_off = iso_new
 	# saut : impulsion jambes tendues, puis genoux groupés qui ramènent la planche sous le
 	# rider (la planche monte, le corps garde sa trajectoire), jambes tendues avant l'impact
 	var tuck_t := 0.0
