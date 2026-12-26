@@ -60,6 +60,7 @@ var _studio_from_pause := false
 var free_cam: Control   # caméra libre de debug (Ctrl+T, F7) : toute la map
 var _free_cam_from_pause := false
 const VideoRecScript := preload("res://scripts/player/video_rec.gd")
+var _rec_on := false   # prise de la touche B en cours
 var rec: Control   # enregistrement vidéo (touche B), scripts/player/video_rec.gd
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 const WalletScript := preload("res://scripts/core/wallet.gd")
@@ -2317,6 +2318,23 @@ func _enforce_debug_blocks() -> void:
 
 var _fs_applied := -1   # dernier état plein écran appliqué (-1 = pas encore)
 
+## Prise vidéo (touche B) : image plus fine que celle du jeu à 45 images/s, voir PerfLog.rec_begin.
+func rec_look(on: bool) -> void:
+	_rec_on = on
+	if on:
+		perf.rec_begin()
+	else:
+		perf.rec_end()
+		post_mat.set_shader_parameter("grain_on", 1.0 if Settings.get_q("grain") else 0.0)
+		post_mat.set_shader_parameter("mblur_on", 1.0 if Settings.q.get("motion_blur", false) else 0.0)
+	_rec_clean()
+
+## Ni flou de vitesse (il étire la mer sur les bords) ni grain (il se compresse très mal) dans la vidéo.
+func _rec_clean() -> void:
+	if _rec_on and Settings.q.get("rec_clean", true):
+		post_mat.set_shader_parameter("grain_on", 0.0)
+		post_mat.set_shader_parameter("mblur_on", 0.0)
+
 func _apply_quality() -> void:
 	ocean.apply_settings()
 	sky.apply_settings()
@@ -2335,6 +2353,7 @@ func _apply_quality() -> void:
 	post_mat.set_shader_parameter("lines_on", 1.0 if Settings.get_q("speed_lines") else 0.0)
 	# flou de mouvement de vitesse : éteint par défaut (clé "motion_blur", jamais touchée par les styles d'image)
 	post_mat.set_shader_parameter("mblur_on", 1.0 if Settings.q.get("motion_blur", false) else 0.0)
+	_rec_clean()
 	post_mat.set_shader_parameter("rays_on", 1.0 if Settings.get_q("sun_rays") else 0.0)
 	# style d'image (Looks) : courbe, teintes, vignette, grain, noirs (mêmes uniforms que d'origine)
 	var lk: Dictionary = Looks.cur()

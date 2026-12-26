@@ -1329,6 +1329,8 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_sec(c, "Affichage")
 	_check(c, "Afficher les FPS", "show_fps")
 	_check(c, "Filmer en 30 FPS garantis, avec le son (le jeu ralentit si besoin)", "rec_lock")
+	_check(c, "Filmer sans flou de vitesse ni grain (vidéo plus nette)", "rec_clean")
+	_check(c, "Copie MP4 après chaque vidéo", "rec_mp4")
 	_check(c, "Fenêtre de contrôle pendant la prise (FPS hors vidéo)", "rec_monitor")
 	_check(c, "Lignes de vitesse", "speed_lines")
 	_check(c, "Tremblement de caméra", "camera_shake")

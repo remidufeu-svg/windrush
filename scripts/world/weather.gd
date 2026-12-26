@@ -34,6 +34,7 @@ var _custom := {}                 # vent / rafales / houle réglés à la main (
 var grain_t := -1.0               # temps écoulé dans le grain en cours (-1 : pas de grain)
 var grain_len := 90.0
 var grain_k := 0.0                # 0..1 : force du grain
+var ciel_mode := {}               # ciel imposé par un mode (cover, dark, rain), vide : celui de la météo
 var storm := 0.0                  # 0..1 : tempête forcée (grosse houle) : ciel bas, pluie, rafales
 var cur := {"kts": 18.0, "gust": 25.0, "swell": 1.1, "cover": 0.42, "dark": 0.1, "rain": 0.0}
 var wet := 0.0                    # eau sur l'objectif (pluie + gerbes)
@@ -191,6 +192,8 @@ func _fair() -> float:
 
 ## Ciel visé (couverture, assombrissement, pluie) pour le niveau L et une force de grain gk.
 func _sky_target(L: Dictionary, gk: float) -> Vector3:
+	if not ciel_mode.is_empty():
+		return Vector3(ciel_mode.cover, ciel_mode.dark, ciel_mode.rain)
 	var s := _sky_base(L, gk)
 	if not _nuages_fixes():
 		return s

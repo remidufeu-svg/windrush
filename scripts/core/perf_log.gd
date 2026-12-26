@@ -36,6 +36,10 @@ const RS_SOS_LINES := 540.0
 const FIT_SKIP := 4        # images ignorées après un changement : la mesure GPU a quelques images de retard
 const FIT_N := 4           # images mesurées ; on garde la plus rapide (la carte graphique sort du repos)
 const FIT_MAX_MS := 1200   # durée maxi de l'ajustement à couvert
+# Prise vidéo à 30 images/s : le GPU a 33 ms par image au lieu de 22, on s'en sert pour calculer plus de pixels.
+const REC_HIGH := 27.0     # ms
+const REC_LOW := 23.5      # ms
+const REC_EVERY := 0.5     # s
 const FOUND_PATH := "user://rendu_auto.cfg"
 
 static var _found := {}          # réglage, préréglage et taille d'image -> échelle trouvée
@@ -109,6 +113,7 @@ var _fit_ms := -1        # -1 : pas d'ajustement en cours
 var _fit_i := 0
 var _fit_g := 0.0
 var _gpu_sp := 0.0
+var _rec_from := 0.0    # échelle avant la prise vidéo, 0 = pas de prise
 var _bscale := 1.0      # banc : échelle de rendu figée (main la remet au réglage à chaque changement, ce qui faussait les mesures)
 const SPLIT := preload("res://scripts/game/split_screen.gd")
 
@@ -202,16 +207,37 @@ func _process(delta: float) -> void:
 	_cpu = 0.0
 	_n = 0
 
-func _set_scale(s: float) -> void:
+func _apply_scale(s: float) -> void:
 	var vp := get_viewport()
 	vp.scaling_3d_scale = s
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if s < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+
+func _set_scale(s: float) -> void:
+	_apply_scale(s)
 	# mode photo, Ciné Studio et écran partagé ont leur propre échelle : rien à retenir
 	var m := get_parent()
 	if (SPLIT.live != null and SPLIT.live.active) or (m.get("photo") != null and m.photo.active) or (m.get("studio") != null and m.studio.active):
 		return
 	_found[_found_key(float(Settings.get_q("render_scale")))] = s
 	_rs_dirty = true
+
+func rec_begin() -> void:
+	_rec_from = get_viewport().scaling_3d_scale
+	_rs_reset()
+
+func rec_end() -> void:
+	if not is_inside_tree():
+		return   # le jeu se ferme pendant la prise
+	if _rec_from > 0.0 and Settings.q.get("render_auto", true) and DisplayServer.get_name() != "headless":
+		_apply_scale(_rec_from)
+	_rec_from = 0.0
+	_rs_reset()
+
+## Échelle suivante pendant une prise : jamais sous celle d'avant la prise (from).
+static func rec_scale(cur: float, from: float, want: float, avg: float) -> float:
+	if avg > REC_HIGH or (avg < REC_LOW and avg > 0.0):
+		return clampf(cur * sqrt((REC_HIGH + REC_LOW) * 0.5 / avg), minf(from, want), minf(want, cur + 0.1))
+	return cur
 
 func fit_begin() -> void:
 	_fit_ms = -1
@@ -273,13 +299,18 @@ func _auto_scale(delta: float, g: float) -> void:
 	_rs_t += delta
 	_rs_g += g
 	_rs_n += 1
-	if _rs_t < 1.0:
+	if _rs_t < (REC_EVERY if _rec_from > 0.0 else 1.0):
 		return
 	var avg := _rs_g / _rs_n
 	_rs_t = 0.0
 	_rs_g = 0.0
 	_rs_n = 0
 	var cur := vp.scaling_3d_scale
+	if _rec_from > 0.0:
+		var r := rec_scale(cur, _rec_from, want, avg)
+		if absf(r - cur) > 0.01:
+			_apply_scale(r)
+		return
 	_rs_over = _rs_over + 1 if avg > GPU_45 else 0
 	var nxt := next_scale(cur, want, avg, _rs_over, vp.get_visible_rect().size.y)
 	if nxt < cur:
