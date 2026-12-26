@@ -52,12 +52,12 @@ func build(p_menu: Control, s: float) -> void:
 			c.logo = load("res://assets/ui/cards/tidebull_logo.png")
 		_modes[str(m[0])] = c
 	for r in GameMenu.RACES:
-		var c := _card(str(r[1]), "res://assets/ui/cards/%s.jpg" % ("race_foil" if r[0] == "foil" else r[0]), 24.0)
+		var c := _card(str(r[1]), "res://assets/ui/cards/%s.jpg" % ("race_foil" if r[0] == "foil" else r[0]), 28.0)
 		c.diagram = str(r[2])
 		c.chosen.connect(_pick_race.bind(str(r[0])))
 		_races[str(r[0])] = c
 	for sp in GameMenu.SPORTS:
-		var c := _card(str(sp[1]), str(sp[3]), 44.0)
+		var c := _card(str(sp[1]), str(sp[3]), 68.0)
 		c.focus_x = {"windsurf": 0.8, "windfoil": 0.56, "wingfoil": 0.8}.get(str(sp[0]), 0.5)   # le planchiste reste sur la carte étroite
 		c.chosen.connect(_pick_sport.bind(str(sp[0])))
 		_sports[str(sp[0])] = c
@@ -78,8 +78,8 @@ func refresh() -> void:
 	_title.text = "ÉCRAN PARTAGÉ" if SplitScreen.want else "SOLO"
 	_match_sport()
 	_lbl[0].text = "1   " + tr("MODE")
-	_lbl[1].text = "2   " + tr("PARCOURS")
-	_lbl[2].text = ("3   " if mode == "races" else "2   ") + tr("SPORT")
+	_lbl[1].text = "3   " + tr("PARCOURS")
+	_lbl[2].text = "2   " + tr("SPORT")
 	for m in _modes:
 		_modes[m].selected = m == mode
 		_modes[m].preview = _mode_image(m)
@@ -96,7 +96,7 @@ func refresh() -> void:
 
 func open() -> void:
 	refresh()
-	ScreenTransition.stagger(_modes.values() + _races.values() + _sports.values())
+	ScreenTransition.stagger(_modes.values() + _sports.values() + _races.values())
 
 
 func back() -> void:
@@ -183,13 +183,14 @@ func _layout() -> void:
 		return
 	var w := size.x / _s - 2.0 * SIDE
 	_row(_modes.values(), SIDE, ROW1_Y, w, ROW1_H)
-	var sx := SIDE
+	# le sport à gauche, puis la course à droite (remi 26 déc.)
+	var sw := w
 	if mode == "races":
 		var part := (w - GROUP_GAP) / float(_races.size() + _sports.size())
-		_row(_races.values(), SIDE, ROW2_Y, part * _races.size(), ROW2_H)
-		sx += part * _races.size() + GROUP_GAP
-	_row(_sports.values(), sx, ROW2_Y, SIDE + w - sx, ROW2_H)
+		sw = part * _sports.size()
+		_row(_races.values(), SIDE + sw + GROUP_GAP, ROW2_Y, part * _races.size(), ROW2_H)
+	_row(_sports.values(), SIDE, ROW2_Y, sw, ROW2_H)
 	_lbl[0].position = Vector2(SIDE + 38.0, ROW1_Y - 34.0) * _s
-	_lbl[1].position = Vector2(SIDE + 34.0, ROW2_Y - 34.0) * _s
+	_lbl[1].position = Vector2(SIDE + sw + GROUP_GAP + 34.0, ROW2_Y - 34.0) * _s
 	_lbl[1].visible = mode == "races"
-	_lbl[2].position = Vector2(sx + 34.0, ROW2_Y - 34.0) * _s
+	_lbl[2].position = Vector2(SIDE + 34.0, ROW2_Y - 34.0) * _s
