@@ -984,7 +984,8 @@ func _paint_marks(ci: CanvasItem) -> void:
 ## (threads), la vue d'ensemble (1 px/m) reste dessinée dessous pendant le chargement.
 static var CHUNK_DIR: String:
 	get: return "res://assets/ui/bretagne_marine_chunks/c_%d_%d.jpg" if Terrain.is_bretagne() else "res://assets/ui/porz_marine_chunks/c_%d_%d.jpg"
-const CHUNK_M := 512.0
+static var CHUNK_M: float:     # Bretagne : la carte dessinée à 4,6 km couvre 4 km depuis la réduction de 15 %
+	get: return 435.2 if Terrain.is_bretagne() else 512.0
 const CHUNK_Z_MIN := 1.1       # en dessous, la vue d'ensemble (1 px/m) est assez fine
 const CHUNK_REQ_MAX := 2       # carrés demandés par image au plus : pas d'à-coup à l'ouverture
 var _chunk_tex: Dictionary = {}
@@ -1755,7 +1756,7 @@ func _mq_dir(wp: Vector2, d: Vector2) -> Vector2:
 # --- Port Gwen : carte vue du ciel, pictos, sauts ----------------------------------------
 
 static var PORZ_RECT: Rect2:
-	get: return Rect2(-2332.0, -1452.0, 4664.0, 2904.0) if Terrain.is_bretagne() else Rect2(-1736.0, -2296.0, 3472.0, 3632.0)
+	get: return Rect2(-1982.2, -1234.2, 3964.4, 2468.4) if Terrain.is_bretagne() else Rect2(-1736.0, -2296.0, 3472.0, 3632.0)
 static var PORZ_MAP: String:
 	get: return "res://assets/ui/bretagne_marine.jpg" if Terrain.is_bretagne() else "res://assets/ui/porz_marine.jpg"
 const PORZ_ICONS := "res://assets/ui/porz_icons/b%d.png"

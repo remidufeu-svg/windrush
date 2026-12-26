@@ -10,11 +10,11 @@ const UNLOAD := 1000.0     # m : elle est retirée
 ## id, libellé, centre, longueur du circuit, fond mini, rayon de la zone, fréquentation selon le vent
 ## (vent mini, vent plein, vent où ça baisse, vent maxi, en nds)
 const SPOTS := [
-	{"id": "wave", "nom": "Spot vague", "c": Vector2(-1800, 170), "len": 0.0, "fond": 3.0, "r": 330.0, "vent": [11.0, 17.0, 60.0, 70.0]},
-	{"id": "mix", "nom": "Spot mixte", "c": Vector2(-1770, -840), "len": 340.0, "fond": 5.0, "r": 420.0, "vent": [6.0, 12.0, 60.0, 70.0]},
-	{"id": "foil", "nom": "Spot foil", "c": Vector2(1500, -780), "len": 380.0, "fond": 6.0, "r": 430.0, "vent": [7.0, 10.0, 24.0, 32.0]},
-	{"id": "wing", "nom": "Spot wing", "c": Vector2(1270, 870), "len": 300.0, "fond": 2.5, "r": 360.0, "vent": [10.0, 14.0, 28.0, 36.0]},
-	{"id": "rade", "nom": "", "c": Vector2(-20, 520), "len": 400.0, "fond": 5.0, "r": 600.0, "vent": [6.0, 12.0, 60.0, 70.0]},
+	{"id": "wave", "nom": "Spot vague", "c": Vector2(-1530.0, 144.5), "len": 0.0, "fond": 3.0, "r": 280.5, "vent": [11.0, 17.0, 60.0, 70.0]},
+	{"id": "mix", "nom": "Spot mixte", "c": Vector2(-1504.5, -714.0), "len": 340.0, "fond": 5.0, "r": 357.0, "vent": [6.0, 12.0, 60.0, 70.0]},
+	{"id": "foil", "nom": "Spot foil", "c": Vector2(1275.0, -663.0), "len": 380.0, "fond": 6.0, "r": 365.5, "vent": [7.0, 10.0, 24.0, 32.0]},
+	{"id": "wing", "nom": "Spot wing", "c": Vector2(1079.5, 739.5), "len": 300.0, "fond": 2.5, "r": 306.0, "vent": [10.0, 14.0, 28.0, 36.0]},
+	{"id": "rade", "nom": "", "c": Vector2(-17.0, 362.0), "len": 400.0, "fond": 5.0, "r": 470.0, "vent": [6.0, 12.0, 60.0, 70.0]},
 ]
 
 var crowd: Node

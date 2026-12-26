@@ -74,10 +74,10 @@ static func _set_id(id: String) -> void:
 	PG = PG_BRETAGNE if _br else PG_PORZ
 	# image de la mer (fond, côte, vagues de bord) : Porz Gwenn est plus grande (pas de 8 m)
 	if _br:
-		X0 = -2332.0
-		X1 = 2332.0
-		Z0 = -1452.0
-		Z1 = 1452.0
+		X0 = -1982.2
+		X1 = 1982.2
+		Z0 = -1234.2
+		Z1 = 1234.2
 		DEPTH_W = 584
 		DEPTH_H = 364
 	elif _pg:

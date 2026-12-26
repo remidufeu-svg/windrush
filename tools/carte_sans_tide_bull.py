@@ -8,9 +8,9 @@ import numpy as np
 from PIL import Image
 
 UI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "ui")
-X0, Z0, W, H = -2332.0, -1452.0, 4664.0, 2904.0     # ForecastPanel.PORZ_RECT
-CHUNK_M = 512.0                                     # ForecastPanel.CHUNK_M
-ZONE = [(520, -664), (1016, -736), (1112, -464), (616, -384)]   # TideBullParcours.ZONE
+X0, Z0, W, H = -1982.2, -1234.2, 3964.4, 2468.4     # ForecastPanel.PORZ_RECT
+CHUNK_M = 435.2                                     # ForecastPanel.CHUNK_M
+ZONE = [(442.0, -564.4), (863.6, -625.6), (945.2, -394.4), (523.6, -326.4)]   # TideBullParcours.ZONE
 
 
 def clean(path, x0, z0, w_m):

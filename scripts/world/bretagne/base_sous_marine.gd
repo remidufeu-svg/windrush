@@ -4,7 +4,7 @@ extends RefCounted
 ## Maillage : assets/bretagne/base_sous_marine/base.glb (tools/base_sous_marine/bake_base.py), alvéoles selon Z.
 ## Seuls POS et CAP sont à changer si la carte bouge ; il faut 4 m d'eau au moins et 80 m d'eau libre aux deux bouts.
 
-const POS := Vector2(795.0, 895.0)      # x, z monde
+const POS := Vector2(675.75, 724.75)      # x, z monde
 const CAP := 8.0                        # deg, 0 = alvéoles nord-sud
 const NOM := "la base sous-marine"
 const MSG := "Dans la base sous-marine !"

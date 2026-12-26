@@ -1,7 +1,7 @@
 extends RefCounted
 ## Phare P1 : tourelle à damier en pleine eau (d'après la photo de remi, map_bretagne_refs/phares/phare_1.png).
 ## Origine = axe de la tour au niveau moyen de la mer (y 0). Mètres. Porte et échelle au sud (+Z), à l'abri.
-## Usage : var n := PhareP1.build(); n.position = Vector3(128, 0, -800); add_child(n)
+## Usage : var n := PhareP1.build(); n.position = Vector3(108.8, 0, -680.0); add_child(n)
 
 const FOOTPRINT := Vector2(9.4, 9.4)
 const FOUNDATION := 6.0

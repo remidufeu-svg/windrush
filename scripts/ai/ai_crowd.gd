@@ -1910,7 +1910,8 @@ func start_speed(lvl: int) -> void:
 		p.jibe_only = false
 		_equip(i, AiGear.choose(_rng, Settings.wind_kts, "speed", p.skill, used))
 		var lane: float = lanes[i % lanes.size()] + _rng.randf_range(-2.0, 2.0)
-		var back := SpeedRun.RUN_IN + 50.0 + 45.0 * float(i)
+		# file de 180 m au plus : en Bretagne, la digue du port est derrière
+		var back := SpeedRun.RUN_IN + 50.0 + minf(45.0, 180.0 / n) * float(i)
 		var sp := _wet_point(sr.a - sr.dir * back + nrm * lane)
 		mem[i] = {"phase": "climb", "lane": lane, "rs": signf(lane), "t": 0.0, "peak": 0.0,
 			"prev_u": -1e9, "best": 0.0, "last": 0.0, "runs": 0, "stuck": 0.0}
