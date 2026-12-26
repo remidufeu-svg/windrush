@@ -298,6 +298,9 @@ def cap_base(h):
     r = 1.0 * pas(0, 6, a)                                                  # ni bruit ni ressaut contre le béton
     p = d[None] + r * (2.4 * b((9, 12, 12), 11) + 2.0 * b((3.2, 24, 24), 10) + 1.2 * b(5, 12) + 0.5 * b(2.6, 13))
     p = p + r * np.clip(3.0 - y, 0, 12) * 0.9
+    # la roche enveloppe les coins sans jamais mordre sur les couloirs
+    libre = np.maximum(np.abs(u) - DEMI_X - 0.5 - 0.12 * np.clip(np.abs(z - BASE[1]) - DEMI_Z, 0, 60), DEMI_Z - 3.0 - np.abs(z - BASE[1]))
+    p = np.minimum(p, libre[None])
     dens = doux_min(p * 0.8, haut[None] - y, 2.0)
     # terre et herbe ont repris le toit, par langues ; restent à nu les façades, le trou de bombe et des plaques de dalle
     langue = np.minimum(DEMI_Z - 8.0 - np.abs(z - BASE[1]) + 6.0 * bruit(x.shape, 13, 61), np.hypot(u - TROU[0], z - BASE[1] - TROU[1]) - 10.0)
