@@ -654,6 +654,8 @@ func _energy_process(delta: float) -> void:
 ## Alerte catapulte (remi 13 déc.). « CHOQUEZ » rouge et sa jauge (allégé le 26 déc.),
 ## ancré au wishbone, un peu au vent, qui tremble. Pré-alerte dès qu'on est surtoilé, bordé,
 ## dans une rafale ; puis plein rouge, plus gros et plus secoué quand la catapulte se prépare.
+## En POV (remi 26 déc.) : fixe au milieu de l'écran, sans tremblement, petit et translucide.
+const CATA_POV_MODE := 4   # camera_rig.mode de la vue POV
 var _cata_a := 0.0
 var _cata_v := 0.0
 const CATA_RED := Color(0.88, 0.33, 0.29)  # rouge (remi), saturation réduite le 13 déc. au soir
@@ -670,6 +672,13 @@ func _draw_cata(vp: Vector2) -> void:
 		_cata_has = false
 		return
 	var cam := _hud_camera()
+	if cam != null and cam.get("mode") == CATA_POV_MODE:
+		_cata_has = false   # au retour dans une autre vue, le mot repart du wishbone
+		var kp := clampf(_cata_v, 0.0, 1.0)
+		# seule l'opacité monte avec le danger : ni la place ni la taille ne changent
+		var ap := _cata_a * lerpf(0.65, 1.0, kp)
+		_cata_word(vp * 0.5, 18.0, CATA_RED.lerp(Color.WHITE, 0.3), ap, ap, kp)
+		return
 	var wb = _d.get("cata_wb")
 	if cam == null or not (wb is Vector3) or cam.is_position_behind(wb):
 		return
@@ -697,8 +706,12 @@ func _draw_cata(vp: Vector2) -> void:
 	var m := _p(70)
 	c.x = clampf(c.x, m, vp.x - m)
 	c.y = clampf(c.y, _p(90), vp.y - _p(200))
-	# remi 26 déc. : le mot et sa jauge. Plus de losange rouge au wishbone ni de « surtoilé » dessous.
-	_t_flat(c, "CHOQUEZ", sz, col, true)
+	_cata_word(c, sz, col, col.a, a, k)
+
+## Le mot et sa jauge (remi 26 déc. : plus de losange rouge au wishbone ni de « surtoilé » dessous).
+## a_txt / a_bar : opacités du mot et de la jauge ; k : remplissage de la jauge.
+func _cata_word(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k: float) -> void:
+	_t_flat(c, "CHOQUEZ", sz, Color(col, a_txt), true)
 	# jauge sous le mot, à sa taille : se remplit jusqu'à la catapulte
 	var n := 10
 	var gap := _p(2)
@@ -712,7 +725,7 @@ func _draw_cata(vp: Vector2) -> void:
 		var sx0 := x0 + (sw + gap) * i
 		var box := PackedVector2Array([Vector2(sx0 + bsk, y1 - bh), Vector2(sx0 + sw + bsk, y1 - bh), Vector2(sx0 + sw - bsk, y1), Vector2(sx0 - bsk, y1)])
 		var on := k * n - i >= 0.5
-		draw_colored_polygon(box, Color(red, 0.9 * a) if on else Color(1, 1, 1, 0.18 * a))
+		draw_colored_polygon(box, Color(CATA_RED, 0.9 * a_bar) if on else Color(1, 1, 1, 0.18 * a_bar))
 
 func _draw_energy(vp: Vector2) -> void:
 	var e = _d.get("energy", {})
