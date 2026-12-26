@@ -204,6 +204,7 @@ func setup(m) -> void:
 	generate_all()
 	_build_players()
 	_build_music()
+	SoundTune.refresh()   # les bus existent : les sons réglés à la main prennent leur propre bus
 	_start_loops()
 
 
@@ -450,6 +451,7 @@ func _hull_slap(k: float, ppos: Vector3) -> void:
 		var p := _free_player(_pool3d, _pool3d_i) as AudioStreamPlayer3D
 		_pool3d_i = (_pool3d_i + 1) % _pool3d.size()
 		p.stream = st
+		SoundTune.attach(p, "hull_slap")
 		p.position = at
 		p.volume_db = SLAP_DB + linear_to_db(clampf(k, 0.05, 1.7))
 		p.pitch_scale = randf_range(0.93, 1.07) * clampf(0.92 + spd * 0.01, 0.92, 1.12)
@@ -484,6 +486,7 @@ func play(sound_name: String, volume_db := 0.0) -> void:
 	var p := _free_player(_pool, _pool_i) as AudioStreamPlayer
 	_pool_i = (_pool_i + 1) % _pool.size()
 	p.stream = st
+	_tune(p, sound_name)
 	p.volume_db = volume_db + GAIN.get(sound_name, 0.0)
 	p.pitch_scale = _pitch(sound_name)
 	p.play()
@@ -577,6 +580,7 @@ func _breath_now(n: String, volume_db: float) -> void:
 	var p := _free_player(_pool, _pool_i) as AudioStreamPlayer
 	_pool_i = (_pool_i + 1) % _pool.size()
 	p.stream = st
+	_tune(p, n)
 	p.volume_db = volume_db + BREATH_DB + randf_range(-1.5, 1.0)
 	p.pitch_scale = randf_range(0.96, 1.04)
 	p.play()
@@ -599,11 +603,17 @@ func play_at(sound_name: String, at: Vector3, volume_db := 0.0) -> void:
 	var p := _free_player(_pool3d, _pool3d_i) as AudioStreamPlayer3D
 	_pool3d_i = (_pool3d_i + 1) % _pool3d.size()
 	p.stream = st
+	_tune(p, sound_name)
 	p.position = at
 	p.volume_db = volume_db + GAIN.get(sound_name, 0.0)
 	p.pitch_scale = _pitch(sound_name)
 	p.play()
 	_duck_on(sound_name, volume_db)
+
+
+## Réglages du son (SoundTune) sur un lecteur partagé ; un son hors de la liste reprend le bus normal.
+func _tune(p: Node, sound_name: String) -> void:
+	SoundTune.attach(p, "horn" if sound_name == "horn_long" else sound_name)
 
 
 func _pick(sound_name: String) -> AudioStream:
@@ -692,6 +702,7 @@ func _build_music() -> void:
 	_music.volume_db = -80.0
 	_music.finished.connect(_menu_next)   # fin du morceau : le suivant part aussitôt
 	add_child(_music)
+	SoundTune.attach(_music, "music_menu")
 	_storm = _track_player("storm", "MusiqueStorm")
 	_race_mus = _track_player("race", "MusiqueCourse")
 	_wave_mus = _track_player("wave", "MusiqueVague")
@@ -714,6 +725,7 @@ func _track_player(mode: String, nm: String) -> AudioStreamPlayer:
 	p.volume_db = -80.0
 	p.set_meta("mode", mode)
 	add_child(p)
+	SoundTune.attach(p, "music_" + mode)
 	return p
 
 
@@ -1148,6 +1160,8 @@ func _amb2d(n: String, src: String) -> void:
 	p.bus = "Ambiance"
 	p.volume_db = -80.0
 	add_child(p)
+	if SoundTune.SOUNDS.has(n):
+		SoundTune.attach(p, n)
 	_amb[n] = p
 	_amb_gain[n] = 0.0
 
@@ -1169,6 +1183,8 @@ func _amb_board(n: String) -> void:
 	p.attenuation_filter_cutoff_hz = 6000.0
 	p.volume_db = -80.0
 	add_child(p)
+	if SoundTune.SOUNDS.has(n):
+		SoundTune.attach(p, n)
 	_amb[n] = p
 	_amb_gain[n] = 0.0
 
@@ -1185,6 +1201,8 @@ func _amb3d(n: String, src: String) -> void:
 	p.panning_strength = 0.8
 	p.volume_db = -80.0
 	add_child(p)
+	if SoundTune.SOUNDS.has(n):
+		SoundTune.attach(p, n)
 	_amb[n] = p
 	_amb_gain[n] = 0.0
 
@@ -1237,11 +1255,16 @@ func _build_players() -> void:
 			p.attenuation_filter_cutoff_hz = 3500.0
 			p.position = Vector3(SHORE_SPREAD[i], 0.6, 0.0)   # parent = Node : position = globale
 			add_child(p)
+			SoundTune.attach(p, "shore")
 			_shore.append(p)
 
 	# Mer sur les rochers : récifs et aiguilles du large, et pied des falaises.
 	_rocks = _rock_player("Recifs", "reef_loop" if streams.has("reef_loop") else "rocks_loop", 30.0, 420.0)
 	_cliff = _rock_player("Falaises", "rocks_loop", 40.0, 500.0)
+	if _rocks != null:
+		SoundTune.attach(_rocks, "reefs")
+	if _cliff != null:
+		SoundTune.attach(_cliff, "cliffs")
 
 	# Goélands : falaise est et phare.
 	if streams.has("gulls"):
@@ -1265,6 +1288,7 @@ func _build_players() -> void:
 			p.max_distance = 650.0
 			p.position = spots[i]
 			add_child(p)
+			SoundTune.attach(p, "gulls")
 			_gulls.append({"player": p, "next": randf_range(1.0, 10.0), "follow": i == spots.size() - 1})
 
 

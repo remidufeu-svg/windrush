@@ -204,6 +204,7 @@ func _play(n: String, pitch := 0.0) -> void:
 			break
 	_pool_i = (_pool_i + 1) % _pool.size()
 	p.stream = st
+	SoundTune.attach(p, "ui_" + n)
 	p.volume_db = LEVEL_DB + float(GAIN.get(n, -4.0))
 	p.pitch_scale = pitch if pitch > 0.0 else randf_range(0.97, 1.03)
 	p.play()
