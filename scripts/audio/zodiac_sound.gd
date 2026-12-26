@@ -53,6 +53,28 @@ static func stream(nm: String, loop := false) -> AudioStreamWAV:
 	return _streams[nm]
 
 
+## Charge tous les fichiers d'avance (appelé pendant le chargement du jeu).
+static func preload_all() -> void:
+	for l in RPM_LAYERS:
+		stream(l[0], true)
+	stream("coque", true)
+	for k in 6:
+		stream("claque_%d" % (k + 1))
+
+
+## Bateau rangé : silence, prêt à refaire une arrivée en fondu.
+func rearm() -> void:
+	for p: AudioStreamPlayer3D in get_children():
+		p.stop()
+		p.stream_paused = false
+		p.volume_db = -80.0
+	_started = false
+	_born = 0.0
+	_open = 1.0
+	_dop = 1.0
+	_rpm = 0.6
+
+
 func _ready() -> void:
 	top_level = true
 	_seed = randf() * 100.0
