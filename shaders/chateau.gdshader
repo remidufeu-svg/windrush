@@ -20,8 +20,8 @@ uniform vec3 mortar_col : source_color = vec3(0.60, 0.575, 0.52);
 uniform vec3 lichen_grey : source_color = vec3(0.66, 0.66, 0.58);
 uniform vec3 lichen_gold : source_color = vec3(0.69, 0.60, 0.34);
 uniform vec3 moss_col : source_color = vec3(0.24, 0.27, 0.13);
-uniform vec3 leaf_a : source_color = vec3(0.10, 0.165, 0.06);
-uniform vec3 leaf_b : source_color = vec3(0.23, 0.30, 0.11);
+uniform vec3 leaf_a : source_color = vec3(0.19, 0.23, 0.11);
+uniform vec3 leaf_b : source_color = vec3(0.33, 0.37, 0.20);
 uniform float relief = 0.85;
 
 varying vec3 op;

@@ -99,11 +99,6 @@ static func _vegetation(scene: Node3D) -> void:
 	for e: Array in [["Ajonc", "L1", 0.0], ["Buissons", "L0", 1.0]]:
 		var m := _modele(src, e[0], e[1])
 		if m != null:
-			if e[0] == "Ajonc":       # moins crème que les ajoncs de la map, pour finir dans la teinte du dôme
-				m = m.duplicate()
-				var f := m.surface_get_material(0).duplicate() as ShaderMaterial
-				f.set_shader_parameter("tone", Vector3(0.52, 0.60, 0.36))
-				m.surface_set_material(0, f)
 			var mat := ShaderMaterial.new()
 			mat.shader = FOURRE
 			mat.set_shader_parameter("cote_detail", DETAIL)
@@ -248,13 +243,6 @@ static func _dome(d: Vector3, n: int, m: int, graine: int, mat: Material) -> Arr
 
 ## Rochers : chaos au bord de l'eau (jamais dans l'eau, la planche ne les touche pas) et affleurements dans la lande.
 static func _rochers(scene: Node3D) -> void:
-	# bosquets lointains presque noirs et découpés : feuillage éclairci, lumière à travers les feuilles
-	var masses := scene.get_node_or_null("Masses")
-	if masses != null:
-		for c in masses.get_children():
-			var m := (c as MultiMeshInstance3D).multimesh.mesh.surface_get_material(0) as ShaderMaterial
-			m.set_shader_parameter("tone", Vector3(0.62, 0.72, 0.50))
-			m.set_shader_parameter("sss", 0.6)
 	var parent := scene.get_node_or_null("Rochers")
 	if parent == null:
 		return

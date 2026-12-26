@@ -23,7 +23,7 @@ static func matiere() -> ShaderMaterial:
 		_mat_pierre.set_shader_parameter("lichen_k", 0.85)
 		_mat_pierre.set_shader_parameter("lichen_gris", Color(0.56, 0.57, 0.52))
 		_mat_pierre.set_shader_parameter("lichen_vert", Color(0.40, 0.44, 0.32))
-		_mat_pierre.set_shader_parameter("lichen_or", Color(0.66, 0.47, 0.15))
+		_mat_pierre.set_shader_parameter("lichen_or", Color(0.64, 0.51, 0.27))
 	return _mat_pierre
 
 ## [position, hauteur, largeur, epaisseur, cap, penche, couche]

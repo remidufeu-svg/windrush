@@ -12,6 +12,7 @@ uniform vec3 wind_dir = vec3(1.0, 0.0, 0.35);
 uniform vec3 tone = vec3(1.0);
 uniform float desat = 0.0;
 uniform float lift = 0.0;
+uniform vec4 fleur : source_color = vec4(0.0);   // fleurs jaunes (ajonc) : leur couleur ; alpha = part gardée, 0 = sans effet
 uniform float sss : hint_range(0.0, 1.0) = 0.3;
 varying vec3 vn;
 varying vec3 vtint;
@@ -37,6 +38,14 @@ void fragment() {
 	}
 	vec4 c = texture(tex, UV);
 	vec3 al = c.rgb * vtint * tone;
+	if (fleur.a > 0.0) {
+		// p = part de pétale dans le texel : les mipmaps mêlent fleurs et tiges, on les sépare pour ne pas tout jaunir au loin
+		float p = clamp((c.r - 0.06) / 0.70, 0.0, 1.0);
+		vec2 q = floor(UV * 11.0) + floor(vtint.rg * 40.0);
+		float reste = mix(step(fract(sin(dot(q, vec2(12.99, 78.23))) * 4375.85), fleur.a), fleur.a * 0.4, smoothstep(0.03, 0.2, fwidth(UV.x) * 11.0));
+		vec3 tige = mix(c.rgb, vec3(0.045, 0.10, 0.016), min(p * 8.0, 1.0)) * tone;
+		al = mix(tige, fleur.rgb, p * reste) * vtint;
+	}
 	float lu = dot(al, vec3(0.299, 0.587, 0.114));
 	al = mix(al, vec3(lu), desat);
 	ALBEDO = mix(al, vec3(0.62, 0.68, 0.56) * lu * 1.5, lift);

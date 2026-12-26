@@ -19,7 +19,7 @@ uniform float grain_uv = 1.1;
 uniform float relief_k = 0.9;
 uniform vec3 lichen_gris : source_color = vec3(0.74, 0.74, 0.68);
 uniform vec3 lichen_vert : source_color = vec3(0.56, 0.59, 0.45);
-uniform vec3 lichen_or : source_color = vec3(0.80, 0.56, 0.16);
+uniform vec3 lichen_or : source_color = vec3(0.70, 0.56, 0.28);
 uniform vec3 mousse : source_color = vec3(0.24, 0.27, 0.12);
 
 varying vec3 lp;
