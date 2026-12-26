@@ -1,10 +1,9 @@
 extends Control
 ## Fond commun des pages de setup (remi 22 déc.) : l'image du SURF SHOP (assets/ui/shop_bg.*),
 ## teintée et assombrie pour que les textes restent lisibles. Pas de class_name :
-## const SetupBg := preload("res://scripts/ui/setup_bg.gd"). La page SURF SHOP dessine le même fond
-## elle-même (surf_shop.gd _draw_bg) : garder les deux teintes identiques.
+## const SetupBg := preload("res://scripts/ui/setup_bg.gd").
 
-## false = fond désactivé partout (remi 22 déc. : l image ne sert que pour la tuile et la page SURF SHOP)
+## false = fond désactivé partout (remi 22 déc. : l image ne sert que pour la tuile SURF SHOP de l'accueil)
 const ON := false
 const BASE := "res://assets/ui/shop_bg"
 const TINT := Color(0.55, 0.62, 0.78, 0.5)
@@ -71,3 +70,29 @@ static func blue_tex() -> Texture2D:
 		_blue.width = 512
 		_blue.height = 288
 	return _blue
+
+
+## Bande du fond de l'accueil (dégradé bleu + carte marine, comme menu.gd), d'opacité a0 en haut et a1 en bas :
+## repeinte par-dessus un contenu qui défile, elle le fait disparaître sous l'en-tête sans changer le fond.
+const CHART := "res://assets/ui/chart_tex.png"
+const CHART_A := 0.10
+
+static func draw_home_band(ci: CanvasItem, full: Vector2, y0: float, y1: float, a0: float, a1: float) -> void:
+	var pts := PackedVector2Array([Vector2(0, y0), Vector2(full.x, y0), Vector2(full.x, y1), Vector2(0, y1)])
+	var uv := PackedVector2Array()
+	for p in pts:
+		uv.append(p / full)
+	ci.draw_polygon(pts, _band_cols(a0, a1), uv, blue_tex())
+	if not ResourceLoader.exists(CHART):
+		return
+	var t := load(CHART) as Texture2D
+	var ts := t.get_size()
+	var rs := ts * maxf(full.x / ts.x, full.y / ts.y)
+	uv.clear()
+	for p in pts:
+		uv.append((p + (rs - full) * 0.5) / rs)
+	ci.draw_polygon(pts, _band_cols(a0 * CHART_A, a1 * CHART_A), uv, t)
+
+
+static func _band_cols(a0: float, a1: float) -> PackedColorArray:
+	return PackedColorArray([Color(1, 1, 1, a0), Color(1, 1, 1, a0), Color(1, 1, 1, a1), Color(1, 1, 1, a1)])

@@ -11,8 +11,8 @@ const CFG_PATH := "user://reglages.cfg"
 ## Version des réglages graphiques : quand elle monte, les clés de PERF_KEYS reprennent
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
-const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "nuages", "nuages_h", "couche", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2",
+const PERF_KEYS := ["ocean_detail", "ocean_ssr", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "nuages", "nuages_h", "couche", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "radio", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2",
 	"jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit", "boom_model", "parts_v"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
@@ -55,6 +55,8 @@ var jibe_exit := 0.5          # cap de sortie : 0 = vers le vent, 1 = vent arri�
 ## Son : musique des menus et sons du jeu (ambiance, effets, interface), coupables dans Réglages.
 var music_on := true
 var sound_on := true
+## Radio en navigation (Radio.WHEEL) : fichier du morceau, "auto" = musique du mode, "off" = aucune musique.
+var radio := "auto"
 ## Langue de l'interface : "fr" ou "en" (Réglages). Premier lancement : français si le système est en français.
 var lang := "fr" if OS.get_locale_language() == "fr" else "en"
 ## Volumes (0..1) : général (bus Master), musique (bus Musique), effets et ambiance.
@@ -145,9 +147,7 @@ var q := {
 	"veg_oyat": true,          # Porz Gwenn : oyats des dunes et du haut de plage
 	"veg_debris": true,        # Porz Gwenn : branchages secs et petits troncs échoués
 	"rocks_coast": true,       # Porz Gwenn : rochers de la côte (scans en 3 niveaux de détail)
-	"msaa": 0,                  # 0 off, 1 2x, 2 4x : lisse les arêtes (mât, wishbone, rails, bouts)
-	"fxaa": true,
-	"taa": false,
+	"fxaa": true,              # réglage « Anticrénelage » du menu, le seul : MSAA (halo blanc) et TAA (traînées) retirés le 26 déc.
 	"render_scale": 0.8,
 	"render_auto": true,        # résolution dynamique : baisse l'échelle de rendu quand le GPU sature
 	"cloud_shadows": true,      # ombres des nuages sur la mer
@@ -289,7 +289,7 @@ const GFX_PRESETS := [
 		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": false, "ocean_caustics": false,
 		"ocean_sss": false, "ocean_micro": false, "rig_reflect": false, "breakers_3d": false,
 		"clouds": true, "clouds_hq": false, "cloud_shadows": false, "sun_rays": false, "glow": false, "auto_exposure": false,
-		"rocks_detail": false, "msaa": 0, "taa": false, "fxaa": true, "grain": false, "chromatic": false,
+		"rocks_detail": false, "fxaa": true, "grain": false, "chromatic": false,
 		"droplets": false, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": false, "shore_blocks": false,
 		"veg_mass": true, "veg_oyat": false, "veg_debris": false, "rocks_coast": true,
 	},
@@ -298,7 +298,7 @@ const GFX_PRESETS := [
 		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": true, "ocean_caustics": false,
 		"ocean_sss": true, "ocean_micro": true, "rig_reflect": false, "breakers_3d": true,
 		"clouds": true, "clouds_hq": false, "cloud_shadows": true, "sun_rays": false, "glow": true, "auto_exposure": true,
-		"rocks_detail": false, "msaa": 0, "taa": false, "fxaa": true, "grain": true, "chromatic": true,
+		"rocks_detail": false, "fxaa": true, "grain": true, "chromatic": true,
 		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
 		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,
 	},
@@ -307,7 +307,7 @@ const GFX_PRESETS := [
 		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": true, "ocean_caustics": true,
 		"ocean_sss": true, "ocean_micro": true, "rig_reflect": true, "breakers_3d": true,
 		"clouds": true, "clouds_hq": false, "cloud_shadows": true, "sun_rays": true, "glow": true, "auto_exposure": true,
-		"rocks_detail": false, "msaa": 0, "taa": false, "fxaa": true, "grain": true, "chromatic": true,
+		"rocks_detail": false, "fxaa": true, "grain": true, "chromatic": true,
 		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
 		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,
 	},
@@ -316,7 +316,7 @@ const GFX_PRESETS := [
 		"volumetric_fog": false, "ocean_ssr": true, "ocean_refraction": true, "ocean_caustics": true,
 		"ocean_sss": true, "ocean_micro": true, "rig_reflect": true, "breakers_3d": true,
 		"clouds": true, "clouds_hq": true, "cloud_shadows": true, "sun_rays": true, "glow": true, "auto_exposure": true,
-		"rocks_detail": true, "msaa": 1, "taa": false, "fxaa": true, "grain": true, "chromatic": true,
+		"rocks_detail": true, "fxaa": true, "grain": true, "chromatic": true,
 		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
 		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,
 	},

@@ -1327,6 +1327,9 @@ func _draw_race(pos: Vector2, race: Dictionary) -> float:
 		"racing":
 			if legs > 0 and leg >= 1:
 				st = "bord %d / %d" % [mini(leg, legs), legs]
+	var heat := str(race.get("heat", ""))   # tournoi : « manche 2 / 5 »
+	if heat != "":
+		st = heat if st == "" else heat + "  ·  " + st
 	if st != "":
 		y += _p(22)
 		_t(Vector2(x, y), st, 12, scol, -1, 2)
@@ -1428,6 +1431,11 @@ func _paint_minimap(ci: CanvasItem) -> void:
 		if hd is Vector4 and grown.has_point(Vector2(hd.x, hd.y)):
 			var hc: Vector2 = to_screen.call(Vector2(hd.x, hd.y))
 			ci.draw_circle(hc, maxf(_p(1.6), hd.z * m2px), Color(REEF_ROCK, 0.6), true, -1.0, true)
+
+	# Obstacles naturels de la manche de tournoi
+	for g: Dictionary in (_d.get("race", {}) as Dictionary).get("nature", []):
+		if grown.has_point(g.c):
+			ci.draw_circle(to_screen.call(g.c), maxf(_p(3), float(g.r) * m2px), Color(REEF_ROCK, 0.6), true, -1.0, true)
 
 	if _lighthouse != Vector2.INF and view.has_point(_lighthouse):
 		var lp: Vector2 = to_screen.call(_lighthouse)

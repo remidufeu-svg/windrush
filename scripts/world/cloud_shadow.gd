@@ -38,6 +38,15 @@ const HIGH_TEX := {"high_cirrus": "res://assets/textures/sky/cirrus_a.png",
 	"high_alto": "res://assets/textures/sky/altocumulus_a.png",
 	"high_veil": "res://assets/textures/sky/altostratus_a.png"}
 
+## Nuages renforcés au-dessus de la côte (demande de remi) : bande le long du rivage du continent,
+## de COTE_LARGE m au large jusque dans les terres. COTE_K = force (0 = répartition égale partout).
+const COTE_K := 0.24
+const COTE_LARGE := 700.0
+const COTE_RECT := Rect2(-6000.0, -6000.0, 12000.0, 12000.0)   # zone couverte (m)
+const COTE_N := 64
+var _cote_ok := false
+var _cote_on := -1               # renfort posé : -1 pas encore, 0 coupé, 1 actif
+
 func _init(p_sky: Node) -> void:
 	sky = p_sky
 	name = "CloudShadow"
@@ -100,6 +109,36 @@ func _roll_high() -> void:
 		_high_t.x = _rng.randf_range(0.0, 0.4)
 	_high_next = _rng.randf_range(360.0, 720.0)
 
+## Carte de la côte (1 au-dessus du rivage et des terres proches, 0 au large), faite une fois, en jeu
+## seulement : elle lit le rivage dans les données de la map.
+func _apply_cote() -> void:
+	var on: bool = not sky.menu_mood and Terrain.is_bretagne()
+	if int(on) == _cote_on:
+		return
+	_cote_on = int(on)
+	if on and not _cote_ok:
+		_cote_ok = true
+		var im := Image.create_empty(COTE_N, COTE_N, false, Image.FORMAT_L8)
+		var pas := COTE_RECT.size / float(COTE_N)
+		for i in COTE_N:
+			var x := COTE_RECT.position.x + (i + 0.5) * pas.x
+			# rivage lissé sur 800 m : la bande ne suit pas chaque crique
+			var zr := 0.0
+			for k in range(-4, 5):
+				zr += Terrain.PG.shore_z(x + k * 100.0) / 9.0
+			var bord := 1.0 - smoothstep(3500.0, 6000.0, absf(x))
+			for j in COTE_N:
+				var d := COTE_RECT.position.y + (j + 0.5) * pas.y - zr   # > 0 : dans les terres
+				var v := smoothstep(-COTE_LARGE, 100.0, d) * (1.0 - smoothstep(1500.0, 3500.0, d)) * bord
+				im.set_pixel(i, j, Color(v, v, v))
+		var t := ImageTexture.create_from_image(im)
+		for m in [sky.sky_mat, _mat]:
+			m.set_shader_parameter("coast_map", t)
+			m.set_shader_parameter("coast_rect", Vector4(COTE_RECT.position.x, COTE_RECT.position.y,
+				COTE_RECT.size.x, COTE_RECT.size.y) * 0.001)
+	for m in [sky.sky_mat, _mat]:
+		m.set_shader_parameter("coast_k", COTE_K if on else 0.0)
+
 ## Hauteur de la couche selon la météo : cover (nuages), dark (ciel bas), rain.
 func _apply_layer(force: bool) -> void:
 	var w: Vector3 = sky._last_w
@@ -135,6 +174,7 @@ func _process(dt: float) -> void:
 	if sky == null or sky.sky_mat == null:
 		return
 	_apply_layer(false)
+	_apply_cote()
 	var sm: ShaderMaterial = sky.sky_mat
 	# nappes hautes : nouvelle cible toutes les 6 à 12 min, fondu sur ~1 min ; la météo module :
 	# le voile monte avec la couverture, les cirrus disparaissent par gros temps

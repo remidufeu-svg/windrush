@@ -141,6 +141,20 @@ func _add(r: Vector4) -> void:
 	_rocks.append(r)
 	_site(Vector2(r.x, r.y), Vector2.ZERO, r.z)
 
+var _extra: Array = []                 # [case, indice] des rochers posés pour une manche de tournoi
+
+## Rochers d'une manche (course_nature.gd) : remplacent ceux de la manche d'avant.
+func set_extra(list: Array) -> void:
+	for e: Array in _extra:
+		var cell: PackedInt32Array = _grid[e[0]]
+		cell.remove_at(cell.find(e[1]))
+		_grid[e[0]] = cell
+	_extra = []
+	for r: Vector4 in list:
+		_extra.append([Vector2i(floori(r.x / CELL), floori(r.y / CELL)), _sites.size()])
+		_site(Vector2(r.x, r.y), Vector2.ZERO, r.z)
+	_refresh_in = 0
+
 ## Gros massif rond : un point d'impact par tronçon de son tour, tourné vers son centre.
 func _ring_sites(r: Vector4) -> void:
 	if r.z < 6.0:

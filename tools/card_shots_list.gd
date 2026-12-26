@@ -3,8 +3,9 @@ extends RefCounted
 ## Règles communes : beau temps, soleil à la même hauteur, un acteur net, le fond flou, jamais le même cadre,
 ## et une zone calme en bas à gauche pour le texte de la carte.
 
-const NOMS := ["race", "free", "waves", "tidebull", "race_foil", "free_foil", "waves_foil", "race_wing", "free_wing",
-	"waves_wing", "sport_windsurf", "sport_windfoil", "sport_wingfoil", "downwind", "fig8", "speed", "storm", "lobby", "split", "port_gwen"]
+const NOMS := ["race", "free_windsurf", "waves", "tidebull", "race_foil", "free_foil", "waves_foil", "race_wing", "free_wing",
+	"waves_wing", "sport_windsurf", "sport_windfoil", "sport_wingfoil", "downwind", "fig8", "speed", "storm", "lobby", "split", "port_gwen",
+	"tournament", "tournament_3", "tournament_5", "tournament_7"]
 
 const MODE := Vector2i(1440, 1200)       # cartes RACE, FREE, WAVES, TIDE BULL, multijoueur
 const SPORT := Vector2i(1680, 960)       # cartes WINDSURF, WINDFOIL, WINGFOIL
@@ -65,6 +66,51 @@ func _race_gear() -> Array:
 	return [{"style": "race", "seed": 3}, {"style": "race", "seed": 8}, {"style": "speed", "seed": 21},
 		{"style": "race", "seed": 34}, {"style": "race", "seed": 55}, {"style": "race", "seed": 90}]
 
+# --- Tournoi : un décor et un obstacle naturel par carte -------------------------------------------
+
+## Peloton qui passe devant un obstacle (course_nature.gd) avec le repère l au fond, à dist mètres du meneur.
+## o : ang, d, up, ox, oy, fov de cadre ; roc = (m derrière le meneur dans l'image, m sur sa droite) ; rang = suivants (_rank) ; sol.
+func _manche(b, nom: String, taille: Vector2i, l: Vector2, dist: float, kind: String, o := {}) -> void:
+	b.size = taille
+	b.scene("windsurf", 18.0, 0.6, 0.15, 15.0, -1.0, {"sol": o.get("sol", Vector2(-0.8, 0.6))})
+	var cap: Vector2 = o.get("cap", N)
+	var ang := float(o.get("ang", 150.0))
+	var p: Vector2 = b.devant(l, cap, ang, dist)
+	var a := _pack(b, p - cap * 13.0 * 95.0 / 30.0, cap, 13.0, _race_gear(), _rank(ang, cap, o.get("rang", [])))
+	var u := (l - p).normalized()
+	var roc: Vector2 = o.get("roc", Vector2(24, 12))
+	var c := p + u * roc.x + u.orthogonal() * -roc.y
+	var nat = b.main.race.nature
+	nat.main = b.main
+	nat._rng.seed = int(o.get("graine", 4))
+	nat.call("_" + kind, c)
+	nat.groups = [{"kind": kind, "c": c, "r": 10.0}]
+	b.main.rock_surf.set_extra(nat._foam)
+	nat.update(0.0)
+	b.hook = func() -> void: nat.update(b.dt)
+	b.cadre(a[0], ang, float(o.get("d", 15.0)), float(o.get("up", 2.2)), float(o.get("ox", -0.3)), float(o.get("oy", 0.0)), float(o.get("fov", 40.0)))
+	_dof(b, float(o.get("net", 45.0)), 90.0, 0.03)
+	await b.sim(71)
+	await b.sim(24, true)
+	await b.shoot(nom)
+	nat.clear()
+
+func tournament(b) -> void:
+	await _manche(b, "tournament", MODE, Vector2(571.2, -892.0), 190.0, "aiguilles",
+		{"ang": 158.0, "roc": Vector2(34, 6), "rang": [Vector2(-7, 9), Vector2(-15, 26)], "ox": -0.42, "fov": 38.0, "up": 1.8})
+
+func tournament_3(b) -> void:
+	await _manche(b, "tournament_3", COURSE, Vector2(1368.5, -280.5), 170.0, "tetes",
+		{"cap": S, "ang": 150.0, "roc": Vector2(11, -5), "ox": 0.3, "rang": [Vector2(9, 22)], "sol": Vector2(0.3, -0.95)})
+
+func tournament_5(b) -> void:
+	await _manche(b, "tournament_5", COURSE, Vector2(1275.0, -875.5), 240.0, "bois",
+		{"ang": 172.0, "roc": Vector2(9, 9), "up": 5.0, "d": 21.0, "rang": [Vector2(-6, 14), Vector2(5, 27)]})
+
+func tournament_7(b) -> void:
+	await _manche(b, "tournament_7", COURSE, PHARE_CARRE, 170.0, "ilot",
+		{"ang": 32.0, "roc": Vector2(24, 10), "up": 1.2, "d": 11.5, "rang": [Vector2(-4, 15)]})
+
 # --- Windsurf ------------------------------------------------------------------------------------
 
 ## Peloton au ras de l'eau, au téléobjectif, juste après une bouée floue au premier plan.
@@ -92,7 +138,7 @@ func race(b) -> void:
 	rc.stop()
 
 ## Seul vers le phare, vu de dos, le sillage qui file.
-func free(b) -> void:
+func free_windsurf(b) -> void:
 	b.size = MODE
 	b.scene("windsurf", 17.0, 0.5, 0.15, 15.0, -1.0, {"sol": Vector2(0.95, -0.2)})
 	var a = b.actor(-1, b.devant(PHARE_CARRE, N, 200.0, 210.0), N, 12.0)
