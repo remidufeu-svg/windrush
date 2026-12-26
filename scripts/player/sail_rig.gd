@@ -485,6 +485,16 @@ func hand_targets(side: float) -> Dictionary:
 	return _hands
 
 
+## Places actuelles des mains le long du wishbone (x = avant, y = arrière), comme hand_targets.
+func hand_s() -> Vector2:
+	return Vector2(HAND_S_FRONT - 0.05 + 0.04 * (_hs_f - 0.25), HAND_S_BACK + 0.15 * (_hs_b - 0.25))
+
+
+## Point global du wishbone à l'abscisse signée u (0 = tête, + = bras tribord, - = bras bâbord).
+func boom_grip(u: float) -> Vector3:
+	return _to_global_turn(boom_point(absf(u), 1.0 if u >= 0.0 else -1.0))
+
+
 ## Tronçon du vrai tube de wishbone autour du point p (global) : n points globaux, de la tête
 ## vers l'arrière, sur +/- half mètres. Les mains s'enroulent sur ce tracé (remi 22 déc. : la
 ## main avant, posée sur l'arrondi, suivait une droite tangente et restait ouverte / tordue).

@@ -2326,6 +2326,19 @@ func _tack_update(dt: float) -> void:
 		score += 50
 		notify.emit("Virement réussi", "good")
 
+const TACK_HAND := 0.07       # virement : mains de chaque côté du mât (part de la longueur du wishbone)
+
+## Point du pont où poser le pied.
+func _tk_deck(x: float, z: float) -> Vector3:
+	return Vector3(x, Gear.deck_y(x, z) + Gear.PAD_H + MeshyRider.SOLE_GAP, z)
+
+## Valeur continue par jalons [k, valeur].
+static func _tk_val(k: float, keys: Array) -> float:
+	for i in range(1, keys.size()):
+		if k <= float(keys[i][0]):
+			return lerpf(keys[i - 1][1], keys[i][1], smoothstep(float(keys[i - 1][0]), float(keys[i][0]), k))
+	return keys[-1][1]
+
 ## Chemin continu par jalons [k, position] : courbe douce entre deux jalons différents,
 ## avec un petit lever de pied (lift, m) pendant le déplacement.
 static func _tk_path(k: float, keys: Array, lift: float = 0.07) -> Vector3:
@@ -4059,7 +4072,8 @@ func _update_visuals(dt: float) -> void:
 		tilt_target = lerpf(tilt_target, 0.12, _jb_up * (1.0 - _jb_rig))
 	if state == S.TACK:
 		tilt_target = 0.0
-		rake = 0.25
+		# mât presque droit pendant que le rider passe devant (incliné vers l'arrière, il s'éloigne des bras)
+		rake = lerpf(0.25, 0.02, sin(PI * clampf(man_t / _tk_dur, 0.0, 1.0)))
 	elif state == S.FALL:
 		# gréement libre : voir _rig_fall
 		flutter = 1.0
@@ -4388,34 +4402,34 @@ func _pose_rider(vis_side: float) -> void:
 	var mg: Vector3 = rig.to_global(Vector3(0.0, hy, rig.mast_z(hy) + 0.1))
 	var mg2: Vector3 = rig.to_global(Vector3(0.0, hy - 0.2, rig.mast_z(hy - 0.2) + 0.1))
 	if state == S.TACK:
-		# tour du mât par l'avant en 3 pas :
-		#  1) pied avant devant le mât, main avant sur le mât
-		#  2) pied arrière qui passe devant le mât et devient le nouveau pied avant (changement de côté)
-		#  3) l'ancien pied avant recule en pied arrière, les mains reprennent le wishbone
+		# tour du mât par l'avant, corps toujours tourné vers le mât (remi 26 déc.) :
+		#  1) le pied avant passe devant le mât et se pose de l'autre côté
+		#  2) le pied arrière le rejoint devant le mât : dos à l'étrave, face à l'arrière de la planche
+		#  3) l'ancien pied avant recule sur le nouveau bord, l'autre finit le tour et devient le pied avant
 		var k := clampf(man_t / _tk_dur, 0.0, 1.0)
 		var A := flip_from_side
 		var B := -A
+		var mp := mast_foot_pos()
 		var ffA := Gear.FOOT_FRONT_SLOW * Vector3(A, 1, 1)
 		var bfA := Gear.FOOT_BACK_SLOW * Vector3(A, 1, 1)
 		var ffB := Gear.FOOT_FRONT_SLOW * Vector3(B, 1, 1)
 		var bfB := Gear.FOOT_BACK_SLOW * Vector3(B, 1, 1)
-		var p1 := Gear.MAST_FOOT + Vector3(A * 0.15, 0.0, -0.3)     # pas 1 : devant le mât côté A
-		var p2a := Gear.MAST_FOOT + Vector3(B * 0.02, 0.0, -0.55)    # pas 2 : contourne par l'avant
-		var p2 := Gear.MAST_FOOT + Vector3(B * 0.16, 0.0, -0.25)    # pas 2 : posé côté B
-		# trajectoires CONTINUES (22 déc.) : chaque pied glisse d'un appui à l'autre avec une
-		# courbe douce et se lève un peu entre les deux (avant : cibles par paliers, d'où les saccades)
-		var l1 := _tk_path(k, [[0.0, ffA], [0.10, ffA], [0.26, p1], [0.60, p1], [0.82, bfB], [1.0, bfB]])
-		var l2 := _tk_path(k, [[0.0, bfA], [0.26, bfA], [0.42, p2a], [0.48, p2a], [0.62, p2], [0.74, p2], [0.92, ffB], [1.0, ffB]])
-		var hA := rig.hand_targets(A)
-		var fhA: Vector3 = hA.get("front", mg)
-		var bhA: Vector3 = hA.get("back", mg)
-		var hB := rig.hand_targets(B)
-		var fhB: Vector3 = hB.get("front", mg)
-		var bhB: Vector3 = hB.get("back", mg)
-		var h1: Vector3 = _tk_path(k, [[0.0, fhA], [0.05, fhA], [0.18, mg], [0.72, mg], [0.90, bhB], [1.0, bhB]], 0.0)
-		var h2: Vector3 = _tk_path(k, [[0.0, bhA], [0.24, bhA], [0.40, mg2], [0.58, mg2], [0.74, fhB], [1.0, fhB]], 0.0)
-		# avant le changement de côté (0,45) : pied/main avant = 1 ; après : 2
-		if k < 0.45:
+		var a1 := _tk_deck(mp.x + A * 0.13, mp.z - 0.14)
+		var a2 := _tk_deck(mp.x + A * 0.13, mp.z - 0.34)
+		var b1 := _tk_deck(mp.x + B * 0.13, mp.z - 0.14)
+		var b2 := _tk_deck(mp.x + B * 0.13, mp.z - 0.34)
+		var mA := _tk_deck(A * 0.08, 0.3)
+		var mB := _tk_deck(B * 0.08, 0.3)
+		var l1 := _tk_path(k, [[0.0, ffA], [0.08, ffA], [0.20, a1], [0.26, a1], [0.42, b2], [0.56, b2], [0.70, mB], [0.84, mB], [0.96, bfB]])
+		var l2 := _tk_path(k, [[0.0, bfA], [0.04, bfA], [0.16, mA], [0.30, mA], [0.44, a2], [0.58, a2], [0.74, b1], [0.80, b1], [0.92, ffB]])
+		# les deux mains restent sur l'avant du wishbone, de part et d'autre du mât, et y glissent
+		# sans jamais se croiser (abscisse comptée depuis la tête, + côté A, - côté B)
+		var hs := rig.hand_s()
+		var h1 := rig.boom_grip(A * _tk_val(k, [[0.0, hs.x], [0.12, hs.x], [0.46, -TACK_HAND], [0.62, -TACK_HAND], [0.90, -hs.y]]))
+		var h2 := rig.boom_grip(A * _tk_val(k, [[0.0, hs.y], [0.10, hs.y], [0.38, TACK_HAND], [0.54, TACK_HAND], [0.88, -hs.x]]))
+		# pied / main avant = 1 tant que le bord n'a pas changé, 2 ensuite. Le rang suit le BORD et
+		# non la phase : décalés, les jambes se croisaient et le corps faisait un tour sur lui-même.
+		if s == A:
 			ff = l1
 			bf = l2
 			hands = {"front": h1, "back": h2}
@@ -4549,6 +4563,8 @@ func _pose_rider(vis_side: float) -> void:
 		# étapes de manœuvre réglables dans F4 (scripts/core/tuning.gd MAN_STEPS)
 		"man": _man_name(),
 		"man_k": _man_phase(),
+		"tack": {"from": flip_from_side, "k": _man_phase(), "foot": hull.to_local(rig.global_position),
+			"top": hull.to_local(rig.to_global(Vector3(0.0, rig.BOOM_H, rig.mast_z(rig.BOOM_H))))} if state == S.TACK else {},
 		"kf": _kf_name(),
 		"kf_k": _kf_phase(),
 		"sheet_pose": clampf(sheet, 0.0, 1.0) if state == S.SAILING or state == S.TACK or state == S.JIBE or state == S.AIR else (1.0 if state == S.WATERSTART else 0.0),
