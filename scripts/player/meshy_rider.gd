@@ -508,6 +508,7 @@ const CARVE_POSE := {"arm_ext": 0.88, "leg_ext": 0.84, "hip_out": 0.05, "hip_bac
 	"torso_lean": 4.0, "seat_torso": 0.0, "seat_aft": 0.0, "seat_reach": 1.0, "body_line": 0.3}
 const CARVE_ARM_MAX := 0.96     # bras le plus tendu dans la courbe avant que le corps suive la voile
 const CARVE_LEG_MAX := 0.92     # jambe la plus tendue dans la courbe (1 = droite) : genou vers 135°
+const LAY_LEG := 0.14           # racing, voile couchée : jambes encore plus fléchies (part de leur longueur)
 
 
 ## Virement : tour du mât donné par windsurfer (« tack » : from = bord de départ, k = phase 0..1,
@@ -529,9 +530,33 @@ static func tack_angle(k: float) -> float:
 static func tack_weight(k: float) -> float:
 	return smoothstep(0.0, 0.2, k) * (1.0 - smoothstep(0.8, 1.0, k))
 
-## Axe gauche du corps face au mât, pour l'angle a.
+## Jibe : le même demi-tour, mais par l'arrière du mât et face à l'étrave (« tack » avec jibe = true,
+## k = avancement du passage de la voile). Le corps tourne pendant que les pieds changent, avant que
+## la voile ne tire sur le nouveau bord.
+const JIBE_AFT := 0.02            # au milieu du passage, le bassin avance d'autant vers le mât (m)
+const JIBE_R := 0.20              # écart latéral du bassin au début et à la fin du demi-tour (m)
+const JIBE_LEG := 0.92            # extension des jambes pendant le changement de pieds (genoux fléchis)
+
+const JIBE_SPEED := 2.2           # m/s : vitesse maxi du bassin pendant un jibe
+var _jb_soft := 0.0
+var _jb_pel := Vector3.ZERO
+var _jb_pel_ok := false
+
+static func jibe_angle(k: float) -> float:
+	return PI * smoothstep(0.10, 0.72, k)
+
+static func jibe_weight(k: float) -> float:
+	return smoothstep(0.0, 0.16, k) * (1.0 - smoothstep(0.76, 1.0, k))
+
+func _turn_jibe() -> bool:
+	return bool(_tack.get("jibe", false))
+
+func _turn_angle() -> float:
+	return jibe_angle(float(_tack["k"])) if _turn_jibe() else tack_angle(float(_tack["k"]))
+
+## Axe gauche du corps pour l'angle a : face au mât au virement, face à l'étrave au jibe.
 func _tack_left(a: float) -> Vector3:
-	return Vector3(sin(a), 0.0, float(_tack["from"]) * cos(a))
+	return Vector3((-1.0 if _turn_jibe() else 1.0) * sin(a), 0.0, float(_tack["from"]) * cos(a))
 
 func _tack_mast(y: float) -> Vector3:
 	var f: Vector3 = _tack["foot"]
@@ -544,7 +569,7 @@ func _tack_step(s: float) -> void:
 		_tack_w = 0.0
 	else:
 		if _tack_on:
-			w_t = tack_weight(float(_tack["k"]))
+			w_t = jibe_weight(float(_tack["k"])) if _turn_jibe() else tack_weight(float(_tack["k"]))
 		_tack_w = move_toward(_tack_w, w_t, TACK_RATE * _sm_dt)
 	_tack_out = 1.0 if _tack_w > 0.0 else (move_toward(_tack_out, 0.0, TACK_OUT_RATE * _sm_dt) if _fall_kind == "" else 0.0)
 	# changement de bord en plein tour : la main avant devient la main arrière (pieds pareil), mais
@@ -564,6 +589,7 @@ func update_pose(p: Dictionary) -> void:
 	if _tack_on:
 		_tack = tk   # gardé ensuite : le fondu de sortie s'en sert encore
 	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
+	_lay = clampf(float(p.get("lay", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_kf = String(p.get("kf", _man))
 	_kf_k = float(p.get("kf_k", _man_k))
 	_pump = float(p.get("pump", 0.0))
@@ -701,6 +727,7 @@ var _kf_fwd := 0.0           # keyframe : buste penché vers le nez (rad)
 var _kf_lean := 0.0          # keyframe : buste penché au vent (rad), pour le calcul v2
 var _man_k := 0.0            # phase 0..1
 var _carve := 0.0            # 0..1 : courbe du jibe planant, avant le passage de la voile
+var _lay := 0.0              # 0..1 : racing jibe, voile couchée : corps bas, bras tendus
 var _wr_prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # poignet - prise, image d'avant
 var _mw := {}                # poids lissés des étapes de manœuvre
 const MW_RATE := 4.0
@@ -1172,7 +1199,7 @@ func _gaze(s: float, nose: Vector3, head_p: Vector3, chest_f: Vector3) -> Vector
 		var vp := clampf(rp.y, -HEAD_V_MAX, HEAD_V_MAX)
 		_gz = Vector2(_gz.x + vy * dt, _gz.y + vp * dt)
 		_gz_v = Vector2(vy, vp)
-	if _tack_w > 0.0 and cf.length_squared() > 1e-6:
+	if _tack_w > 0.0 and not _turn_jibe() and cf.length_squared() > 1e-6:
 		# virement : le rider regarde le mât en le contournant, donc l'arrière de la planche quand il
 		# passe devant. Angles comptés depuis le buste (depuis le nez ils sauteraient de 180 à -180).
 		cf = cf.normalized()
@@ -1404,6 +1431,9 @@ func _drive() -> void:
 	if _carve > 0.001:
 		for ck in CARVE_POSE:
 			_bp[ck] = lerpf(float(_bp.get(ck, CARVE_POSE[ck])), float(CARVE_POSE[ck]), _carve)
+		# racing : bas sur les jambes, bras tendus qui poussent la voile couchée
+		_bp["leg_ext"] = float(_bp["leg_ext"]) - LAY_LEG * _lay * _carve
+		_bp["arm_ext"] = lerpf(float(_bp["arm_ext"]), 0.97, _lay * _carve)
 	# keyframes des manœuvres (F4 > KEYFRAMES) : écarts ajoutés aux règles du corps, mélangés
 	# par les poids lissés des keyframes ; le calcul de pose fait le reste
 	_kf_fwd = 0.0
@@ -1455,7 +1485,7 @@ func _drive() -> void:
 			var fd := Vector3(-s * fv.x, 0.0, -fv.y).normalized()
 			if _tack_w > 0.0:
 				# les pieds tournent avec le corps, pointes vers le mât, un peu ouvertes
-				var tl := _tack_left(tack_angle(float(_tack["k"])))
+				var tl := _tack_left(_turn_angle())
 				var td := (tl.cross(Vector3.UP) + tl * (0.3 if (i == 0) == (s < 0.0) else -0.3)).normalized()
 				fd = _yaw_lerp(fd, td, _tack_w)
 			if _tuck_d < 0.05:
@@ -1466,7 +1496,7 @@ func _drive() -> void:
 			fdirs.append(fd)
 			fys.append(Vector3.UP)
 		# pied avant toujours devant le pied arrière (sauf au virement, où ils passent devant le mât)
-		if _man != "tack":
+		if _man != "tack" and _tack_w <= 0.0:
 			var gap := ank[1].z - ank[0].z
 			if gap < FEET_MIN_GAP:
 				var fix := (FEET_MIN_GAP - gap) * 0.5
@@ -1804,7 +1834,7 @@ func _drive() -> void:
 		# bras prennent le reste de la distance (juste après)
 		if _carve > 0.001:
 			var rh_c := _basis_lu(Vector3.UP.slerp(t_cur, 0.5).normalized(), lft)
-			var l_max := legs * lerpf(0.995, CARVE_LEG_MAX, _carve)
+			var l_max := legs * lerpf(0.995, CARVE_LEG_MAX - LAY_LEG * _lay, _carve)
 			for _i in 2:
 				for i in 2:
 					var dl_c := p_cur + rh_c * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
@@ -1963,18 +1993,24 @@ func _drive() -> void:
 	# Remplace l'assise de navigation : le bassin suit un arc autour du mât, par l'avant, debout,
 	# face au mât. L'angle ne dépend que de la phase, pas du bord : rien ne saute quand il change.
 	if _tack_w > 0.0:
-		var ta := tack_angle(float(_tack["k"]))
+		var ta := _turn_angle()
 		var tl2 := _tack_left(ta)
 		var tf := tl2.cross(Vector3.UP)
+		var jb_turn := _turn_jibe()
 		var tp := _tack_mast(0.95) - tf * TACK_R
+		if jb_turn:
+			# jibe : demi-tour derrière le mât, au-dessus des pieds qui changent, à portée du mât
+			# (le bassin reste au-dessus de ses pieds ; les bras tendus vers le mât penchent le buste)
+			var fm := (ank[0] + ank[1]) * 0.5
+			tp = Vector3(fm.x * 0.5 - tf.x * JIBE_R, tp.y, fm.z - JIBE_AFT * sin(ta))
 		var ty := INF
 		for i in 2:
 			var jh := tp + tl2 * (HIP_JOINT.x if (i == 0) == (s < 0.0) else -HIP_JOINT.x)
 			var dh := Vector2(jh.x - ank[i].x, jh.z - ank[i].z).length()
-			ty = minf(ty, ank[i].y + sqrt(maxf(pow(TACK_LEG * legs, 2.0) - dh * dh, pow(0.5 * legs, 2.0))) - HIP_JOINT.y)
+			ty = minf(ty, ank[i].y + sqrt(maxf(pow((JIBE_LEG if jb_turn else TACK_LEG) * legs, 2.0) - dh * dh, pow(0.5 * legs, 2.0))) - HIP_JOINT.y)
 		tp.y = ty
 		pelvis = pelvis.lerp(tp, _tack_w)
-		tup = tup.slerp((Vector3.UP - tf * 0.06).normalized(), _tack_w).normalized()
+		tup = tup.slerp((Vector3.UP + tf * (0.14 if jb_turn else -0.06)).normalized(), _tack_w).normalized()
 		lft = _yaw_lerp(lft, tl2, _tack_w)
 
 	# --- saut : pendu sous le wishbone -------------------------------------------------------------
@@ -2094,7 +2130,7 @@ func _drive() -> void:
 		if gk2 > 0.0:
 			var fb2 := "Right" if s > 0.0 else "Left"
 			var bb2 := "Left" if s > 0.0 else "Right"
-			var reach2 := arm * lerpf(0.985, CARVE_ARM_MAX, _carve)
+			var reach2 := arm * lerpf(0.985, lerpf(CARVE_ARM_MAX, 0.985, _lay), _carve)
 			var tn_g := (grip[0] - grip[1]).normalized()
 			var ml_g := _rp("LeftHandMiddle1").distance_to(_rp("LeftHand"))
 			# 25 déc. : l'ancienne boucle avançait le bassin seul et s'arrêtait dès qu'une jambe était
@@ -2165,6 +2201,15 @@ func _drive() -> void:
 			reach_now = true
 
 	_reach_on = reach_now
+
+	# jibe : de l'entrée à une seconde après la sortie, le bassin est borné en vitesse. Les règles du
+	# corps changent d'un coup à l'entrée, au passage de la voile et à la sortie (posture de courbe,
+	# corps détaché) : sans cela le bassin sautait de 10 à 30 cm en une à trois images.
+	_jb_soft = 1.0 if _man == "jibe" and on_board else (move_toward(_jb_soft, 0.0, _sm_dt) if on_board and _air_w <= 0.0 else 0.0)
+	if _jb_soft > 0.0 and _jb_pel_ok and _sm_dt > 0.0:
+		pelvis = _jb_pel.move_toward(pelvis, lerpf(JIBE_SPEED * 3.0, JIBE_SPEED, _jb_soft) * _sm_dt)
+	_jb_pel = pelvis
+	_jb_pel_ok = on_board
 
 	# remi 13 déc. : les mains ne quittent jamais le wishbone. Épaules exactes (même calcul que
 	# le squelette) : si une prise est hors de portée, tout le corps avance vers elle.
