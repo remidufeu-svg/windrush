@@ -60,6 +60,7 @@ const SOUNDS := {
 	"catapult": ["Catapulte", "choc", "Effets", "3d", -1.0],
 	"rock_hit": ["Choc sur un rocher", "choc", "Effets", "3d", -5.0],
 	"rock_crash": ["Crash sur un rocher", "choc", "Effets", "3d", 2.0],
+	"body_hit": ["Corps contre du dur", "choc", "Effets", "3d", 1.0],
 	"swim_loop": ["Nage", "autres", "Ambiance", "3d", -18.0],
 	"waterstart": ["Waterstart", "autres", "Effets", "3d", -3.0],
 	"breath": ["Respiration haletante", "autres", "Effets", "2d", -16.0],
