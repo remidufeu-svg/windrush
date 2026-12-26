@@ -25,7 +25,7 @@ const SPACING := 12.0       # un point d'impact par tronçon de côte de cette l
 const STEEP := 0.35         # pente du rivage : au-dessus, c'est de la roche ; en dessous, une plage
 const AHEAD := 8.0          # la vague est lue à cette distance devant la roche
 const CYCLE := 1.0          # chaque point est relu à ce rythme (s)
-const H_MAX := 12.0
+const H_MAX := 15.0
 
 var main: Node
 var _rocks: Array[Vector4] = []        # x, z, rayon à fleur d'eau, hauteur du sommet
@@ -348,10 +348,10 @@ func _foam(cam: Vector3) -> void:
 
 ## Hauteur de la gerbe (m) : proportionnelle à la vague qui frappe (26 déc., remi : « taille des écumes
 ## proportionnelle à la vague, il y en a un peu trop »). Environ 1,5 fois la hauteur creux-crête par
-## petite brise, 4 fois par tempête : près des rochers la vague est limitée par le fond, c'est la
+## petite brise, 5 fois par tempête (remi : petit vent parfait, coup de vent un peu plus gros) : près des rochers la vague est limitée par le fond, c'est la
 ## houle du large qui fait exploser l'eau.
 func _height(amp: float, waves) -> float:
-	return 2.0 * amp * lerpf(1.3, 4.0, smoothstep(0.6, 3.4, Settings.swell_m * waves.swell_boost))
+	return 2.0 * amp * lerpf(1.3, 5.15, smoothstep(0.7, 3.4, Settings.swell_m * waves.swell_boost))
 
 func _fire(e: Array, waves, cam: Vector3, t: float) -> bool:
 	var s: Array = _sites[e[1]]
