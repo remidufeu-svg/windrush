@@ -331,8 +331,8 @@ func _left_column(width: float) -> VBoxContainer:
 	v.anchor_right = 0.0
 	v.anchor_top = 0.5
 	v.anchor_bottom = 0.5
-	v.offset_left = _p(110)
-	v.offset_right = _p(110) + width
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = _p(BackArrow.MARGIN) + width
 	v.grow_vertical = Control.GROW_DIRECTION_BOTH
 	v.offset_top = -_p(300)
 	v.offset_bottom = _p(300)
@@ -433,8 +433,8 @@ func _make_races() -> Control:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = -_p(BackArrow.MARGIN)
 	v.offset_top = _p(48)
 	v.offset_bottom = -_p(48)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -447,7 +447,7 @@ func _make_races() -> Control:
 	v.add_child(_race_step2)
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var gap := _p(18)
-	var width := minf(vp.x - _p(220), _p(1500))
+	var width := minf(vp.x - _p(2.0 * BackArrow.MARGIN), _p(1500))
 	var w2 := VBoxContainer.new()
 	w2.add_theme_constant_override("separation", roundi(_p(8)))
 	w2.custom_minimum_size = Vector2(width, 0)
@@ -621,8 +621,8 @@ func _make_free() -> Control:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = -_p(BackArrow.MARGIN)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(10)))
 	root.add_child(v)
@@ -633,7 +633,7 @@ func _make_free() -> Control:
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var cols := 5
 	var gap := _p(14)
-	var tw := minf(_p(270), (vp.x - _p(220) - gap * float(cols - 1)) / float(cols))
+	var tw := minf(_p(270), (vp.x - _p(2.0 * BackArrow.MARGIN) - gap * float(cols - 1)) / float(cols))
 	var grid := GridContainer.new()
 	grid.columns = cols
 	grid.add_theme_constant_override("h_separation", roundi(gap))
@@ -804,8 +804,8 @@ func _next_button(root: Control, cb: Callable) -> Button:
 	b.label = "Suivant"
 	b.anchor_left = 1.0
 	b.anchor_right = 1.0
-	b.offset_left = -_p(550)
-	b.offset_right = -_p(110)
+	b.offset_left = -_p(BackArrow.MARGIN + 440.0)
+	b.offset_right = -_p(BackArrow.MARGIN)
 	b.offset_top = _p(928)
 	b.offset_bottom = _p(1020)
 	b.pressed.connect(cb)
@@ -847,8 +847,8 @@ func _make_maps() -> Control:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = -_p(BackArrow.MARGIN)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	root.add_child(v)
@@ -856,7 +856,7 @@ func _make_maps() -> Control:
 	v.add_child(_spacer(8))
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(440), vp.y * 0.4)
-	var cw := minf(ch * 1.15, (vp.x - _p(220) - _p(18) * (MAPS.size() - 1)) / float(MAPS.size()))
+	var cw := minf(ch * 1.15, (vp.x - _p(2.0 * BackArrow.MARGIN) - _p(18) * (MAPS.size() - 1)) / float(MAPS.size()))
 	_map_cards.clear()
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(18)))
@@ -1155,8 +1155,8 @@ func _make_settings() -> Control:
 	var v := VBoxContainer.new()
 	v.anchor_right = 0.0
 	v.anchor_bottom = 1.0
-	v.offset_left = _p(110)
-	v.offset_right = _p(110) + minf(_p(1560), vpw - _p(220))
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = _p(BackArrow.MARGIN) + minf(_p(1560), vpw - _p(2.0 * BackArrow.MARGIN))
 	v.offset_top = _p(BackArrow.CONTENT_Y)
 	v.offset_bottom = -_p(64)
 	v.add_theme_constant_override("separation", roundi(_p(12)))
