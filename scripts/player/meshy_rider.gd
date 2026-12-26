@@ -1126,7 +1126,7 @@ const AIR_SIDE := 0.2          # m : bassin au moins à cette distance au vent d
 const AIR_ARM_FWD := 0.9      # bras vers l'avant : 0 = à la verticale des épaules
 const AIR_AFT := 42.0          # ° : buste en arrière de la vraie verticale
 const AIR_FREE := Vector3(0.4, -0.9, -0.25)   # direction du bras lâché : au vent, haut, arrière (négatif : vers l'avant, main près de la hanche)
-const AIR_FREE_TURN := -95.0     # ° : main lâchée tournée autour de l'avant-bras
+const AIR_FREE_TURN := 30.0    # ° : main lâchée tournée autour de l'avant-bras
 const AIR_FREE_BEND := 0.05    # poignet un peu plié côté paume
 const AIR_FREE_OPEN := 0.7     # doigts ouverts (0 = poing, 1 = main plate)
 const AIR_TAIL := 26.0         # ° : bassin basculé, fesses rentrées
