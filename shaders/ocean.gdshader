@@ -105,11 +105,10 @@ uniform vec4 boat_box = vec4(0.0);
 uniform vec4 sh_body;        // segment pieds -> tête (x0, z0, x1, z1)
 uniform float sh_on = 0.0;   // intensité (0 : pas d'ombre)
 // ligne de départ / d'arrivée peinte sur l'eau (Race) : teinte en pointillés, pas de géométrie
-// sargasses (sargassum.gd) : petits tas d'algues dessinés dans l'eau, ils suivent la houle
+// sargasses (sargassum.gd) : amas d'algues dessinés dans l'eau, ils suivent la houle
 uniform bool weed_on = false;
-uniform vec3 weed_org = vec3(0.0, 0.0, 10.0);   // coin de la grille x, z ; côté d'une case
-uniform float weed_rmax = 4.0;
-uniform sampler2D weed_cells : filter_nearest, repeat_disable;   // un tas par case : place (r, g), rayon (b)
+uniform vec4 weed_rect = vec4(0.0, 0.0, 1.0, 1.0);   // coin x, z et taille de la carte des amas
+uniform sampler2D weed_map : filter_linear_mipmap, repeat_disable;   // épaisseur des algues
 uniform sampler2D weed_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;   // couleur, hauteur
 uniform sampler2D weed_nm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 rl_geo = vec4(0.0);    // centre x, z ; direction de la ligne x, z
@@ -1889,24 +1888,13 @@ void fragment() {
 	if (weed_on && v_dist < 900.0) {
 		vec2 dxp = dFdx(base_xz);
 		vec2 dyp = dFdy(base_xz);
-		float dens = -1.0;
-		// un tas ne déborde pas de plus d'une demi-case : quatre cases suffisent
-		ivec2 wc = ivec2(floor((p - weed_org.xy) / weed_org.z - 0.5));
-		for (int i = 0; i < 4; i++) {
-			ivec2 c = wc + ivec2(i & 1, i >> 1);
-			if (all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, textureSize(weed_cells, 0)))) {
-				vec3 k = texelFetch(weed_cells, c, 0).rgb;
-				if (k.b > 0.0) {
-					dens = max(dens, 1.0 - length(p - weed_org.xy - (vec2(c) + k.rg) * weed_org.z) / (k.b * weed_rmax));
-				}
-			}
-		}
-		if (dens > -0.35) {
+		float dens = textureGrad(weed_map, (p - weed_rect.xy) / weed_rect.zw, dxp / weed_rect.zw, dyp / weed_rect.zw).r;
+		if (dens > 0.02) {
 			vec2 wd1 = normalize(wind_dir);
 			vec2 sq = vec2(dot(p, wd1), dot(p, vec2(-wd1.y, wd1.x)));
 			float big = textureLod(smooth_tex, sq * vec2(0.05, 0.085), 0.0).r;
 			float mid = textureLod(smooth_tex, sq * vec2(0.17, 0.27) + 0.37, 0.0).r;
-			float cov = clamp(dens * 1.7 + 0.18 + (big - 0.5) * 1.6 + (mid - 0.5) * 1.8, 0.0, 1.0) * smoothstep(-0.35, 0.05, dens);
+			float cov = clamp(dens * 1.45 - 0.12 + (big - 0.5) * 0.7 + (mid - 0.5) * 1.5, 0.0, 1.0) * smoothstep(0.02, 0.3, dens);
 			if (cov > 0.01) {
 				// deux lectures tournées l'une par rapport à l'autre : le carreau ne se voit pas
 				const mat2 R = mat2(vec2(0.819, 0.574), vec2(-0.574, 0.819));

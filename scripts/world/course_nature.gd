@@ -1,13 +1,13 @@
 extends Node3D
 ## Obstacles naturels d'une manche de tournoi (remi 26 déc.) : têtes de roche, aiguilles, îlot rocheux,
-## tas de sargasses, bois flotté. Posés sur la route entre deux bouées, loin des bouées et des lignes ;
+## amas de sargasses, bois flotté. Posés sur la route entre deux bouées, loin des bouées et des lignes ;
 ## la liste change avec le lieu (Terrain.PG_BRETAGNE.MANCHES). Roche et troncs arrêtent la planche,
 ## les sargasses accrochent l'aileron et la ralentissent. On passe toujours à côté.
 ## Créé par race.gd (preload, pas de class_name) ; les IA les contournent avec detour().
 
 const BeaconRocks := preload("res://scripts/world/beacon_rocks.gd")
 const NAMES := {"tetes": "têtes de roche", "aiguilles": "aiguilles de granit", "ilot": "îlot rocheux",
-	"goemon": "tas de sargasses", "bois": "bois flotté"}
+	"goemon": "amas de sargasses", "bois": "bois flotté"}
 ## Rayon de chaque groupe (m) : ce que les IA contournent, et ce que montre la mini-carte.
 const RADIUS := {"tetes": 9.0, "aiguilles": 10.0, "ilot": 12.0, "goemon": 17.0, "bois": 9.0}
 const SCANS := ["namaqualand_boulder_04", "namaqualand_boulder_03", "namaqualand_boulder_06", "namaqualand_boulder_05"]
@@ -268,7 +268,7 @@ func _ilot(c: Vector2) -> void:
 
 # --- Sargasses et bois flotté ----------------------------------------------------------------------
 
-## Quelques petits tas espacés : dessin, touffes et frein dans sargassum.gd.
+## Un ou deux amas : dessin, touffes et frein dans sargassum.gd.
 func _goemon(c: Vector2) -> void:
 	var weed = main.get("sargasses")
 	if weed != null:

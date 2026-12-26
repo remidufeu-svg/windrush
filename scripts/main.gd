@@ -17,7 +17,7 @@ var props: Props
 var zodiacs: ZodiacFleet   # zodiacs_a : zodiacs qui planent (menu debug + patrouilles)
 var reefs: Array = Terrain.reefs()   # Vector4(x, z, rayon, profondeur du plateau) ; vide sur Dakala
 var ocean: Ocean
-var sargasses: Node3D     # petits tas d'algues flottantes (scripts/world/sargassum.gd)
+var sargasses: Node3D     # amas d'algues flottantes (scripts/world/sargassum.gd)
 var sky: SkyEnv
 var hud: Hud
 var menu: GameMenu
