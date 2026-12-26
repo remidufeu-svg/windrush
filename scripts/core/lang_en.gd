@@ -1956,7 +1956,7 @@ const D := {
 	"Eau sous la planche au planing": "Water under the board when planing",
 	"Chuintement au planing": "Planing hiss",
 	"Sifflement du foil et de l'aileron": "Foil and fin whistle",
-	"Coque qui tape sur le clapot": "Hull slapping the chop",
+	"Os qui cassent (rocher)": "Breaking bones (rock)",
 	"Appel du saut": "Jump take-off",
 	"Voile qui faseye": "Luffing sail",
 	"Claquement de voile": "Sail flap",

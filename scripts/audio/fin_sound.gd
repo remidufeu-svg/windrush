@@ -52,6 +52,7 @@ func _ready() -> void:
 		p.stream = st
 		p.bus = &"Ambiance"
 		p.unit_size = 6.0
+		p.max_db = 6.0   # plafond de Godot tout près du son : à 3 dB les pointes étaient rabotées
 		p.max_distance = 200.0
 		p.panning_strength = 0.9
 		p.attenuation_filter_cutoff_hz = 6000.0
