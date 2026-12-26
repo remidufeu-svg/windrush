@@ -19,12 +19,12 @@ const OFF_R: Array[float] = [1.5, 5.0]      # 1/s : vitesse à laquelle cet éca
 const OFF_V: Array[float] = [2.1, 2.6]      # m/s : ouverture du V
 const SG_0: Array[float] = [1.9, 0.9]       # m : largeur d'une vague
 const SG_A: Array[float] = [0.13, 0.24]    # m/s
-const H: Array[float] = [2.3, 1.35]         # m : hauteur des vagues en V
+const H: Array[float] = [1.5, 0.9]         # m : hauteur des vagues en V
 const RISE: Array[float] = [1.1, 0.35]      # s : montée le long de la coque
 const DECAY: Array[float] = [11.0, 3.4]     # s
 const LIFE: Array[float] = [23.0, 7.0]      # s
 const STEP: Array[float] = [16.0, 7.6]      # m entre deux points
-const BOW_H: Array[float] = [1.9, 0.5]      # m : bourrelet devant l'étrave
+const BOW_H: Array[float] = [1.25, 0.35]      # m : bourrelet devant l'étrave
 const BOW_S: Array[float] = [1.0, 0.3]      # échelle du croissant
 
 const SEA_ONLY := -2             # skip : la mer nue, sans aucun bateau

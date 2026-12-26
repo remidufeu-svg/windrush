@@ -47,7 +47,7 @@ const SEA_RIDE := 0.07          # m : la coque touche l'eau quand elle passe sou
 # rebond du nez : il quitte l'eau avec une vitesse de NOSE_KICK (rad/s, au hasard entre les deux) et retombe avec NOSE_G
 const NOSE_REST := 0.10         # rad : assiette quand le nez porte sur l'eau plate
 const NOSE_G := 4.6             # rad/s²
-const NOSE_KICK := Vector2(0.5, 1.2)
+const NOSE_KICK := Vector2(0.35, 0.85)
 const NOSE_PIVOT := 1.35        # m derrière le centre : la coque se cabre autour de l'arrière, qui reste dans l'eau
 
 ## Réglage à la main (tests) : multiplie la vitesse de croisière.
