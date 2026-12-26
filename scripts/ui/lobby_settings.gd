@@ -8,7 +8,7 @@ signal edited(key: String, value: Variant)
 const Proto := preload("res://scripts/net/net_proto.gd")
 const Play := preload("res://scripts/ui/play_widgets.gd")
 
-const MODES := {"free": ["FREE", "res://assets/ui/cards/free.jpg"], "race": ["RACE", "res://assets/ui/cards/race.jpg"]}
+const MODES := {"free": ["FREE RIDE", "res://assets/ui/cards/free.jpg"], "race": ["RACE", "res://assets/ui/cards/race.jpg"]}
 const FORMATS := {"classic": "RÉGATE CLASSIQUE", "downwind": "DOWNWIND SLALOM", "fig8": "FIGURE 8 SLALOM"}
 ## Weather.LEVELS jouables à plusieurs (Proto.sanitize_cfg) : de 13 à 30 nœuds.
 const LEVELS := {3: ["13", "Temps moyen"], 4: ["18", "Brise"], 5: ["24", "Forte brise"], 6: ["30", "Grand frais"]}

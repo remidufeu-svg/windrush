@@ -1301,7 +1301,7 @@ func open_launch(sig: String) -> void:
 	disc.stop()
 	_set_storm(false)
 	_set_nazare(false)
-	var title := "FREE"
+	var title := "FREE RIDE"
 	match sig:
 		"start_free":
 			# météo choisie par le joueur dans Réglages, sinon tirée au hasard

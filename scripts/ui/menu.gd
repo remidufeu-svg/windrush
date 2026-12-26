@@ -381,29 +381,29 @@ const SPORTS := [
 	["windfoil", "WINDFOIL", "Voile sur une planche de foil BABOU SKYFISH : décollez et volez au-dessus de l'eau.", "res://assets/ui/cards/sport_windfoil.jpg"],
 	["wingfoil", "WINGFOIL", "Wing à main SHOTSAIL et planche de foil BABOU SKYWING : mêmes commandes que le windfoil, plus les figures à la wing.", "res://assets/ui/cards/sport_wingfoil.jpg"],
 ]
-## Les trois modes de chaque sport : [action, titre, description, aperçu, sous-titre].
+## Phrase des trois modes de la page SOLO (remi 26 déc.) : RACE, FREESTYLE (WAVES ou TIDE BULL), FREE RIDE.
+## Puis les modes de chaque sport : [action, titre, description, aperçu, sous-titre].
 ## action : "races" (page des courses), "free" (map puis météo), "disc:wave" (manche de vagues).
 const MODE_TEXT := {
-	"races": "Des bouées, un chrono et des adversaires : visez le podium et les FINS.",
-	"free": "Aucune bouée, aucun chrono : une météo à choisir et la mer pour vous.",
-	"disc:wave": "Cinq minutes dans les vagues : sauts, figures et meilleure vague notés.",
-	"disc:tidebull": "Sauts et figures en pleine tempête.",
+	"races": "Arrive premier.",
+	"freestyle": "Marque des points avec tes sauts et tes figures.",
+	"free": "Navigue où tu veux, sans chrono.",
 }
 const SPORT_MODES := {
 	"windsurf": [
 		["races", "RACE", "Downwind Slalom, Figure 8 Slalom ou Speed en ligne droite, contre les autres planchistes.", "res://assets/ui/cards/race.jpg", "Port Gwen"],
-		["free", "FREE", "Balade libre, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/cards/free.jpg", "Port Gwen"],
+		["free", "FREE RIDE", "Balade libre, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/cards/free.jpg", "Port Gwen"],
 		["disc:wave", "WAVES", "Manche de 5 min dans les vagues : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/cards/waves.jpg", "Port Gwen"],
 		["disc:tidebull", "TIDE BULL", "TIDE BULL CHALLENGE : 4 min de tempête dans la zone des bouées géantes, sauts, figures et BULL PASS.", "res://assets/ui/cards/tidebull.jpg", "Port Gwen"],
 	],
 	"windfoil": [
 		["races", "RACE", "Foil Race : longs bords au travers, plus serrés au vent, un jibe en vol à chaque bouée.", "res://assets/ui/cards/race_foil.jpg", "Port Gwen"],
-		["free", "FREE", "Balade libre en windfoil, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/cards/free_foil.jpg", "Port Gwen"],
+		["free", "FREE RIDE", "Balade libre en windfoil, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/cards/free_foil.jpg", "Port Gwen"],
 		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en foil : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/cards/waves_foil.jpg", "Port Gwen"],
 	],
 	"wingfoil": [
 		["races", "RACE", "Foil Race en wing, contre les planchistes en windfoil : longs bords et un jibe en vol à chaque bouée.", "res://assets/ui/cards/race_wing.jpg", "Port Gwen"],
-		["free", "FREE", "Balade libre en wing, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/cards/free_wing.jpg", "Port Gwen"],
+		["free", "FREE RIDE", "Balade libre en wing, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/cards/free_wing.jpg", "Port Gwen"],
 		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en wing : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/cards/waves_wing.jpg", "Port Gwen"],
 	],
 }
