@@ -44,6 +44,7 @@ var _saved := {}
 var _s := 1.0
 var _panel_on := true
 var _dirty := false
+var _rider_key := 0          # réglages du corps déjà appliqués au planchiste (voir _sync_rider)
 # remi 22 déc. 22h30 : rien ne s'écrit sans ENREGISTRER ; retour en arrière (Ctrl+Z)
 var _undo: Array = []        # copies des réglages avant chaque changement
 var _cur: Array = []         # réglages au repos (avant le geste en cours)
@@ -96,6 +97,8 @@ func open() -> void:
 	active = true
 	_base = Tuning.snapshot()
 	_base_key = Tuning.snap_key(_base)
+	_rider_key = Tuning.rider_key()
+	_rig_refresh_t = 0.0
 	_cur = _base
 	_cur_stale = false
 	_undo.clear()
@@ -154,9 +157,7 @@ func close(force := false) -> void:
 	camera.set("mode", _saved["mode"])
 	camera.h_offset = _saved["h_offset"]
 	camera.fov = _saved["fov"]
-	var r := _rider()
-	if r != null and r.has_method("tune_refresh"):
-		r.call("tune_refresh")
+	_sync_rider()
 	Input.mouse_mode = _saved["mouse"]
 	for c in get_children():
 		c.queue_free()
@@ -472,7 +473,7 @@ func _set_tab(t: String) -> void:
 				_init_orbit_sail()
 			elif t == "board":
 				_init_orbit_board()
-	_refresh_rider()
+	_sync_rider()
 	_fill()
 
 
@@ -1031,11 +1032,27 @@ func _changed() -> void:
 	_cur_stale = true
 	_dirty = true
 	_update_undo_btn()
+	# caméra : le planchiste n'est pas recalculé. En pause la pose repartait sans ses lissages : il
+	# bougeait de plusieurs cm à chaque curseur, et les autres vues le montraient déplacé.
+	if _tab == "cam":
+		return
+	_rider_key = 0   # corps modifié : RETOUR devra le recalculer
 	if _tab == "sail" or _is_wing() or (_tab == "rider" and _rsub == "corps"):
 		# wingfoil : la pose du rider est recalculée par wing_mode (tune_refresh_rig)
 		# CORPS : le départ des bouts de harnais se voit tout de suite, jeu en pause
 		_rig_refresh_t = 0.8
 	_refresh_rider()
+
+
+## Recalcule le planchiste seulement si un réglage autre que la caméra a changé depuis la dernière fois.
+func _sync_rider() -> void:
+	var k := Tuning.rider_key()
+	if k != _rider_key:
+		_rider_key = k
+		_rig_refresh_t = 0.8
+		_refresh_rider()
+	elif _overlay:
+		_overlay.queue_redraw()
 
 
 func _refresh_rider() -> void:
@@ -1072,8 +1089,7 @@ func _after_restore(msg: String) -> void:
 	_cur_stale = false
 	_chg_ms = 0
 	_sync_dirty()
-	_rig_refresh_t = 0.8
-	_refresh_rider()
+	_sync_rider()
 	_fill()
 	_update_undo_btn()
 	_msg(msg)

@@ -651,10 +651,9 @@ func _energy_process(delta: float) -> void:
 
 ## Énergie à droite de la jauge de tension : 10 segments en parallélogrammes, blancs ;
 ## la touche de pompage pulse dans l'aide d'action (_draw_prompt), une seule fois à l'écran.
-## Alerte catapulte (remi 13 déc., refaite : on ne la voyait pas). Gros « CHOQUEZ » rouge
+## Alerte catapulte (remi 13 déc.). « CHOQUEZ » rouge et sa jauge (allégé le 26 déc.),
 ## ancré au wishbone, un peu au vent, qui tremble. Pré-alerte dès qu'on est surtoilé, bordé,
 ## dans une rafale ; puis plein rouge, plus gros et plus secoué quand la catapulte se prépare.
-## Barre en parallélogrammes sous le mot = temps restant avant la catapulte.
 var _cata_a := 0.0
 var _cata_v := 0.0
 const CATA_RED := Color(0.88, 0.33, 0.29)  # rouge (remi), saturation réduite le 13 déc. au soir
@@ -689,7 +688,7 @@ func _draw_cata(vp: Vector2) -> void:
 	# tremblement fort et nerveux, de plus en plus violent jusqu'à la catapulte
 	var amp := _p(0.8 + 2.4 * hot)   # remi 13 déc. soir : tremble moins
 	var shake := Vector2(sin(_time * 57.0) + 0.55 * sin(_time * 91.0 + 1.3), cos(_time * 63.0) + 0.5 * sin(_time * 103.0)) * amp
-	var sz := lerpf(24.0, 31.0, k)
+	var sz := lerpf(15.0, 20.0, k)   # remi 26 déc. : mot plus petit (avant 24 -> 31)
 	var red := CATA_RED
 	var blink := 0.5 + 0.5 * sin(_time * lerpf(9.0, 24.0, k))
 	var col := Color(red.lerp(Color(1, 1, 1), 0.28 * blink * k), a * (0.82 + 0.18 * blink))
@@ -698,32 +697,22 @@ func _draw_cata(vp: Vector2) -> void:
 	var m := _p(70)
 	c.x = clampf(c.x, m, vp.x - m)
 	c.y = clampf(c.y, _p(90), vp.y - _p(200))
-	# fond : bande sombre en parallélogramme derrière le mot (lisible sur l'écume et la voile)
-	var hw := _p(sz * 2.05)
-	var hh := _p(sz * 0.62)
-	var by := c.y - _p(sz * 0.36)
-	# remi 13 déc. soir : ni bande sombre ni contour (pas d'ombre portée)
-	# filet rouge vers le wishbone (on comprend que c'est la voile qui va partir)
-	var anchor := _cata_pos + shake * 0.3
-	# remi 17 déc. : plus de trait rouge entre le mot et le wishbone
-	draw_colored_polygon(PackedVector2Array([anchor + Vector2(0, -_p(5)), anchor + Vector2(_p(5), 0), anchor + Vector2(0, _p(5)), anchor + Vector2(-_p(5), 0)]), Color(red, a))
+	# remi 26 déc. : le mot et sa jauge. Plus de losange rouge au wishbone ni de « surtoilé » dessous.
 	_t_flat(c, "CHOQUEZ", sz, col, true)
-	# barre de compte à rebours sous le mot : se remplit jusqu'à la catapulte
+	# jauge sous le mot, à sa taille : se remplit jusqu'à la catapulte
 	var n := 10
-	var gap := _p(3)
-	var bw := hw * 1.6
+	var gap := _p(2)
+	var bw := _p(sz * 3.3)
 	var sw := (bw - gap * (n - 1)) / n
-	var bh := _p(8)
-	var bsk := _p(3)
+	var bh := _p(5)
+	var bsk := _p(2)
 	var x0 := c.x - bw * 0.5
-	var y1 := by + hh + _p(12)
+	var y1 := c.y + _p(sz * 0.26 + 8.0)
 	for i in n:
 		var sx0 := x0 + (sw + gap) * i
 		var box := PackedVector2Array([Vector2(sx0 + bsk, y1 - bh), Vector2(sx0 + sw + bsk, y1 - bh), Vector2(sx0 + sw - bsk, y1), Vector2(sx0 - bsk, y1)])
 		var on := k * n - i >= 0.5
 		draw_colored_polygon(box, Color(red, 0.9 * a) if on else Color(1, 1, 1, 0.18 * a))
-	if pre > 0.0 and k < 0.05:
-		_t_flat(Vector2(c.x, y1 + _p(18)), "surtoilé", 13, Color(WHITE, 0.8 * a), false)
 
 func _draw_energy(vp: Vector2) -> void:
 	var e = _d.get("energy", {})

@@ -6,7 +6,7 @@ extends Node
 ## (écran partagé) : une couche reste chargée si une seule caméra en a besoin.
 ## Les noeuds cachés par les options (veg_*, rocks_coast) restent gérés par terrain.gd.
 
-const GROUPS := ["Pins", "Feuillus", "Masses", "Ajoncs", "Oyats", "Branchages", "Rochers", "Chaos"]
+const GROUPS := ["Pins", "Feuillus", "Masses", "Ajoncs", "Oyats", "Branchages", "Rochers", "Chaos", "Fourres"]
 const PAD := 60.0          # marge de base (m), ajoutée à la marge de fondu de chaque couche
 # (une couche ne doit être retirée/ajoutée qu'une fois son fondu terminé, sinon c'est un pop)
 const STEP := 0.25         # s entre deux passes

@@ -185,11 +185,13 @@ const SAIL_PARAMS := [
 	["rake_min", "Rake mini (vers l'avant)", -60.0, 0.0, 0.5, "°"],
 	["rake_max", "Rake maxi (vers l'arrière)", 0.0, 60.0, 0.5, "°"],
 	["rake_air", "En plus en saut", -20.0, 40.0, 0.5, "°"],
+	["air_hand_h", "Main lâchée en saut : hauteur mini", 0.5, 15.0, 0.1, "m"],
 	["__", "Ouverture (angle du wishbone)", 0, 0, 0, ""],
 	["open_planing", "Ouverture gardée au planing bordé", 0.1, 1.5, 0.01, "x"],
 	["open_speed", "Ouverture gardée à pleine vitesse", 0.1, 1.5, 0.01, "x"],
 	["open_min", "Ouverture mini", 0.0, 40.0, 0.5, "°"],
 	["open_max", "Ouverture maxi", 10.0, 180.0, 0.5, "°"],
+	["air_open", "Ouverture mini en saut", 0.0, 90.0, 0.5, "°"],
 	["open_smooth", "Rapidité de l'écoute", 0.3, 15.0, 0.1, ""],
 	["pump_pull", "Bordé en plus au pompage (tirer)", 0.0, 60.0, 0.5, "°"],
 	["pump_release", "Choqué en plus au pompage (relâcher)", 0.0, 60.0, 0.5, "°"],
@@ -225,10 +227,12 @@ const SAIL_DEFAULTS := {
 	"rake_min": -14.32,
 	"rake_max": 17.19,
 	"rake_air": 18.33,
+	"air_hand_h": 2.2,
 	"open_planing": 0.55,
 	"open_speed": 0.45,
 	"open_min": 2.86,
 	"open_max": 100.27,
+	"air_open": 38.0,
 	"open_smooth": 3.0,
 	"pump_pull": 11.46,
 	"pump_release": 24.06,
@@ -1185,6 +1189,12 @@ static func restore(snap: Array) -> void:
 		d.clear()
 		d.merge((snap[i] as Dictionary).duplicate(true))
 	revision += 1
+
+
+## Empreinte de tout ce qui n'est pas la caméra (corps, voile, wing, équipement).
+static func rider_key() -> int:
+	ensure()
+	return snap_key([sail, wing, sail_pose, body, body_g, pose, kf, gear, w_body, w_body_g, w_pose])
 
 
 static func snap_key(snap: Array) -> int:
