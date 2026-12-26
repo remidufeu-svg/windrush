@@ -18,6 +18,9 @@ const PHARE_ROUGE := Vector2(1713.6, -598.4)
 const PHARE_CARRE := Vector2(-1700.0, -544.0)
 const PHARE_DAMIER := Vector2(108.8, -680.0)
 
+func noms() -> Array:
+	return NOMS
+
 func _wind() -> Vector2:
 	return -Settings.wind_to_dir()
 

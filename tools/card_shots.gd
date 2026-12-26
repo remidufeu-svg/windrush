@@ -5,7 +5,7 @@ extends Node
 ## Option « dev=/dossier » : reste ouvert, relit et exécute <dossier>/cmd.gd à chaque création de <dossier>/go.
 ## Les images brutes sont ensuite accordées entre elles par tools/card_grade.py.
 
-const LIST := "res://tools/card_shots_list.gd"
+var _liste := "res://tools/card_shots_list.gd"      # option « liste=res://... » : une autre série de plans
 
 ## Commandes simulées d'un planchiste (joueur ou IA) : écoute réglée toute seule, saut à la demande.
 class Pad extends AiPilot:
@@ -45,6 +45,8 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("dev="):
 			_dev = a.substr(4)
+		elif a.begins_with("liste="):
+			_liste = a.substr(6)
 		elif a.begins_with("sortie="):
 			out = a.substr(7)
 	if out == "":
@@ -109,13 +111,13 @@ func _process(_d: float) -> void:
 			OS.delay_msec(100)
 
 func _all() -> void:
-	var l = load(LIST).new()
+	var l = load(_liste).new()
 	var want: Array = []
 	for a in OS.get_cmdline_user_args():
 		if l.has_method(a):
 			want.append(a)
 	if want.is_empty():
-		want = l.NOMS
+		want = l.noms()
 	for n in want:
 		await l.call(n, self)
 

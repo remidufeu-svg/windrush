@@ -1,6 +1,6 @@
 extends Control
 ## SURF SHOP : page boutique plein écran (maquette de remi, 18 déc.). Une page à part de CUSTOM.
-## Onglets par type de support, SÉLECTION (jusqu'à 3 cartes en gros plan, jamais verrouillées), grille de cartes qui défile.
+## Onglets par type de support, SÉLECTION (jusqu'à 3 photos en jeu, jamais verrouillées), grille de cartes qui défile.
 ## Chaque carte : objet détouré qui peut dépasser en haut, stats à gauche, nom et prix sur un dégradé
 ## (pas de plaque). ÉQUIPER pour ce qu'on possède, ACHETER en deux clics (CONFIRMER), cadenas + NIV. X
 ## quand le niveau manque, message quand les FINS manquent. Niveau et FINS : bloc de l'accueil.
@@ -39,8 +39,8 @@ const TABS := [TAB_ALL, "WINDSURF", "WINDFOIL", "WINGFOIL"]
 const ALL_SPORTS := "TOUS SPORTS"
 ## Ordre des articles dans un onglet.
 const ORDER := ["board", "sail", "wing", "foil", "fin", "boom", "acc", "sticker"]
-## Gros plans de la SÉLECTION, un angle différent par objet : tools/shop_closeups.gd.
-const CLOSE_DIR := "res://assets/ui/shop/gros/"
+## Photos de la SÉLECTION, l'article en action dans le jeu : tools/shop_shots_list.gd.
+const ACTION_DIR := "res://assets/ui/shop/action/"
 
 # Mise en page en pixels de conception (1920 x 1080), mise à l'échelle au dessin.
 const DW := 1920.0
@@ -62,7 +62,7 @@ const FEAT_PLATE := 76.0
 ## SÉLECTION : une grande carte (2 colonnes de la grille) + 2 cartes normales, sur la même rangée de 4 colonnes
 const TAB_H := 46.0
 const CAT_GAP := 68.0
-const CAT_ART := 214.0
+const CAT_ART := 256.0
 const CAT_PLATE := 68.0
 const CAT_ROW_GAP := 84.0
 
@@ -170,7 +170,7 @@ func refresh() -> void:
 # --- Données -------------------------------------------------------------------
 
 ## Les objets de la SÉLECTION du support affiché : jamais verrouillés par le niveau, de préférence pas encore
-## possédés, tournent chaque jour. Du matériel phare seulement (il a un gros plan).
+## possédés, tournent chaque jour. Du matériel phare seulement (il a une photo).
 func _featured() -> Array:
 	var open: Array = []
 	var mine: Array = []
@@ -491,9 +491,59 @@ func _txt(f: Font, pos: Vector2, s: String, size: float, color: Color, align: in
 	return UITheme.text_mid(self, f, _pt(pos), s, maxi(int(round(size * _sc)), 6), color, align)
 
 
-## Objets rendus en image large (pas des planches ni des voiles verticales).
-func _flat(id: String) -> bool:
-	return id.begins_with("boom_") or id.begins_with("fin_") or id.begins_with("foil_") or id.begins_with("wfoil_") or id.begins_with("wing_") or id.begins_with("acc_")
+## Cadrage du produit par famille : hauteur et largeur maxi (parts de la zone d'image et de la carte), centre
+## (parts de la carte et de la zone d'image), inclinaison. Plus de 1 en hauteur : il dépasse en haut.
+const FIT := {
+	"board_": [1.26, 0.6, 0.69, 0.36, 12.0],
+	"wboard_": [1.26, 0.6, 0.69, 0.36, 12.0],
+	"sail_": [1.26, 0.6, 0.70, 0.37, -5.0],
+	"wing_": [0.86, 1.0, 0.56, 0.38, -7.0],
+	"foil_": [1.12, 0.7, 0.64, 0.46, 0.0],
+	"wfoil_": [1.12, 0.72, 0.63, 0.46, 0.0],
+	"fin_": [1.14, 0.6, 0.64, 0.46, 0.0],
+	"boom_": [0.9, 0.94, 0.51, 0.55, 12.0],
+	"acc_vest": [1.12, 0.7, 0.63, 0.46, 4.0],
+	"acc_glasses": [1.6, 1.0, 0.52, 0.5, -10.0],
+	"acc_": [1.06, 0.78, 0.62, 0.48, -4.0],
+}
+
+
+func _draw_product(tex: Texture2D, id: String, r: Rect2, art: float) -> void:
+	var f: Array = []
+	for pre: String in FIT:
+		if id.begins_with(pre):
+			f = FIT[pre]
+			break
+	var ts := tex.get_size()
+	var rot := deg_to_rad(float(f[4]))
+	# encombrement une fois penché
+	var bw := ts.x * absf(cos(rot)) + ts.y * absf(sin(rot))
+	var bh := ts.y * absf(cos(rot)) + ts.x * absf(sin(rot))
+	var s := minf(art * float(f[0]) / bh, r.size.x * float(f[1]) / bw)
+	var c := r.position + Vector2(r.size.x * float(f[2]), art * float(f[3]))
+	draw_set_transform_matrix(Transform2D(rot, Vector2(_sc, _sc), 0.0, _pt(c)))
+	draw_texture_rect(tex, Rect2(ts * s * -0.5, ts * s), false)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+## Lueur claire derrière le produit : les pièces sombres se détachent du bleu.
+var _glow: GradientTexture2D
+
+func _draw_glow(pr: Rect2, k: float, locked: bool) -> void:
+	if _glow == null:
+		_glow = GradientTexture2D.new()
+		_glow.fill = GradientTexture2D.FILL_RADIAL
+		_glow.fill_from = Vector2(0.64, 0.4)
+		_glow.fill_to = Vector2(1.16, 0.4)
+		_glow.gradient = Gradient.new()
+		_glow.gradient.set_color(0, ShopStyle.CARD_GLOW)
+		_glow.gradient.set_color(1, Color(ShopStyle.CARD_GLOW, 0.0))
+		_glow.gradient.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+	var pts := ShopStyle.para(pr, k)
+	var uvs := PackedVector2Array()
+	for p in pts:
+		uvs.append((p - pr.position) / pr.size)
+	draw_polygon(pts, PackedColorArray([Color(1, 1, 1, 0.35 if locked else 1.0)]), uvs, _glow)
 
 
 func _tex_of(id: String, locked: bool) -> Texture2D:
@@ -514,30 +564,30 @@ func _tex_of(id: String, locked: bool) -> Texture2D:
 	return t
 
 
-func _closeup(id: String) -> Texture2D:
-	var path := CLOSE_DIR + id + ".webp"
+func _photo(id: String) -> Texture2D:
+	var path := ACTION_DIR + id + ".webp"
 	if not _tex.has(path):
 		_tex[path] = load(path) as Texture2D if ResourceLoader.exists(path) else null
 	return _tex[path]
 
 
-## Gros plan découpé à la forme de la carte : rien ne dépasse. Carte étroite : la partie droite de l'image, où est le sujet.
-func _draw_closeup(t: Texture2D, pr: Rect2, k: float, wide: bool, tint: Color) -> void:
+## Photo découpée à la forme de la carte : rien ne dépasse. Carte étroite : la partie droite de l'image, où est le sujet.
+func _draw_photo(t: Texture2D, pr: Rect2, k: float, wide: bool, tint: Color) -> void:
 	var pts := ShopStyle.para(pr, k)
 	var ta := float(t.get_width()) / float(t.get_height())
 	var ca := pr.size.x / pr.size.y
 	var su := minf(1.0, ca / ta)
 	var sv := minf(1.0, ta / ca)
-	var u0 := (1.0 - su) * (1.0 if wide else 0.86)
+	var u0 := (1.0 - su) * (1.0 if wide else 0.76)
 	var uvs := PackedVector2Array()
 	for p in pts:
 		var q := (p - pr.position) / pr.size
 		uvs.append(Vector2(u0 + q.x * su, (1.0 - sv) * 0.5 + q.y * sv))
 	draw_polygon(pts, PackedColorArray([Color.WHITE]), uvs, t)
-	# voile du côté gauche, dans la couleur de la carte : support, description et notes restent lisibles
-	var a := Color(tint.darkened(0.45), 0.86 if wide else 0.72)
+	# voile bleu nuit du côté gauche : support, description et notes restent lisibles
+	var a := Color(tint, 0.74 if wide else 0.68)
 	var b := Color(a, 0.0)
-	var m := 0.56 if wide else 0.6
+	var m := 0.5
 	draw_polygon(PackedVector2Array([pts[0], pts[0].lerp(pts[1], m), pts[3].lerp(pts[2], m), pts[3]]), PackedColorArray([a, b, b, a]))
 
 
@@ -604,7 +654,8 @@ func _sport_label(tag: String, p: Vector2, px: float, ico: float, col: Color) ->
 	for t: Texture2D in _sport_icons(tag):
 		draw_texture_rect(t, _pr(Rect2(x, p.y - ico * 0.5, ico, ico)), false, col)
 		x += ico + 6.0
-	_txt(UITheme.font_num(), Vector2(x + 2.0, p.y), tr(tag).to_upper(), px, col)
+	if tag != ALL_SPORTS:   # les trois pictos suffisent
+		_txt(UITheme.font_num(), Vector2(x + 2.0, p.y), tr(tag).to_upper(), px, col)
 
 
 func _draw_card(i: int) -> void:
@@ -618,7 +669,7 @@ func _draw_card(i: int) -> void:
 	var art := FEAT_ART if feat else CAT_ART
 	var plate := FEAT_PLATE if feat else CAT_PLATE
 	var k := (22.0 if feat else 12.0)
-	var cols: Array = ShopStyle.card_colors(id)
+	var cols: Array = ShopStyle.CARD_BLUE
 	var c1: Color = cols[0]
 	var c2: Color = cols[1]
 	if locked:
@@ -627,67 +678,26 @@ func _draw_card(i: int) -> void:
 	var pr := _pr(r)
 	ShopStyle.draw_card(self, pr, k * _sc, c1, c2, 0.0, false)
 	var wide := feat and bool(c.wide)
-	var gros: Texture2D = _closeup(id) if feat else null
-	if gros != null:
-		_draw_closeup(gros, pr, k * _sc, wide, c1)
+	var photo: Texture2D = _photo(id) if feat else null
+	if photo != null:
+		_draw_photo(photo, pr, k * _sc, wide, c2)
 	if wide:
 		var df := UITheme.font_num()
 		df.draw_multiline_string(get_canvas_item(), _pt(Vector2(r.position.x + 36.0, r.position.y + 94.0)),
 			tr(str(it.desc)), HORIZONTAL_ALIGNMENT_LEFT, 330.0 * _sc, maxi(int(21.0 * _sc), 6), -1, Color(1, 1, 1, 0.86))
-	# objet détouré : peut dépasser en haut, le bas est coupé sous le dégradé du nom
-	var is_sail := id.begins_with("sail")
+	# produit : grand, cadré par famille (FIT), jamais sous le nom, les notes ni l'état
 	var tex := _tex_of(id, locked)
-	if gros != null:
+	if photo == null:
+		_draw_glow(pr, k * _sc, locked)
+	if photo != null:
 		pass
-	elif tex != null and _flat(id):
-		# ailes de foil, wings, casque, gilet : rendu large, entier dans la carte, légèrement penché
-		var ftw := float(tex.get_width())
-		var fth := float(tex.get_height())
-		var fmaxw := r.size.x * (0.55 if (feat and bool(c.first)) else 0.84)
-		var fmaxh := (r.size.y - 70.0) if feat else art - 4.0
-		var fs := minf(fmaxw / ftw, fmaxh / fth)
-		var fcx := r.position.x + r.size.x * ((0.72 if bool(c.first) else 0.58) if feat else 0.56)
-		var fcy := r.position.y + (r.size.y * 0.46 if feat else art * 0.5 + 4.0)
-		var frot := -6.0
-		if id.begins_with("acc_"):   # à droite du nom du support
-			fcx = r.position.x + r.size.x * 0.665
-		if id.begins_with("boom_"):   # long : penché vers le bas à droite, sous le picto du sport
-			fs *= 0.9
-			fcx = r.position.x + r.size.x * (0.7 if (feat and bool(c.first)) else 0.5)
-			frot = 9.0
-		elif id.begins_with("fin_") and feat and not bool(c.first):
-			fcx = r.position.x + r.size.x * 0.66   # à droite de l'étiquette de famille
-		var fbase := Transform2D(0.0, Vector2(_sc, _sc), 0.0, _off + Vector2(0.0, -_yo * _sc))
-		draw_set_transform_matrix(fbase * Transform2D(deg_to_rad(frot), Vector2(fcx, fcy)))
-		draw_texture_rect(tex, Rect2(-ftw * fs * 0.5, -fth * fs * 0.5, ftw * fs, fth * fs), false)
-		draw_set_transform_matrix(Transform2D.IDENTITY)
 	elif tex != null:
-		var cb := r.end.y                              # bas de la carte
-		var cx := r.position.x + r.size.x * ((0.72 if bool(c.first) else 0.66) if feat else 0.69)
-		# SÉLECTION : l'objet reste entièrement dans la carte (image de fond, rien ne dépasse en haut)
-		var p_h := (r.size.y - 34.0) if feat else CAT_ART * (1.42 if is_sail else 1.4)
-		var f := 0.84 if is_sail else 0.62
-		var by := (cb - 18.0) if is_sail else (cb if feat else r.position.y + art + 36.0)
-		var rot := deg_to_rad(-7.0 if (feat or is_sail) else -9.0)
-		var full_h := p_h / f
-		var tw := float(tex.get_width())
-		var th := float(tex.get_height())
-		var full_w := full_h * tw / th
-		var top := by - p_h
-		var lift := 0.5 * full_w * absf(sin(rot))       # le coin bas du côté qui descend reste dans la carte
-		var hv := cb - lift - top
-		var q := minf(1.0, hv / full_h)
-		var base := Transform2D(0.0, Vector2(_sc, _sc), 0.0, _off + Vector2(0.0, -_yo * _sc))
-		var xf := base * Transform2D(rot, Vector2(cx, cb - lift))
-		draw_set_transform_matrix(xf)
-		draw_texture_rect_region(tex, Rect2(-full_w * 0.5, -hv, full_w, hv), Rect2(0.0, 0.0, tw, th * q))
-		draw_set_transform_matrix(Transform2D.IDENTITY)
+		_draw_product(tex, id, r, art)
 	elif ShopArt.has_art(it):
 		# objets sans rendu 3D : visuel dessiné, entièrement dans la carte
-		var ah := (r.size.y - 60.0) if feat else art * 0.95
-		var ac := Vector2(r.position.x + r.size.x * (0.72 if (feat and bool(c.first)) else 0.68), r.position.y + (r.size.y * 0.46 if feat else art * 0.5 + 6.0))
-		ShopArt.draw(self, it, ac, ah, Transform2D(0.0, Vector2(_sc, _sc), 0.0, _off + Vector2(0.0, -_yo * _sc)), locked)
-	ShopStyle.draw_card_fade(self, pr, k * _sc, 0.42 if feat else 0.34)
+		ShopArt.draw(self, it, r.position + Vector2(r.size.x * 0.68, art * 0.5 + 6.0), art * 0.95,
+			Transform2D(0.0, Vector2(_sc, _sc), 0.0, _off + Vector2(0.0, -_yo * _sc)), locked)
+	ShopStyle.draw_card_fade(self, pr, k * _sc, 0.42 if feat else 0.36)
 	_sport_label(_sport_tag(id), r.position + (Vector2(48.0, 38.0) if feat else Vector2(34.0, 26.0)), 23.0 if feat else 19.0,
 		30.0 if feat else 24.0, ShopStyle.TEXT_LOCKED if locked else Color.WHITE)
 	# stats à gauche
