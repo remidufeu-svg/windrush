@@ -251,6 +251,7 @@ static func equip(id: String) -> bool:
 			if str(k) == "board_model":
 				st.call("set_value", "board_l", 0.0)   # volume habituel du nouveau modèle
 			st.call("set_value", k, it.set[k])
+		load("res://scripts/core/mode_gear.gd").call("prefer", str(k), str(it.set[k]))   # load : ModeGear lit déjà la boutique
 	bus().changed.emit()
 	return true
 
@@ -304,6 +305,8 @@ static func fix_selection() -> void:
 	if st == null:
 		return
 	for key in ["board_model", "sail_model", "boom_model"]:
+		if key == "board_model" and str(st.get(key)) == "foil" and str(st.get("q").get("foil_keep", "")) != "":
+			continue   # planche de windfoil prêtée le temps du mode
 		if not model_owned(key, str(st.get(key))):
 			var list := owned_models(key)
 			if not list.is_empty():

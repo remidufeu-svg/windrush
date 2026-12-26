@@ -29,6 +29,7 @@ var post_mat: ShaderMaterial
 var photo: PhotoMode
 var _photo_from_pause := false
 var _studio_after_photo := false   # Ctrl+K depuis le mode photo : on rouvre le Studio Mode (vidéo) à sa fermeture
+const ModeGear := preload("res://scripts/core/mode_gear.gd")
 const TuneModeScript := preload("res://scripts/player/tune_mode.gd")
 ## Vagues qui percutent les rochers : gerbes + écume (14 déc.)
 const RockSurfScript := preload("res://scripts/world/rock_surf.gd")
@@ -890,6 +891,9 @@ func start_tutorial() -> void:
 	weather.min_level = TUTO_LEVEL
 	weather._next_drift = 1e9
 	var kts := float(Weather.LEVELS[TUTO_LEVEL].kts)
+	ModeGear.apply("free", kts, 0.0)
+	ModeGear.leave()
+	player.apply_gear()
 	var want := AiGear.ideal_m2(70.0, kts)
 	var sail: float = Settings.SailSizes.nearest(Settings.sail_model, want, AiGear.SIZES)
 	player.area = sail
@@ -1309,6 +1313,7 @@ func _to_menu_now() -> void:
 		bilan.begin()   # la session suivante repart de zéro
 	split.stop()
 	_foil_restore()
+	ModeGear.leave()
 	if victory != null:
 		victory.stop()
 	var page := _quit_page()
@@ -1437,6 +1442,9 @@ func open_launch(sig: String) -> void:
 			title = "WINDFOIL  ·  " + title
 	else:
 		_foil_restore()
+	# planche, voile, aileron ou foil du mode, pour le vent réglé plus haut
+	ModeGear.apply(ModeGear.mode_of(sig, _sport(), menu.race_format), Settings.wind_kts, _launch_sail)
+	player.apply_gear()
 	paused = false
 	_open_setup()
 	_setup_from = "launch"
@@ -1465,6 +1473,7 @@ func _run_launch() -> void:
 ## Retour au menu sans lancer : on remet la mer et la météo du joueur.
 func _launch_cancel() -> void:
 	_launch = ""
+	ModeGear.leave()
 	_race_sky_end()
 	_foil_restore()
 	weather.storm = 0.0
@@ -1768,6 +1777,8 @@ func _setup_beach(on: bool) -> void:
 	_setup_on_beach = on and home != null
 
 func _close_setup() -> void:
+	if _setup_from != "menu":
+		ModeGear.remember()
 	setup_panel.visible = false
 	_setup_beach(false)
 	camera.h_offset = 0.0

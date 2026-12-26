@@ -5088,6 +5088,9 @@ func sfx_data() -> Dictionary:
 		"in_air": state == S.AIR,
 		"on_water": on_water,
 		"foil": foil_fly if foil else 0.0,
+		"foil_rise": maxf(pos.y - water_h, 0.0) / maxf(foil_mast, 0.1),
+		"foil_load": foil_lift,
+		"foil_vent": _foil_vent,
 	}
 
 

@@ -8,8 +8,9 @@ extends Node3D
 ## - L'incidence suit l'appui de la voile et le clapot : plus l'aileron force, plus il vibre.
 ## - Trop d'incidence et l'écoulement décroche (spin out) : la vibration disparaît, il reste un gargouillis.
 ##
-## Chaque filtre est une petite boucle de bruit déjà filtré (fin_*.ogg, fabriquées par sons/fabrique.py) dont on ne règle
-## que le volume et la hauteur : sept lecteurs, aucun calcul par échantillon.
+## Chaque filtre est une petite boucle de bruit déjà filtré (fin_*.ogg, fabriquées par sons/fabrique.py) : huit lecteurs,
+## aucun calcul par échantillon. Leur hauteur est fixe (remi : un son qui se « pitche », c'est horrible) : quand on
+## accélère, on passe d'une boucle à l'autre par le volume, et seul un tremblement de quelques pour cent reste.
 
 const DIR := "res://assets/sounds/"
 const MODES := [58.0, 141.0, 232.0, 368.0]   # Hz, vibration de la lame (flexion puis torsion)
@@ -19,10 +20,10 @@ const LOOSE := 0.45                          # souplesse : ce que le clapot fait
 const MODE_Q := 12.0
 ## Niveau de chaque bruit filtré avant sa mise à niveau commune (aileron.json, écrit par fabrique.py).
 const LEVEL := {"fin_mode1": 0.0886, "fin_mode2": 0.1381, "fin_mode3": 0.1869, "fin_mode4": 0.2346,
-	"fin_wake": 1.2664, "fin_edge": 1.3367, "fin_stall": 0.7728}
-const WAKE_HZ := 500.0
-const EDGE_HZ := 1300.0
-const STALL_HZ := 230.0
+	"fin_wake": 1.2664, "fin_wake_hi": 1.2664, "fin_edge": 1.3367, "fin_stall": 0.7728}
+## Hauteur de lecture fixe des bruits d'eau : sillage grave à petite vitesse, clair à grande vitesse.
+const PITCH := {"fin_wake": 0.9, "fin_wake_hi": 2.1, "fin_edge": 1.1, "fin_stall": 1.0}
+const TREMBLE := 0.03                        # la hauteur ne bouge jamais plus que ça
 
 ## Niveau général (dB).
 var gain_db := 0.0
@@ -43,7 +44,7 @@ var _on := false
 
 func _ready() -> void:
 	for n: String in LEVEL:
-		var st := load(DIR + n + ".ogg") as AudioStreamOggVorbis
+		var st := load(DIR + n.trim_suffix("_hi") + ".ogg") as AudioStreamOggVorbis
 		if st == null:
 			continue
 		st.loop = true
@@ -99,15 +100,16 @@ func tick(dt: float, pos: Vector3, speed: float, side: float, gust: float, slip:
 	for i in MODES.size():
 		var f: float = MODES[i]
 		var lock := exp(-pow((fs - f) / (0.24 * f), 2.0))
-		var hz := (f + (fs - f) * 0.6 * lock) * (1.0 + 0.03 * _wob + 0.05 * chop * LOOSE + 0.05 * (_inc - 0.4))
 		var amp := (0.10 / (1.0 + 0.5 * i) + lock) * (0.45 + 0.9 * _inc) * (1.0 + LOOSE * (0.55 * chop + 0.6 * _wob))
-		_level("fin_mode%d" % (i + 1), maxf(0.0, amp) * pw * at * HUM * sqrt(MODE_Q) * 2.9 / sqrt(f / 140.0), hz / f, dt)
+		_level("fin_mode%d" % (i + 1), maxf(0.0, amp) * pw * at * HUM * sqrt(MODE_Q) * 2.9 / sqrt(f / 140.0),
+			1.0 + clampf(0.015 * _wob + 0.012 * chop, -TREMBLE, TREMBLE), dt)
 	# eau arrachée derrière la lame, bord de fuite, et gargouillis du décrochage
-	_level("fin_wake", 0.30 * u * u * on * (0.7 + 0.5 * _inc + 0.25 * _wob + 0.2 * chop) * (1.0 - 0.5 * stall),
-		(240.0 + 1000.0 * u) / WAKE_HZ, dt)
-	_level("fin_edge", 0.10 * pow(u, 2.4) * on * at * (1.0 + 0.3 * _wob), (700.0 + 1100.0 * u) / EDGE_HZ, dt)
-	_level("fin_stall", stall * (0.35 + 1.04 * absf(_wob)) * (0.3 + 0.9 * u) * on,
-		(170.0 + 140.0 * absf(_wob) + 120.0 * u) / STALL_HZ, dt)
+	var wake := 0.30 * u * u * on * (0.7 + 0.5 * _inc + 0.25 * _wob + 0.2 * chop) * (1.0 - 0.5 * stall)
+	var hi := smoothstep(0.15, 0.95, u) * PI * 0.5
+	_level("fin_wake", wake * cos(hi), PITCH["fin_wake"], dt)
+	_level("fin_wake_hi", wake * sin(hi), PITCH["fin_wake_hi"], dt)
+	_level("fin_edge", 0.10 * pow(u, 2.4) * on * at * (1.0 + 0.3 * _wob), PITCH["fin_edge"], dt)
+	_level("fin_stall", stall * (0.35 + 1.04 * absf(_wob)) * (0.3 + 0.9 * u) * on, PITCH["fin_stall"], dt)
 
 
 func _level(n: String, target: float, pitch: float, dt: float) -> void:
