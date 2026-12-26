@@ -2543,6 +2543,12 @@ func _drive() -> void:
 					curl[sd] = dh.cross(pn).normalized()
 					fing[sd] = [dh, pn, k]
 				_:
+					if part.begins_with("ForeArmTwist") and lim.has(sd + "ForeArm"):
+						# avant-bras vrillé progressivement du coude à la main (RiderHands.TWIST_N)
+						if part.ends_with("1"):
+							_tw_arm[k] = _fore_twist(sd, _tw_arm[k])
+						var ax_t := (_g[_idx[sd + "Hand"]].origin - xf.origin).normalized()
+						xf.basis = Basis(ax_t, _tw_arm[k] * float(part.right(1).to_int()) / RiderHands.TWIST_N) * xf.basis
 					# doigts enroulés autour du tube
 					if curl.has(sd) and part.begins_with("Hand") and (bn.ends_with("1") or bn.ends_with("2") or bn.ends_with("3")):
 						var thumb := bn.contains("Thumb")
@@ -2617,6 +2623,18 @@ func _drive() -> void:
 func _aim(i: int, c: int, dir: Vector3, pole: Vector3, rest_pole: Vector3) -> Basis:
 	var r0 := _rest[c].origin - _rest[i].origin
 	return _aim_frame(r0, rest_pole, dir, pole) * _rest[i].basis
+
+
+var _tw_arm: Array[float] = [0.0, 0.0]   # torsion main / coude autour de l'avant-bras (rad), image d'avant
+
+## Torsion de la main autour de l'avant-bras depuis le repos (rad), sans saut de +180 à -180 degrés.
+func _fore_twist(sd: String, prev: float) -> float:
+	var f := _idx[sd + "ForeArm"] as int
+	var h := _idx[sd + "Hand"] as int
+	var ax := (_g[h].origin - _g[f].origin).normalized()
+	var q := Quaternion((_g[h].basis * _rest[h].basis.inverse()).orthonormalized()) * Quaternion((_g[f].basis * _rest[f].basis.inverse()).orthonormalized()).inverse()
+	var a := prev + wrapf(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(ax), q.w) - prev, -PI, PI)
+	return a if absf(a) < PI * 1.25 else wrapf(a, -PI, PI)
 
 
 ## Normale de paume au repos : en A-pose la paume regarde la cuisse.
