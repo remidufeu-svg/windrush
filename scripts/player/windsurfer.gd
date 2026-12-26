@@ -977,6 +977,7 @@ func respawn(spawn: Dictionary) -> void:
 	if wake:
 		wake.clear()
 	rider.set_fall("", 0.0)
+	rock_hit_start(false)
 	if wing_ctl != null:
 		wing_ctl.call("respawn")
 
@@ -2788,6 +2789,8 @@ func _fall(kind: String, msg: String) -> void:
 	if OS.get_cmdline_user_args().has("shot"):
 		print("CHUTE ", kind, " : ", msg, " force_ratio=", force_ratio, " lean=", lean, " sheet=", sheet, " vf=", vf, " twa=", rad_to_deg(twa), " awa=", rad_to_deg(awa), " side=", side, " state=", state)
 	var from_air := state == S.AIR
+	if wing_ctl != null:
+		wing_ctl.call("fall_start")
 	state = S.FALL
 	_cr_on = false
 	_cr_free = from_air
@@ -3503,8 +3506,9 @@ func rock_hit_start(rock: bool) -> void:
 func rock_sound(snd: String) -> String:
 	if wing_ctl != null:
 		# wingfoil : _ground ne tourne pas, on regarde le fond sous le foil au moment de la chute
-		if state != S.FALL or fall_t <= 0.0:
-			rock_hit_start(state == S.FALL and _on_rocky_ground())
+		# (un choc contre un rocher ou un obstacle a déjà donné sa matière)
+		if state == S.FALL and fall_t <= 0.0 and not _rock_snd:
+			rock_hit_start(_on_rocky_ground())
 	if not _rock_snd:
 		return snd
 	match snd:
@@ -3585,6 +3589,10 @@ func _ground(dt: float) -> void:
 		return
 	else:
 		beach_t = 0.0
+	_obstacles(spd)
+
+## Rochers, pontons, bateaux et base sous-marine autour de la planche (appelé aussi par le wingfoil).
+func _obstacles(spd: float) -> void:
 	var _obs_list: Array = main.props.obstacles_near(pos.x, pos.z)
 	if not main.props.dyn_obstacles.is_empty():
 		_obs_list = _obs_list + main.props.dyn_obstacles   # bateaux mouillés et zodiacs (lot bateaux_collision_a)
