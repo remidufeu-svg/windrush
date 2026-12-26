@@ -18,13 +18,10 @@ const LOCK_ACCENT := Color(0.35, 0.49, 0.72)
 const LOCK_ICON := Color(0.88, 0.92, 0.98)
 const SKEW := 0.24                                       # pente des boutons et onglets (hauteur x SKEW)
 
-## Cartes de la boutique : un voile clair sur le fond de la page, sans couleur propre, le même pour tout le matériel
-## (remi 26 déc. : ni teintes par objet, ni bleu vif). Haut / bas, versions verrouillées, et lueur derrière le produit.
-const CARD_FILL := [Color(1, 1, 1, 0.13), Color(1, 1, 1, 0.05)]
-const CARD_FILL_LOCK := [Color(1, 1, 1, 0.07), Color(1, 1, 1, 0.03)]
-const CARD_GLOW := Color(1, 1, 1, 0.16)
-## Bleu de la fiche détail et du voile de lecture sur les photos.
+## Cartes de la boutique et de la fiche : un seul bleu, celui du jeu, pour tout le matériel (remi 26 déc. : les teintes
+## par objet étaient étranges). Dégradé haut / bas, et lueur derrière le produit.
 const CARD_BLUE := [Color(0.09, 0.27, 0.56), Color(0.025, 0.075, 0.19)]
+const CARD_GLOW := Color(0.36, 0.66, 1.0, 0.62)
 
 ## Couleur des pièces (straps, inserts) des planches qui n'ont pas la leur.
 const BOARD_ACCENT := {
