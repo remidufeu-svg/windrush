@@ -571,14 +571,14 @@ func _photo(id: String) -> Texture2D:
 	return _tex[path]
 
 
-## Photo découpée à la forme de la carte : rien ne dépasse. Carte étroite : la partie droite de l'image, où est le sujet.
+## Photo découpée à la forme de la carte : rien ne dépasse. Carte étroite : le carré du milieu, où est le sujet.
 func _draw_photo(t: Texture2D, pr: Rect2, k: float, wide: bool, tint: Color) -> void:
 	var pts := ShopStyle.para(pr, k)
 	var ta := float(t.get_width()) / float(t.get_height())
 	var ca := pr.size.x / pr.size.y
 	var su := minf(1.0, ca / ta)
 	var sv := minf(1.0, ta / ca)
-	var u0 := (1.0 - su) * (1.0 if wide else 0.76)
+	var u0 := (1.0 - su) * 0.5      # sujet au centre de la photo
 	var uvs := PackedVector2Array()
 	for p in pts:
 		var q := (p - pr.position) / pr.size
@@ -587,7 +587,7 @@ func _draw_photo(t: Texture2D, pr: Rect2, k: float, wide: bool, tint: Color) -> 
 	# voile bleu nuit du côté gauche : support, description et notes restent lisibles
 	var a := Color(tint, 0.74 if wide else 0.68)
 	var b := Color(a, 0.0)
-	var m := 0.5
+	var m := 0.42
 	draw_polygon(PackedVector2Array([pts[0], pts[0].lerp(pts[1], m), pts[3].lerp(pts[2], m), pts[3]]), PackedColorArray([a, b, b, a]))
 
 
