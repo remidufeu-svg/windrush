@@ -11,6 +11,7 @@ signal back
 const Shop := preload("res://scripts/core/shop.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
+const DarkCard := preload("res://scripts/ui/dark_card.gd")
 const HomeScreen := preload("res://scripts/ui/home_screen.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
@@ -603,7 +604,10 @@ func _draw_tab(i: int) -> void:
 	var t: Dictionary = _tabs[i]
 	var on := str(t.key) == _cat
 	var r := _pr(t.r)
-	ShopStyle.draw_slant(self, r, Color.WHITE if on else ShopStyle.PANEL_DARK)
+	if on:
+		ShopStyle.draw_slant(self, r, Color.WHITE)
+	else:
+		DarkCard.paint(self, ShopStyle.para(r, r.size.y * ShopStyle.SKEW), 0.0, 1.5)   # fond photo : plus dense
 	var col := Color(0.04, 0.07, 0.12) if on else Color.WHITE
 	UITheme.text_mid(self, UITheme.font_num(), r.get_center(), str(t.label), maxi(int(23.0 * _sc), 6), col, 0)
 

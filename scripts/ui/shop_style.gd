@@ -12,7 +12,6 @@ const TEXT_DIM := Color(0.66, 0.72, 0.82)
 const TEXT_LOCKED := Color(0.59, 0.63, 0.69)
 const OWNED_GREEN := Color(0.47, 0.9, 0.67)              # ÉQUIPÉE
 const DARK_FADE := Color(0.024, 0.04, 0.08)              # bas des cartes, derrière le nom et le prix
-const PANEL_DARK := Color(0.035, 0.06, 0.1, 0.9)         # tuiles, onglets, lignes de liste
 const PANEL_SEL := Color(0.13, 0.2, 0.33, 0.95)          # ligne choisie
 const LOCK_FILL := Color(0.14, 0.23, 0.38)               # carte verrouillée : fond monochrome bleu
 const LOCK_ACCENT := Color(0.35, 0.49, 0.72)

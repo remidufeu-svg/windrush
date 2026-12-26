@@ -16,6 +16,7 @@ const LobbySettings := preload("res://scripts/ui/lobby_settings.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const HomeScreen := preload("res://scripts/ui/home_screen.gd")
 const Play := preload("res://scripts/ui/play_widgets.gd")
+const DarkCard := preload("res://scripts/ui/dark_card.gd")
 
 const QUICK_WAIT_S := 2.2      # durée de recherche de la partie rapide
 ## Mise en page, en pixels à 1080p.
@@ -273,14 +274,19 @@ func _field(text: String, hint: String, max_len: int, x: float, y: float, w: flo
 	e.add_theme_font_override("font", UITheme.font_bold())
 	e.add_theme_font_size_override("font_size", UITheme.px(23, _s))
 	for st in ["normal", "focus"]:
-		var b := StyleBoxFlat.new()
-		b.bg_color = Color(0.03, 0.07, 0.15, 0.7 if st == "normal" else 0.0)
-		b.skew = Vector2(UITheme.BUTTON_SKEW, 0.0)
+		var b: StyleBox
+		if st == "normal":
+			b = DarkCard.new()
+			b.slant = UITheme.BUTTON_SKEW
+		else:
+			var line := StyleBoxFlat.new()
+			line.bg_color = Color(0, 0, 0, 0)
+			line.skew = Vector2(UITheme.BUTTON_SKEW, 0.0)
+			line.border_width_bottom = UITheme.px(3, _s)
+			line.border_color = UITheme.TURQ
+			b = line
 		b.content_margin_left = 24.0 * _s
 		b.content_margin_right = 24.0 * _s
-		if st == "focus":
-			b.border_width_bottom = UITheme.px(3, _s)
-			b.border_color = UITheme.TURQ
 		e.add_theme_stylebox_override(st, b)
 	_place(e, x, y, w, h)
 	return e
