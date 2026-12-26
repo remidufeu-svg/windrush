@@ -10,8 +10,9 @@ var title := ""
 var subtitle := ""
 var detail := ""
 var preview: Texture2D
+var focus_y := 0.5           # hauteur de l'image gardée au centre quand elle est recadrée (0 = haut)
 var logo: Texture2D          # remplace le titre texte (STORM CHALLENGE)
-var diagram := ""            # schéma du parcours dessiné en blanc : classic, downwind, fig8, foil, speed
+var diagram := ""            # schéma du parcours dessiné en blanc : downwind, fig8, foil, speed, storm
 var skew_k := UITheme.BUTTON_SKEW
 ## Map verrouillée (remi 16 déc. : Hookoka, Dakala = futures extensions) : vignette grisée avec
 ## un cadenas au centre, visible mais pas choisissable (ni clic, ni focus).
@@ -114,7 +115,7 @@ func _draw() -> void:
 		var uvs := PackedVector2Array()
 		for p in pts:
 			var q := Vector2(p.x / size.x, (p.y + lift) / size.y)
-			uvs.append(Vector2(0.5 + (q.x - 0.5) * su, 0.5 + (q.y - 0.5) * sv))
+			uvs.append(Vector2(0.5 + (q.x - 0.5) * su, clampf(focus_y, sv * 0.5, 1.0 - sv * 0.5) + (q.y - 0.5) * sv))
 		var tl := 1.0 if (selected and flat_select) else _hot
 		var tint := Color(1, 1, 1).lerp(Color(0.72, 0.74, 0.78), 1.0 - tl)
 		if diagram != "":
@@ -124,8 +125,6 @@ func _draw() -> void:
 		draw_polygon(pts, PackedColorArray([tint, tint, tint, tint]), uvs, preview)
 	else:
 		preload("res://scripts/ui/dark_card.gd").paint(self, pts, _hot)
-	if diagram != "":
-		_draw_diagram(s, lift)
 	# dégradé sombre en bas pour lire le texte
 	var h := size.y
 	var t0 := 0.42
@@ -143,6 +142,8 @@ func _draw() -> void:
 		var eh := 7.0 * s
 		var ek := eh * k / h
 		draw_colored_polygon(PackedVector2Array([pts[3] + Vector2(ek, -eh), pts[2] + Vector2(ek, -eh), pts[2], pts[3]]), Color.WHITE)
+	if diagram != "":
+		_draw_diagram(s, lift)
 	if locked:
 		draw_lock(self, Vector2((size.x + k) * 0.5 - k * 0.3, h * 0.3 - lift), minf(size.x, h) * 0.2, Color(1, 1, 1, 0.9))
 	# texte en bas à gauche, décalé selon la pente
@@ -232,132 +233,160 @@ func _wrap(pos: Vector2, txt: String, width: float, fsize: int, col: Color, _up:
 	return pos.y - lh * float(lines.size())
 
 
-## Schéma du parcours en haut de la vignette : flèche du vent, bouées, trajectoire. Blanc simple.
+const BUOY := Color(1.0, 0.46, 0.12)
+
+## Schéma du parcours en haut de la vignette. Mêmes signes partout : flèche du vent en haut, barre blanche au
+## départ, damier à l'arrivée, bouées orange, parcours blanc fléché.
 func _draw_diagram(s: float, lift: float) -> void:
 	var h := size.y
 	var k := _sk()
-	var top := h * 0.1 - lift
-	var bot := h * 0.46 - lift
-	var cx := (size.x - k) * 0.5 + k * (1.0 - 0.28)
-	var w := (size.x - k) * 0.32
-	var col := Color(1, 1, 1, 0.92)
-	var dim := Color(1, 1, 1, 0.55)
-	var lw := maxf(1.5, 2.0 * s)
-	# vent : flèche vers le bas à gauche
-	var ax := cx - w - 34.0 * s
-	draw_line(Vector2(ax, top), Vector2(ax, top + 44.0 * s), dim, lw)
-	draw_colored_polygon(PackedVector2Array([Vector2(ax - 7 * s, top + 40 * s), Vector2(ax + 7 * s, top + 40 * s), Vector2(ax, top + 54 * s)]), dim)
-	UITheme.text(self, UITheme.font_caps(2), Vector2(ax - 10 * s, top - 8 * s), "VENT", int(11 * s), dim)
-	var marks: Array = []
-	var path := PackedVector2Array()
+	var top := h * 0.21 - lift
+	var bot := h * 0.78 - lift
+	var cx := size.x * 0.5 + k * 0.08
+	var w := minf((size.x - k) * 0.5 - 20.0 * s, 96.0 * s)
+	var r := 12.0 * s
 	match diagram:
-		"classic":
-			# parcours banane, tracé lisse : remontée en S réguliers (couloir de gauche), arc
-			# autour de la bouée au vent par le haut, courbe douce puis descente droite au
-			# milieu de la porte (couloir de droite) ; aucun croisement
-			var wm := Vector2(cx - w * 0.05, top + 16 * s)
-			var r := w * 0.26
-			var rx := wm.x + r                 # couloir du portant
-			var lx := cx - w * 0.62            # départ du couloir de remontée
-			var gy := lerpf(top, bot, 0.74)
-			var gw := w * 0.36
-			var g1 := Vector2(rx - gw, gy)
-			var g2 := Vector2(rx + gw, gy)
-			marks = [wm, g1, g2]
-			# ligne de départ en pointillés sous le couloir de gauche
-			var xx := lx - w * 0.32
-			while xx < lx + w * 0.32:
-				draw_line(Vector2(xx, bot), Vector2(minf(xx + 5 * s, lx + w * 0.32), bot), dim, 1.5)
-				xx += 9 * s
-			# remontée : une sinusoïde (3 demi-bords), amplitude qui s'éteint aux deux bouts
-			var a0 := Vector2(lx, bot)
-			var a1 := Vector2(wm.x - r, wm.y)
-			var amp := w * 0.26
-			for i in 49:
-				var u := float(i) / 48.0
-				var q := a0.lerp(a1, u)
-				q.x += amp * sin(u * PI * 3.0) * sin(u * PI) * 1.15
-				path.append(q)
-			# contournement : demi-cercle par le haut (de la gauche vers la droite)
-			for i in range(1, 25):
-				var an := PI + PI * float(i) / 24.0
-				path.append(wm + Vector2(cos(an), sin(an)) * r)
-			# descente droite au milieu de la porte, jusque sous la porte
-			var yb := bot + 2 * s
-			for i in range(1, 13):
-				path.append(Vector2(rx, lerpf(wm.y, yb, float(i) / 12.0)))
-			var e := Vector2(rx, yb + 4 * s)
-			draw_colored_polygon(PackedVector2Array([e + Vector2(-5 * s, -9 * s), e + Vector2(5 * s, -9 * s), e + Vector2(0, 1 * s)]), col)
-		"downwind":
-			var n := 4
-			for i in n:
-				var t := float(i) / (n - 1)
-				marks.append(Vector2(cx + (w if i % 2 == 0 else -w), lerpf(top + 10 * s, bot - 10 * s, t)))
-			for i in 61:
-				var t := float(i) / 60.0
-				var y := lerpf(top - 4 * s, bot + 6 * s, t)
-				var x := cx + w * 1.12 * cos(t * PI * 3.0)
-				path.append(Vector2(x, y))
-		"fig8":
-			var ym := (top + bot) * 0.5
-			marks = [Vector2(cx - w, ym), Vector2(cx + w, ym)]
-			for i in 81:
-				var t := float(i) / 80.0 * TAU
-				path.append(Vector2(cx + w * 1.25 * sin(t), ym + (bot - top) * 0.32 * sin(t) * cos(t)))
+		"downwind", "storm":
+			# descente sous le vent : un jibe autour de chaque bouée
+			if diagram == "storm":
+				_swell(cx, top, bot, s)
+			var m: Array[Vector2] = []
+			for i in 4:
+				m.append(Vector2(cx + (w * 0.5 if i % 2 == 0 else -w * 0.5), lerpf(top + 24.0 * s, bot - 26.0 * s, float(i) / 3.0)))
+			_slalom(m, r, w * 0.8, s)
 		"foil":
-			# FOIL RACE : 5 longs bords presque au travers (descente lente), 4 bouées de jibe
-			# contournées par l'extérieur, comme le schéma du downwind mais plus aplati
-			var y0 := top + 4 * s
-			var y1 := bot - 8 * s
-			for j in range(1, 5):
-				marks.append(Vector2(cx + (w if j % 2 == 1 else -w), lerpf(y0, y1, float(j) / 5.0)))
-			for i in 81:
-				var t := float(i) / 80.0
-				path.append(Vector2(cx - w * 1.12 * cos(t * PI * 5.0), lerpf(y0, y1, t)))
-			var e: Vector2 = path[path.size() - 1]
-			var d := Vector2(1, 0)
-			draw_colored_polygon(PackedVector2Array([e + d * 10.0 * s, e + Vector2(0, -5 * s), e + Vector2(0, 5 * s)]), col)
+			# longs bords presque au travers, d'un bord à l'autre de la vignette
+			var m: Array[Vector2] = []
+			for i in 4:
+				m.append(Vector2(cx + (w if i % 2 == 0 else -w), lerpf(top + 34.0 * s, bot - 34.0 * s, float(i) / 3.0)))
+			_slalom(m, r * 0.75, w * 2.3, s)
+		"fig8":
+			_fig8(Vector2(cx, (top + bot) * 0.5 - 6.0 * s), w * 0.64, minf(w * 0.46, (bot - top) * 0.33), s)
 		"speed":
-			# SPEED : couloir de 500 m en ligne droite au largue (TWA 125°, vent du haut) :
-			# élan, porte de départ, ligne chronométrée, porte d'arrivée, flèche de sortie
-			var d := Vector2(sin(deg_to_rad(125.0)), -cos(deg_to_rad(125.0)))   # vers le bas à droite
-			var nrm := Vector2(-d.y, d.x)
-			var len := minf(w * 1.7, (bot - top) / maxf(d.y, 0.3) * 0.8)
-			var mid := Vector2(cx + w * 0.25, (top + bot) * 0.5 + 6.0 * s)
-			var a := mid - d * len * 0.5
-			var b := a + d * len
-			var gw := 10.0 * s
-			marks = [a + nrm * gw, a - nrm * gw, b + nrm * gw, b - nrm * gw]
-			# élan en pointillés avant la porte
-			var st := a - d * len * 0.28
-			var u := 0.0
-			while u < 1.0:
-				draw_line(st.lerp(a, u), st.lerp(a, minf(u + 0.12, 1.0)), dim, lw)
-				u += 0.22
-			path = PackedVector2Array([a, b])
-			# couloir : deux traits fins de part et d'autre
-			draw_line(a + nrm * gw, b + nrm * gw, Color(1, 1, 1, 0.3), maxf(1.0, s))
-			draw_line(a - nrm * gw, b - nrm * gw, Color(1, 1, 1, 0.3), maxf(1.0, s))
-			var e := b + d * 14.0 * s
-			draw_line(b, e - d * 4.0 * s, col, lw)
-			draw_colored_polygon(PackedVector2Array([e, e - d * 11.0 * s + nrm * 6.0 * s, e - d * 11.0 * s - nrm * 6.0 * s]), col)
-			UITheme.text(self, UITheme.font_caps(2), (a + b) * 0.5 + nrm * 18.0 * s + Vector2(0, 4 * s), "500 M", int(12 * s), col)
-	if path.size() > 1:
-		draw_polyline(path, col, lw, true)
-	for m in marks:
-		var r := 6.0 * s
-		draw_colored_polygon(PackedVector2Array([m + Vector2(-r * 0.6, -r), m + Vector2(r * 0.6, -r), m + Vector2(r, r), m + Vector2(-r, r)]), Color(1, 1, 1, 1))
+			_speed(Vector2(cx, (top + bot) * 0.5 - 6.0 * s), w, (bot - top) * 0.86, s)
+	# vent : une flèche pleine, trois dans la tempête
+	var wx := size.x - 26.0 * s if diagram == "speed" else k + 24.0 * s
+	for i in (3 if diagram == "storm" else 1):
+		_wind_arrow(Vector2(wx + float(i) * 13.0 * s, 16.0 * s - lift + float(i % 2) * 7.0 * s), s)
 
 
-## Lissage de Chaikin (coins arrondis), extrémités conservées.
-static func _smooth(pts: PackedVector2Array, it: int) -> PackedVector2Array:
-	var p := pts
-	for _k in it:
-		var q := PackedVector2Array()
-		q.append(p[0])
-		for i in p.size() - 1:
-			q.append(p[i].lerp(p[i + 1], 0.25))
-			q.append(p[i].lerp(p[i + 1], 0.75))
-		q.append(p[p.size() - 1])
-		p = q
-	return p
+func _wind_arrow(p: Vector2, s: float) -> void:
+	var c := Color(0.62, 0.84, 1.0)
+	draw_line(p, p + Vector2(0, 18.0 * s), c, maxf(2.0, 3.0 * s), true)
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-6.5 * s, 16.0 * s), p + Vector2(6.5 * s, 16.0 * s), p + Vector2(0, 28.0 * s)]), c)
+
+
+## Houle de tempête derrière le parcours.
+func _swell(cx: float, top: float, bot: float, s: float) -> void:
+	var hw := (size.x - _sk()) * 0.5 - 8.0 * s
+	for j in 4:
+		var y := lerpf(top + 8.0 * s, bot, float(j) / 3.0)
+		var off := _sk() * (0.5 - y / size.y)
+		var pts := PackedVector2Array()
+		for i in 49:
+			var u := float(i) / 48.0
+			pts.append(Vector2(size.x * 0.5 + off + lerpf(-hw, hw, u), y - absf(sin(u * PI * 3.0 + float(j) * 0.9)) * 11.0 * s))
+		draw_polyline(pts, Color(0.62, 0.84, 1.0, 0.42), maxf(1.5, 2.0 * s), true)
+
+
+## Parcours en zigzag : lignes droites tangentes à un demi-tour autour de chaque bouée (première à droite).
+func _slalom(m: Array[Vector2], r: float, run: float, s: float) -> void:
+	var path := PackedVector2Array()
+	var a := 0.0
+	var ang: Array[float] = []
+	for i in m.size() - 1:
+		var d := m[i + 1] - m[i]
+		ang.append(atan2(d.y, absf(d.x)) - asin(clampf(2.0 * r / d.length(), 0.0, 0.95)))
+	var first := Vector2(-cos(ang[0]), -sin(ang[0]))
+	for i in m.size():
+		var side := 1.0 if i % 2 == 0 else -1.0
+		var a_in := ang[maxi(i - 1, 0)]
+		a = ang[mini(i, ang.size() - 1)]
+		var t0 := -PI * 0.5 + a_in
+		var t1 := PI * 0.5 - a
+		for j in 17:
+			var t := lerpf(t0, t1, float(j) / 16.0)
+			path.append(m[i] + Vector2(cos(t) * side, sin(t)) * r)
+	path.insert(0, path[0] + first * run * 0.62)
+	var last := Vector2(-cos(a) if (m.size() - 1) % 2 == 0 else cos(a), sin(a))
+	path.append(path[path.size() - 1] + last * run * 0.62)
+	_track(path, s)
+	for i in range(0, m.size() - 1):
+		var p := path[1 + i * 17 + 16]
+		var q := path[1 + (i + 1) * 17]
+		_arrow(p.lerp(q, 0.56), (q - p).normalized(), s)
+	_start(path[0], -first, s)
+	_finish(path[path.size() - 1], last, s)
+	for p in m:
+		_buoy(p, s)
+
+
+## Deux bouées en travers du vent, départ et arrivée sur la ligne du milieu.
+func _fig8(c: Vector2, d: float, r: float, s: float) -> void:
+	var b := asin(clampf(r / d, 0.0, 0.95))
+	var path := PackedVector2Array()
+	for j in 33:
+		var t := lerpf(-PI * 0.5 - b, PI * 0.5 + b, float(j) / 32.0)
+		path.append(c + Vector2(d, 0) + Vector2(cos(t), sin(t)) * r)
+	for j in 33:
+		var t := lerpf(-PI * 0.5 + b, -PI * 1.5 - b, float(j) / 32.0)
+		path.append(c - Vector2(d, 0) + Vector2(cos(t), sin(t)) * r)
+	path.append(path[0])
+	_finish(c, Vector2.RIGHT, s, 3.0)
+	_track(path, s)
+	_arrow(path[16], Vector2.DOWN, s)
+	_arrow(path[49], Vector2.DOWN, s)
+	_buoy(c + Vector2(d, 0), s)
+	_buoy(c - Vector2(d, 0), s)
+
+
+## Couloir de 500 m en ligne droite, au largue : deux portes de bouées, la vitesse en chevrons.
+func _speed(c: Vector2, w: float, hh: float, s: float) -> void:
+	var d := Vector2(sin(deg_to_rad(125.0)), -cos(deg_to_rad(125.0)))
+	var n := Vector2(-d.y, d.x)
+	var ln := minf(w * 2.0 / d.x, hh / d.y) * 0.74
+	var a := c - d * ln * 0.5
+	var b := c + d * ln * 0.5
+	var g := 17.0 * s
+	draw_colored_polygon(PackedVector2Array([a + n * g, b + n * g, b - n * g, a - n * g]), Color(1, 1, 1, 0.16))
+	_track(PackedVector2Array([a - d * 16.0 * s, b + d * 22.0 * s]), s)
+	_arrow(b + d * 24.0 * s, d, s)
+	for i in 3:
+		_arrow(a.lerp(b, 0.26 + 0.24 * float(i)), d, s)
+	_start(a, d, s)
+	_finish(b, d, s)
+	for p: Vector2 in [a + n * g, a - n * g, b + n * g, b - n * g]:
+		_buoy(p, s)
+	UITheme.text_mid(self, UITheme.font_caps(1), c + n * (g + 16.0 * s) + Vector2(-16.0 * s, 0), "500 M", int(15.0 * s), Color.WHITE, 0)
+
+
+## Trace blanche sur un liseré sombre : lisible sur toutes les photos.
+func _track(path: PackedVector2Array, s: float) -> void:
+	draw_polyline(path, Color(0.01, 0.05, 0.12, 0.5), maxf(4.0, 7.0 * s), true)
+	draw_polyline(path, Color.WHITE, maxf(2.0, 3.2 * s), true)
+
+
+func _arrow(p: Vector2, d: Vector2, s: float) -> void:
+	var n := Vector2(-d.y, d.x)
+	draw_colored_polygon(PackedVector2Array([p + d * 8.0 * s, p - d * 5.0 * s + n * 7.0 * s, p - d * 5.0 * s - n * 7.0 * s]), Color.WHITE)
+
+
+func _buoy(p: Vector2, s: float) -> void:
+	draw_circle(p, 7.5 * s, Color(0.01, 0.05, 0.12, 0.55), true, -1.0, true)
+	draw_circle(p, 6.0 * s, BUOY, true, -1.0, true)
+
+
+func _start(p: Vector2, d: Vector2, s: float) -> void:
+	var n := Vector2(-d.y, d.x) * 11.0 * s
+	draw_line(p - n, p + n, Color.WHITE, maxf(3.0, 5.0 * s), true)
+
+
+## Damier en travers de la route, sur deux rangs.
+func _finish(p: Vector2, d: Vector2, s: float, half: float = 2.0) -> void:
+	var n := Vector2(-d.y, d.x)
+	var q := 6.0 * s
+	for i in roundi(half * 2.0):
+		for j in 2:
+			var o := p + n * (float(i) - half) * q + d * float(j) * q
+			draw_colored_polygon(PackedVector2Array([o, o + n * q, o + n * q + d * q, o + d * q]),
+				Color.WHITE if (i + j) % 2 == 0 else Color(0.04, 0.07, 0.12))

@@ -9,7 +9,6 @@ extends Control
 signal picked(kind: String, model: String)
 signal customize(tab: int, title: String)
 signal shop
-signal studio
 
 const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const Shop := preload("res://scripts/core/shop.gd")
@@ -63,7 +62,6 @@ var _todo: Array = []          # [kind, model] : objets pas encore construits, u
 var _t := 0.0
 var _layout_dirty := true
 var _shop_btn: Button
-var _studio_btn: Button
 var _pop: Control               # fiche détail (shop_popup.gd)
 var _pop_tile: Dictionary = {}
 
@@ -95,12 +93,6 @@ func build(s: float, sp: String) -> void:
 	_shop_btn.custom_minimum_size = Vector2(0, _p(42))
 	_shop_btn.pressed.connect(func() -> void: shop.emit())
 	add_child(_shop_btn)
-	_studio_btn = Button.new()
-	_studio_btn.text = "STUDIO PHOTO"
-	_studio_btn.theme_type_variation = "BigButton"
-	_studio_btn.custom_minimum_size = Vector2(0, _p(42))
-	_studio_btn.pressed.connect(func() -> void: studio.emit())
-	add_child(_studio_btn)
 	# fiche détail par-dessus tout l'écran (top_level : l'atelier n'est qu'une partie de la page)
 	_pop = ShopPopup.new()
 	_pop.top_level = true
@@ -131,8 +123,6 @@ func set_customizable(on: bool) -> void:
 func _apply_buttons() -> void:
 	if _shop_btn != null:
 		_shop_btn.visible = _shop_on and customizable
-	if _studio_btn != null:
-		_studio_btn.visible = _shop_on and customizable
 	for t in _tiles:
 		if t.btn != null:
 			(t.btn as Control).visible = _shop_on and customizable and int(t.tab) >= 0
@@ -474,9 +464,7 @@ func _do_layout() -> void:
 			_place_tag(t)
 	# lien SURF SHOP à droite de la rangée des planches
 	_shop_btn.size = _shop_btn.get_combined_minimum_size()
-	_studio_btn.size = _studio_btn.get_combined_minimum_size()
-	_studio_btn.position = Vector2(size.x - _studio_btn.size.x - _p(4), _p(4))
-	_shop_btn.position = Vector2(_studio_btn.position.x - _shop_btn.size.x - _p(12), _p(4))
+	_shop_btn.position = Vector2(size.x - _shop_btn.size.x - _p(4), _p(4))
 
 
 func _screen(p: Vector3) -> Vector2:

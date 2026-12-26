@@ -10,6 +10,10 @@
 [ext_resource type="Texture2D" path="res://maps/bretagne/tex/rock_albedo.res" id="8_8om3v"]
 [ext_resource type="Texture2D" path="res://maps/bretagne/tex/sand_albedo.res" id="9_uaxgf"]
 [ext_resource type="Texture2D" path="res://maps/bretagne/tex/wet_albedo.res" id="10_5yybb"]
+[ext_resource type="Texture2D" path="res://assets/textures/bretagne/matieres/roche_bloc.png" id="m_roche_bloc"]
+[ext_resource type="Texture2D" path="res://assets/textures/bretagne/matieres/roche_paroi.png" id="m_roche_paroi"]
+[ext_resource type="Texture2D" path="res://assets/textures/bretagne/matieres/herbe.png" id="m_herbe"]
+[ext_resource type="Texture2D" path="res://assets/textures/bretagne/matieres/sol_cote.png" id="m_sol_cote"]
 
 [resource]
 render_priority = 0
@@ -89,3 +93,7 @@ shader_parameter/sand_nk = 1.35
 shader_parameter/gal_nk = 1.5
 shader_parameter/lande_nk = 0.55
 shader_parameter/ripple_k = 0.1
+shader_parameter/roche_bloc = ExtResource("m_roche_bloc")
+shader_parameter/roche_paroi = ExtResource("m_roche_paroi")
+shader_parameter/herbe_tex = ExtResource("m_herbe")
+shader_parameter/sol_tex = ExtResource("m_sol_cote")

@@ -22,7 +22,7 @@ func _process(delta: float) -> void:
 	var dir := ProjectSettings.globalize_path("res://shots/maps")
 	DirAccess.make_dir_recursive_absolute(dir)
 	if phase == 0:
-		main.menu._show_now(GameMenu.Page.MAPS)
+		main.menu._show_now(GameMenu.Page.FREE)
 		if _t < 6.0:
 			return
 		get_viewport().get_texture().get_image().save_png(dir.path_join("menu_maps.png"))

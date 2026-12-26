@@ -176,7 +176,7 @@ func pre_tick(dt: float) -> void:
 func _compute_result() -> void:
 	var race = main.race
 	time_s = float(race.elapsed)
-	fmt_name = str(Race.FORMATS.get(str(race.format), "Régate"))
+	fmt_name = race.format_name()
 	var best := float(race.best_s)
 	rank = 1
 	field = 1

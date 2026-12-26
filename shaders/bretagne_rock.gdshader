@@ -4,20 +4,19 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 // Map Bretagne, dérivé de porz_rock_big (teinte du paysage par bio_tex). Gros blocs de granit (rock_big.gd). Même granit que le relief (porz_common), plus :
 //  - couleurs de sommet du maillage : cavité (R), fissure (G), alvéole de tafoni (B), côte de feuillet (A) ;
-//  - photo lue à deux échelles (9 m et 24 m) : plus de motif qui se répète sur un bloc de 20 m ;
+//  - photos de paroi à deux échelles (bretagne_roche.gdshaderinc), les mêmes que les falaises ;
 //  - grain fin de la normal map (1 m) de près seulement ;
 //  - fissures noircies avec coulures de rouille, coulures d'eau verticales, croûte de sel au bord des alvéoles,
 //    patchs rosés / gris propres à chaque bloc.
-// Coût : +6 lectures de texture dans les 70 m, aucune au-delà de 240 m.
 
 #include "res://shaders/porz_common.gdshaderinc"
 #include "res://shaders/porz_shore.gdshaderinc"
+#include "res://shaders/bretagne_roche.gdshaderinc"
 #include "res://shaders/map_tune.gdshaderinc"
 
 uniform sampler2D bio_tex : filter_linear_mipmap, repeat_disable;
 uniform vec4 splat_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform float big_k = 1.0;          // 0 = ancien rendu du granit (comparaison)
-uniform float far_uv = 0.037;       // 2e échelle de la photo (anti-répétition)
 uniform float grain_uv = 0.9;       // grain fin
 uniform float grain_nk = 0.55;
 uniform vec3 roc_rose : source_color = vec3(0.75, 0.62, 0.55);
@@ -34,15 +33,7 @@ varying vec3 op;
 varying vec4 vc;
 varying float tint;
 
-// triplanaire qui saute l'axe le moins présent (2 lectures au lieu de 3 en général)
-vec3 tri2(sampler2D t, vec3 p, vec3 bw, float sc) {
-	vec3 c = vec3(0.0);
-	float w = 0.0;
-	if (bw.x > 0.12) { c += texture(t, p.zy * sc).rgb * bw.x; w += bw.x; }
-	if (bw.y > 0.12) { c += texture(t, p.xz * sc).rgb * bw.y; w += bw.y; }
-	if (bw.z > 0.12) { c += texture(t, p.xy * sc).rgb * bw.z; w += bw.z; }
-	return c / max(w, 0.001);
-}
+// normale triplanaire, axe négligeable sauté
 vec3 trin2(sampler2D t, vec3 p, vec3 n, vec3 bw, float sc, float k) {
 	vec3 acc = vec3(0.0);
 	float w = 0.0;
@@ -80,10 +71,9 @@ void fragment() {
 	vec3 nrm;
 	float rough;
 	float cav;
-	vec3 col = pz_granite(wp, n0, near, tint, nrm, rough, cav);
 	vec4 bt4 = texture(bio_tex, (wp.xz - splat_rect.xy) / splat_rect.zw);
 	vec3 bc = roc_beige * max(1.0 - dot(bt4, vec4(1.0)), 0.0) + roc_rose * bt4.r + roc_penhir * bt4.g + roc_raz * bt4.b + roc_gris * bt4.a;
-	col *= mix(vec3(0.7), bc / granite_col, smoothstep(0.7, 2.6, wp.y + (tint - 0.5)));
+	vec3 col = br_granite(wp, n0, bc, tint, length(CAMERA_POSITION_WORLD - wp), nrm, rough, cav);
 	float k = big_k;
 	if (k > 0.0) {
 		vec3 bw = pz_bw(n0);
@@ -91,10 +81,6 @@ void fragment() {
 		float pa = pz_fbm(op.xz * 1.7 + op.y * 1.3 + tint * 9.0);
 		col *= mix(vec3(1.0), mix(vec3(0.96, 0.97, 1.0), vec3(1.04, 0.98, 0.94), smoothstep(0.35, 0.65, pa)), k);
 		if (near > 0.0) {
-			// 2e échelle de la photo, décalée : casse la répétition à 9 m
-			vec3 t2 = tri2(tex_granite, wp + vec3(37.0, 11.0, 23.0), bw, far_uv);
-			float l2 = dot(t2, vec3(0.299, 0.587, 0.114));
-			col *= mix(1.0, clamp(l2 / 0.36, 0.7, 1.3), near * 0.8 * k);
 			// grain fin de la normal map
 			vec3 nf = trin2(nrm_granite, wp * 1.0 + vec3(5.0, 3.0, 9.0), n0, bw, grain_uv, grain_nk);
 			nrm = normalize(nrm + (nf - n0) * near * k);

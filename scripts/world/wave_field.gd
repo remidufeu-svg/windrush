@@ -72,7 +72,7 @@ static func zone_def() -> Vector4:
 var wind: Wind    # risées (mêmes plaques que gust_tex du shader) : elles creusent le clapot
 var sea_dir := Vector2(1.0, 0.0)   # sens de la mer du vent (uniforme sea_dir du shader)
 
-const FerryFleet := preload("res://scripts/world/ferry_fleet.gd")
+const BoatWake := preload("res://scripts/world/boat_wake.gd")
 const TideDeck := preload("res://scripts/world/bretagne/tide_deck.gd")
 
 var _br_ramp := false
@@ -544,16 +544,11 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		gzz += _szd0.y * zg0 + _szd1.y * zg1
 		crest += sz_p.x * zA0 * zk0b * sin(zth0) + sz_p.z * zA1 * zk1b * sin(zth1)
 	var zres := Vector4(h, gx, gzz, crest) * bk
-	if ZodiacFleet._active:   # zodiacs_a : relief du sillage des zodiacs (bourrelets utilisables comme rampes)
-		var zb := ZodiacFleet.bump(x, z)
-		zres.x += zb.x
-		zres.y += zb.y
-		zres.z += zb.z
-	if FerryFleet.active:   # vagues d'étrave des ferries
-		var fb: Vector3 = FerryFleet.bump(x, z)
-		zres.x += fb.x
-		zres.y += fb.y
-		zres.z += fb.z
+	if BoatWake._live != 0:   # vagues des ferries et des zodiacs (rampes)
+		var bb := BoatWake.bump(x, z)
+		zres.x += bb.x
+		zres.y += bb.y
+		zres.z += bb.z
 	if _br_ramp:   # tremplin de l'épave (Bretagne)
 		zres = Terrain.PG_BRETAGNE.ramp(x, z, zres)
 	if TideDeck.deck != null:   # rampes du parcours TIDE BULL
