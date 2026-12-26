@@ -576,6 +576,97 @@ static func jibe_angle(k: float) -> float:
 static func jibe_weight(k: float) -> float:
 	return smoothstep(0.0, 0.16, k) * (1.0 - smoothstep(0.76, 1.0, k))
 
+## Waterstart (remi 26 déc. : refait de zéro, dans le style des jibes). Le rider pend à ses deux prises,
+## bras tendus, jamais collé au wishbone : c'est la voile qui le sort de l'eau. Quatre temps, donnés
+## par la phase k (0 = dans l'eau, 1 = debout) :
+##   1) dans l'eau : épaules sous le wishbone, talon arrière posé sur la planche, jambe avant dans l'eau
+##   2) il ramène la planche sous lui : le genou arrière se plie, le bassin vient contre le rail
+##   3) la voile le soulève : le pied avant monte sur le pont, les jambes poussent
+##   4) il se redresse au vent, en appui sur ses deux pieds, et part
+const WS_ARM := 0.92             # bras tendus : part de leur longueur entre épaules et prises
+const WS_LEG := [0.84, 0.60, 0.74, 0.90]      # jambe arrière : part de sa longueur aux quatre temps
+const WS_LEAN := [-10.0, 34.0, 22.0, 32.0]    # ° : buste couché au vent (le premier s'ajoute au curseur F4 « Buste couché au vent »)
+const WS_FWD := [0.0, 10.0, 16.0, -12.0]       # ° : buste penché vers le nez (il se ramasse avant de sortir)
+const WS_TURN := [38.0, 32.0, 20.0, 8.0]      # ° : corps tourné vers le nez (0 = face à la voile)
+const WS_HANDS := [Vector3(0.36, 0.93, -0.04), Vector3(0.40, 0.90, -0.10), Vector3(0.55, 0.80, -0.20), Vector3(0.72, 0.48, -0.48)]   # des épaules vers les mains (x = sous le vent)
+const WS_CLEAR_HEAD := 0.36      # m : distance mini de la tête au tube du wishbone
+const WS_CLEAR_BODY := 0.34      # m : idem pour les épaules
+const WS_SPRING := 7.0           # raideur du ressort qui porte le corps
+const WS_RATE_OUT := 0.6
+const WS_HANG := Vector3(-0.14, -0.66, -0.30)   # cheville de la jambe dans l'eau, depuis le bassin (x = au vent)
+const WS_KICK := 0.07            # m : battement de la jambe dans l'eau
+const WS_STEP_LIFT := 0.20       # m : le pied passe au-dessus du rail pour monter sur le pont
+var _ws_w := 0.0                 # 0 = navigation, 1 = waterstart
+var _ws_ph := 0.0                # phase gardée pendant le fondu de sortie
+var _ws_foot := 0.0              # 0 = pied avant dans l'eau, 1 = posé sur le pont
+var _ws_ok := false
+var _ws_pel := Vector3.ZERO
+var _ws_pel_v := Vector3.ZERO
+var _ws_tup := Vector3.UP
+var _ws_tup_v := Vector3.ZERO
+var _ws_t := 0.0
+var _ws_push := 0.0              # m : écart au wishbone en cours
+var _ws_ad := Vector3.UP         # des épaules vers les mains
+var _ws_fix := 0.12              # m : portée des bras en plus, apprise (poignet sous le tube, épaules hautes)
+
+static func _ws4(a: Array, pull: float, rise: float, up: float) -> float:
+	return lerpf(lerpf(lerpf(float(a[0]), float(a[1]), pull), float(a[2]), rise), float(a[3]), up)
+
+## Pose du waterstart : [bassin, axe du buste, axe gauche du corps] (repère de la planche).
+## Chaîne prises - épaules - bassin - cheville arrière : les bras gardent leur longueur (mains sur le
+## tube, corps à distance), le buste la sienne, et la jambe arrière suit sa flexion voulue.
+func _ws_pose(s: float, ank: Array[Vector3], wt: Array[Vector3], legs: float, arm: float) -> Array:
+	var k := _ws_ph
+	var pull := smoothstep(0.02, 0.46, k)
+	var rise := smoothstep(0.34, 0.88, k)
+	var up := smoothstep(0.72, 1.0, k)
+	var wm := (wt[0] + wt[1]) * 0.5
+	var hh := (wt[0] - wt[1]).length() * 0.5
+	var ext := clampf(WS_ARM + float(_kfd.get("arm_ext", 0.0)), 0.6, 0.985)
+	var r := sqrt(maxf(pow(arm * ext, 2.0) - pow(maxf(hh - M_SHOULDER_HALF, 0.0), 2.0), 0.04))
+	# pendu sous le tube, le poignet est sous la prise et l'épaule au-dessus de la ligne calculée : l'écart
+	# est mesuré sur le squelette de l'image d'avant et rendu après le ressort (sinon les bras restent
+	# pliés de moitié ; rendu avant le ressort, son retard faisait osciller les bras)
+	if _sm_dt > 0.0 and _g.size() > 0 and _ws_w > 0.5:
+		# le bras le plus tendu fait foi : à la moyenne, l'autre restait à bout de course, main à 5 cm du tube
+		var e_now := maxf(_g[_idx["LeftArm"]].origin.distance_to(_g[_idx["LeftHand"]].origin), _g[_idx["RightArm"]].origin.distance_to(_g[_idx["RightHand"]].origin))
+		_ws_fix = clampf(_ws_fix + (arm * ext - e_now) * (1.0 - exp(-12.0 * _sm_dt)), -0.05, 0.25)
+	var ad := (WS_HANDS[0] as Vector3).lerp(WS_HANDS[1], pull).lerp(WS_HANDS[2], rise).lerp(WS_HANDS[3], up)
+	ad = Vector3(-s * ad.x, ad.y, ad.z).normalized()
+	var lean_a := [float(_bp.get("ws_lean", 62.0)) + float(WS_LEAN[0]), WS_LEAN[1], WS_LEAN[2], WS_LEAN[3]]
+	var lean := deg_to_rad(_ws4(lean_a, pull, rise, up) + float(_kfd.get("torso_lean", 0.0)))
+	var fwd := deg_to_rad(_ws4(WS_FWD, pull, rise, up)) + _kf_fwd
+	var t0 := Vector3(s * sin(lean), cos(lean), -sin(fwd)).normalized()
+	var sh := wm - ad * r
+	var pel := sh - t0 * TORSO_LEN
+	# curseurs F4 du waterstart : écarts par rapport à la pose de base, dans l'eau surtout
+	var wet := 1.0 - rise
+	pel += Vector3(s * ((float(_bp.get("ws_out", 0.75)) - 0.75) * wet + float(_kfd.get("hip_out", 0.0))), -(float(_bp.get("ws_depth", 0.45)) - 0.45) * wet, float(_kfd.get("hip_back", 0.0)) * 0.5)
+	var l_back := legs * clampf(_ws4(WS_LEG, pull, rise, up) + float(_kfd.get("leg_ext", 0.0)), 0.45, 0.985)
+	var hip_y := Vector3(0.0, HIP_JOINT.y, 0.0)
+	for _i in 8:
+		# jambe arrière : la hanche à la distance voulue du talon posé sur la planche
+		var db := pel + hip_y - ank[1]
+		var lb := db.length()
+		if lb > 1e-4:
+			pel += db / lb * (clampf(lb, l_back - 0.03, l_back + 0.03) - lb)
+		# jambe avant, une fois le pied posé : ni écrasée ni étirée
+		var w_f := smoothstep(0.35, 1.0, _ws_foot)
+		if w_f > 0.0:
+			var df := pel + hip_y - ank[0]
+			var lf := df.length()
+			if lf > 1e-4:
+				pel += df / lf * (clampf(lf, legs * 0.46, legs * 0.97) - lf) * w_f
+		# buste puis bras à leur longueur : les mains ne lâchent jamais, le corps ne se colle jamais
+		sh = pel + (sh - pel).normalized() * TORSO_LEN
+		sh = wm + (sh - wm).normalized() * r
+		pel = sh + (pel - sh).normalized() * TORSO_LEN
+	var tup := (sh - pel).normalized()
+	_ws_ad = (wm - sh).normalized()
+	var turn := deg_to_rad(_ws4(WS_TURN, pull, rise, up))
+	var face := Vector3(-s * cos(turn), 0.0, -sin(turn))
+	return [pel, tup, Vector3.UP.cross(face).normalized()]
+
 func _turn_jibe() -> bool:
 	return bool(_tack.get("jibe", false))
 
@@ -647,6 +738,7 @@ func update_pose(p: Dictionary) -> void:
 	_air_tuck = clampf(float(p.get("air_tuck", 0.0)), 0.0, 1.0)
 	_air_up = p.get("air_up", Vector3.UP)
 	_air_hand = clampf(float(p.get("air_hand", 0.0)), 0.0, 1.0)
+	_ws_foot = clampf(float(p.get("ws_foot", 1.0)), 0.0, 1.0)
 	_tune_base = bool(p.get("tune_base", true))
 	_tune_w = 1 if bool(p.get("tune_wing", false)) else 0
 	var now := Time.get_ticks_usec()
@@ -1027,7 +1119,7 @@ func _grip_wrist(k: int, c: Vector3, tn: Vector3, fa: Vector3, chest: Vector3, m
 	if _away[k] == Vector3.ZERO or (_tack_w > 0.0 and h_p.length() > 0.12):
 		_away[k] = -h_p.normalized() if h_p.length() > 1e-4 else -nose_dir_fallback()
 		_away_new[k] = Vector3.ZERO
-	elif h_p.length() > 0.12 and _away[k].dot(h_p) > 0.0 and _air_w <= 0.0:   # en saut le corps se balance sous le tube : la main ne se retourne pas
+	elif h_p.length() > 0.12 and _away[k].dot(h_p) > 0.0 and _air_w <= 0.0 and _ws_w <= 0.0:   # en saut et au waterstart le corps pend sous le tube : la main ne se retourne pas
 		_away_new[k] = -h_p.normalized()   # appliqué une fois par image, après 0,35 s (_grip_update)
 	else:
 		_away_new[k] = Vector3.ZERO
@@ -1624,7 +1716,24 @@ func _drive() -> void:
 	var nose := Vector3(0.0, 0.0, -1.0)
 	var legs := _m_thigh + _m_shin
 	var arm := _m_uarm + _m_farm
-	var k_ws := _hang if _man == "ws" and on_board else 0.0   # 1 = dans l'eau, 0 = sorti
+	# waterstart : poids de la pose (elle remplace l'assise plus bas), phase gardée pendant la sortie
+	var ws_on := _man == "ws" and on_board
+	if ws_on:
+		_ws_ph = _man_k
+	if not on_board:
+		_ws_w = 0.0
+	elif ws_on and (_ws_w <= 0.0 or _sm_dt <= 0.0):
+		_ws_w = 1.0      # on arrive dans l'eau à couvert du fondu au noir
+		# sens de prise de la navigation, doigts sous le vent : choisi d'après le buste, qui pend ici sous le
+		# tube, la main avant restait retournée, à 5 cm du tube pendant toute la sortie de l'eau
+		_away = [Vector3(-s, 0.0, 0.0), Vector3(-s, 0.0, 0.0)]
+		_away_new = [Vector3.ZERO, Vector3.ZERO]
+		_gr_init = [false, false]
+	else:
+		_ws_w = move_toward(_ws_w, 1.0 if ws_on else 0.0, (4.0 if ws_on else WS_RATE_OUT) * _sm_dt)
+	if _ws_w <= 0.0:
+		_ws_ok = false
+	var ws_k := smoothstep(0.0, 1.0, _ws_w)
 
 	# --- 1. pieds -------------------------------------------------------------------------
 	var ank: Array[Vector3] = []
@@ -1665,6 +1774,21 @@ func _drive() -> void:
 				ank[i] = _deck * ank[i]
 				fdirs[i] = _deck.basis * fdirs[i]
 				fys[i] = _deck.basis.y
+		# waterstart : la jambe avant pend dans l'eau sous le corps, elle bat doucement, puis le pied
+		# passe par-dessus le rail et se pose sur le pont
+		if ws_k > 0.0 and _ws_ok and _ws_foot < 1.0:
+			_ws_t += _sm_dt
+			var u := _ws_foot
+			var hang := _ws_pel + Vector3(s * WS_HANG.x, WS_HANG.y, WS_HANG.z)
+			hang += Vector3(s * 0.4 * WS_KICK * sin(_ws_t * 2.3 + 1.0), 0.3 * WS_KICK * sin(_ws_t * 3.1), WS_KICK * sin(_ws_t * 2.7)) * (1.0 - u)
+			var on_deck := ank[0]
+			var a_w := Vector3(lerpf(hang.x, on_deck.x, smoothstep(0.3, 1.0, u)), lerpf(hang.y, on_deck.y, smoothstep(0.0, 0.8, u)), lerpf(hang.z, on_deck.z, smoothstep(0.1, 1.0, u)))
+			a_w.y += WS_STEP_LIFT * sin(PI * u)
+			ank[0] = ank[0].lerp(a_w, ws_k)
+			# pied dans le prolongement du tibia tant qu'il est dans l'eau
+			var w_f := ws_k * (1.0 - smoothstep(0.35, 0.95, u))
+			fdirs[0] = fdirs[0].lerp(Vector3(-s * 0.2, -0.72, -0.66), w_f).normalized()
+			fys[0] = fys[0].lerp(Vector3(-s * 0.1, 0.66, -0.74), w_f).normalized()
 	else:
 		for i in 2:
 			var ft := _rx(_foot[i])
@@ -1689,7 +1813,7 @@ func _drive() -> void:
 	var hw_t := 1.0
 	# v2_man : les manœuvres (waterstart sorti de l'eau, virement, jibe) passent aussi par le
 	# nouveau calcul ; dans l'eau (corps qui pend sous le wishbone) l'ancien reste
-	var man_v2 := float(_bp.get("v2_man", 1.0)) > 0.5 and _man != "ws"
+	var man_v2 := float(_bp.get("v2_man", 1.0)) > 0.5
 	if free_b0 or (v2 and (_man == "" or man_v2)) or _air_w > 0.0:
 		hw_t = 0.0
 	if not _v2_init or _sm_dt <= 0.0:
@@ -1740,7 +1864,7 @@ func _drive() -> void:
 	var pelvis: Vector3
 	var tup: Vector3
 	var t_max := deg_to_rad(float(_bp["torso_max"]))
-	var hooked_k := float(_bp["harness_k"]) if (_hooked and on_board and _ha != _hb and k_ws < 0.5) else 0.0
+	var hooked_k := float(_bp["harness_k"]) if (_hooked and on_board and _ha != _hb and not ws_on) else 0.0
 	# 22 déc. : « corps détaché » (F4 > CORPS) : le bassin et le buste restent exactement où la
 	# retouche les met ; seuls les pieds (jambes) les retiennent, les bras s'étirent vers les prises
 	var free_b := float(_bp.get("free_body", 0.0)) > 0.5
@@ -1763,17 +1887,12 @@ func _drive() -> void:
 			var r := e * legs
 			y_best = minf(y_best, ank[i].y + sqrt(maxf(r * r - dh * dh, (0.4 * legs) * (0.4 * legs))) - HIP_JOINT.y)
 		pd.y = y_best
-		# waterstart : bassin dans l'eau, au vent ; il remonte avec la voile
-		if k_ws > 0.0:
-			var am := (ank[0] + ank[1]) * 0.5
-			pd = pd.lerp(am + Vector3(s * float(_bp["ws_out"]), -float(_bp["ws_depth"]), 0.1), k_ws)
 		# retouche F4 du bassin : elle déplace la CIBLE ; jambes, harnais (qui ne fait que
 		# tirer) et bras s'y adaptent (le buste se penche pour garder les mains au wishbone)
 		pelvis = pd + _tune_t("bassin") * (hand_w if v2 else 1.0)
 		# buste de base : penché au vent, en arrière en saut (bordé)
-		var lean := deg_to_rad(lerpf(float(_bp["torso_lean"]), float(_bp["ws_lean"]), k_ws))
+		var lean := deg_to_rad(float(_bp["torso_lean"]))
 		lean_v = lean
-		t_max = lerpf(t_max, deg_to_rad(85.0), k_ws)
 		tup = Vector3.UP.rotated(Vector3.BACK, -s * lean)
 		if _back > 0.0:
 			tup = tup.rotated(Vector3.RIGHT, 0.55 * _back)
@@ -1877,7 +1996,7 @@ func _drive() -> void:
 					pelvis.y -= jt3.y - y_ok
 		# le bassin reste au-dessus de l'eau (sauf au waterstart) et du pont en saut
 		var floor_y := (ank[0].y + ank[1].y) * 0.5 + legs * lerpf(0.5, 0.25, clampf(_tuck_d / 0.32, 0.0, 1.0))
-		pelvis.y = maxf(pelvis.y, lerpf(floor_y, -10.0, k_ws))
+		pelvis.y = maxf(pelvis.y, floor_y)
 
 	# --- lissage (ressorts amortis critiques) ----------------------------------------------------
 	# v2 : au changement de bord la cible du bassin saute d'un côté à l'autre (> 0,8 m) ; le
@@ -2329,6 +2448,53 @@ func _drive() -> void:
 		pelvis = pelvis.lerp(pj, _jb_hang)
 		tup = tup.slerp(upj, _jb_hang).normalized()
 
+	# --- waterstart : sorti de l'eau par la voile (remi 26 déc.) -------------------------------------
+	# Remplace l'assise : le corps pend à ses deux prises, bras tendus, et la jambe arrière ramène la
+	# planche sous lui avant de pousser. Une fois debout, fondu vers la posture de navigation.
+	if ws_k > 0.0 and arms_on:
+		var wp: Array = _ws_pose(s, ank, wt, legs, arm)
+		if not _ws_ok or _sm_dt <= 0.0:
+			_ws_ok = true
+			_ws_pel = wp[0]
+			_ws_tup = wp[1]
+			_ws_pel_v = Vector3.ZERO
+			_ws_tup_v = Vector3.ZERO
+		else:
+			var w_sp := _spring_v(_ws_pel, _ws_pel_v, wp[0], WS_SPRING, _sm_dt)
+			_ws_pel = w_sp[0]
+			_ws_pel_v = w_sp[1]
+			var w_su := _spring_v(_ws_tup, _ws_tup_v, wp[1], WS_SPRING, _sm_dt)
+			_ws_tup = w_su[0]
+			_ws_tup_v = w_su[1]
+		# dans l'eau le corps flotte : il monte et descend un peu avec le clapot
+		var w_bob := Vector3(0.0, 0.025 * sin(_ws_t * 1.7), 0.0) * (1.0 - smoothstep(0.0, 0.3, _ws_ph))
+		var w_pel := _ws_pel + w_bob - _ws_ad * _ws_fix
+		var w_up := _ws_tup.normalized()
+		# jamais collé au wishbone (remi 26 déc.) : tête et buste à distance du tube, le corps s'en écarte
+		# au vent, à vitesse bornée
+		var w_ab := boom_g[1] - boom_g[0]
+		var w_a := boom_g[0] - w_ab * 0.5
+		w_ab *= 2.0
+		var w_dir := Vector3(s, -0.25, 0.0) - w_ab.normalized() * (w_ab.normalized().x * s)
+		var w_need := 0.0
+		if w_dir.length_squared() > 1e-4 and boom_w > 0.0:
+			w_dir = w_dir.normalized()
+			for q: Vector2 in [Vector2(1.0, WS_CLEAR_BODY), Vector2(1.5, WS_CLEAR_HEAD)]:
+				var w_p := w_pel + w_up * (TORSO_LEN * q.x)
+				if q.x > 1.2 and _g.size() > 0 and _sm_dt > 0.0:
+					# la vraie tête (image d'avant, écart déjà appliqué compris) : le regard et le buste la déplacent
+					w_p = _g[_idx["Head"]].origin + Vector3(0.0, 0.08, 0.0) - w_dir * _ws_push
+				var w_d := w_p - (w_a + w_ab * clampf((w_p - w_a).dot(w_ab) / maxf(w_ab.length_squared(), 1e-6), 0.0, 1.0))
+				var w_al := w_d.dot(w_dir)
+				var w_q := (w_d - w_dir * w_al).length()
+				if w_q < q.y:
+					w_need = maxf(w_need, sqrt(q.y * q.y - w_q * w_q) - w_al)
+		_ws_push = move_toward(_ws_push, clampf(w_need, 0.0, 0.3), 1.2 * _sm_dt) if _sm_dt > 0.0 else clampf(w_need, 0.0, 0.3)
+		w_pel += w_dir * _ws_push
+		pelvis = pelvis.lerp(w_pel, ws_k)
+		tup = tup.slerp(w_up, ws_k).normalized()
+		lft = _yaw_lerp(lft, wp[2], ws_k)
+
 	# --- saut : pendu sous le wishbone -------------------------------------------------------------
 	# Les mains tiennent le corps : épaules à bras tendus sous les prises, bassin sous les épaules,
 	# à la longueur de jambes voulue des chevilles. Les curseurs F4 des étapes SAUT agissent ici.
@@ -2458,6 +2624,9 @@ func _drive() -> void:
 	var free_k := 1.0 if free_b else smoothstep(0.0, 1.0, _st_w)
 	if on_board and ((v2 and not free_b) or free_s or air_k > 0.0) and hand_w < 1.0 and arms_on:
 		var gk2 := lerpf(lerpf(clampf(float(_bp.get("seat_reach", 1.0)), 0.0, 1.0), 1.0, air_k), 1.0, free_k) * (1.0 - hand_w)
+		# waterstart : la portée des bras est déjà tenue par sa pose (portée apprise sur le squelette) ;
+		# les deux corrections ensemble se battaient et pliaient les bras
+		gk2 *= 1.0 - ws_k
 		if gk2 > 0.0:
 			var fb2 := "Right" if s > 0.0 else "Left"
 			var bb2 := "Left" if s > 0.0 else "Right"
@@ -2491,8 +2660,8 @@ func _drive() -> void:
 					# courbe du jibe : poignet de l'image d'avant. L'estimation ci-dessus suppose le bras
 					# droit ; bras plié elle le voyait 10 cm trop loin et collait le corps au wishbone
 					var wr2: Vector3 = (gw2[0] as Vector3).lerp(grip2[k] + _wr_prev[k], _carve if _wr_prev[k] != Vector3.ZERO else 0.0)
-					if (free_s or air_k > 0.0) and _wg_prev[k] != Vector3.ZERO:
-						wr2 = wr2.lerp(grip2[k] + _wg_prev[k], maxf(free_k, air_k))   # poignet réel : le corps ne bouge pas plus que nécessaire
+					if (free_s or air_k > 0.0 or ws_k > 0.0) and _wg_prev[k] != Vector3.ZERO:
+						wr2 = wr2.lerp(grip2[k] + _wg_prev[k], maxf(maxf(free_k, air_k), ws_k))   # poignet réel : le corps ne bouge pas plus que nécessaire
 					var d2 := wr2 - sh2
 					var dl2 := d2.length()
 					# debout ou au planing : poignet passé derrière le tube (main en train de tourner), l'écart
@@ -3178,6 +3347,8 @@ func snap_pose() -> void:
 	_kn_ok = [false, false]
 	_lean_s = _lean_fix
 	_sm_init = false
+	_ws_ok = false
+	_ws_w = 0.0
 	_plk_init = false
 	_pn_prev = [Vector3.ZERO, Vector3.ZERO]
 	_sm.clear()

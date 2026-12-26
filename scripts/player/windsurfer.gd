@@ -167,6 +167,7 @@ var in_straps := 0.0
 ## Tout ou rien (hystérésis) : un pied ne reste jamais suspendu à mi-chemin.
 var _step_k := 0.0
 var _step_on := false
+var _ws_hold := 0.0
 var _step_low := 0.0            # s : durée passée trop lentement pour garder les straps
 const STEP_IN := 1.5            # s : pour enfiler les deux straps
 const STEP_OUT := 1.3           # s : pour en sortir et revenir près du mât
@@ -466,8 +467,11 @@ var _rl_rake := 0.0            # dernier rake / inclinaison de pompage (rafraîc
 var _rl_pt := 0.0
 var _tk_v0 := 0.0              # vitesse à l'entrée du virement
 var _rig_pc := 0.0             # gréement redressé : part du tangage lent compensée
-const WS_DEPTH := 0.8           # waterstart : pieds sous la surface au départ (m)
-const WS_OUT := 0.5             # waterstart : rider au vent de la planche au départ (m)
+const WS_TILT := 1.02           # rad : mât couché au vent dans l'eau (wishbone assez haut pour s'y pendre bras tendus, tête hors de l'eau)
+const WS_STEP := 0.62           # waterstart : avancement des pas vers les straps (pied avant chaussé, pied arrière entre les straps)
+const WS_FOOT_UP := Vector2(0.36, 0.64)   # waterstart : phases entre lesquelles le pied avant sort de l'eau et se pose
+const WS_HOLD := 1.3             # s debout sur ses appuis de waterstart avant de bouger les pieds, sans planing
+const WS_HEEL_OUT := 0.13       # m : dans l'eau, talon arrière posé plus près du rail au vent
 var _rig_snap := false        # jibe : la voile change de côté sans transition
 var score := 0
 var max_speed := 0.0
@@ -4056,9 +4060,18 @@ func _update_visuals(dt: float) -> void:
 		straps_target = in_straps   # en l'air le planing retombe : le pied avant sortait du strap en plein vol
 	in_straps = move_toward(in_straps, straps_target, dt * 1.4)
 	if state == S.WATER or state == S.WATERSTART:
-		_step_on = true   # le waterstart se fait pieds dans les straps, le rider en sort une fois debout
-		_step_k = 1.0
+		# waterstart : pied arrière entre les straps, pied avant à son strap ; debout, il n'a plus qu'un
+		# pas à faire pour chausser l'arrière (ou il avance vers le mât s'il ne plane pas)
+		_step_on = true
+		_step_k = WS_STEP
+		_ws_hold = WS_HOLD
+	elif _ws_hold > 0.0 and straps_target <= 0.6 and state != S.AIR:
+		# à peine debout et pas encore au planing : il se pose avant d'avancer vers le mât, sinon le pied
+		# partait pendant que le corps finissait de se redresser (bassin tiré de 10 cm d'un coup)
+		_ws_hold -= dt
+		_step_low = 0.0
 	elif state != S.AIR:
+		_ws_hold = 0.0
 		if straps_target > 0.6:
 			_step_on = true
 			_step_low = 0.0
@@ -4212,7 +4225,7 @@ func _update_visuals(dt: float) -> void:
 		# mât face au vent), puis il la soulève, bras hors de l'eau, pour que le vent passe dessous
 		# la voile passe vite au vent, puis reste à plat sur l'eau (à peine soulevée)
 		var rc := smoothstep(0.0, 0.3, rig_clear)
-		tilt_target = lerpf(-1.45, 1.25, rc)   # à plat sur l'eau, au vent, côté rider (remi : pose de planing)
+		tilt_target = lerpf(-1.45, WS_TILT, rc)   # au vent, côté rider, wishbone au-dessus de sa tête
 	elif state == S.WATERSTART:
 		# la voile reste basse et à plat tant qu'elle tire le rider hors de l'eau, puis se
 		# redresse quand il remonte sur la planche
@@ -4220,7 +4233,7 @@ func _update_visuals(dt: float) -> void:
 		# ordre : la voile sort d'abord de l'eau avec le vent, les bras suivent (mains sur le
 		# wishbone), puis le corps est tiré hors de l'eau et se place sur la planche
 		# remi 12 déc. : seule la voile se relève (bordée), le rider garde la pose de planing
-		tilt_target = lerpf(1.25, 0.45, smoothstep(0.0, 0.85, _ws_k()))
+		tilt_target = lerpf(WS_TILT, 0.45, smoothstep(0.0, 0.85, _ws_k()))
 	if state == S.AIR:
 		# en l'air le gréement se redresse au-dessus du rider (26 déc.) : couché et reculé, le wishbone
 		# descendait à la taille et le rider ne pouvait pas s'y pendre bras tendus vers le haut
@@ -4642,19 +4655,15 @@ func _pose_rider(vis_side: float) -> void:
 			ff = l2
 			bf = l1
 			hands = {"front": h2, "back": h1}
-	# waterstart (remi) : même pose qu'en navigation, mais corps dans l'eau au vent de la
-	# planche et jambes pliées ; il se relève en dépliant les jambes, sans autre geste
-	var ws_rise := -1.0
-	if state == S.WATER:
-		ws_rise = 0.0
-	elif state == S.WATERSTART:
-		ws_rise = smoothstep(0.15, 1.0, _ws_k())
-	if ws_rise >= 0.0:
-		# remi 12 déc. : pieds déjà posés sur le rail au vent de la planche (pied arrière dans
-		# son strap, pied avant au strap avant) avant de partir ; le corps est allongé au vent,
-		# au ras de l'eau, et se redresse en pose de planing quand la voile se relève
-		ff = Gear.strap_front() * Vector3(s, 1.0, 1.0) + Vector3(s * 0.05, 0.0, 0.0425)
-		bf = Gear.strap_back() * Vector3(s, 1.0, 1.0) + Vector3(s * 0.04, 0.0, 0.0091)
+	# waterstart (remi 26 déc., refait de zéro) : dans l'eau, le talon arrière est posé sur la planche,
+	# côté au vent, et la jambe avant pend dans l'eau (meshy_rider la place sous le corps) ; pendant la
+	# sortie le pied arrière roule vers l'axe et le pied avant monte sur le pont
+	var ws_on := state == S.WATER or state == S.WATERSTART
+	var ws_foot := 1.0
+	if ws_on:
+		var wk := _ws_k() if state == S.WATERSTART else 0.0
+		ws_foot = smoothstep(WS_FOOT_UP.x, WS_FOOT_UP.y, wk)
+		bf.x += s * WS_HEEL_OUT * (1.0 - smoothstep(0.25, 0.7, wk))
 	# lissage : pieds et mains rejoignent leur cible, le pied se lève quand il se déplace
 	var dt := get_physics_process_delta_time()
 	var fh_t: Vector3 = hull.to_local(hands.get("front", Vector3.ZERO))
@@ -4752,12 +4761,13 @@ func _pose_rider(vis_side: float) -> void:
 		"kf": _kf_name(),
 		"kf_k": _kf_phase(),
 		"rig_lines": _jb_lines() if (state == S.JIBE or flip_anim > 0.0) and state != S.TACK else PackedVector3Array(),
+		"ws_foot": ws_foot,
 		"sheet_pose": clampf(sheet, 0.0, 1.0) if state == S.SAILING or state == S.TACK or state == S.JIBE or state == S.AIR else (1.0 if state == S.WATERSTART else 0.0),
-		"hip_out": lerpf(1.0, 0.8, ws_rise) if ws_rise >= 0.0 else clampf(maxf(lean, _seat), 0.0, 1.0) * smoothstep(3.0, 6.5, vh.length()) * smoothstep(0.15, 0.6, planing) * lerpf(0.8, 1.0, smoothstep(deg_to_rad(55.0), deg_to_rad(85.0), absf(twa))),
+		"hip_out": 0.8 if ws_on else clampf(maxf(lean, _seat), 0.0, 1.0) * smoothstep(3.0, 6.5, vh.length()) * smoothstep(0.15, 0.6, planing) * lerpf(0.8, 1.0, smoothstep(deg_to_rad(55.0), deg_to_rad(85.0), absf(twa))),
 		# posture : debout tant que les pieds ne sont pas dans les straps (jibe et saut gardent leur pose)
 		"plane": smoothstep(0.1, 0.95, _step_k) if state == S.SAILING or state == S.TACK else 1.0,
 		"stand": 1.0 if (state == S.SAILING and beach_t <= 0.0) or state == S.TACK else 0.0,
-		"hang": (1.0 - ws_rise) if ws_rise >= 0.0 else _speed_hang,
+		"hang": 0.0 if ws_on else _speed_hang,
 		"pump": maxf(-_pump_door(), 0.0) * 1.4,
 		"hooked": hooked,
 		"crouch": crouch,
@@ -4779,7 +4789,7 @@ func _pose_rider(vis_side: float) -> void:
 		"air_up": _air_up_l,
 		"air_hand": _air_hand,
 		# navigation normale (pas de manœuvre) : pose « bras tendus, corps au vent » à basse vitesse
-		"cruise": 1.0 if ((state == S.SAILING or state == S.JIBE or ws_rise >= 0.0) and flip_anim <= 0.0 and beach_t <= 0.0) else 0.0,
+		"cruise": 1.0 if ((state == S.SAILING or state == S.JIBE or ws_on) and flip_anim <= 0.0 and beach_t <= 0.0) else 0.0,
 		"harness": harness,
 		# regard (remi 13 déc.) : la tête anticipe le virage, regarde la sortie du jibe / virement
 		# et jette un coup d'œil aux planchistes qu'on frôle
