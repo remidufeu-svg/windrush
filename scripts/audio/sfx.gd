@@ -666,6 +666,9 @@ var _wave_gain := 0.0
 const TIDE_MUSIC_DB := -6.0
 var _tide_mus: AudioStreamPlayer = null
 var _tide_gain := 0.0
+## Radio en navigation : une station choisie remplace la musique du mode.
+const Radio := preload("res://scripts/audio/radio.gd")
+var radio: Radio = null
 var _music_lp: AudioEffectLowPassFilter = null
 var _music_cut := 20000.0
 var _music_gain := 0.0
@@ -707,6 +710,8 @@ func _build_music() -> void:
 	_race_mus = _track_player("race", "MusiqueCourse")
 	_wave_mus = _track_player("wave", "MusiqueVague")
 	_tide_mus = _track_player("tide", "MusiqueTideBull")
+	radio = Radio.new()
+	add_child(radio)
 
 
 func _menu_next() -> void:
@@ -862,8 +867,18 @@ func _music_update(dt: float) -> void:
 	var tb = dc.get("tidebull") if did == "tidebull" else null
 	var tide_on := tb != null and is_instance_valid(tb) and not bool(tb.get("done")) \
 		and not storm_on and not race_on
-	if storm_on or race_on or wave_on or tide_on:
+	# radio : une station prend la place de la musique du mode, « off » la coupe
+	# (menus et cinématique de victoire gardent leur musique)
+	var sailing := mode != "menu" and mode != "setup" and not vic_on
+	var radio_on := sailing and Radio.tuned()
+	if sailing and Radio.id() != "auto":
+		storm_on = false
+		race_on = false
+		wave_on = false
+		tide_on = false
+	if storm_on or race_on or wave_on or tide_on or radio_on:
 		gain = 0.0
+	radio.update(radio_on, dt)
 	_storm_gain = _track_fade(_storm, _storm_gain, storm_on, STORM_MUSIC_DB, dt)
 	_race_gain = _track_fade(_race_mus, _race_gain, race_on, RACE_MUSIC_DB, dt)
 	_wave_gain = _track_fade(_wave_mus, _wave_gain, wave_on, WAVE_MUSIC_DB, dt)
@@ -893,7 +908,7 @@ func _music_update(dt: float) -> void:
 	if ai != -1:
 		_duck = move_toward(_duck, 0.0, DUCK_RECOVER_DB_S * dt)
 		_amb_in = move_toward(_amb_in, 0.0 if _amb_hold else 1.0, dt / AMB_FADE_S)
-		AudioServer.set_bus_volume_db(ai, lerpf(AMB_HOLD_DB, 0.0, _amb_in) + AMB_BUS_DB + MENU_DUCK_DB * _music_gain * lerpf(1.0, HOME_DUCK_KEEP, _home_k) - 3.0 * maxf(maxf(_storm_gain, _race_gain), maxf(_wave_gain, _tide_gain)) + _duck)
+		AudioServer.set_bus_volume_db(ai, lerpf(AMB_HOLD_DB, 0.0, _amb_in) + AMB_BUS_DB + MENU_DUCK_DB * _music_gain * lerpf(1.0, HOME_DUCK_KEEP, _home_k) - 3.0 * maxf(maxf(maxf(_storm_gain, _race_gain), maxf(_wave_gain, _tide_gain)), radio.gain) + _duck)
 	if _music_gain <= 0.001 and _music.playing and gain == 0.0:
 		_music.stop()
 

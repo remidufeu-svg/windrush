@@ -26,6 +26,8 @@ const ACTIONS := [
 	["derriere", "Regarder derrière", "Caméra et interface"],
 	["interface", "Interface (complète / épurée / masquée)", "Caméra et interface"],
 	["carte", "Carte", "Caméra et interface"],
+	["radio_suiv", "Radio, station suivante", "Caméra et interface"],
+	["radio_prec", "Radio, station précédente", "Caméra et interface"],
 	["aide", "Aide des touches", "Caméra et interface"],
 	["photo", "Mode photo", "Caméra et interface"],
 	["filmer", "Filmer (lance, arrête)", "Caméra et interface"],
@@ -64,6 +66,8 @@ static func _ensure_defaults() -> void:
 	_mk("photo", [["p", KEY_P]], [["b", JOY_BUTTON_LEFT_STICK]])
 	_mk("filmer", [["p", KEY_B]], [])
 	_mk("aide", [["p", KEY_H]], [])
+	_mk("radio_suiv", [["p", KEY_T]], [["b", JOY_BUTTON_DPAD_RIGHT]])
+	_mk("radio_prec", [["p", KEY_Y]], [["b", JOY_BUTTON_DPAD_LEFT]])
 	_mk("bordure_plus", [["p", KEY_PAGEUP]], [["b", JOY_BUTTON_DPAD_UP]])
 	_mk("bordure_moins", [["p", KEY_PAGEDOWN]], [["b", JOY_BUTTON_DPAD_DOWN]])
 

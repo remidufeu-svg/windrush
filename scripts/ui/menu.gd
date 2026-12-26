@@ -37,6 +37,7 @@ enum Page { NONE, MAIN, PAUSE, SETTINGS, RACES, FREE, RECORDS, TUTO, WEIGHT, CUS
 ## Page SOLO (scripts/ui/solo_page.gd), aussi pour l'écran partagé
 const SoloPage := preload("res://scripts/ui/solo_page.gd")
 ## Page MULTIJOUEUR (maps, lobbies, serveurs, écran partagé) : scripts/ui/net_page.gd
+const Radio := preload("res://scripts/audio/radio.gd")
 const NetPage := preload("res://scripts/ui/net_page.gd")
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 
@@ -1505,6 +1506,18 @@ func _tab_son(c: VBoxContainer) -> void:
 	_check(c, "Musique", "music_on")
 	_check(c, "Sons du jeu", "sound_on")
 	_check(c, "Sifflement de l'aileron", "fin_whistle")
+	_sec(c, "Radio en navigation")
+	var ob := OptionButton.new()
+	for s: Dictionary in Radio.STATIONS:
+		ob.add_item(s.name)
+	ob.custom_minimum_size = Vector2(0, _p(40))
+	ob.item_selected.connect(func(i: int) -> void: UITheme.sset("radio", Radio.STATIONS[i].id))
+	var sync := func() -> void:
+		if is_instance_valid(ob):
+			ob.select(Radio.index())
+	sync.call()
+	_syncers.append(sync)
+	c.add_child(ob)
 	_sec(c, "Volumes")
 	_slider(c, "Volume général", "vol_master", 0.0, 1.0, 0.05, _pct)
 	_slider(c, "Musique", "vol_music", 0.0, 1.0, 0.05, _pct)
