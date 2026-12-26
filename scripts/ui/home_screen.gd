@@ -356,20 +356,21 @@ func _build_mosaic(s: float) -> void:
 	var pad := MOS_H * 0.5 * MOS_SKEW
 	var defs := [
 		# [kind, titre, sous-titre, c0, c1, r0, r1, image]
-		["play", "Solo", "", 0, 1, 3, 3, ""],
-		["play", "Multijoueur", "", 2, 5, 3, 3, ""],
+		# colonnes fractionnaires : SOLO prend 2,5 colonnes et MULTI, le bouton principal, 3,5 (remi 26 déc.)
+		["play", "Solo", "", 0.0, 1.5, 3, 3, ""],
+		["play", "Multi", "", 2.5, 5.0, 3, 3, ""],
 		["art", "Surf Shop", "Voiles, planches, foils, accessoires", 0, 3, 0, 2, "home_tile_shop"],
 		["art", "Custom", "", 4, 5, 0, 1, "home_tile_custom"],
 		["settings", "Réglages", "", 4, 5, 2, 2, ""],
 	]
-	var calls := {"Solo": "_open_solo", "Multijoueur": "_open_net", "Surf Shop": "_open_shop", "Custom": "_open_home_setup", "Réglages": "_open_settings"}
+	var calls := {"Solo": "_open_solo", "Multi": "_open_net", "Surf Shop": "_open_shop", "Custom": "_open_home_setup", "Réglages": "_open_settings"}
 	for d in defs:
-		var c0: int = d[3]
-		var c1: int = d[4]
+		var c0 := float(d[3])
+		var c1 := float(d[4])
 		var r0: int = d[5]
 		var r1: int = d[6]
-		var x := float(c0) * (cw + MOS_GAP)
-		var w := float(c1 - c0 + 1) * cw + float(c1 - c0) * MOS_GAP
+		var x := c0 * (cw + MOS_GAP)
+		var w := (c1 - c0 + 1.0) * cw + (c1 - c0) * MOS_GAP
 		var y: float = ry[r0]
 		var h: float = float(ry[r1]) + float(rh[r1]) - y
 		var t := _MosaicTile.new()
@@ -396,8 +397,8 @@ func _build_mosaic(s: float) -> void:
 		t.offset_top = _p(y - MOS_H * 0.5)
 		t.offset_bottom = t.offset_top + _p(h)
 		t.pressed.connect(Callable(menu, str(calls[str(d[1])])))
-		add_child(t)   # SOLO en premier : il prend le focus à l'ouverture
-		if str(d[1]) == "Solo":
+		add_child(t)
+		if str(d[1]) == "Multi":   # bouton principal : il prend le focus à l'ouverture
 			play = t
 	# FINS en haut à droite
 	_fins = _FinsChip.new()
@@ -527,7 +528,6 @@ func _mosaic_refresh() -> void:
 ## droit. Genres : "art" (image plein cadre + titre), "settings" (aplat bleu + roue crantée),
 ## "play" (aplat bleu JOUER + chevron). Survol / focus : l'image s'éclaircit, un reflet traverse JOUER.
 class _MosaicTile extends Button:
-	const SAIL := preload("res://assets/ui/sports/windsurf.png")
 	const PREVIEW_EXTS := ["png", "jpg", "jpeg", "webp"]
 	## text_mid centre la ligne entière (jambages compris) : des capitales y tombent trop bas de 5 % du corps.
 	const CAPS_UP := 0.05
@@ -602,8 +602,10 @@ class _MosaicTile extends Button:
 		var h := body.y
 		var pts := _poly()
 		if kind == "play":
-			var c0 := BLUE.lightened(0.06 + 0.08 * _hot)
-			var c1 := BLUE.darkened(0.12 - 0.06 * _hot)
+			# MULTI en bleu vif (principal), SOLO en bleu profond (secondaire)
+			var solo := label == "Solo"
+			var c0 := BLUE.darkened(0.46 - 0.16 * _hot) if solo else BLUE.lightened(0.06 + 0.08 * _hot)
+			var c1 := BLUE.darkened(0.6 - 0.16 * _hot) if solo else BLUE.darkened(0.12 - 0.06 * _hot)
 			draw_polygon(pts, PackedColorArray([c0, c0, c1, c1]))
 			if _hot > 0.01:
 				var band := 70.0 * sc
@@ -611,12 +613,6 @@ class _MosaicTile extends Button:
 				var sh := PackedVector2Array([Vector2(x0 + band * 0.5, 0), Vector2(x0 + band * 1.5, 0), Vector2(x0 + band, h), Vector2(x0, h)])
 				for poly in Geometry2D.intersect_polygons(sh, pts):
 					draw_colored_polygon(poly, Color(1, 1, 1, 0.16 * _hot))
-			# voiles qui filent vers la droite au survol : une en SOLO, deux en MULTIJOUEUR
-			var n := 1 if label == "Solo" else 2
-			for i in n:
-				var sh2 := h * (0.74 - 0.13 * float(i))
-				var sx := _edge(h * 0.5) + w - 156.0 * sc - float(i) * 76.0 * sc + _hot * (16.0 - 4.0 * float(i)) * sc
-				draw_texture_rect(SAIL, Rect2(sx, h * 0.87 - sh2, sh2, sh2), false, Color(1, 1, 1, 0.34 - 0.09 * float(i) + 0.2 * _hot))
 			var fs := int(h * 0.5)
 			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 34.0 * sc, h * 0.5 - float(fs) * CAPS_UP), tr(label).to_upper(), fs, Color.WHITE)
 			var ax := _edge(h * 0.5) + w - 44.0 * sc + 8.0 * sc * _hot
