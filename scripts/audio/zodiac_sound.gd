@@ -1,8 +1,9 @@
 class_name ZodiacSound
 extends Node3D
-## Sons d'un zodiac : hors-bord 4 temps en trois régimes fondus l'un dans l'autre, eau brassée par la coque, claquements.
+## Sons d'un zodiac : hors-bord enregistré à bord (choix de remi, 26 déc. 2026), eau brassée par la coque, claquements.
 ##
-## - Fichiers : assets/sounds/zodiac/, synthétisés par tools/gen_zodiac_sons.py.
+## - Fichiers : assets/sounds/zodiac_loop.ogg pour le moteur ; assets/sounds/zodiac/, synthétisés par
+##   tools/gen_zodiac_sons.py, pour la coque et les claquements.
 ## - Bus « Effets » : volume des Réglages, coupure du son et passe-bas (tempête, fin de course) s'appliquent.
 ## - Placement : le nœud suit le bateau sans tanguer avec lui. L'atténuation est celle d'une source ponctuelle (-6 dB par
 ##   doublement de distance), l'air mange les aigus au loin, et le panoramique se resserre de près pour qu'un passage le long
@@ -12,12 +13,15 @@ extends Node3D
 
 const DIR := "res://assets/sounds/zodiac/"
 const BUS := &"Effets"
-## [fichier, régime (tr/min) auquel il a été synthétisé]
-const RPM_LAYERS := [["moteur_bas", 1100.0], ["moteur_moyen", 2500.0], ["moteur_haut", 4400.0]]
+const ENGINE := "res://assets/sounds/zodiac_loop.ogg"
+## Régime (tr/min) de la prise, et part du régime qui passe dans la hauteur : un enregistrement ne supporte pas d'être
+## étiré de 900 à 5000 tr/min, le volume dit le reste.
+const ENGINE_RPM := 3600.0
+const ENGINE_BEND := 0.45
 const RPM_IDLE := 900.0
 const RPM_MAX := 5000.0
 const ENGINE_DB := 4.0          # moteur à fond, à UNIT_ENGINE mètres
-const HULL_DB := -2.0
+const HULL_DB := -7.0          # la prise du moteur contient déjà de l'eau
 const SLAP_DB := 0.0
 const UNIT_ENGINE := 14.0       # m : distance de référence du moteur
 const UNIT_HULL := 8.0
@@ -29,7 +33,7 @@ const FADE_PAUSE_S := 0.12
 
 static var _streams := {}
 
-var _engine: Array[AudioStreamPlayer3D] = []
+var _engine: AudioStreamPlayer3D
 var _hull: AudioStreamPlayer3D
 var _slaps: Array[AudioStreamPlayer3D] = []
 var _slap_i := 0
@@ -53,10 +57,15 @@ static func stream(nm: String, loop := false) -> AudioStreamWAV:
 	return _streams[nm]
 
 
+static func engine() -> AudioStream:
+	var st := load(ENGINE) as AudioStreamOggVorbis
+	st.loop = true
+	return st
+
+
 ## Charge tous les fichiers d'avance (appelé pendant le chargement du jeu).
 static func preload_all() -> void:
-	for l in RPM_LAYERS:
-		stream(l[0], true)
+	engine()
 	stream("coque", true)
 	for k in 6:
 		stream("claque_%d" % (k + 1))
@@ -78,10 +87,8 @@ func rearm() -> void:
 func _ready() -> void:
 	top_level = true
 	_seed = randf() * 100.0
-	for l in RPM_LAYERS:
-		var p := _player(stream(l[0], true), UNIT_ENGINE)
-		SoundTune.attach(p, "zodiac_engine")
-		_engine.append(p)
+	_engine = _player(engine(), UNIT_ENGINE)
+	SoundTune.attach(_engine, "zodiac_engine")
 	_hull = _player(stream("coque", true), UNIT_HULL)
 	SoundTune.attach(_hull, "zodiac_hull")
 	for k in 3:
@@ -134,11 +141,9 @@ func tick(dt: float, pos: Vector3, vel: Vector3, fwd: Vector3, cam: Vector3, lis
 	var load_db := lerpf(-9.0, 0.0, smoothstep(0.1, 0.85, _rpm)) + rear
 	var fade := linear_to_db(maxf(_born * _open, 0.0001))
 	var pan := lerpf(0.35, 1.1, smoothstep(3.0, 30.0, dist))
-	for i in _engine.size():
-		var p := _engine[i]
-		p.pitch_scale = clampf(tr / float(RPM_LAYERS[i][1]) * _dop, 0.1, 6.0)
-		p.volume_db = maxf(ENGINE_DB + load_db + fade + linear_to_db(maxf(layer_gain(i, tr), 0.0001)), -80.0)
-		p.panning_strength = pan * SoundTune.pan("zodiac_engine")
+	_engine.pitch_scale = clampf(pow(tr / ENGINE_RPM, ENGINE_BEND) * _dop, 0.4, 2.0)
+	_engine.volume_db = maxf(ENGINE_DB + load_db + fade, -80.0)
+	_engine.panning_strength = pan * SoundTune.pan("zodiac_engine")
 	var k := clampf((spd - 2.0) / 12.0, 0.0, 1.0) * lerpf(0.25, 1.0, wet)
 	_hull.volume_db = maxf(HULL_DB + fade + linear_to_db(maxf(pow(k, 1.3), 0.0001)), -80.0)
 	_hull.pitch_scale = lerpf(0.82, 1.08, k) * _dop
@@ -148,24 +153,8 @@ func tick(dt: float, pos: Vector3, vel: Vector3, fwd: Vector3, cam: Vector3, lis
 	# lecture lancée seulement une fois la place et le volume connus : pas d'éclat de moteur à l'apparition
 	if not _started:
 		_started = true
-		for p in _engine:
-			_start(p)
+		_start(_engine)
 		_start(_hull)
-
-
-## Poids d'un régime enregistré au régime tr : fondu à puissance constante entre les deux voisins.
-static func layer_gain(i: int, tr: float) -> float:
-	var x := log(tr)
-	var c := log(float(RPM_LAYERS[i][1]))
-	if x < c:
-		if i == 0:
-			return 1.0
-		var lo := log(float(RPM_LAYERS[i - 1][1]))
-		return sin(clampf((x - lo) / (c - lo), 0.0, 1.0) * PI * 0.5)
-	if i == RPM_LAYERS.size() - 1:
-		return 1.0
-	var hi := log(float(RPM_LAYERS[i + 1][1]))
-	return cos(clampf((x - c) / (hi - c), 0.0, 1.0) * PI * 0.5)
 
 
 ## Choc de la coque sur l'eau, force 0..1.

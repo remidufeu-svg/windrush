@@ -9,6 +9,7 @@ class FakePlayer:
 	var side := 1.0
 	var sheet := 0.5
 	var force_ratio := 0.3
+	var spinout_t := 0.0
 	var app_wind := Vector3(6, 0, 0)
 	var true_wind := Vector3(5, 0, 0)
 	var gust := 1.0
