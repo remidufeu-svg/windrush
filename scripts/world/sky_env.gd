@@ -487,6 +487,11 @@ func _apply_light() -> void:
 	# on descend sous 1 par temps couvert, sinon l'ambiance ne compense pas la baisse du soleil
 	env.ambient_light_sky_contribution = lerpf(0.3, 1.0, lit)
 	env.ambient_light_color = Color(0.74, 0.78, 0.83)
+	# 26 déc. (tour photo) : soleil bas et ciel dégagé, le zénith bleu était la seule lumière des ombres ;
+	# sable, rochers et herbe viraient au violet. On y mêle une lumière neutre (pas à l'accueil ni à l'heure bleue).
+	var bas := 0.0 if menu_mood else smoothstep(-2.0, 2.0, float(mo.el)) * (1.0 - smoothstep(6.0, 20.0, float(mo.el))) * lit
+	env.ambient_light_sky_contribution = lerpf(env.ambient_light_sky_contribution, 0.35, bas)
+	env.ambient_light_color = env.ambient_light_color.lerp(Color(0.66, 0.62, 0.6), bas)
 	# style d'image du joueur (Looks) : tonemap, exposition, étalonnage et halo, sans passe en plus
 	var lk: Dictionary = Looks.cur()
 	env.tonemap_mode = int(lk.tm)
