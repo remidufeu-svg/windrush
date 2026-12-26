@@ -2294,7 +2294,7 @@ func _ws_success(perfect: bool) -> void:
 	_seat = 0.8
 	# élan net mais sans téléportation de vitesse : la voile bordée fait le reste
 	vf = maxf(vf, minf(_ws_exit_v() * 0.9 + (0.4 if perfect else 0.0), vf + 2.2))
-	if vf > 5.5:
+	if vf > 5.5 and not no_plane:
 		planing = maxf(planing, 0.8)
 	vh = Vector3(-sin(yaw), 0, -cos(yaw)) * vf
 	rig_clear = 0.0

@@ -229,6 +229,8 @@ func _step(p: Node, st: String, sailing: bool, dt: float) -> void:
 		"partir":
 			if sailing:
 				_say("Bordez jusqu'à la bouée", ["border"])
+				if p._in_str("border") > 0.3:
+					_acc += dt
 			if _mark >= 1:
 				_ok()
 		"diriger":
@@ -240,7 +242,9 @@ func _step(p: Node, st: String, sailing: bool, dt: float) -> void:
 		"planing":
 			if sailing:
 				_say("Bordez et pompez", ["border", "pomper"])
-				if float(p.planing) > 0.6:
+				if p._in_tap("pomper"):
+					_flag = true
+				if _flag and float(p.planing) > 0.6:
 					_acc += dt
 			_k = clampf(_acc / 2.5, 0.0, 1.0)
 			if _acc >= 2.5:
@@ -340,7 +344,8 @@ func _marks_tick(p: Node, sailing: bool) -> void:
 	var pp := Vector2(p.pos.x, p.pos.z)
 	if _mark < _buoys.points.size():
 		var b := _buoys.points[_mark]
-		if pp.distance_to(b) < REACH:
+		# la planche avance un peu toute seule : la première bouée ne compte que si l'on a bordé
+		if pp.distance_to(b) < REACH and not (_cur == "partir" and _acc < 0.4):
 			_mark += 1
 			if _mark >= _buoys.points.size() and not _cur in ["partir", "diriger"]:
 				_place(p, pp)   # simple cap à suivre : la suivante plus loin
