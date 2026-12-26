@@ -427,7 +427,18 @@ func _first_launch_preset() -> void:
 ## Estime le préréglage (0 Bas, 1 Moyen, 2 Haut, 3 Élevé) d'après le nom et le type de la carte
 ## graphique. Prudent : la résolution dynamique rattrape les cas limites.
 static func detect_gfx_preset() -> int:
-	var nm := RenderingServer.get_video_adapter_name().to_lower()
+	return preset_for(RenderingServer.get_video_adapter_name(),
+		RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_DISCRETE_GPU, DisplayServer.screen_get_size())
+
+## Un écran 4K a quatre fois plus de pixels qu'un 1080p : les cartes moyennes y démarrent un niveau plus bas.
+static func preset_for(card: String, discrete: bool, screen: Vector2i) -> int:
+	var i := _card_preset(card, discrete)
+	if screen.x * screen.y > 6500000 and i in [1, 2]:
+		i -= 1
+	return i
+
+static func _card_preset(card: String, discrete: bool) -> int:
+	var nm := card.to_lower()
 	if nm == "":
 		return 1
 	for bad in ["llvmpipe", "swiftshader", "software", "basic render", "microsoft", "offscreen"]:
@@ -455,13 +466,17 @@ static func detect_gfx_preset() -> int:
 		if n in [1060, 1650, 1660]:
 			return 1
 		return 0
+	if nm.contains("geforce"):
+		return 0   # GT, MX et anciennes séries M
 	if nm.contains("radeon") or nm.contains("amd"):
 		if nm.contains(" rx ") or nm.contains("rx "):
-			if n >= 6800:
-				return 3
-			if n >= 5600:
-				return 2
-			return 1
+			if n >= 9000:
+				return 3 if n >= 9070 else 2
+			if n < 1000:
+				return 0 if n in [550, 560] else 1   # RX 400 et 500, Vega
+			if t >= 800 or (t >= 700 and n >= 7000):
+				return 2 if nm.contains("%ds" % n) or nm.contains("%dm" % n) else 3   # S et M : puces de portable
+			return 2 if t >= 600 else 1
 		if nm.contains("780m") or nm.contains("890m") or nm.contains("8060s") or nm.contains("8050s"):
 			return 1
 		return 0
@@ -475,7 +490,7 @@ static func detect_gfx_preset() -> int:
 		return 2
 	if nm.contains("adreno") or nm.contains("mali") or nm.contains("powervr"):
 		return 0
-	return 1 if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_DISCRETE_GPU else 0
+	return 1 if discrete else 0
 
 ## Langue : traduction anglaise (scripts/core/lang_en.gd) chargée une fois, locale fr ou en.
 ## Les Label/Button se retraduisent seuls ; les dessins (_draw) sont relancés.

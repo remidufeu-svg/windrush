@@ -5,7 +5,7 @@ extends Node
 ## (lancé depuis l'éditeur ; sinon user://perf_log.txt).
 ## F9 ou Ctrl+L (portable sans Fn) : banc d'essai, coupe chaque réglage graphique tour à tour et note le gain de temps GPU.
 ## Résolution dynamique (Settings.q "render_auto", vrai par défaut) : si le GPU dépasse le budget
-## de 60 images/s, l'échelle de rendu 3D descend par petits pas (jusqu'à RS_MIN), puis remonte
+## de 60 images/s, l'échelle de rendu 3D descend par petits pas (jusqu'à RS_MIN, plus bas si le jeu rame encore), puis remonte
 ## vers le réglage "render_scale" dès qu'il y a de la marge.
 
 const EVERY := 2.0
@@ -22,6 +22,11 @@ const GPU_LOW := 15.0      # ms : en dessous, on remonte vers le réglage
 const RS_MIN := 0.62       # 20 déc. : à 0,67 le GPU restait à 20,6 ms en ultra (IA + SSAO + MSAA + TAA) : plancher un peu plus bas pour tenir 45
 const RS_DOWN := 0.06
 const RS_UP := 0.015
+# 26 déc. (PC faibles, écrans 4K) : si l'image reste sous ~33 images/s au plancher normal, on descend encore, jusqu'à
+# RS_SOS_LINES lignes calculées. Un PC qui tient la cadence n'y arrive jamais.
+const GPU_SOS := 27.0      # ms
+const RS_SOS_WAIT := 3     # secondes d'affilée au-dessus de GPU_SOS avant chaque pas
+const RS_SOS_LINES := 540.0
 
 ## Chronométrage par bloc (main._process) : PerfLog.b() avant, PerfLog.e("nom") après.
 static var sect := {}
@@ -53,6 +58,7 @@ var _rs_t := 0.0
 var _rs_g := 0.0
 var _rs_n := 0
 var _rs_max := -1.0
+var _rs_sos := 0        # secondes d'affilée au-dessus de GPU_SOS
 var _gpu_sp := 0.0
 var _bscale := 1.0      # banc : échelle de rendu figée (main la remet au réglage à chaque changement, ce qui faussait les mesures)
 const SPLIT := preload("res://scripts/game/split_screen.gd")
@@ -155,6 +161,7 @@ func _auto_scale(delta: float, g: float) -> void:
 		_rs_t = 0.0
 		_rs_g = 0.0
 		_rs_n = 0
+		_rs_sos = 0
 		return
 	if g <= 0.0:
 		return
@@ -171,15 +178,26 @@ func _auto_scale(delta: float, g: float) -> void:
 	_rs_g = 0.0
 	_rs_n = 0
 	var cur := vp.scaling_3d_scale
-	var lo := minf(RS_MIN, want)
-	var nxt := cur
-	if avg > GPU_HIGH and cur > lo + 0.001:
-		nxt = maxf(lo, cur - RS_DOWN)
-	elif avg < GPU_LOW and cur < want - 0.001:
-		nxt = minf(want, cur + RS_UP)
+	_rs_sos = _rs_sos + 1 if avg > GPU_SOS else 0
+	var nxt := next_scale(cur, want, avg, _rs_sos, vp.get_visible_rect().size.y)
+	if nxt < cur:
+		_rs_sos = 0
 	if not is_equal_approx(nxt, cur):
 		vp.scaling_3d_scale = nxt
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if nxt < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+
+## Échelle de rendu suivante. avg : temps GPU moyen (ms) ; sos : secondes d'affilée au-dessus de GPU_SOS ;
+## lines : hauteur de l'écran en pixels.
+static func next_scale(cur: float, want: float, avg: float, sos: int, lines: float) -> float:
+	var lo := minf(RS_MIN, want)
+	if avg > GPU_HIGH and cur > lo + 0.001:
+		return maxf(lo, cur - RS_DOWN)
+	if sos >= RS_SOS_WAIT:
+		var floor_sos := minf(lo, clampf(RS_SOS_LINES / maxf(lines, 1.0), 0.33, 0.5))
+		return maxf(floor_sos, cur - RS_DOWN)
+	if avg < GPU_LOW and cur < want - 0.001:
+		return minf(want, cur + RS_UP)
+	return cur
 
 func _bench_tick(delta: float, g: float) -> void:
 	var vpb := get_viewport()
