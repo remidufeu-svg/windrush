@@ -580,8 +580,7 @@ func _soft_box(ci: CanvasItem, r: Rect2, a: float) -> void:
 
 ## Dézoom maximal (remi 25 déc.) : l'écran montre au plus cette part de la carte, jamais toute la
 ## baie d'un coup, pour garder la sensation de taille. En part de carte, pas en mètres : suit l'échelle du monde.
-const VIEW_MAX := 0.5
-const OPEN_ZOOM := 1.25        # ouverture un peu plus près que le dézoom maximal, centrée sur le joueur
+const VIEW_MAX := 0.3          # 0.5 le 25 déc., encore trop large pour remi le 26
 
 func _zoom_min() -> float:
 	if _mq_on():
@@ -610,7 +609,7 @@ func _reset_view() -> void:
 		_cam_c = _tc
 		_cam_z = _tz
 		return
-	_tz = clampf(_zoom_min() * OPEN_ZOOM, _zoom_min(), _zoom_max())
+	_tz = _zoom_min()
 	var c := Vector2(0.0, -1000.0 if _chart_on() else -560.0)
 	var pp := _player_pos()
 	if pp != Vector2.INF:
