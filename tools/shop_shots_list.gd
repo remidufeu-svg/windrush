@@ -68,100 +68,95 @@ func _saute(b, id: String, sport: String, p: Vector2, v: float, cam: Array, opt 
 	await _jump(b, a, float(opt.get("vy", 0.8)))
 	await b.shoot(id)
 
-# --- Planches : le pont vers la caméra -----------------------------------------------------------
+# --- Les plans : de loin, au téléobjectif (remi 26 déc.), jamais deux fois le même angle ni la même action --------
+# cadre : [angle, recul, hauteur, place x, place y, champ, inclinaison, hauteur visée]
 
-func board_rocket(b) -> void:
+func board_rocket(b) -> void:      # d'une falaise, trois quarts avant
 	_mat(b, "rocket", "slalom", 6.4)
-	await _file(b, "board_rocket", "windsurf", b.devant(PHARE_CARRE, N, 25.0, 260.0), N, 12.0,
-		[25.0, 4.0, 1.9, OX - 0.05, 0.3, 42.0, -6.0, 0.6])
+	await _file(b, "board_rocket", "windsurf", Vector2(520.0, -880.0), N, 13.0,
+		[38.0, 22.0, 10.0, OX, 0.1, 10.5, -4.0, 0.9])
 
-func board_slalom(b) -> void:
+func board_slalom(b) -> void:      # du ciel, à la verticale, le sillage derrière
 	_mat(b, "slalom", "rafale", 7.0)
-	await _file(b, "board_slalom", "windsurf", b.devant(PHARE_ROUGE, N, -35.0, 200.0), N, 16.0,
-		[-35.0, 4.0, 1.7, OX - 0.04, 0.3, 42.0, 7.0, 0.6])
+	await _file(b, "board_slalom", "windsurf", Vector2(300.0, -900.0), N, 18.0,
+		[-60.0, 9.0, 24.0, OX + 0.14, 0.02, 15.0, 0.0, 0.6])
 
-func board_bernard(b) -> void:
+func board_bernard(b) -> void:     # de face, au ras de l'eau, il fonce sur l'objectif
 	_mat(b, "bernard", "race", 7.0)
-	await _file(b, "board_bernard", "windsurf", b.devant(PHARE_DAMIER, N, 8.0, 230.0), N, 17.0,
-		[6.0, 4.1, 1.8, OX - 0.06, 0.24, 42.0, -3.0, 0.6])
+	await _file(b, "board_bernard", "windsurf", b.devant(PHARE_DAMIER, S, 8.0, 260.0), S, 19.0,
+		[14.0, 32.0, 3.6, OX, 0.16, 8.0, 3.0, 1.3], {"chop": 1.1, "soleil": 75.0})
 
-func board_wave(b) -> void:
+func board_wave(b) -> void:        # décollage, la carène vers l'objectif
 	_mat(b, "wave", "wave", 4.7)
-	await _file(b, "board_wave", "windsurf", Vector2(-1600.0, 330.0), S, 12.0,
-		[-28.0, 3.7, 1.9, OX, 0.3, 42.0, -8.0, 0.6], {"houle": 1.4, "chop": 1.2, "kts": 24.0})
+	await _saute(b, "board_wave", "windsurf", Vector2(-1564.0, 230.0), 13.0, [-35.0, 24.0, 1.2, OX, 0.15, 12.5, -5.0, 0.8], {"vy": 3.5})
 
-func board_foil(b) -> void:
+func board_foil(b) -> void:        # trois quarts arrière, d'en haut
 	_mat(b, "foil", "foil", 6.0)
-	await _file(b, "board_foil", "windfoil", Vector2(1190.0, -544.0), S, 12.0,
-		[30.0, 4.2, 2.5, OX, 0.22, 42.0, -5.0, 0.9])
+	await _file(b, "board_foil", "windfoil", Vector2(1190.0, -544.0), S, 13.0,
+		[150.0, 20.0, 9.0, OX, -0.05, 13.0, 4.0, 1.0])
 
-func wboard_skywing(b) -> void:
+func wboard_skywing(b) -> void:    # de profil, un peu au-dessus
 	_prepare(b)
 	Settings.set_value("wing_board_l", 105.0)
 	Settings.set_value("wing_m2", 5.0)
-	await _file(b, "wboard_skywing", "wingfoil", Vector2(1000.0, 640.0), N, 10.0,
-		[20.0, 3.7, 2.4, OX - 0.04, 0.4, 42.0, 5.0, 0.8])
+	await _file(b, "wboard_skywing", "wingfoil", Vector2(1000.0, 640.0), S, 11.0,
+		[80.0, 22.0, 6.0, OX, 0.1, 11.0, -3.0, 1.0])
 
-# --- Voiles : la toile entière, face au soleil ------------------------------------------------------
-
-func sail_freeride(b) -> void:
+func sail_freeride(b) -> void:     # sous le vent, petit devant le phare
 	_mat(b, "rocket", "slalom", 6.4)
-	await _file(b, "sail_freeride", "windsurf", Vector2(1000.0, 560.0), N, 12.0,
-		[-75.0, 6.6, 1.2, OX, 0.22, 42.0, 5.0, 2.3])
+	await _file(b, "sail_freeride", "windsurf", b.devant(PHARE_CARRE, N, -85.0, 330.0), N, 12.0,
+		[-85.0, 60.0, 2.0, OX, 0.05, 7.4, 0.0, 2.3], {"net": 60.0})
 
-func sail_slalom(b) -> void:
+func sail_slalom(b) -> void:       # sous le vent arrière, il s'éloigne
 	_mat(b, "slalom", "rafale", 7.8)
-	await _file(b, "sail_slalom", "windsurf", b.devant(PHARE_ROUGE, S, 62.0, 220.0), S, 15.0,
-		[62.0, 7.0, 0.7, OX + 0.03, 0.1, 42.0, 6.0, 2.3])
+	await _file(b, "sail_slalom", "windsurf", Vector2(60.0, -480.0), N, 18.0,
+		[-118.0, 30.0, 1.6, OX, 0.12, 12.5, -5.0, 2.3], {"chop": 1.1})
 
-func sail_race(b) -> void:
+func sail_race(b) -> void:         # trois quarts avant, à contre-jour
 	_mat(b, "bernard", "race", 7.8)
-	await _file(b, "sail_race", "windsurf", b.devant(PHARE_CARRE, S, 130.0, 260.0), S, 17.0,
-		[130.0, 8.2, 1.6, OX, 0.1, 42.0, 6.0, 2.3])
+	await _file(b, "sail_race", "windsurf", b.devant(PHARE_ROUGE, S, 35.0, 300.0), S, 19.0,
+		[35.0, 42.0, 1.2, OX, 0.1, 9.0, 4.0, 2.3], {"soleil": 125.0, "chop": 1.1})
 
-func sail_foil(b) -> void:
+func sail_foil(b) -> void:         # saut sous le vent, la toile entière devant le ciel
 	_mat(b, "foil", "foil", 6.0)
-	await _file(b, "sail_foil", "windfoil", b.devant(PHARE_DAMIER, S, 75.0, 230.0), S, 13.0,
-		[75.0, 7.2, 0.7, OX, 0.1, 42.0, 4.0, 2.2])
+	await _saute(b, "sail_foil", "windfoil", Vector2(-1572.0, 246.0), 13.0, [-75.0, 30.0, 3.5, OX, 0.12, 12.5, -4.0, 1.5], {"vy": 3.0})
 
-func sail_wave(b) -> void:
+func sail_wave(b) -> void:         # grand saut vu de loin, toute la vague dessous
 	_mat(b, "wave", "wave", 5.3)
-	await _saute(b, "sail_wave", "windsurf", Vector2(-1572.0, 246.0), 13.0, [120.0, 6.6, 1.2, OX - 0.08, 0.4, 42.0, 6.0, 1.8])
+	await _saute(b, "sail_wave", "windsurf", Vector2(-1572.0, 246.0), 14.0, [-80.0, 34.0, 1.2, OX + 0.05, 0.25, 11.5, 5.0, 1.5], {"vy": 4.0})
 
-# --- Foils : le vol, l'aile hors de l'eau ------------------------------------------------------------
-
-func foil_babou(b) -> void:
+func foil_babou(b) -> void:        # saut de profil, au vent
 	_mat(b, "foil", "foil", 6.0)
 	Settings.set_value("foil_cm2", 1750.0)
-	await _saute(b, "foil_babou", "windfoil", Vector2(-1572.0, 246.0), 13.0, [70.0, 4.9, 0.8, OX - 0.1, 0.05, 42.0, 5.0, 0.0])
+	await _saute(b, "foil_babou", "windfoil", Vector2(-1572.0, 246.0), 13.0, [90.0, 26.0, 1.0, OX, 0.2, 13.0, 4.0, 0.5], {"vy": 2.5})
 
-func foil_speed(b) -> void:
+func foil_speed(b) -> void:        # vol haut, de face, au ras de l'eau : le mât et l'aile sortent
 	_mat(b, "foil", "foil", 5.0)
 	Settings.set_value("foil_cm2", 1250.0)
-	await _saute(b, "foil_speed", "windfoil", Vector2(-1564.0, 230.0), 13.0, [130.0, 5.0, 0.8, OX, 0.12, 42.0, -5.0, -0.2])
+	await _file(b, "foil_speed", "windfoil", b.devant(PHARE_DAMIER, S, 25.0, 300.0), S, 15.0,
+		[25.0, 30.0, 0.7, OX, 0.0, 8.5, -4.0, 0.9], {"vol": 1.02, "houle": 0.3})
 
-func wfoil_skywing(b) -> void:
+func wfoil_skywing(b) -> void:     # saut vu de derrière
 	_prepare(b)
 	Settings.set_value("wing_foil_cm2", 1900.0)
 	Settings.set_value("wing_m2", 5.0)
-	await _saute(b, "wfoil_skywing", "wingfoil", Vector2(-1564.0, 230.0), 12.0, [60.0, 4.0, 0.8, OX, 0.1, 42.0, 5.0, -0.2])
+	await _saute(b, "wfoil_skywing", "wingfoil", Vector2(-1564.0, 230.0), 12.0, [150.0, 24.0, 1.0, OX - 0.04, -0.25, 13.5, -5.0, 0.3], {"vy": 2.0})
 
-func wfoil_speed(b) -> void:
+func wfoil_speed(b) -> void:       # vol haut, de profil, au ras de l'eau
 	_prepare(b)
 	Settings.set_value("wing_foil_cm2", 1100.0)
 	Settings.set_value("wing_m2", 4.0)
-	await _saute(b, "wfoil_speed", "wingfoil", Vector2(-1564.0, 230.0), 12.0, [105.0, 3.6, 0.8, OX, -0.1, 42.0, -6.0, -0.3])
+	await _file(b, "wfoil_speed", "wingfoil", b.devant(PHARE_CARRE, S, 100.0, 300.0), S, 13.0,
+		[100.0, 32.0, 0.6, OX, 0.0, 8.5, 3.0, 1.0], {"vol": 1.02, "houle": 0.3})
 
-# --- Wings --------------------------------------------------------------------------------------------
-
-func wing_shotsail(b) -> void:
+func wing_shotsail(b) -> void:     # de face, petit devant le phare
 	_prepare(b)
 	Settings.set_value("wing_m2", 5.0)
-	await _file(b, "wing_shotsail", "wingfoil", b.devant(PHARE_DAMIER, N, 40.0, 200.0), N, 11.0,
-		[40.0, 5.7, 0.5, OX - 0.04, 0.12, 42.0, 4.0, 1.7])
+	await _file(b, "wing_shotsail", "wingfoil", b.devant(PHARE_DAMIER, S, 50.0, 330.0), S, 11.0,
+		[50.0, 55.0, 2.0, OX, 0.0, 7.5, 0.0, 1.8], {"net": 60.0})
 
-func wing_pro(b) -> void:
+func wing_pro(b) -> void:          # sous le vent, d'en haut : toute la surface
 	_prepare(b)
 	Settings.set_value("wing_m2", 7.0)
-	await _file(b, "wing_pro", "wingfoil", Vector2(900.0, 560.0), S, 11.0,
-		[75.0, 6.8, 0.5, OX, 0.12, 42.0, -5.0, 1.8])
+	await _file(b, "wing_pro", "wingfoil", Vector2(900.0, 560.0), N, 11.0,
+		[-50.0, 18.0, 14.0, OX, 0.1, 14.0, -6.0, 1.6])
