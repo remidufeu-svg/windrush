@@ -2798,7 +2798,8 @@ func _process(delta: float) -> void:
 		hud.update_data(d)
 		PerfLog.e("hud_data")
 	var sd := player.sfx_data()
-	sd["cam_pos"] = camera.global_position
+	# le même son dans les trois vues : on entend depuis la tête du rider (voir CameraRig.hear)
+	sd["cam_pos"] = camera.hear(_hear_rider(), delta)
 	if mode == "menu" or mode == "setup" or paused:
 		sd["speed_ms"] = 0.0
 		sd["flutter"] = 0.0
@@ -2806,6 +2807,15 @@ func _process(delta: float) -> void:
 	PerfLog.b()
 	sfx.update(sd)
 	PerfLog.e("sfx")
+
+
+## Vrai en jeu dans une des trois vues ; faux dès qu'une autre caméra filme (l'écoute la suit alors).
+func _hear_rider() -> bool:
+	return mode != "menu" and mode != "setup" and camera.mode in CameraRig.MODES \
+			and not (camera.intro != null and camera.intro.active) \
+			and not (studio != null and studio.active) and not (free_cam != null and free_cam.active) \
+			and not (victory != null and victory.cam_on) and not photo.active \
+			and not (tune != null and tune.active and camera.tune_free) and not (mapt != null and mapt.active)
 
 
 ## Recommencer : il faut maintenir R, la bulle de maintien du HUD se remplit.

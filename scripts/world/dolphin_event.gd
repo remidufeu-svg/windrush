@@ -676,7 +676,7 @@ func _land(d: Dol, fwd: Vector2) -> void:
 ## Gerbe + bruit + ronds et écume dans la mer. exit : sortie de l'eau (plus petite, vers l'avant).
 func _splash(p: Vector3, fwd: Vector2, force: float, exit: bool) -> void:
 	var near: bool = p.distance_to(main.camera.global_position) < 140.0
-	if main.sfx != null and near:
+	if main.sfx != null and p.distance_to(main.camera.heard_from().origin) < 140.0:
 		main.sfx.play_at("splash_small" if exit else "splash_big", p, -9.0 if exit else -1.0)
 	if main.ocean != null and Settings.qv("ocean_foam", true):
 		main.ocean.add_ring_splash(p.x, p.z, 0.3 if exit else 0.55 + 0.45 * force)
