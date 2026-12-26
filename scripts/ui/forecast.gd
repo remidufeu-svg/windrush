@@ -241,6 +241,7 @@ func _preload_chart() -> void:
 			_porz_req = PORZ_MAP
 	for b: Vector4 in Terrain.beacons():
 		_porz_icon(int(b.z))
+	_load_wide()
 	_logo()
 
 func set_wind_sampler(c: Callable) -> void:
@@ -304,7 +305,12 @@ func _land_at(wp: Vector2) -> bool:
 		return false
 	var uv := (wp - _map_rect.position) / _map_rect.size
 	if uv.x < 0.0 or uv.y < 0.0 or uv.x >= 1.0 or uv.y >= 1.0:
-		return true
+		if not _chart_on():
+			return true
+		# au large : que de l'eau au nord ; à l'ouest et à l'est, la côte prolonge le bord de la carte
+		if uv.y < 0.0 or uv.y >= 1.0:
+			return uv.y >= 1.0
+		uv.x = clampf(uv.x, 0.0, 0.9999)
 	return _depth_img.get_pixel(int(uv.x * _depth_img.get_width()), int(uv.y * _depth_img.get_height())).r > 0.0
 
 func _mode_label() -> String:
@@ -640,7 +646,11 @@ func _clamp_center(c: Vector2, z: float) -> Vector2:
 	var lo := _map_rect.position + half
 	var hi := _map_rect.end - half
 	if _chart_on():
-		# marge en bas : la mer intérieure et le port peuvent remonter au-dessus des prévisions
+		# le large au-delà de la carte, puis marge en bas : la mer intérieure et le port peuvent
+		# remonter au-dessus des prévisions
+		var wide := _chart_rect()
+		lo = wide.position + half
+		hi = wide.end - half
 		hi.y += (_prophet_h() + 40.0 * _s) / z
 	return Vector2(clampf(c.x, lo.x, maxf(lo.x, hi.x)), clampf(c.y, lo.y, maxf(lo.y, hi.y)))
 
@@ -847,6 +857,8 @@ func _paint_land(ci: CanvasItem) -> void:
 	if Terrain.is_porz() and _porz_map() != null:
 		# Port Gwen (remi 14 déc.) : vraie vue du ciel en fond de carte
 		var a := _to_px(PORZ_RECT.position)
+		if _chart_on():
+			_paint_offshore(ci)
 		ci.draw_texture_rect(_porz_tex, Rect2(a, PORZ_RECT.size * _view_z()), false)
 		# sous le bord sud, la terre continue : dernière ligne de l'image étirée
 		var by := a.y + PORZ_RECT.size.y * _view_z()
@@ -974,6 +986,64 @@ func _paint_marks(ci: CanvasItem) -> void:
 	var lh := Terrain.lighthouse()
 	if lh != Vector2.INF:
 		ci.draw_circle(_to_px(lh), 3.2 * _s, Color.WHITE, true, -1.0, true)
+
+## Le large autour de la carte marine (remi 26 déc. : survoler plus loin que la carte, là où il n'y a
+## que de l'eau) : toute la zone navigable et un peu plus. À l'ouest et à l'est, deux images prolongent
+## les fonds et la côte (tools/bretagne_carte_large.py) ; ailleurs, eau profonde et points de sonde.
+const WIDE_SIDE := 510.0       # largeur des deux images, en mètres
+const WIDE_NORTH := 160.0      # au nord de la zone navigable
+const WIDE_ROW0 := 1000.0 / 2904.0   # les images commencent à cette part de la hauteur de la carte
+const WIDE_SEA := Color(0.051, 0.094, 0.165)   # #0D182A : fond de plus de 20 m sur la carte
+const SOUND_PATH := "res://assets/ui/bretagne_sondes.png"
+const SOUND_N := 6
+const SOUND_M := Vector2(36.27, 18.13)         # taille d'un point de sonde, en mètres
+const SOUND_STEP := Vector2(125.0, 95.0)
+var _wide_tex: Array = []      # [ouest, est, sondes]
+
+func _chart_rect() -> Rect2:
+	if not Terrain.is_bretagne():
+		return _map_rect
+	var top := Terrain.play_bounds().position.y - WIDE_NORTH
+	return Rect2(_map_rect.position.x - WIDE_SIDE, top, _map_rect.size.x + WIDE_SIDE * 2.0, _map_rect.end.y - top)
+
+func _load_wide() -> void:
+	if _wide_tex.is_empty() and Terrain.is_bretagne():
+		for path in ["res://assets/ui/bretagne_marine_ouest.jpg", "res://assets/ui/bretagne_marine_est.jpg", SOUND_PATH]:
+			_wide_tex.append(load(path) if ResourceLoader.exists(path) else null)
+
+func _paint_offshore(ci: CanvasItem) -> void:
+	var vb := _view_bounds()
+	if not Terrain.is_bretagne() or PORZ_RECT.encloses(vb):
+		return
+	_load_wide()
+	ci.draw_rect(Rect2(Vector2.ZERO, size), WIDE_SEA)
+	var z := _view_z()
+	var r0 := PORZ_RECT.position.y + PORZ_RECT.size.y * WIDE_ROW0
+	var sides := [Rect2(PORZ_RECT.position.x - WIDE_SIDE, r0, WIDE_SIDE, PORZ_RECT.end.y - r0),
+			Rect2(PORZ_RECT.end.x, r0, WIDE_SIDE, PORZ_RECT.end.y - r0)]
+	if _wide_tex[2] != null:
+		var cell := Vector2(_wide_tex[2].get_size()) / Vector2(SOUND_N, 1.0)
+		for j in range(floori(vb.position.y / SOUND_STEP.y) - 1, ceili(vb.end.y / SOUND_STEP.y) + 1):
+			for i in range(floori(vb.position.x / SOUND_STEP.x) - 1, ceili(vb.end.x / SOUND_STEP.x) + 1):
+				# place fixe au monde, tirée de la case : rien ne bouge quand on déplace la carte
+				var h := hash(Vector2i(i, j))
+				var at := Vector2(i + 0.65 * float(h & 255) / 255.0, j + 0.7 * float((h >> 8) & 255) / 255.0) * SOUND_STEP
+				var r := Rect2(at, SOUND_M)
+				if r.intersects(PORZ_RECT) or r.intersects(sides[0]) or r.intersects(sides[1]) or r.end.y > PORZ_RECT.end.y:
+					continue
+				ci.draw_texture_rect_region(_wide_tex[2], Rect2(_to_px(at), SOUND_M * z),
+					Rect2(Vector2(((h >> 16) % SOUND_N) * cell.x, 0.0), cell))
+	for k in 2:
+		var tex: Texture2D = _wide_tex[k]
+		if tex == null:
+			continue
+		var rp := Rect2(_to_px(sides[k].position), sides[k].size * z)
+		ci.draw_texture_rect(tex, rp, false)
+		if rp.end.y < size.y:
+			# comme la carte : la terre continue sous le bord sud
+			var ts := tex.get_size()
+			ci.draw_texture_rect_region(tex, Rect2(rp.position.x, rp.end.y - 1.0, rp.size.x, size.y - rp.end.y + 2.0),
+				Rect2(0.0, ts.y - 1.0, ts.x, 1.0))
 
 ## Carte marine x3 (3 px/m) découpée en carrés de 512 m : seuls ceux qui sont à l'écran sont chargés
 ## (threads), la vue d'ensemble (1 px/m) reste dessinée dessous pendant le chargement.
@@ -1493,6 +1563,10 @@ func _teleport_at(sp: Vector2) -> void:
 	if p == null or not p.has_method("respawn"):
 		return
 	var wp := _to_world(sp)
+	# au-delà de la zone navigable, le jeu fait revenir au bord : on n'y pose personne
+	if _chart_on() and not Terrain.play_bounds().grow(-60.0).has_point(wp) and not _map_rect.has_point(wp):
+		_tp_marks.append({"p": wp, "t": 0.0, "ok": false})
+		return
 	if _land_at(wp):
 		var found := false
 		var r := 4.0
