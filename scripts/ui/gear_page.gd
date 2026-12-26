@@ -263,7 +263,7 @@ func _build_left() -> void:
 	lc.size = Vector2(_p(LEFT_W), 0)
 	lc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(lc)
-	_ctx = _label("", "CapsLabel", 24)
+	_ctx = _label("", "CapsLabel", 22)
 	_ctx.add_theme_font_override("font", UITheme.font_caps(roundi(_p(2))))
 	_ctx.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0))
 	var bk := BackArrow.new()

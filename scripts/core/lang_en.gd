@@ -2140,7 +2140,6 @@ const D := {
 	"Deux joueurs, écran partagé, clavier ou manettes.": "Two players, split screen, keyboard or gamepads.",
 	"Rejoins un salon ou crée le tien.": "Join a lobby or create your own.",
 	"Suivant : matériel": "Next: gear",
-	"TON MATÉRIEL": "YOUR GEAR",
 	# page TON MATÉRIEL (25 déc.)
 	"NEUTRE": "NEUTRAL",
 	"PERSO": "CUSTOM",

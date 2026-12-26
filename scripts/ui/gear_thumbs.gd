@@ -39,7 +39,7 @@ func setup(px: Vector2i) -> void:
 	_vp.msaa_3d = Viewport.MSAA_4X
 	_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_vp)
-	GearStage.add_studio(_vp, false)
+	StudioLight.add(_vp, Vector3(-30, 25, 0))   # presque de face : couleurs pleines même en petit
 	_cam = Camera3D.new()
 	_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_cam.position = Vector3(0, 0, 10)

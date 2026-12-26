@@ -96,10 +96,10 @@ func build(p_sport: String) -> void:
 	_cam.current = true
 
 
-## Lumière de studio, partagée avec les vignettes.
-static func add_studio(vp: SubViewport, shadows: bool = true) -> void:
+## Lumière de studio et ombre portée.
+static func add_studio(vp: SubViewport) -> void:
 	var key := StudioLight.add(vp, Vector3(-42, 48, 0))
-	key.shadow_enabled = shadows
+	key.shadow_enabled = true
 	key.shadow_blur = 2.5
 	key.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	key.directional_shadow_max_distance = 30.0
