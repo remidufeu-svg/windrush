@@ -563,6 +563,8 @@ func update_pose(p: Dictionary) -> void:
 	_tack_on = not tk.is_empty()
 	if _tack_on:
 		_tack = tk   # gardé ensuite : le fondu de sortie s'en sert encore
+	_plane = clampf(float(p.get("plane", 1.0)), 0.0, 1.0)
+	_stand_t = clampf(float(p.get("stand", 0.0)), 0.0, 1.0)
 	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_kf = String(p.get("kf", _man))
 	_kf_k = float(p.get("kf_k", _man_k))
@@ -712,6 +714,8 @@ var _pn_prev: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # normale de paume
 var _sheet_pose := 0.0   # bordage (0 = choqué, 1 = bordé), donné par windsurfer
 var _plk_init := false
 const PLK_RATE := 1.3
+var _plane := 1.0        # pieds dans les straps (0..1) : hors straps, jamais la posture de planing
+var _stand_t := 0.0      # posture debout demandée (0 en jibe, en saut, au waterstart, en wing)
 var _tz := true
 var _tz_rev := -1
 func _tune_m() -> Basis:
@@ -1071,6 +1075,28 @@ const HEAD_SOFT := 1.45                            # cible du regard saturée à
 const HEAD_W_MAX := 3.5                            # raideur maxi du ressort de la tête
 const HEAD_V_MAX := 2.2                            # vitesse maxi de la tête (rad/s, ~125°/s)
 var _gl_side := 0.0
+## Posture debout à l'arrêt (26 déc., remi : « position arrêt naturelle, pieds hors des straps »).
+const STAND_FRONT_DIR := Vector2(0.50, 0.87)       # pied avant plus tourné vers le nez
+const STAND_BACK_DIR := Vector2(0.99, 0.10)
+const STAND_RATE := 1.6        # 1/s : fondu avec les manœuvres
+const STAND_SPRING := 7.0      # raideur du ressort qui porte le corps pendant les pas
+const STAND_TURN := 0.6        # épaules face au wishbone (1) ou face au travers (0)
+const STAND_AFT_MAX := 0.32    # m : épaules au plus en arrière du milieu des pieds
+const STAND_HIP := 0.74        # part de ce recul prise par le bassin
+const STAND_SAIL := 0.95       # buste face au wishbone
+const STAND_SAIL_HIP := 0.45   # bassin, idem : il accompagne le buste au lieu de rester tordu
+const STAND_OUT_MIN := -0.10   # m : recul au vent mini / maxi pour garder les bras détendus
+const STAND_OUT_MAX := 0.55
+var _st_w := 0.0               # poids de la posture debout, hors part « planing »
+var _st_k := 0.0               # poids réel (0..1)
+var _st_pel := Vector3.ZERO
+var _st_pel_v := Vector3.ZERO
+var _st_tup := Vector3.UP
+var _st_tup_v := Vector3.ZERO
+var _st_ok := false
+var _st_r := 0.0               # m : ce qui manque aux bras pour être presque tendus (appris)
+var _st_z := 0.0               # m : décalage le long de la planche pour deux bras pareils (appris)
+const STAND_LEARN := 2.0       # 1/s
 const FRONT_FOOT_DIR := Vector2(0.78, 0.62)        # pied avant : (sous le vent, vers le nez)
 const BACK_FOOT_DIR := Vector2(0.97, 0.25)
 ## valeurs mesurées à chaque image (tests, F4)
@@ -1334,6 +1360,60 @@ func set_style(d: Dictionary) -> void:
 	_style = d
 
 
+## Posture debout, voile tenue sans harnais : poids sur les deux pieds, genoux souples, bassin sous les
+## épaules. Le corps recule au vent (bassin et buste ensemble) juste ce qu'il faut pour que les bras
+## restent presque tendus : quand la voile tire et vient au vent, il se penche tout seul. Les règles
+## F4 du profil ARRÊT et les retouches du bassin et du buste s'y ajoutent. Rend [bassin, axe du buste].
+func _stand_pose(s: float, ank: Array[Vector3], wt: Array[Vector3], legs: float, arm: float) -> Array:
+	var wm := (wt[0] + wt[1]) * 0.5
+	var hh := (wt[0] - wt[1]).length() * 0.5
+	var ext := arm * clampf(float(_bp["arm_ext"]), 0.5, 0.99)
+	# épaules réelles du squelette : l'écart avec la ligne calculée est mesuré puis rendu
+	if _sm_dt > 0.0 and _st_k > 0.5 and _g.size() > 0:
+		var fr := "Right" if s > 0.0 else "Left"
+		var bk := "Left" if s > 0.0 else "Right"
+		var ef := _g[_idx[fr + "Arm"]].origin.distance_to(_g[_idx[fr + "Hand"]].origin)
+		var eb := _g[_idx[bk + "Arm"]].origin.distance_to(_g[_idx[bk + "Hand"]].origin)
+		var lk := 1.0 - exp(-STAND_LEARN * _sm_dt)
+		_st_r = clampf(_st_r + (ext - (ef + eb) * 0.5) * lk, -0.05, 0.25)
+		_st_z = clampf(_st_z + (eb - ef) * lk, -0.15, 0.25)
+	var r := _st_r + sqrt(maxf(pow(ext, 2.0) - pow(hh - M_SHOULDER_HALF, 2.0), 0.04))
+	var foot := ank[0].lerp(ank[1], float(_bp["hip_back"]))
+	# épaules en face des mains : voile ouverte, le wishbone part sous le vent et le corps se place
+	# plus en arrière, sinon le bras avant se replie contre le buste et l'autre se tend
+	var ax := wt[1] - wt[0]
+	var nz := clampf(-ax.x * s / maxf(Vector2(ax.x, ax.z).length(), 0.05), -0.5, 1.0)
+	var aft := clampf(wm.z + nz * r * STAND_TURN + _st_z - foot.z, -0.10, STAND_AFT_MAX)
+	var p := Vector3.ZERO
+	var t := Vector3.UP
+	var lo := STAND_OUT_MIN
+	var hi := STAND_OUT_MAX
+	for _i in 9:
+		var u := (lo + hi) * 0.5
+		p = foot
+		p.x += s * (float(_bp["hip_out"]) - 0.06 + maxf(u, -0.04))
+		p.z = foot.z + aft * STAND_HIP
+		p.y = _stand_height(p, ank, legs * clampf(float(_bp["leg_ext"]) - 0.02 - 0.34 * _crouch, 0.42, 0.99))
+		t = Vector3(s * (TORSO_LEN * sin(deg_to_rad(float(_bp["torso_lean"]))) + 0.30 * u), TORSO_LEN, foot.z + aft - p.z).normalized()
+		if (p + t * TORSO_LEN).distance_to(wm) > r:
+			hi = u
+		else:
+			lo = u
+	if _tw > 0.0:
+		# retouches du profil ARRÊT seul : celles du planing sont déjà dans l'autre posture du fondu
+		var tm := _tune_m()
+		p += tm * (Tuning.pose_of(0)["lent"]["bassin"]["t"] as Vector3)
+		t = (t * TORSO_LEN + tm * (Tuning.pose_of(0)["lent"]["buste"]["t"] as Vector3)).normalized()
+	return [p, t]
+
+## Hauteur du bassin pour que la jambe la plus sollicitée ait la longueur demandée.
+static func _stand_height(p: Vector3, ank: Array[Vector3], leg: float) -> float:
+	var y := INF
+	for a in ank:
+		var d := Vector2(p.x - a.x, p.z - a.z).length() - HIP_JOINT.x * 0.7
+		y = minf(y, a.y + sqrt(maxf(leg * leg - d * d, leg * leg * 0.2)) - HIP_JOINT.y)
+	return y
+
 func _drive() -> void:
 	if not _ready_m:
 		return
@@ -1373,7 +1453,7 @@ func _drive() -> void:
 				any_mw = true
 	_tw = 1.0 if ((_tw_base > 0.0 or any_mw) and not _tz) else 0.0
 	# état de la pose = à quel point la voile est bordée (choquée = ARRÊT, bordée = PLANING)
-	var plk_t := smoothstep(0.15, 0.7, _sheet_pose) if on_board else 0.0
+	var plk_t := smoothstep(0.15, 0.7, _sheet_pose) * _plane if on_board else 0.0
 	# 16 déc. : dans l'eau et au waterstart, pose de planing tout du long (remi 12 déc.) ; avant,
 	# elle repassait en ARRÊT dans l'eau puis revenait en PLANING au départ (le corps basculait)
 	if on_board and _man == "ws":
@@ -1385,6 +1465,12 @@ func _drive() -> void:
 		_plk = move_toward(_plk, plk_t, _sm_dt * PLK_RATE * (0.5 + absf(plk_t - _plk)))
 	_tk = smoothstep(0.0, 1.0, _plk)
 	_bp = Tuning.body_blend(_tk, _tune_w)
+	var st_t := _stand_t if on_board and _tune_w == 0 else 0.0
+	if _sm_dt > 0.0 and _sm_init:
+		_st_w = move_toward(_st_w, st_t, STAND_RATE * _sm_dt)
+	else:
+		_st_w = st_t
+	_st_k = smoothstep(0.0, 1.0, _st_w) * (1.0 - _tk)
 	PerfLog.e("r_tuning")
 	# IA : chacune a sa posture (hauteur, buste, pieds, bras, harnais), tirée une fois
 	for sk in _style:
@@ -1452,6 +1538,7 @@ func _drive() -> void:
 			if deck_moved:
 				sole = deck_inv * sole
 			var fv := FRONT_FOOT_DIR if i == 0 else BACK_FOOT_DIR
+			fv = fv.lerp(STAND_FRONT_DIR if i == 0 else STAND_BACK_DIR, _st_k)
 			var fd := Vector3(-s * fv.x, 0.0, -fv.y).normalized()
 			if _tack_w > 0.0:
 				# les pieds tournent avec le corps, pointes vers le mât, un peu ouvertes
@@ -1742,6 +1829,9 @@ func _drive() -> void:
 		var lt3 := float(Time.get_ticks_msec()) * 0.001
 		tup = (tup + Vector3(_sus_x * 1.3 + 0.045 * sin(lt3 * 0.8 + 0.7) * _life, 0.0, _sus_yv * 0.16 + _sus_y * 0.7) * sw2).normalized()
 
+	var sway_p := pelvis - _sm_pel      # ce qui fait vivre le corps (houle, souplesse), rendu à la posture debout
+	var sway_t := tup - _sm_tup.normalized() if _sm_tup.length_squared() > 1e-6 else Vector3.ZERO
+
 	# --- v2 : assis dans le harnais (22 déc.) ------------------------------------------------------
 	# Après le lissage : le bassin pivote au-dessus des pieds jusqu'à la distance X exacte du
 	# wishbone (bout tendu : le corps se penche en arrière autant qu'il faut), le buste se met
@@ -1867,6 +1957,36 @@ func _drive() -> void:
 	else:
 		_hk_s = 0.0
 
+	# --- debout à l'arrêt ---------------------------------------------------------------------------
+	if _st_k > 0.0:
+		lft = _yaw_lerp(lft, _hflat(-s * boom_ax, lft), STAND_SAIL_HIP * boom_w * _st_k)
+		var st: Array = _stand_pose(s, ank, wt, legs, arm)
+		if not _st_ok or _sm_dt <= 0.0:
+			_st_ok = true
+			_st_pel = st[0]
+			_st_tup = st[1]
+			_st_pel_v = Vector3.ZERO
+			_st_tup_v = Vector3.ZERO
+		else:
+			var sp := _spring_v(_st_pel, _st_pel_v, st[0], STAND_SPRING, _sm_dt)
+			_st_pel = sp[0]
+			_st_pel_v = sp[1]
+			var su := _spring_v(_st_tup, _st_tup_v, st[1], STAND_SPRING, _sm_dt)
+			_st_tup = su[0]
+			_st_tup_v = su[1]
+		pelvis = pelvis.lerp(_st_pel + sway_p, _st_k)
+		tup = tup.slerp((_st_tup.normalized() + sway_t).normalized(), _st_k).normalized()
+		# jambes à portée pendant les pas
+		var rh_t := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
+		for _i in 2:
+			for i in 2:
+				var dl_t := pelvis + rh_t * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var ln_t := dl_t.length()
+				if ln_t > legs * 0.995:
+					pelvis -= dl_t / ln_t * (ln_t - legs * 0.995)
+	else:
+		_st_ok = false
+
 	# distance mini buste / tête - wishbone : le haut du corps ne traverse jamais le tube
 	boom_push = 0.0
 	if on_board and boom_w > 0.0:
@@ -1886,7 +2006,8 @@ func _drive() -> void:
 			var dl := dvb.length()
 			if dl < dmin:
 				pushv += (dvb / dl if dl > 1e-4 else Vector3(s, 0.0, 0.0)) * (dmin - dl)
-		if v2 and hand_w < 1.0:
+		var side_k := 1.0 if v2 and hand_w < 1.0 else smoothstep(0.0, 0.03, _st_k)   # posture debout : idem
+		if side_k > 0.0:
 			# v2 : le corps sort du tube toujours du même côté (au vent, à l'horizontale) et la
 			# poussée s'annule en douceur au bord : avant, sa direction suivait le point le plus
 			# proche et basculait d'une image à l'autre (saut du bassin de plusieurs cm)
@@ -1910,7 +2031,7 @@ func _drive() -> void:
 							push2 += need
 			# poussée bornée en vitesse : elle n'apparaît ni ne disparaît d'un coup
 			_push_s = move_toward(_push_s, push2, PUSH_SPEED * _sm_dt) if _sm_dt > 0.0 else push2
-			pushv = pushv * hand_w + wv * _push_s * (1.0 - hand_w)
+			pushv = pushv.lerp(pushv * hand_w + wv * _push_s * (1.0 - hand_w), side_k)
 		if pushv != Vector3.ZERO:
 			pelvis += pushv * boom_w
 			boom_push = pushv.length()
@@ -2036,7 +2157,7 @@ func _drive() -> void:
 	var lft_c := r_hips.x
 	if on_board:
 		var lft_sail := -s * boom_ax
-		lft_c = r_hips.x.slerp(lft_sail, float(_bp["torso_sail"]) * boom_w * (1.0 - _tack_w)).normalized()
+		lft_c = r_hips.x.slerp(lft_sail, lerpf(float(_bp["torso_sail"]), STAND_SAIL, _st_k) * boom_w * (1.0 - _tack_w)).normalized()
 	else:
 		var tor := _rx(_torso_mi)
 		lft_c = tup.cross(-tor.basis.z)

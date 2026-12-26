@@ -162,6 +162,13 @@ var hooked := false
 var _seat := 0.0             # assise au harnais pilotée par le planing
 var _hook_manual_off := false   # le joueur a décroché exprès : pas d'accroche auto
 var in_straps := 0.0
+## Pas du rider entre l'arrêt et les straps : 0 = debout devant les straps, 1 = pieds dans les straps.
+## Tout ou rien (hystérésis) : un pied ne reste jamais suspendu à mi-chemin.
+var _step_k := 0.0
+var _step_on := false
+var _step_low := 0.0            # s : durée passée trop lentement pour garder les straps
+const STEP_IN := 1.5            # s : pour enfiler les deux straps
+const STEP_OUT := 1.3           # s : pour en sortir et revenir près du mât
 var stamina := 1.0
 var energy := Energy.new(self)   # énergie de court terme (scripts/player/energy.gd)
 var flutter := 0.0
@@ -2247,6 +2254,8 @@ func dbg_plane() -> void:
 	rig_clear = 0.0
 	planing = 1.0
 	in_straps = 1.0
+	_step_k = 1.0
+	_step_on = true
 	hooked = true
 	lean = 0.8
 	sheet = 0.7
@@ -3970,6 +3979,21 @@ func _update_visuals(dt: float) -> void:
 	if state == S.AIR:
 		straps_target = in_straps   # en l'air le planing retombe : le pied avant sortait du strap en plein vol
 	in_straps = move_toward(in_straps, straps_target, dt * 1.4)
+	if state == S.WATER or state == S.WATERSTART:
+		_step_on = true   # le waterstart se fait pieds dans les straps, le rider en sort une fois debout
+		_step_k = 1.0
+	elif state != S.AIR:
+		if straps_target > 0.6:
+			_step_on = true
+			_step_low = 0.0
+		elif straps_target < 0.25:
+			# ralentissement bref (réception, creux de vague) : les pieds restent dans les straps
+			_step_low += dt
+			if _step_low > 0.4:
+				_step_on = false
+		else:
+			_step_low = 0.0
+		_step_k = move_toward(_step_k, 1.0 if _step_on else 0.0, dt / (STEP_IN if _step_on else STEP_OUT))
 
 	# côté visuel de la voile (bascule animée à l'empannage)
 	var vis_side := side
@@ -4405,19 +4429,28 @@ func _peer_local() -> Vector3:
 			_peer_last = o.global_position + Vector3(0.0, 1.5, 0.0)
 	return _peer_last if _peer_last == Vector3.INF else hull.to_local(_peer_last)
 
+## Appuis à l'arrêt (tribord) : pied avant à côté du pied de mât, pied arrière devant les straps avant.
+const STAND_FRONT := Vector2(0.13, 0.05)   # x au vent ; z derrière le pied de mât
+const STAND_BACK := Vector2(0.03, 0.16)    # x au vent ; z devant le centre des straps avant
+const STAND_MID := Vector2(0.05, 0.60)     # pas intermédiaire du pied arrière, entre les straps (x, z)
+const STEP_LIFT := 0.09                    # m : hauteur du pied pendant un pas
+
+func stand_front() -> Vector3:
+	return _tk_deck(STAND_FRONT.x, mast_foot_pos().z + STAND_FRONT.y)
+
+func stand_back() -> Vector3:
+	return _tk_deck(STAND_BACK.x, Gear.strap_front().z - STAND_BACK.y)
+
 func _pose_rider(vis_side: float) -> void:
 	var s := vis_side
-	# entrée dans les straps en deux pas : pied arrière d'abord (les pieds restent écartés), puis pied avant,
-	# chacun levé puis glissé dans sa sangle
-	# remi : presque arrêté, les pieds sortent des straps (debout, pieds rapprochés)
-	var ins := in_straps
-	if state == S.SAILING or state == S.JIBE:
-		ins *= smoothstep(2.5, 5.0, vh.length())
-	var st_b := smoothstep(0.0, 0.55, ins)
-	var st_f := smoothstep(0.45, 1.0, ins)
+	# hors planing les deux pieds sont devant les straps, de part et d'autre du pied de mât ; on les
+	# enfile en trois pas, chacun levé puis posé : pied arrière entre les straps, pied avant dans le
+	# sien, pied arrière dans le sien. À l'arrêt, les mêmes pas dans l'autre sens.
 	Gear.use_shape(_shape_model, board_vol)
-	var ff: Vector3 = Gear.FOOT_FRONT_SLOW.lerp(Gear.strap_front(), st_f) + Vector3.UP * 0.13 * sin(st_f * PI)
-	var bf: Vector3 = Gear.FOOT_BACK_SLOW.lerp(Gear.strap_back(), st_b) + Vector3.UP * 0.13 * sin(st_b * PI)
+	var st_f := smoothstep(0.30, 0.68, _step_k)
+	var st_b := smoothstep(0.62, 1.0, _step_k)
+	var ff := _tk_path(_step_k, [[0.30, stand_front()], [0.68, Gear.strap_front()]], STEP_LIFT)
+	var bf := _tk_path(_step_k, [[0.0, stand_back()], [0.36, _tk_deck(STAND_MID.x, STAND_MID.y)], [0.62, _tk_deck(STAND_MID.x, STAND_MID.y)], [1.0, Gear.strap_back()]], STEP_LIFT)
 	# pieds au bord au vent de la planche (juste le bout du pied dans le strap)
 	# recul DANS L'AXE du pied : en x seul, le pied glissait de côté dans la sangle (22 déc.)
 	ff += Vector3(0.0201, 0.0, 0.0187) * st_f
@@ -4442,10 +4475,10 @@ func _pose_rider(vis_side: float) -> void:
 		var A := flip_from_side
 		var B := -A
 		var mp := mast_foot_pos()
-		var ffA := Gear.FOOT_FRONT_SLOW * Vector3(A, 1, 1)
-		var bfA := Gear.FOOT_BACK_SLOW * Vector3(A, 1, 1)
-		var ffB := Gear.FOOT_FRONT_SLOW * Vector3(B, 1, 1)
-		var bfB := Gear.FOOT_BACK_SLOW * Vector3(B, 1, 1)
+		var ffA := stand_front() * Vector3(A, 1, 1)
+		var bfA := stand_back() * Vector3(A, 1, 1)
+		var ffB := stand_front() * Vector3(B, 1, 1)
+		var bfB := stand_back() * Vector3(B, 1, 1)
 		var a1 := _tk_deck(mp.x + A * 0.13, mp.z - 0.14)
 		var a2 := _tk_deck(mp.x + A * 0.13, mp.z - 0.34)
 		var b1 := _tk_deck(mp.x + B * 0.13, mp.z - 0.14)
@@ -4601,6 +4634,9 @@ func _pose_rider(vis_side: float) -> void:
 		"kf_k": _kf_phase(),
 		"sheet_pose": clampf(sheet, 0.0, 1.0) if state == S.SAILING or state == S.TACK or state == S.JIBE or state == S.AIR else (1.0 if state == S.WATERSTART else 0.0),
 		"hip_out": lerpf(1.0, 0.8, ws_rise) if ws_rise >= 0.0 else clampf(maxf(lean, _seat), 0.0, 1.0) * smoothstep(3.0, 6.5, vh.length()) * smoothstep(0.15, 0.6, planing) * lerpf(0.8, 1.0, smoothstep(deg_to_rad(55.0), deg_to_rad(85.0), absf(twa))),
+		# posture : debout tant que les pieds ne sont pas dans les straps (jibe et saut gardent leur pose)
+		"plane": smoothstep(0.1, 0.95, _step_k) if state == S.SAILING or state == S.TACK else 1.0,
+		"stand": 1.0 if (state == S.SAILING and beach_t <= 0.0) or state == S.TACK else 0.0,
 		"hang": (1.0 - ws_rise) if ws_rise >= 0.0 else _speed_hang,
 		"pump": maxf(-_pump_door(), 0.0) * 1.4,
 		"hooked": hooked,
