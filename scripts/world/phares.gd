@@ -7,15 +7,16 @@ extends Node3D
 
 const BLANC := Color(1.0, 0.92, 0.76)
 const VERT := Color(0.35, 1.0, 0.55)
-## nom : [durée d'un tour (s), instants des éclats dans le tour (s), teinte]
+## nom : [durée d'un tour (s), teinte]. Deux pinceaux opposés (remi, 26 déc.), donc un éclat par
+## demi-tour. Rotation lente : 6 à 10 degrés par seconde, à chaque phare sa vitesse.
 const RYTHMES := {
-	"PhareP1": [20.0, [0.0, 2.5, 10.0, 12.5], BLANC],   # 2 éclats toutes les 10 s
-	"PhareP2": [20.0, [0.0, 3.3, 6.6], BLANC],          # 3 éclats toutes les 20 s
-	"PhareP3": [10.0, [0.0, 5.0], BLANC],               # 1 éclat toutes les 5 s (deux panneaux opposés)
-	"PhareP4": [12.0, [0.0, 1.8, 6.0, 7.8], BLANC],     # 2 éclats toutes les 6 s
-	"PhareP5": [20.0, [0.0, 5.0, 10.0, 15.0], BLANC],   # 1 éclat toutes les 5 s
-	"mer": [15.0, [0.0, 7.5], BLANC],
-	"vert": [12.0, [0.0, 4.0, 8.0], VERT],
+	"PhareP1": [40.0, BLANC],
+	"PhareP2": [56.0, BLANC],
+	"PhareP3": [48.0, BLANC],
+	"PhareP4": [36.0, BLANC],
+	"PhareP5": [44.0, BLANC],
+	"mer": [52.0, BLANC],
+	"vert": [40.0, VERT],
 }
 const LONGUEUR := 900.0       # pinceaux dans l'air (m)
 const PORTEE_LUX := 650.0     # vraie lumière (m)
@@ -42,7 +43,7 @@ func setup(terrain: Terrain, sky: SkyEnv) -> void:
 	if _feux.is_empty():
 		set_process(false)
 		return
-	for i in 4:
+	for i in 2:
 		var s := SpotLight3D.new()
 		s.spot_range = PORTEE_LUX
 		s.spot_attenuation = 1.0
@@ -119,10 +120,8 @@ func _feux_porz(mi: MeshInstance3D) -> void:
 
 func _ajouter(foyer: Vector3, nom: String) -> Dictionary:
 	var tour: float = RYTHMES[nom][0]
-	var teinte: Color = RYTHMES[nom][2]
-	var angles: Array[float] = []
-	for s: float in RYTHMES[nom][1]:
-		angles.append(-TAU * s / tour)     # l'optique tourne dans le sens des angles croissants
+	var teinte: Color = RYTHMES[nom][1]
+	var angles: Array[float] = [0.0, PI]
 	var bm := ShaderMaterial.new()
 	bm.shader = load("res://shaders/phare_faisceau.gdshader")
 	bm.set_shader_parameter("teinte", teinte)
