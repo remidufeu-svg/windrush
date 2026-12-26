@@ -100,7 +100,7 @@ static func obstacles() -> Array:
 		out.append([Vector2(x, 2.5), Vector2(x, 5.0), 0.2, 1.3, "Dans l'épave !"])
 		out.append([Vector2(x, 5.0), Vector2(x, 9.0), 0.2, 0.3, "Dans l'épave !"])
 	# lèvre du tremplin prise à revers (en venant du large) et ses flancs
-	out.append([Vector2(-RAMP_HALF, RAMP_B.z - 0.3), Vector2(RAMP_HALF, RAMP_B.z - 0.3), 0.4, 2.3, "Dans l'épave !"])
+	out.append([Vector2(-RAMP_HALF, RAMP_B.z - 0.3), Vector2(RAMP_HALF, RAMP_B.z - 0.3), 0.4, 1.9, "Dans l'épave !"])
 	return out
 
 

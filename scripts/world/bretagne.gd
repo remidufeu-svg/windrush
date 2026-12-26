@@ -160,7 +160,15 @@ static func boat_shadows() -> Array:
 static func obstacles() -> Array:
 	if data() == null:
 		return []
-	return load("res://scripts/world/bretagne/hameaux.gd").obstacles(_data.get_meta("obstacles"))
+	var out: Array = load("res://scripts/world/bretagne/hameaux.gd").obstacles(_data.get_meta("obstacles"))
+	# lèvre du tremplin de l'épave : cuite à 2,3 m, plus haut que la planche qui arrive au bout de
+	# la rampe (elle s'y écrasait au lieu de sauter). À 1,9 m elle n'arrête plus que l'arrivée à revers.
+	for i in out.size():
+		var o: Array = out[i]
+		if is_equal_approx(float(o[3]), 2.3) and ((o[0] + o[1]) * 0.5 as Vector2).distance_to(Vector2(EPAVE.x, EPAVE.y)) < 5.0:
+			out[i] = o.duplicate()
+			out[i][3] = 1.9
+	return out
 
 static func places() -> Array:
 	return [["le port", Vector2(-400, 1010)], ["île du port", Vector2(1880, 440)], ["la grande plage", Vector2(1240, 960)],
@@ -219,6 +227,22 @@ static func speed_area() -> Array:
 ## Houle régulière au large (centre x, z, demi-longueur, demi-largeur) : elle nourrit la basse du large.
 static func swell_zone() -> Vector4:
 	return Vector4(-560.0, -1420.0, 340.0, 760.0)
+
+## Vitesse verticale donnée par le tremplin de l'épave quand la planche franchit la lèvre entre les
+## points p0 et p1 en un pas de dt secondes ; 0 sinon. La pente seule (34 %) donnait un saut mou.
+const TREMPLIN_POP := 2.2
+const TREMPLIN_VY_MAX := 9.0
+static func tremplin(p0: Vector2, p1: Vector2, dt: float) -> float:
+	if absf(p1.x - EPAVE.x) > 12.0 or absf(p1.y - EPAVE.y) > 12.0:
+		return 0.0
+	var a := deg_to_rad(EPAVE.z)
+	var c := Vector2(EPAVE.x, EPAVE.y)
+	var l0 := (p0 - c).rotated(a)   # monde -> local
+	var l1 := (p1 - c).rotated(a)
+	if l0.y < 2.5 or l1.y >= 2.5 or absf(l1.x) > 3.7 or l0.y - l1.y > 2.0:
+		return 0.0
+	var v := (l0.y - l1.y) / maxf(dt, 0.001)
+	return minf(v * 0.342 * TREMPLIN_POP, TREMPLIN_VY_MAX) if v > 3.0 else 0.0
 
 ## Tremplin de l'épave vu comme une surface d'eau (WaveField.sample) : garde la plus haute des deux.
 static func ramp(x: float, z: float, ws: Vector4) -> Vector4:

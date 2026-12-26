@@ -454,7 +454,10 @@ func _step(dt: float) -> void:
 	w.jump_charge = charge
 
 	# --- position et hauteur -----------------------------------------------------
+	var p_prev := w.pos
 	w.pos += w.vh * dt
+	if Terrain.is_bretagne() and (w.state == Windsurfer.S.SAILING or w.state == Windsurfer.S.AIR):
+		_tremplin(p_prev, va, dt)
 	_height_step(dt, t)
 	w.max_speed = maxf(w.max_speed, w.vh.length())
 	_bottom_check(dt)
@@ -916,6 +919,24 @@ func _take_off(va: float) -> void:
 	w.sound.emit("pump")
 	if perfect:
 		w.notify.emit("Appel parfait !", "good")
+
+## Tremplin de l'épave (Bretagne) : la lèvre franchie lance la planche. h est compté au-dessus de
+## l'eau : on y ajoute la hauteur de la lèvre, sinon la planche tombait d'un coup au bout.
+func _tremplin(p0: Vector3, va: float, dt: float) -> void:
+	var kick: float = Terrain.PG_BRETAGNE.tremplin(Vector2(p0.x, p0.z), Vector2(w.pos.x, w.pos.z), dt)
+	if kick <= 0.0:
+		return
+	var sea: float = main.waves.sample(w.pos.x, w.pos.z, main.time_s).x
+	h += maxf(w.water_h - sea, 0.0)
+	w.water_h = sea
+	if w.state == Windsurfer.S.SAILING:
+		if fig != "":
+			_fig_end(false)
+		charge = 0.0
+		_take_off(va)
+		hv = kick
+		_air_h0 = h
+		fly = true
 
 func _air_step(dt: float, va: float) -> void:
 	air_t += dt
