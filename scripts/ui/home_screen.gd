@@ -1083,13 +1083,10 @@ class _LastCard extends Control:
 	func set_session(d: Dictionary) -> void:
 		var sig := str(d.get("sig", ""))
 		var mode_id := "free"
-		var mode_name := "FREE"
 		if sig == "start_race" or sig == "disc:speed":
 			mode_id = "races"
-			mode_name = "RACE"
-		elif sig == "disc:wave":
-			mode_id = "disc:wave"
-			mode_name = "WAVES"
+		elif sig.begins_with("disc:"):
+			mode_id = sig
 		var sp := str(d.get("sport", "windsurf"))
 		var sp_name := sp.to_upper()
 		for e in GameMenu.SPORTS:
@@ -1099,12 +1096,15 @@ class _LastCard extends Control:
 		for e in GameMenu.MAPS:
 			if str(e[0]) == str(d.get("map", "")):
 				mp = str(e[1])
-		_l1 = sp_name + " · " + mode_name
+		var mode_name := "FREE RIDE"
 		_l2 = mp
 		_tex = null
-		for m in GameMenu.SPORT_MODES.get(sp, []):
-			if str(m[0]) == mode_id and ResourceLoader.exists(str(m[3])):
-				_tex = load(str(m[3]))
+		for m in GameMenu.SPORT_MODES.get(sp, []):   # nom et image du mode, les mêmes que sur la page SOLO
+			if str(m[0]) == mode_id:
+				mode_name = str(m[1])
+				if ResourceLoader.exists(str(m[3])):
+					_tex = load(str(m[3]))
+		_l1 = sp_name + " · " + mode_name
 		queue_redraw()
 
 	func _draw() -> void:
