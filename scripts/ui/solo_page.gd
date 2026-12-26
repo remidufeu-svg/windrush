@@ -43,21 +43,22 @@ func build(p_menu: Control, s: float) -> void:
 		add_child(l)
 		_lbl.append(l)
 	for m in GameMenu.SPORT_MODES["windsurf"]:
-		# l'image de TIDE BULL contient déjà le logo : pas de titre par-dessus (remi 26 déc.)
+		# TIDE BULL : le logo remplace le titre (remi 26 déc.)
 		var c := _card("" if str(m[0]) == "disc:tidebull" else str(m[1]), "", 58.0)
 		c.detail = str(GameMenu.MODE_TEXT[m[0]])
 		c.chosen.connect(_pick_mode.bind(str(m[0])))
 		if str(m[0]) == "disc:tidebull":
-			c.focus_y = 0.42   # logo entier
+			c.focus_y = 0.42
+			c.logo = load("res://assets/ui/cards/tidebull_logo.png")
 		_modes[str(m[0])] = c
 	for r in GameMenu.RACES:
-		var img := {"speed": "speed", "foil": "race_foil", "storm": "storm"}
-		var c := _card(str(r[1]), "res://assets/ui/preview_%s.jpg" % img.get(r[0], "race"), 24.0)
+		var c := _card(str(r[1]), "res://assets/ui/cards/%s.jpg" % ("race_foil" if r[0] == "foil" else r[0]), 24.0)
 		c.diagram = str(r[2])
 		c.chosen.connect(_pick_race.bind(str(r[0])))
 		_races[str(r[0])] = c
 	for sp in GameMenu.SPORTS:
 		var c := _card(str(sp[1]), str(sp[3]), 44.0)
+		c.focus_x = {"windsurf": 0.8, "windfoil": 0.56, "wingfoil": 0.8}.get(str(sp[0]), 0.5)   # le planchiste reste sur la carte étroite
 		c.chosen.connect(_pick_sport.bind(str(sp[0])))
 		_sports[str(sp[0])] = c
 	menu.call("_next_button", self, _launch)
@@ -150,6 +151,7 @@ func _card(title: String, img: String, fs: float) -> ModeCard:
 	c.title_size = fs
 	c.flat_select = true
 	c.blue_select = true
+	c.show_image = true
 	if img != "":
 		c.preview = load(img)
 	add_child(c)
@@ -158,12 +160,10 @@ func _card(title: String, img: String, fs: float) -> ModeCard:
 
 ## Photo du mode dans le sport choisi.
 func _mode_image(id: String) -> Texture2D:
-	if id == "races" and GameMenu.sport == "wingfoil":
-		return load("res://assets/ui/preview_wing.jpg")
 	for m in GameMenu.SPORT_MODES[GameMenu.sport]:
 		if str(m[0]) == id:
 			return load(str(m[3]))
-	return load("res://assets/ui/preview_tidebull.jpg")
+	return load("res://assets/ui/cards/tidebull.jpg")
 
 
 func _row(list: Array, x: float, y: float, w: float, h: float) -> void:

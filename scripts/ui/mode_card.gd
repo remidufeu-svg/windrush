@@ -10,6 +10,8 @@ var title := ""
 var subtitle := ""
 var detail := ""
 var preview: Texture2D
+var show_image := false      # la photo s'affiche même quand les images des cartes sont coupées dans les réglages d'interface
+var focus_x := 0.5           # pareil en largeur (0 = gauche)
 var focus_y := 0.5           # hauteur de l'image gardée au centre quand elle est recadrée (0 = haut)
 var logo: Texture2D          # remplace le titre texte (STORM CHALLENGE)
 var diagram := ""            # schéma du parcours dessiné en blanc : downwind, fig8, foil, speed, storm
@@ -115,7 +117,7 @@ func _draw() -> void:
 		var uvs := PackedVector2Array()
 		for p in pts:
 			var q := Vector2(p.x / size.x, (p.y + lift) / size.y)
-			uvs.append(Vector2(0.5 + (q.x - 0.5) * su, clampf(focus_y, sv * 0.5, 1.0 - sv * 0.5) + (q.y - 0.5) * sv))
+			uvs.append(Vector2(clampf(focus_x, su * 0.5, 1.0 - su * 0.5) + (q.x - 0.5) * su, clampf(focus_y, sv * 0.5, 1.0 - sv * 0.5) + (q.y - 0.5) * sv))
 		var tl := 1.0 if (selected and flat_select) else _hot
 		var tint := Color(1, 1, 1).lerp(Color(0.72, 0.74, 0.78), 1.0 - tl)
 		if diagram != "":
