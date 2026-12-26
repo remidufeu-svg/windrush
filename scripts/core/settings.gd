@@ -155,7 +155,7 @@ var q := {
 	"vsync": true,
 	"fullscreen": true,
 	"show_fps": true,
-	"rec_lock": true,           # touche B : prise lisse 30 FPS fixes (le jeu ralentit si besoin, sans son)
+	"rec_lock": true,           # touche B : prise lisse 30 FPS fixes avec le son (le jeu ralentit si besoin)
 	"rec_monitor": true,        # fenêtre de contrôle (REC, FPS) hors de la vidéo pendant la prise
 	"hud_mode": 0,              # interface en jeu : 0 complète, 1 épurée, 2 masquée (touche I)
 	"weather_fx": true,        # pluie, embruns arrachés, gouttes sur l'objectif
