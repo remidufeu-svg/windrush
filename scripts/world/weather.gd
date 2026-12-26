@@ -45,6 +45,7 @@ var _pushed := {"kts": -1.0, "gust": -1.0, "swell": -1.0}
 var _rng := RandomNumberGenerator.new()
 var rain: GPUParticles3D
 var trails: GPUParticles3D         # filets de vent
+var trails_low: GPUParticles3D     # les mêmes au ras de l'eau, près de la caméra
 var lens: LensRain                 # gouttes sur l'objectif
 var _rain_mat: ShaderMaterial
 var _trail_mat: ShaderMaterial
@@ -392,22 +393,29 @@ func _build_rain() -> void:
 func _build_trails() -> void:
 	_trail_mat = ShaderMaterial.new()
 	_trail_mat.shader = load("res://shaders/wind_trail.gdshader")
-	trails = GPUParticles3D.new()
-	trails.amount = 46
-	trails.lifetime = 0.8
-	trails.randomness = 0.6
-	trails.local_coords = false
-	trails.draw_pass_1 = _ribbon(24, _trail_mat)
-	trails.visibility_aabb = AABB(Vector3(-90, -20, -90), Vector3(180, 40, 180))
-	trails.emitting = false
+	# de l'eau à 21 m de haut, puis un second lot tout près de l'eau : sans lui, le bas de l'écran
+	# (l'eau à moins de 12 m de la caméra) restait vide (remi, 26 déc.)
+	trails = _trail_batch(130, Vector3(24.0, 10.5, 24.0))
+	trails_low = _trail_batch(56, Vector3(9.0, 1.1, 6.0))
+
+func _trail_batch(amount: int, box: Vector3) -> GPUParticles3D:
+	var g := GPUParticles3D.new()
+	g.amount = amount
+	g.lifetime = 0.8
+	g.randomness = 0.6
+	g.local_coords = false
+	g.draw_pass_1 = _ribbon(24, _trail_mat)
+	g.visibility_aabb = AABB(Vector3(-90, -25, -90), Vector3(180, 50, 180))
+	g.emitting = false
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pm.emission_box_extents = Vector3(24.0, 2.6, 24.0)
+	pm.emission_box_extents = box
 	pm.spread = 1.5
 	pm.gravity = Vector3.ZERO
 	pm.particle_flag_align_y = true
-	trails.process_material = pm
-	add_child(trails)
+	g.process_material = pm
+	add_child(g)
+	return g
 
 func _follow(cam: Camera3D, dt: float) -> void:
 	if cam == null:
@@ -453,20 +461,24 @@ func _follow(cam: Camera3D, dt: float) -> void:
 	var k := smoothstep(5.0, 19.0, ms)
 	var kl := float(Settings.q.get("speed_wind", 1.0))
 	var s_on: bool = fx and k > 0.02 and kl > 0.01 and Settings.get_q("speed_lines") != false
-	trails.emitting = s_on
-	trails.visible = in_game
+	for g: GPUParticles3D in [trails, trails_low]:
+		g.emitting = s_on
+		g.visible = in_game
 	if s_on:
-		trails.amount_ratio = 0.35 + 0.65 * k
 		var wy: float = main.waves.sample(cp.x, cp.z, main.time_s).x if main and main.waves else 0.0
 		var wn := Vector3(w.x, 0.0, w.y).normalized()
 		# plus vite que le vent réel, et d'autant plus qu'il forcit : à 20 m de la caméra, la vitesse
 		# exacte paraît molle (remi, 26 déc.). Environ 18 m/s à 20 nds, 31 à 27 nds, 60 à 45 nds.
 		var v := ms * (1.4 + 1.2 * k)
 		# nés au vent du champ de vision, ils le traversent
-		trails.global_position = Vector3(cp.x, wy + 3.2, cp.z) + fwd * 20.0 - wn * v * 0.4
-		var tpm := trails.process_material as ParticleProcessMaterial
-		tpm.direction = wn
-		tpm.initial_velocity_min = v * 0.88
-		tpm.initial_velocity_max = v * 1.12
+		var up := Vector3(cp.x, wy, cp.z) - wn * v * 0.4
+		trails.global_position = up + fwd * 20.0 + Vector3(0.0, 10.7, 0.0)
+		trails_low.global_position = up + fwd * 8.0 + Vector3(0.0, 1.3, 0.0)
+		for g: GPUParticles3D in [trails, trails_low]:
+			g.amount_ratio = 0.35 + 0.65 * k
+			var tpm := g.process_material as ParticleProcessMaterial
+			tpm.direction = wn
+			tpm.initial_velocity_min = v * 0.88
+			tpm.initial_velocity_max = v * 1.12
 		_trail_mat.set_shader_parameter("trail_len", 3.5 + 5.0 * k)
 		_trail_mat.set_shader_parameter("color", Color(0.74, 0.80, 0.85, clampf((0.20 + 0.06 * k) * kl, 0.0, 0.5)))

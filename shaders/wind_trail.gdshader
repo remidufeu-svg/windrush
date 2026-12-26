@@ -55,7 +55,7 @@ void vertex() {
 	v_a = bell * draw * pow(w0 / w, 0.6) * (0.5 + 0.5 * fract(s * 3.1));
 	// vu dans son axe, un filet se tasse en petite boucle : on l'efface
 	v_a *= smoothstep(0.25, 0.6, length(cross(ax, normalize(CAMERA_POSITION_WORLD - o))));
-	v_a *= smoothstep(4.0, 15.0, dist) * (1.0 - smoothstep(38.0, 60.0, dist));
+	v_a *= smoothstep(2.5, 6.0, dist) * (1.0 - smoothstep(38.0, 60.0, dist));
 }
 
 void fragment() {
