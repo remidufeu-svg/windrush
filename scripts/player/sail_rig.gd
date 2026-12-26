@@ -42,7 +42,7 @@ const BATTENS := [0.1, 0.26, 0.42, 0.57, 0.71, 0.85]
 const SHORT_FROM := 4          # lattes du haut (index >= 4) : ne vont pas jusqu'au mât
 const SHORT_C := 2             # colonne où elles commencent
 const HAND_FRONT_M := 0.16    # main avant : recul depuis la tête du wishbone (m), le même sur toutes les tailles
-const HAND_S_FRONT_JIBE := 0.13   # main avant pendant les jibes (part de la longueur) : prise des jibes validés par remi
+const HAND_S_FRONT_MAN := 0.18   # main avant pendant les jibes et le waterstart (part de la longueur) : prise sur laquelle ils ont été réglés
 const HAND_S_BACK := 0.40     # main arrière le long du wishbone (0 = tête, 1 = arrière)
 const HARNESS_S0 := 0.25      # attaches du bout de harnais (sangles autour du tube)
 const HARNESS_S1 := 0.33
@@ -474,8 +474,8 @@ func set_state(side: float, sheet_angle: float, camber: float, twist: float, flu
 	_rebuild()
 
 
-## 0 = navigation, 1 = jibe : la main avant glisse vers la prise des jibes (réglé par windsurfer.gd).
-var jibe_hands := 0.0
+## 0 = navigation, 1 = jibe ou waterstart : la main avant glisse vers leur prise (réglé par windsurfer.gd).
+var man_hands := 0.0
 
 
 ## Poignées du bras au vent du wishbone, en coordonnées globales.
@@ -499,7 +499,7 @@ func hand_targets(side: float) -> Dictionary:
 
 ## Places actuelles des mains le long du wishbone (x = avant, y = arrière), comme hand_targets.
 func hand_s() -> Vector2:
-	var front := lerpf(HAND_FRONT_M / maxf(_boom_len, 0.5), HAND_S_FRONT_JIBE, smoothstep(0.0, 1.0, jibe_hands))
+	var front := lerpf(HAND_FRONT_M / maxf(_boom_len, 0.5), HAND_S_FRONT_MAN, smoothstep(0.0, 1.0, man_hands))
 	return Vector2(front + 0.04 * (_hs_f - 0.25), HAND_S_BACK + 0.15 * (_hs_b - 0.25))
 
 

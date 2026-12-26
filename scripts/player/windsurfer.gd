@@ -4681,7 +4681,9 @@ func _pose_rider(vis_side: float) -> void:
 	# les mains reculent sur le wishbone quand on borde et qu'on va vite
 	if state == S.SAILING or state == S.JIBE:
 		rig.update_hands(0.2 + 0.45 * planing * clampf(vh.length() / 12.0, 0.0, 1.0) + 0.9 * (sheet - 0.55), get_physics_process_delta_time())
-	rig.jibe_hands = _jb_hk
+	# jibe et waterstart : la main avant garde la prise sur laquelle ces animations ont été réglées
+	var old_grip := state == S.JIBE or flip_anim > 0.0 and state != S.TACK or state == S.WATER or state == S.WATERSTART
+	rig.man_hands = move_toward(rig.man_hands, 1.0 if old_grip else 0.0, get_physics_process_delta_time() * 4.0)
 	var hands := rig.hand_targets(s)
 	# remi 19 déc. : pendant le flip les bras partaient en l'air (mains à 1,6 m, bras tendus à fond) :
 	# la prise du mât est maintenant à hauteur d'épaule, un peu sous l'ancien point
