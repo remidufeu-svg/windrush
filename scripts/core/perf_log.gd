@@ -7,6 +7,8 @@ extends Node
 ## Résolution dynamique (Settings.q "render_auto", vrai par défaut) : si le GPU dépasse le budget
 ## de 45 images/s, l'échelle de rendu 3D descend (jusqu'à RS_MIN, un peu plus bas s'il le faut pour tenir 45), puis remonte
 ## vers le réglage "render_scale" dès qu'il y a de la marge. L'échelle trouvée est gardée d'une partie à l'autre.
+## remi 26 déc. (freeze à chaque lancement de la map) : cette échelle est aussi gardée sur le disque (start_scale), et
+## réglée à couvert avant de découvrir la map (fit), au lieu de l'être sous les yeux du joueur.
 
 const EVERY := 2.0
 const BENCH_KEYS := ["shadows", "ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction",
@@ -31,6 +33,13 @@ const RS_45_LINES := 860.0
 const GPU_SOS := 27.0      # ms
 const RS_SOS_WAIT := 3     # secondes d'affilée au-dessus du budget avant chaque pas sous RS_MIN
 const RS_SOS_LINES := 540.0
+const FIT_SKIP := 4        # images ignorées après un changement : la mesure GPU a quelques images de retard
+const FIT_N := 4           # images mesurées ; on garde la plus rapide (la carte graphique sort du repos)
+const FIT_MAX_MS := 1200   # durée maxi de l'ajustement à couvert
+const FOUND_PATH := "user://rendu_auto.cfg"
+
+static var _found := {}          # réglage, préréglage et taille d'image -> échelle trouvée
+static var _found_read := false
 
 ## Chronométrage par bloc (main._process) : PerfLog.b() avant, PerfLog.e("nom") après.
 static var sect := {}
@@ -45,6 +54,38 @@ static func e(nm: String) -> void:
 	var t0: int = _st[_st.size() - 1]
 	_st.resize(_st.size() - 1)
 	sect[nm] = int(sect.get(nm, 0)) + (Time.get_ticks_usec() - t0)
+
+static func _found_key(want: float) -> String:
+	var sz := DisplayServer.window_get_size()
+	return "%.2f_%d_%dx%d" % [want, int(Settings.q.get("gfx_preset", -1)), sz.x, sz.y]
+
+## Échelle de rendu à appliquer pour le réglage want : celle que la résolution dynamique a déjà trouvée
+## avec les mêmes réglages, sinon want.
+static func start_scale(want: float) -> float:
+	if not Settings.q.get("render_auto", true) or DisplayServer.get_name() == "headless":
+		return want
+	if not _found_read:
+		_found_read = true
+		var c := ConfigFile.new()
+		if c.load(FOUND_PATH) == OK and c.has_section("echelle"):
+			for k in c.get_section_keys("echelle"):
+				_found[k] = float(c.get_value("echelle", k))
+	return clampf(float(_found.get(_found_key(want), want)), minf(0.33, want), want)
+
+static func _found_save() -> void:
+	var c := ConfigFile.new()
+	for k: String in _found:
+		c.set_value("echelle", k, _found[k])
+	c.save(FOUND_PATH)
+
+## Échelle visée d'un coup, pour un temps GPU g mesuré à l'échelle cur (coût supposé proportionnel aux pixels).
+static func fit_scale(cur: float, want: float, g: float) -> float:
+	var lo := minf(RS_MIN, want)
+	if g > GPU_HIGH and cur > lo + 0.001:
+		return clampf(cur * sqrt((GPU_HIGH - 1.0) / g), lo, cur - 0.01)
+	if g < GPU_LOW and cur < want - 0.001:
+		return clampf(cur * sqrt(GPU_LOW / maxf(g, 1.0)), cur, want)
+	return cur
 
 var _path := ""
 var _t := 0.0
@@ -63,8 +104,10 @@ var _rs_g := 0.0
 var _rs_n := 0
 var _rs_max := -1.0
 var _rs_over := 0       # secondes d'affilée au-dessus de GPU_45
-static var _found := -1.0      # échelle trouvée, gardée quand main réapplique les réglages ou relance une partie
-static var _found_want := -1.0
+var _rs_dirty := false   # échelle trouvée pas encore écrite sur le disque
+var _fit_ms := -1        # -1 : pas d'ajustement en cours
+var _fit_i := 0
+var _fit_g := 0.0
 var _gpu_sp := 0.0
 var _bscale := 1.0      # banc : échelle de rendu figée (main la remet au réglage à chaque changement, ce qui faussait les mesures)
 const SPLIT := preload("res://scripts/game/split_screen.gd")
@@ -119,6 +162,10 @@ func _unhandled_input(ev: InputEvent) -> void:
 		_bn = 0
 		_lines = PackedStringArray(["# banc F9 " + Time.get_datetime_string_from_system()])
 
+func _exit_tree() -> void:
+	if _rs_dirty:
+		_found_save()
+
 func _process(delta: float) -> void:
 	var g := _gpu_ms()
 	if _bench > -2:
@@ -155,6 +202,50 @@ func _process(delta: float) -> void:
 	_cpu = 0.0
 	_n = 0
 
+func _set_scale(s: float) -> void:
+	var vp := get_viewport()
+	vp.scaling_3d_scale = s
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if s < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	# mode photo, Ciné Studio et écran partagé ont leur propre échelle : rien à retenir
+	var m := get_parent()
+	if (SPLIT.live != null and SPLIT.live.active) or (m.get("photo") != null and m.photo.active) or (m.get("studio") != null and m.studio.active):
+		return
+	_found[_found_key(float(Settings.get_q("render_scale")))] = s
+	_rs_dirty = true
+
+func fit_begin() -> void:
+	_fit_ms = -1
+
+## Lancement d'une session, écran encore couvert : à appeler à chaque image jusqu'à true. Mesure la vue de
+## départ et règle l'échelle en un ou deux sauts, pour que la map soit fluide dès qu'elle apparaît.
+func fit() -> bool:
+	if _bench > -2 or not Settings.q.get("render_auto", true) or DisplayServer.get_name() == "headless" \
+			or get_viewport().disable_3d or (SPLIT.live != null and SPLIT.live.active):
+		return true
+	if _fit_ms < 0:
+		_fit_ms = Time.get_ticks_msec()
+		_fit_i = 0
+	_fit_i += 1
+	if _fit_i <= FIT_SKIP:
+		_fit_g = INF
+		return false
+	_fit_g = minf(_fit_g, _gpu_ms())
+	if _fit_i < FIT_SKIP + FIT_N:
+		return false
+	var cur := get_viewport().scaling_3d_scale
+	var nxt := cur if _fit_g <= 0.0 else fit_scale(cur, float(Settings.get_q("render_scale")), _fit_g)
+	if is_equal_approx(nxt, cur):
+		return true
+	_set_scale(nxt)
+	_fit_i = 0
+	return Time.get_ticks_msec() - _fit_ms > FIT_MAX_MS
+
+func _rs_reset() -> void:
+	_rs_t = 0.0
+	_rs_g = 0.0
+	_rs_n = 0
+	_rs_over = 0
+
 ## Résolution dynamique : moyenne GPU sur 1 s, pas lents et hystérésis (pas de va-et-vient).
 func _auto_scale(delta: float, g: float) -> void:
 	var vp := get_viewport()
@@ -165,15 +256,19 @@ func _auto_scale(delta: float, g: float) -> void:
 	if not is_equal_approx(want, _rs_max):
 		# le joueur a changé l'échelle (ou main l'a réappliquée) : on repart de son réglage
 		_rs_max = want
-		_rs_t = 0.0
-		_rs_g = 0.0
-		_rs_n = 0
-		_rs_over = 0
+		_rs_reset()
+		return
+	if ScreenTransition.holding():
+		_rs_reset()   # lancement à couvert : fit() s'en charge
 		return
 	if g <= 0.0:
 		return
 	# menus et pause : 3D coupée, le temps GPU ne dit rien de la charge du jeu, on garde l'échelle trouvée
 	if vp.disable_3d and (SPLIT.live == null or not SPLIT.live.active):
+		_rs_reset()
+		if _rs_dirty:
+			_rs_dirty = false
+			_found_save()
 		return
 	_rs_t += delta
 	_rs_g += g
@@ -189,17 +284,8 @@ func _auto_scale(delta: float, g: float) -> void:
 	var nxt := next_scale(cur, want, avg, _rs_over, vp.get_visible_rect().size.y)
 	if nxt < cur:
 		_rs_over = 0
-	_found = nxt
-	_found_want = want
 	if not is_equal_approx(nxt, cur):
-		vp.scaling_3d_scale = nxt
-		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if nxt < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
-
-## Échelle à appliquer pour le réglage want : celle déjà trouvée pour ce réglage, sinon want.
-static func start_scale(want: float) -> float:
-	if _found <= 0.0 or not is_equal_approx(want, _found_want) or not Settings.q.get("render_auto", true):
-		return want
-	return minf(_found, want)
+		_set_scale(nxt)
 
 ## Échelle de rendu suivante. avg : temps GPU moyen (ms) ; over : secondes d'affilée au-dessus de GPU_45 ;
 ## lines : hauteur de l'écran en pixels.
