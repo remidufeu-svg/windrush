@@ -4115,12 +4115,14 @@ func _update_visuals(dt: float) -> void:
 
 	# côté visuel de la voile (bascule animée à l'empannage)
 	var vis_side := side
-	# le wishbone suit l'écoute en douceur, et se rapproche de l'axe avec la vitesse
+	# le wishbone suit l'écoute en douceur (elle se rapproche déjà de l'axe quand le vent apparent avance)
 	var spd01 := clampf((vh.length() - 5.0) / 10.0, 0.0, 1.0) * planing
 	# réglages de la voile (mode réglage F4, valeurs du code par défaut ; angles en degrés)
 	var tv: Dictionary = Tuning.sail_of()
 	var sspd := clampf((vh.length() - float(tv["spd_v0"])) / maxf(float(tv["spd_v1"]) - float(tv["spd_v0"]), 0.1), 0.0, 1.0) * planing
-	var sa_t := sheet_angle * lerpf(1.0, float(tv["open_planing"]), planing * clampf(sheet * 1.4, 0.0, 1.0)) * lerpf(1.0, float(tv["open_speed"]), sspd * clampf(sheet * 1.4, 0.0, 1.0))
+	# open_fast remplace open_speed (0,45) : à fond, la voile affichée était deux fois plus fermée que
+	# l'angle d'écoute calculé (10° au lieu de 24° au travers) ; remi 26 déc. : « trop fermée »
+	var sa_t := sheet_angle * lerpf(1.0, float(tv["open_planing"]), planing * clampf(sheet * 1.4, 0.0, 1.0)) * lerpf(1.0, float(tv["open_fast"]), sspd * clampf(sheet * 1.4, 0.0, 1.0))
 	sa_t = minf(sa_t, deg_to_rad(float(tv["open_max"])))
 	# jibe planant / racing : wishbone tenu près de l'axe pendant que le gréement se couche
 	# vers l'intérieur du virage (la toile s'ouvre à plat au-dessus de l'eau)
