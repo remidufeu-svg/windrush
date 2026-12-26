@@ -11,6 +11,7 @@ extends RefCounted
 const SIZES := [3.3, 3.7, 4.0, 4.2, 4.5, 4.7, 5.0, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4, 9.0]  # petites voiles ajoutées (remi 20h57)
 const FINS := [36.0, 40.0, 44.0, 48.0]
 const SailDesign := preload("res://scripts/player/sail_design.gd")
+const SailSizes := preload("res://scripts/core/sail_sizes.gd")
 ## Teintes de voile et de pont (multipliées sur les textures : couleurs franches mais pas fluo).
 const SAIL_TINTS := [
 	Color(1, 1, 1), Color(1.0, 0.86, 0.55), Color(0.62, 0.86, 1.0), Color(1.0, 0.66, 0.62),
@@ -86,6 +87,13 @@ static func choose(rng: RandomNumberGenerator, wind_kts: float, style: String, s
 		sail = "wave" if r < 0.8 else "slalom"
 	else:
 		sail = "slalom" if r < 0.85 else "race"
+	# modèle et taille cohérents : trop de vent pour la plus petite voile du modèle, il sort sa voile
+	# de vague (de foil en windfoil) ; trop peu de vent pour une voile de vague, il prend sa freeride
+	if best < float(SailSizes.RANGE[sail][0]) - (1.2 if style in ["speed", "race"] else 0.6):
+		sail = "foil" if style == "foil" else "wave"
+	elif sail == "wave" and not SailSizes.fits("wave", best):
+		sail = "slalom"
+	best = SailSizes.clamp_to(sail, best)
 	# aileron proportionné à la voile (plus une part de goût)
 	var fin_want := 26.0 + best * 2.6 + rng.randfn(0.0, 2.5)
 	var fin: float = FINS[0]

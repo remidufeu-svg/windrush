@@ -16,6 +16,7 @@ const BOARDS := [["none", "AUCUNE"], ["slalom", "SLALOM"], ["bernard", "BERNARD"
 		["wave", "WAVE"], ["foil", "FOIL"], ["wingfoil", "SKYWING"]]
 const SAILS := [["none", "AUCUNE"], ["slalom", "FREERIDE"], ["race", "RACE"], ["rafale", "SLALOM CAM"],
 		["foil", "FOIL RACE"], ["wave", "WAVE"], ["wing", "WING"]]
+const SailSizes := preload("res://scripts/core/sail_sizes.gd")
 const SAIL_SIZES := [3.3, 4.0, 4.7, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4]
 const WING_SIZES := [3.0, 4.0, 5.0, 6.0, 7.0]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -523,8 +524,8 @@ func _build_panel() -> void:
 		st.sail = v
 		if v == "wing" and not WING_SIZES.has(float(st.sail_m2)):
 			st.sail_m2 = 5.0
-		elif v != "wing" and not SAIL_SIZES.has(float(st.sail_m2)):
-			st.sail_m2 = 7.8
+		elif v != "wing":
+			st.sail_m2 = SailSizes.nearest(v, float(st.sail_m2), SAIL_SIZES)
 		_refresh_sizes()
 		_rebuild_gear()
 		_fit_pending = true)
@@ -700,7 +701,7 @@ func _refresh_sizes() -> void:
 					_fit_pending = true)
 	var sm := str(st.sail)
 	if sm != "none":
-		for a in (WING_SIZES if sm == "wing" else SAIL_SIZES):
+		for a in (WING_SIZES if sm == "wing" else SAIL_SIZES.filter(func(x: float) -> bool: return SailSizes.fits(sm, x))):
 			_size_btn(_sail_box, "%s m²" % UITheme.fr(float(a)), absf(float(a) - float(st.sail_m2)) < 0.05, func() -> void:
 				st.sail_m2 = float(a)
 				_rebuild_gear()

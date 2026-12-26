@@ -19,6 +19,7 @@ const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
 const Keybinds := preload("res://scripts/core/keybinds.gd")
 const JIBE_TUNE := "res://scripts/player/jibe_tune.gd"
 
+const SailSizes := preload("res://scripts/core/sail_sizes.gd")
 const SAIL_SIZES := [3.3, 3.7, 4.0, 4.2, 4.5, 4.7, 5.0, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
 const FOIL_SIZES := [1250.0, 1450.0, 1750.0, 2000.0]
@@ -590,7 +591,8 @@ static func _nearest(v: float, opts: Array) -> float:
 
 
 func _advised_sail() -> float:
-	return _nearest(SetupPanel.advised_sail(float(UITheme.sget("rider_kg", 75.0)), _wind()), SAIL_SIZES)
+	return SailSizes.nearest(str(UITheme.sget("sail_model", "slalom")),
+			SetupPanel.advised_sail(float(UITheme.sget("rider_kg", 75.0)), _wind()), SAIL_SIZES)
 
 
 ## Aileron accordé à la voile : grande voile, grand aileron.
@@ -647,8 +649,8 @@ func sync() -> void:
 			"sail_m2":
 				cur = _sail()
 				sp.locked = sail_lock > 0.0
-				if sp.locked and not sp.values.has(cur):
-					sp.values = [cur]
+				# gamme de la voile montée ; surface imposée : elle seule
+				sp.values = [cur] if sp.locked else SAIL_SIZES.filter(func(x: float) -> bool: return SailSizes.fits(sm, x))
 				sp.value_text = "%s m²" % UITheme.fr(cur)
 				sp.detail = "IMPOSÉE" if sp.locked else ""
 				sp.advised = -1.0 if sp.locked else adv
