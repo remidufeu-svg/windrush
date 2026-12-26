@@ -43,6 +43,7 @@ static var _gear_mat: StandardMaterial3D
 var list: Array = []                # [{node, home, pos, spin, up, h, off, vel, seed, acc}]
 var _hit := BuoyHit.new()
 var _frame := 0
+var _clk := 0.0        # temps écoulé, pour les bouées recalées une image sur N
 var _course_key := ""
 
 func build() -> void:
@@ -221,23 +222,24 @@ static func _torus(st: SurfaceTool, p: Vector3, n: Vector3, big: float, r: float
 # --- Jeu --------------------------------------------------------------------------------
 
 ## À appeler à chaque image par Props.
-func update(delta: float, main: Node, waves, t: float, cam_p: Vector3) -> void:
+func update(delta: float, main: Node, waves, t: float, cam_p: Vector3, cam_f := Vector2.ZERO) -> void:
 	if list.is_empty() or not is_visible_in_tree():
 		return
-	_clear_course(main)
+	if _frame % 8 == 0:
+		_clear_course(main)
 	_frame += 1
+	_clk += delta
 	var wind: Vector2 = Settings.wind_to_dir()
 	var gust := clampf(Settings.wind_ms() / 15.0, 0.0, 1.6)
 	for i in list.size():
 		var b: Dictionary = list[i]
-		b.acc = float(b.acc) + delta
-		var p: Vector2 = b.pos
-		var d2 := Vector2(p.x - cam_p.x, p.y - cam_p.z).length_squared()
-		var every := 1 if d2 < 3600.0 else (2 if d2 < 40000.0 else (4 if d2 < 250000.0 else 12))
-		if b.init and (_frame + i) % every != 0:
+		if b.init and _frame < int(b.get("next", 0)):
 			continue
-		var dt := minf(float(b.acc), 0.2)
-		b.acc = 0.0
+		var p: Vector2 = b.pos
+		var every := Props.lod_every(p, cam_p, cam_f, 40000.0, 250000.0)
+		b["next"] = _frame + every - (_frame + i) % every
+		var dt := minf(_clk - float(b.acc), 0.2)
+		b.acc = _clk
 		# mouillage : ressort amorti
 		var vel: Vector2 = b.vel
 		var off: Vector2 = b.off
