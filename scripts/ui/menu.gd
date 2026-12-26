@@ -898,6 +898,12 @@ func _open_map_tune() -> void:
 	if m != null and m.has_method("open_map_tune"):
 		m.call("open_map_tune", true)
 
+## Réglage de chaque son (volume, graves, aigus, spatialisation), aussi sur Ctrl+N.
+func _open_sound_panel() -> void:
+	var m := _main()
+	if m != null and m.has_method("open_sound_panel"):
+		m.call("open_sound_panel", true)
+
 ## Caméra libre de debug, aussi sur Ctrl+T ou F7 en jeu.
 func _open_free_cam() -> void:
 	var m := _main()
@@ -1348,6 +1354,11 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_note(c, "Wishbone haut : plus de puissance et déjauge plus tôt. Bas : plus de contrôle dans la brise et le clapot.")
 
 func _tab_debug(c: VBoxContainer) -> void:
+	_sec(c, "Réglage des sons")
+	_note(c, "Volume, graves, aigus et spatialisation de chaque son, à l'oreille pendant que le jeu tourne (Ctrl+N).")
+	var sp_btn := _button("Ouvrir le réglage des sons", _open_sound_panel)
+	sp_btn.custom_minimum_size.x = _p(380)
+	c.add_child(sp_btn)
 	_sec(c, "Mode réglage")
 	_note(c, "Caméras, position du planchiste et de la voile, en direct (F4 ou Ctrl+J en jeu).")
 	_tune_btn = _button("Ouvrir le mode réglage", _open_tune)
