@@ -395,6 +395,17 @@ var _pov_floor := -INF           # plancher POV lissé (m, monde)
 var _pov_loc := Vector3.ZERO     # POV : position de la caméra dans le repère de la planche, filtrée pendant le virement
 var _pov_loc_ok := false
 var _pov_tk := 0.0
+var _pov_jk := 0.0               # POV : 0..1 passage de la voile en jibe (regard vers le mât)
+const POV_JIBE_RATE := 8.0       # 1/s : vitesse du fondu vers le regard « mât » et retour
+const POV_JIBE_AIM_H := 1.65     # m : hauteur du point visé sur le mât (repère du gréement)
+const POV_JIBE_YAW_MAX := 0.9    # rad : écart maxi du regard par rapport à l'axe de la planche
+const POV_JIBE_FAR := 0.55       # m : distance mini comptée jusqu'au mât (angle stable)
+const POV_JIBE_TURN := 1.0       # part de l'angle vers le mât
+const POV_JIBE_PITCH := -0.08    # rad : regard un peu vers le bas (wishbone et mains dans le cadre)
+const POV_JIBE_CLEAR := 0.42     # m : distance mini de l'oeil au mât pendant le passage
+const POV_JIBE_EYE_UP := 0.2     # m : l'oeil finit un peu au-dessus (plancher au-dessus de la tête)
+const POV_JIBE_POS := 2.5        # raideur du suivi de position pendant le passage (exp : 12 /s ; 5,7 en navigation)
+const POV_JIBE_LEVEL := 0.5      # 0..1 : horizon redressé pendant le passage
 var _pov_my := 0.0               # POV : cap du regard dans le repère de la planche pendant le virement
 var _pov_mp := 0.0               # POV : tangage vers le mât (virement)
 var _sail_push := 0.0    # POV : écart lissé qui garde la caméra du côté au vent de la voile
@@ -679,7 +690,10 @@ func follow(dt: float) -> void:
 				var bw := (d00 * d21 - d01 * d20) / den
 				wgt = smoothstep(-0.1, 0.0, minf(bv, minf(bw, 1.0 - bv - bw)))
 			# marge : creux de la toile et plan proche de la caméra
-			var need_push := maxf(0.0, 0.3 - sd) * wgt * (1.0 - _pov_tk)
+			# jibe (remi 26 déc.) : pendant le passage, le plan de la voile balaie l'oeil et le « côté au
+			# vent » change avec le bord : cette poussée téléportait la caméra de 0,6 à 1,3 m devant le
+			# mât pendant 2 ou 3 images (image vide). Là, c'est la distance au mât qui protège l'oeil.
+			var need_push := maxf(0.0, 0.3 - sd) * wgt * (1.0 - _pov_tk) * (1.0 - _pov_jk)
 			if need_push >= _sail_push:
 				_sail_push = need_push
 			else:
@@ -835,6 +849,25 @@ func _pov_point(cp: Dictionary, pov_floor: float, dt: float) -> Vector3:
 	# plus de sens quand le rider tourne autour du mât : l'oeil est à la place de la tête
 	if _pov_tk > 0.0:
 		at = at.lerp(head + Vector3(0, 0.06, 0), _pov_tk)
+	# jibe, passage de la voile (remi 26 déc. : illisible en POV) : même règle, sinon l'écart
+	# au vent change de côté d'un coup avec le bord
+	if _pov_jk > 0.0:
+		at = at.lerp(head + Vector3(0, 0.06, 0), _pov_jk)
+		# le mât penche au-dessus du rider pendant le passage : l'oeil, placé au-dessus de la
+		# tête, se retrouvait dans le mât ou dans la toile (image vide, on voyait à travers).
+		# Il s'en écarte du côté où se tient le rider, par rapport au pied de mât.
+		if player.rig != null:
+			var away := head - player.rig.global_position
+			away.y = 0.0
+			if away.length_squared() > 1e-4:
+				away = away.normalized()
+				var jm0: Vector3 = player.rig.to_global(Vector3(0, 0.3, player.rig.mast_z(0.3)))
+				var jm1: Vector3 = player.rig.to_global(Vector3(0, 4.4, player.rig.mast_z(4.4)))
+				for _i in 2:
+					var eye_j := at + Vector3(0, POV_JIBE_EYE_UP, 0)
+					var jd := eye_j.distance_to(Geometry3D.get_closest_point_to_segment(eye_j, jm0, jm1))
+					if jd < POV_JIBE_CLEAR:
+						at += away * (POV_JIBE_CLEAR - jd) * _pov_jk
 	# remi 22 déc. (virement) : la tête fait le tour du mât, la planche tourne : la position
 	# est filtrée dans le repère de la planche (plus de saccades), de moins en moins
 	# raide pendant le virement
@@ -844,7 +877,7 @@ func _pov_point(cp: Dictionary, pov_floor: float, dt: float) -> Vector3:
 		if not _pov_loc_ok or _snap:
 			_pov_loc = loc
 		else:
-			_pov_loc = _pov_loc.lerp(loc, 1.0 - exp(-exp(lerpf(5.7, 3.0, _tack_k)) * dt))
+			_pov_loc = _pov_loc.lerp(loc, 1.0 - exp(-exp(lerpf(lerpf(5.7, 3.0, _tack_k), POV_JIBE_POS, _pov_jk)) * dt))
 		_pov_loc_ok = true
 		at = player.global_position + hbp * _pov_loc
 	# remi 22 déc. : la caméra reste toujours AU-DESSUS de la tête (jamais au niveau du
@@ -881,10 +914,27 @@ func _pov_look(cp: Dictionary, eye: Vector3, rear_a: float, falling: bool, dt: f
 		_pov_tk = move_toward(_pov_tk, 0.0, 2.5 * dt)
 		n_yaw = lerp_angle(n_yaw, _pov_my, smoothstep(0.0, 1.0, _pov_tk))
 	n_pit = lerpf(n_pit, _pov_mp + orbit.y, _pov_tk)
+	# jibe, passage de la voile (remi 26 déc.) : le regard restait fixé dans l'axe de la planche,
+	# décalé du côté du bord : la voile sortait du cadre, l'image restait vide puis la voile
+	# revenait de l'autre côté, et l'angle sautait au changement de bord. Pendant le passage on
+	# regarde vers le mât, comme le rider (qui fait face au gréement), et l'horizon se redresse à moitié.
+	var jk_t := 0.0
+	if player.rider is MeshyRider and player.state_name() != "tack":
+		# tout le passage : dès que la voile part (flip_anim saute à 1) jusqu'à ce qu'elle soit
+		# presque rebordée de l'autre côté, fondu de sortie sur son dernier quart
+		jk_t = maxf(smoothstep(0.0, 1.0, float((player.rider as MeshyRider).pov_jibe_weight())), smoothstep(0.0, 0.25, player.flip_anim) if player.state_name() == "jibe" or _pov_jk > 0.0 else 0.0)
+	_pov_jk = lerpf(_pov_jk, jk_t, 1.0 - exp(-POV_JIBE_RATE * dt))
+	if _pov_jk > 0.001:
+		var mlj: Vector3 = hb.inverse() * (player.rig.to_global(Vector3(0, POV_JIBE_AIM_H, 0)) - eye)
+		# le mât est à 30-60 cm de l'oeil : viser le point lui-même ferait sauter l'angle de 100° en
+		# 0,1 s. On regarde devant, tourné vers le mât comme s'il était à 55 cm au moins.
+		var myj := clampf(atan2(-mlj.x, maxf(-mlj.z, POV_JIBE_FAR)) * POV_JIBE_TURN, -POV_JIBE_YAW_MAX, POV_JIBE_YAW_MAX)
+		n_yaw = lerp_angle(n_yaw, myj + orbit.x, _pov_jk)
+		n_pit = lerpf(n_pit, POV_JIBE_PITCH + orbit.y, _pov_jk)
 	var want := hb * Basis(Vector3.UP, n_yaw) * Basis(Vector3.RIGHT, n_pit)
 	# horizon redressé (F4, 0 = penché comme la planche) : la tête compense la gîte, comme en vrai.
 	# Rien en saut, en chute ni tête en bas : là le regard reste collé à la planche.
-	var hz := float(cp.get("horizon", 0.0)) * (1.0 - _air) * smoothstep(0.3, 0.7, want.y.y)
+	var hz := maxf(float(cp.get("horizon", 0.0)), POV_JIBE_LEVEL * _pov_jk) * (1.0 - _air) * smoothstep(0.3, 0.7, want.y.y)
 	if hz > 0.0 and not falling:
 		want = want * Basis(Vector3.BACK, -atan2(want.x.y, want.y.y) * hz)
 	var qa := Quaternion(_pov_q if _pov_ok else want).normalized()

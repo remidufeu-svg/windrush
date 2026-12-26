@@ -1423,10 +1423,11 @@ func _animate(delta: float) -> void:
 		return
 	_lod_frame += 1
 	var cam_p := cam.global_position if cam != null else Vector3.ZERO
+	_cam_f = flat_dir(cam)
 	if tide != null:
-		tide.update(delta, main, waves, t, cam_p)
+		tide.update(delta, main, waves, t, cam_p, _cam_f)
 	if parcours != null:
-		parcours.update(delta, main, waves, t, cam_p)
+		parcours.update(delta, main, waves, t, cam_p, _cam_f)
 	if pontons != null:
 		pontons.update(delta, waves, t, cam_p)
 	var si := 0
@@ -1459,6 +1460,31 @@ func _animate(delta: float) -> void:
 
 	_collide_buoys(delta, main)
 
+## Une image sur combien recaler un objet flottant : chaque image à moins de 60 m, puis 2, 4 et 12 (d2, d4 :
+## distances au carré). Derrière la caméra (cam_f : sa direction au sol) : 4, puis 12 dès 150 m. Au-delà d'1 km, où la houle ne
+## bouge plus l'objet que d'un pixel ou deux : 24.
+static func lod_every(p: Vector2, cam_p: Vector3, cam_f: Vector2, d2: float, d4: float) -> int:
+	var v := Vector2(p.x - cam_p.x, p.y - cam_p.z)
+	var q := v.length_squared()
+	if q < 3600.0:
+		return 1
+	if q > 1.0e6:
+		return 24
+	if q > d4:
+		return 12
+	if v.dot(cam_f) < 0.0:
+		return 4 if q < 22500.0 else 12
+	return 2 if q < d2 else 4
+
+## Direction de la caméra au sol ; nulle quand elle regarde presque à la verticale (rien n'est alors « derrière »).
+static func flat_dir(cam: Camera3D) -> Vector2:
+	if cam == null:
+		return Vector2.ZERO
+	var z := cam.global_basis.z
+	return Vector2(-z.x, -z.z) if absf(z.y) < 0.5 else Vector2.ZERO
+
+var _cam_f := Vector2.ZERO
+
 ## Perfs : objets flottants loin de la caméra recalés sur la houle une image sur N (décalées
 ## entre elles). _clock avance à chaque image avant l'appel. Renvoie le temps écoulé depuis la dernière mise à jour, ou -1 pour sauter.
 var _lod_frame := 0
@@ -1467,8 +1493,7 @@ func _lod_dt(b: Dictionary, cam_p: Vector3, idx: int, delta: float) -> float:
 	if _lod_frame < int(b.get("lod_next", 0)):
 		return -1.0
 	var p: Vector2 = b.pos
-	var d2 := Vector2(p.x - cam_p.x, p.y - cam_p.z).length_squared()
-	var every := 1 if d2 < 3600.0 else (2 if d2 < 22500.0 else (4 if d2 < 160000.0 else 12))
+	var every := lod_every(p, cam_p, _cam_f, 22500.0, 160000.0)
 	b["lod_next"] = _lod_frame + every - (_lod_frame + idx) % every
 	var last: float = b.get("lod_t", _clock - delta)
 	b["lod_t"] = _clock
