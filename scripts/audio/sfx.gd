@@ -10,7 +10,7 @@ extends Node
 ## - MER : longues vagues lourdes qui arrivent au vent, passent et s'éloignent ; nappe de déferlantes dans la zone de
 ##   vagues de bord ; côte selon l'endroit, plage, rochers ou côte sauvage (ShoreSound) ;
 ## - CARÈNE : clapot lent, eau sous la planche au planing, aileron (FinSound) et foil (FoilSound) simulés, claquements de carène sur le
-##   clapot (hull_slap), nage quand on est à l'eau ;
+##   clapot (l'eau enfle, _hull_slap), nage quand on est à l'eau ;
 ## - ÉVÉNEMENTS : éclaboussures 3D au niveau de la planche (appel, réception, chute,
 ##   catapulte, waterstart), claquement de voile (empannage, virement, pumping, catapulte),
 ##   corne de départ, tempête (météo forte et Storm Challenge), cliquet d'écoute.
@@ -26,24 +26,24 @@ const LOOPS := ["wind_loop", "water_slow_loop", "planing_loop", "sail_flutter_lo
 const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gulls", "horn",
 	"beep", "flip", "planing_on", "takeoff", "waterstart", "pump",
 	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short", "success",
-	"hull_slap", "land_soft", "land_mid", "land_hard", "gust_whoosh",
+	"land_soft", "land_mid", "land_hard", "gust_whoosh", "bone_break",
 	"rock_crash", "rock_hit", "fall_splash", "body_hit_sand", "body_hit_rock", "body_hit_wood"]
 ## Sons sans générateur : seulement si le fichier existe.
 const FILE_ONLY := ["wind_loop", "planing_loop", "sail_flutter_loop", "swell_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "surf_zone_loop", "storm_loop",
 	"sail_flap_burst", "breath", "breath_short", "success", "gurgle_loop", "storm_surge_loop", "gulls",
-	"hull_slap", "land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "fall_splash",
+	"land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "fall_splash", "bone_break",
 	"body_hit_sand", "body_hit_rock", "body_hit_wood"]
 ## Sons joués en 3D au niveau de la planche (les autres : 2D, interface et corne).
 const WORLD := ["sail_flap", "splash_small", "splash_big", "flip",
-	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst", "hull_slap",
+	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst",
 	"land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "fall_splash"]
 const MAX_VARIANTS := 12
 ## Correction de niveau par son (dB), ajoutée au volume demandé (prises très fortes).
 const GAIN := {"horn": -6.0, "horn_long": -6.0, "beep": -4.0,
 	"sail_flap_burst": -2.0, "wave_break": -6.0, "rock_hit": -9.0, "fall_splash": -2.0,
 	"land_soft": -8.0, "land_mid": -5.0, "land_hard": -3.0,
-	"body_hit_sand": -5.0, "body_hit_rock": -4.0, "body_hit_wood": -4.0}
+	"body_hit_sand": -5.0, "body_hit_rock": -4.0, "body_hit_wood": -4.0, "bone_break": -3.0}
 const POOL_SIZE := 4
 const POOL3D_SIZE := 12
 const SHORE_DB := -4.0     # côte (plage, rochers, sauvage) au bord de l'eau
@@ -55,7 +55,7 @@ const FOIL_DB := 0.0        # foil en vol : un peu sous le vent
 const MENU_DUCK_DB := -16.0
 const AMB_BUS_DB := -5.0
 ## Respiration de l'ambiance sur les impacts (dB au plus fort, remontée en ~1,5 s).
-const DUCK := {"rock_crash": -9.0, "rock_hit": -4.0, "body_hit_sand": -5.0, "body_hit_rock": -8.0, "body_hit_wood": -8.0, "land_soft": -3.0, "land_mid": -6.0, "land_hard": -8.0, "splash_big": -6.0, "fall_splash": -7.0, "sail_flap_burst": -4.0,
+const DUCK := {"rock_crash": -9.0, "rock_hit": -4.0, "body_hit_sand": -5.0, "body_hit_rock": -8.0, "body_hit_wood": -8.0, "bone_break": -8.0, "land_soft": -3.0, "land_mid": -6.0, "land_hard": -8.0, "splash_big": -6.0, "fall_splash": -7.0, "sail_flap_burst": -4.0,
 	"waterstart": -4.0, "flip": -5.0}
 const DUCK_RECOVER_DB_S := 4.5
 ## Respiration du rider : baissée de 12 dB (remi 14 déc. « bruit respiration trop fort »).
@@ -86,11 +86,8 @@ const HOME_DUCK_KEEP := 0.35   # part de MENU_DUCK_DB gardée sur l'accueil (-16
 const HOME_SHORE_DB := 6.0     # ressac en plus sur l'accueil
 @warning_ignore("unused_private_class_variable")
 var _chop_t := 0.0
-## Claquements de carène au planing (le « bap-bap-bap » du funboard sur le clapot) :
-## hull_slap*.ogg = coque creuse qui cogne + claque d'eau courte, sans gouttes. Cadence =
-## vagues de clapot rencontrées (2 -> 7,5 par seconde selon la vitesse), quelques sauts au-dessus
+## Clapot sous la planche au planing. Cadence = vagues de clapot rencontrées (2 -> 7,5 par seconde selon la vitesse), quelques sauts au-dessus
 ## d'une vague, accent d'une frappe sur trois ou quatre, plus les vrais impacts de la physique.
-const SLAP_DB := -9.5
 var _slap_t := 0.0
 ## Bouffées de vent (remi 16 déc. « j'aime pas le sifflement ») : le vent n'est plus un souffle
 ## lisse qui s'éclaircit jusqu'à siffler, mais un grondement grave qui pousse par à-coups.
@@ -122,6 +119,8 @@ var _gale_lp: Array = []       # [Ambiance, Effets] AudioEffectLowPassFilter
 var _gale_cut := 1.0
 var _slap_n := 0
 var _slap_ch := 0.0
+var _surge := 0.0      # clapot sous la planche : pic, puis retombée
+var _surge_g := 0.0    # le même, lissé
 var _slap_cd := 0.0
 var _gust_prev := 1.0
 var _gust_push := 0.0
@@ -135,7 +134,7 @@ var _amb_gain := {}   # nom -> gain linéaire lissé
 var _amb_base := {"wind_loop": -3.0, "wind_lee": -5.0, "swell_loop": 4.0,
 	"surf_zone_loop": -12.0, "storm_loop": -5.0,
 	"storm_surge_loop": -12.0, "gurgle_loop": -27.0, "water_slow_loop": -22.0,
-	"planing_loop": -8.0, "sail_flutter_loop": -4.0,
+	"planing_loop": -11.5, "sail_flutter_loop": -4.0,
 	"board_whistle_loop": 4.0, "swim_loop": -16.0, "leech_loop": -21.0,
 	"rig_howl_loop": -22.0, "sea_rumble_loop": -13.0}
 var _pool: Array = []
@@ -172,7 +171,7 @@ var _success_cd := 0.0
 var variants := {}
 const VARIANTS := {"splash_big": 3, "rig_creak": 5, "sail_load": 3}
 const PITCH_VAR := {"splash_big": 0.08, "fall_splash": 0.06, "gulls": 0.0, "wave_break": 0.1, "sail_flap": 0.1,
-	"pump": 0.08, "gust_whoosh": 0.1, "hull_slap": 0.07, "land_soft": 0.06, "land_mid": 0.06, "land_hard": 0.05, "ratchet": 0.0, "sail_load": 0.08, "rig_creak": 0.12, "horn": 0.0, "horn_long": 0.0, "beep": 0.0}
+	"pump": 0.08, "gust_whoosh": 0.1, "land_soft": 0.06, "land_mid": 0.06, "land_hard": 0.05, "ratchet": 0.0, "sail_load": 0.08, "rig_creak": 0.12, "horn": 0.0, "horn_long": 0.0, "beep": 0.0}
 
 
 # --- API --------------------------------------------------------------------
@@ -310,6 +309,11 @@ func update(d: Dictionary) -> void:
 	var plane := (0.1 + 0.95 * planing + 0.35 * smoothstep(5.0, 18.5, speed)) * smoothstep(2.0, 6.0, speed) * (1.0 - foil_k)
 	_amb_set("planing_loop", plane * (1.0 + 0.3 * gl) if wet and not swimming else 0.0,
 		1.02, dt, 25.0 if in_air else 5.0, 12.0)
+	# chaque clapot fait enfler cette eau, puis elle retombe en un huitième de seconde
+	_surge_g = lerpf(_surge_g, _surge, 1.0 - exp(-dt / 0.015))
+	_surge *= exp(-dt / 0.13)
+	if _amb.has("planing_loop"):
+		_amb["planing_loop"].volume_db += linear_to_db(0.6 + 1.2 * _surge_g)
 	# aileron : simulé, il force avec l'appui de la voile et décroche en spin out
 	if _fin != null:
 		var fk := (1.0 - foil_k) if wet and active and not swimming and pl != null else 0.0
@@ -357,7 +361,7 @@ func update(d: Dictionary) -> void:
 			chop_k = clampf(float(wv.chop), 0.3, 1.6)
 		# le nez percute vraiment une vague (détecté par la physique) : frappe franche
 		if ch - _slap_ch > 0.03 and _slap_cd <= 0.0:
-			_hull_slap(clampf(0.75 + (ch - _slap_ch) * 5.0, 0.75, 1.3) * maxf(sk, 0.5), ppos)
+			_hull_slap(clampf(0.75 + (ch - _slap_ch) * 5.0, 0.75, 1.3) * maxf(sk, 0.5))
 			_slap_t = maxf(_slap_t, 0.08)
 		elif _slap_t <= 0.0:
 			var rate := lerpf(2.2, 7.5, sk) * (0.75 + 0.3 * chop_k) * (1.0 + 0.25 * gl)
@@ -366,7 +370,7 @@ func update(d: Dictionary) -> void:
 			# de temps en temps la planche survole une vague : un trou dans le rythme
 			if randf() < 0.88:
 				var acc := 1.25 if _slap_n % randi_range(3, 4) == 0 else 1.0
-				_hull_slap(sk * randf_range(0.55, 0.95) * acc * (0.8 + 0.25 * chop_k), ppos)
+				_hull_slap(sk * randf_range(0.55, 0.95) * acc * (0.8 + 0.25 * chop_k))
 	_slap_ch = ch
 
 	# Claquement franc quand la voile se met brusquement à faseyer.
@@ -424,26 +428,14 @@ func update(d: Dictionary) -> void:
 				gp.play()
 
 
-## Un claquement de carène (k 0..1,3) : son 3D sous la planche, plus aigu et sec en vitesse,
-## et la caméra encaisse le même choc.
-func _hull_slap(k: float, ppos: Vector3) -> void:
+## La planche rencontre un clapot (k 0..1,3) : pas de bruit de coup (remi a refusé tous ceux proposés), c'est l'eau sous la planche
+## qui enfle d'un coup puis retombe (_surge, appliqué à planing_loop). La caméra encaisse le même choc.
+func _hull_slap(k: float) -> void:
 	_slap_cd = 0.07
 	k *= 1.0 + 0.45 * gale   # clapot de tempete : la planche tape plus fort
-	var pl = main.get("player") if main != null else null
-	var at := ppos + Vector3(randf_range(-0.3, 0.3), 0.05, randf_range(-0.6, 0.3))
-	if pl != null:
-		var spd: float = (pl.vh as Vector3).length()
-		var st := _pick("hull_slap")
-		if st == null or _pool3d.is_empty() or not is_inside_tree():
-			return
-		var p := _free_player(_pool3d, _pool3d_i) as AudioStreamPlayer3D
-		_pool3d_i = (_pool3d_i + 1) % _pool3d.size()
-		p.stream = st
-		SoundTune.attach(p, "hull_slap")
-		p.position = at
-		p.volume_db = SLAP_DB + linear_to_db(clampf(k, 0.05, 1.7))
-		p.pitch_scale = randf_range(0.93, 1.07) * clampf(0.92 + spd * 0.01, 0.92, 1.12)
-		p.play()
+	# un clapot sur deux s'entend à peine, un sur cinq pousse vraiment : sinon l'eau reste gonflée en continu
+	var w := randf()
+	_surge = maxf(_surge, clampf(k * (randf_range(0.05, 0.25) if w < 0.5 else (randf_range(0.5, 0.9) if w < 0.8 else randf_range(1.2, 1.7))), 0.0, 1.8))
 	var cam = main.get("camera") if main != null else null
 	if cam != null and cam.has_method("hull_slap"):
 		cam.hull_slap(k)
@@ -477,6 +469,11 @@ func play(sound_name: String, volume_db := 0.0) -> void:
 	if burst and is_inside_tree():
 		# la voile part en vrac : rafale de claquements juste après le plongeon
 		get_tree().create_timer(0.12).timeout.connect(play.bind("sail_flap_burst", volume_db - 3.0))
+	if sound_name == "rock_crash" and is_inside_tree():
+		# le corps suit la planche de 0,13 s dans cette prise : c'est là que l'os casse
+		get_tree().create_timer(0.13).timeout.connect(func() -> void:
+			var who = main.get("player") if main != null else null
+			bones((who.pos if who != null else _cam) + Vector3(0.0, 0.6, 0.0)))
 	if sound_name in WORLD and not _pool3d.is_empty():
 		var at: Vector3 = _cam
 		var pl = main.get("player") if main != null else null
@@ -601,7 +598,23 @@ func _duck_on(sound_name: String, volume_db: float) -> void:
 const BODY_HIT := {"sable": "body_hit_sand", "roche": "body_hit_rock", "bois": "body_hit_wood", "metal": "body_hit_wood"}
 
 func body_hit(kind: String, k: float, at: Vector3) -> void:
+	if kind == "roche" and k >= BONE_K and bones(at):
+		return   # la prise des os contient déjà le choc du corps
 	play_at(BODY_HIT.get(kind, "body_hit_wood"), at, linear_to_db(clampf(k, 0.12, 1.2)))
+
+
+## Le rider se prend un rocher : un os casse (remi, 27 déc. 2026). Une seule fois par chute.
+const BONE_K := 0.35          # force mini du choc du corps (environ 3 m/s)
+const BONE_CD_MS := 5000
+var _bone_ms := -BONE_CD_MS
+
+func bones(at: Vector3) -> bool:
+	var now := Time.get_ticks_msec()
+	if now - _bone_ms < BONE_CD_MS or not streams.has("bone_break"):
+		return false
+	_bone_ms = now
+	play_at("bone_break", at)
+	return true
 
 
 func play_at(sound_name: String, at: Vector3, volume_db := 0.0) -> void:
@@ -1180,6 +1193,9 @@ func _amb_board(n: String) -> void:
 	p.stream = streams[n]
 	p.bus = "Ambiance"
 	p.unit_size = 6.0
+	# à moins de 2 m, Godot plafonne le volume à max_db (3 dB par défaut) : au-delà, un son ne varie plus du tout
+	if n == "planing_loop":
+		p.max_db = 6.0
 	p.max_distance = 600.0
 	p.panning_strength = 0.9
 	p.attenuation_filter_cutoff_hz = 6000.0
