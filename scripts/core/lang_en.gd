@@ -1406,6 +1406,8 @@ const D := {
 	"Plein écran (F11)": "Fullscreen (F11)",
 	"Afficher les FPS": "Show FPS",
 	"Filmer en 30 FPS garantis, avec le son (le jeu ralentit si besoin)": "Record at guaranteed 30 FPS, with sound (game slows down if needed)",
+	"Filmer sans flou de vitesse ni grain (vidéo plus nette)": "Record without speed blur or grain (sharper video)",
+	"Copie MP4 après chaque vidéo": "MP4 copy after each video",
 	"Fenêtre de contrôle pendant la prise (FPS hors vidéo)": "Control window while recording (FPS not in video)",
 	"Rendu": "Render",
 	"vidéo": "video",
