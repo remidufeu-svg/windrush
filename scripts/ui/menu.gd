@@ -387,7 +387,7 @@ const MODE_TEXT := {
 	"races": "Des bouées, un chrono et des adversaires : visez le podium et les FINS.",
 	"free": "Aucune bouée, aucun chrono : une météo à choisir et la mer pour vous.",
 	"disc:wave": "Cinq minutes dans les vagues : sauts, figures et meilleure vague notés.",
-	"disc:tidebull": "Tempête et grosses bouées : sauts et figures dans la zone, médailles à la clé.",
+	"disc:tidebull": "Sauts et figures en pleine tempête.",
 }
 const SPORT_MODES := {
 	"windsurf": [
