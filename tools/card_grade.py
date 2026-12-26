@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Accorde entre elles les photos des cartes du menu : même lumière, même contraste, même saturation.
 
-    python3 tools/card_grade.py <dossier des PNG de card_shots> [assets/ui/cards]
+    python3 tools/card_grade.py <dossier des PNG de card_shots> [assets/ui/cards] [jpg ou webp]
 
 Chaque image est ramenée vers les mêmes cibles (moyenne et écart de clarté, vivacité, teinte moyenne), puis
 toutes reçoivent la même courbe. Les corrections sont bornées pour ne pas dénaturer un plan.
@@ -50,10 +50,11 @@ def accorde(bgr):
 def main():
     src = Path(sys.argv[1])
     dst = Path(sys.argv[2] if len(sys.argv) > 2 else "assets/ui/cards")
+    ext = sys.argv[3] if len(sys.argv) > 3 else "jpg"
     dst.mkdir(parents=True, exist_ok=True)
     for p in sorted(src.glob("*.png")):
         img = accorde(cv2.imread(str(p)))
-        cv2.imwrite(str(dst / (p.stem + ".jpg")), img, [cv2.IMWRITE_JPEG_QUALITY, 91])
+        cv2.imwrite(str(dst / (p.stem + "." + ext)), img, [cv2.IMWRITE_WEBP_QUALITY if ext == "webp" else cv2.IMWRITE_JPEG_QUALITY, 91])
         m, e, v, _ = mesure(cv2.cvtColor(img.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB))
         print(f"{p.stem:16s} clarté {m:5.1f}  contraste {e:5.1f}  vivacité {v:5.1f}")
 

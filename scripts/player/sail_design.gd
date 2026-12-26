@@ -71,6 +71,13 @@ const PRESETS := [
 ]
 
 
+## Décor d'origine de chaque voile (index de PRESETS) : celui de ses photos du SURF SHOP (ShopPopup).
+## SHOT WAVE : son tissu est peint, ces couleurs n'y paraissent pas, elle ne compte pas dans les coloris.
+const ORIGIN := {"slalom": 0, "rafale": 2, "foil": 1, "race": 4}
+## Voiles comparées, dans l'ordre où elles gardent leurs couleurs.
+const COLORED := ["slalom", "rafale", "foil", "race"]
+
+
 static func color_of(v: Variant) -> Color:
 	if v is Color:
 		return v
@@ -116,11 +123,91 @@ static func _split_old_design() -> void:
 			Custom.set_many(section(str(m)), old)
 
 
-## Design du joueur pour une voile : DEFAULT complété par la sauvegarde de cette voile, avec
+## Deux voiles ne portent jamais le même coloris (remi 26 déc.) : même principale et même secondaire, quel que
+## soit le motif. En uni, seule la principale se voit.
+static func same_colors(a: Dictionary, b: Dictionary) -> bool:
+	if color_of(a.get("main")) != color_of(b.get("main")):
+		return false
+	return color_of(a.get("sec")) == color_of(b.get("sec")) or (int(a.get("pattern", 0)) == 7 and int(b.get("pattern", 0)) == 7)
+
+
+## Autre voile possédée qui porte déjà le coloris de d, "" = libre.
+static func clash(d: Dictionary, model: String) -> String:
+	if COLORED.has(model):
+		for m in _owned_colored():
+			if m != model and same_colors(d, _saved(m)):
+				return m
+	return ""
+
+
+## Décor d'origine d'une voile ; si une autre voile a pris ces couleurs, un coloris encore libre.
+static func origin(model: String) -> Dictionary:
+	var d := preset(int(ORIGIN.get(model, 0)))
+	if clash(d, model) == "":
+		return d
+	for i in [3, 5]:
+		d = preset(i)
+		if clash(d, model) == "":
+			return d
+	d = DEFAULT.duplicate()
+	for i in 4:   # les quatre couleurs libres
+		for j in 4:
+			d["main"] = PALETTE[i][1]
+			d["sec"] = PALETTE[j][1]
+			if i != j and clash(d, model) == "":
+				return d
+	return d
+
+
+static func _owned_colored() -> Array:
+	var own: Array = load("res://scripts/core/shop.gd").owned_models("sail_model")
+	return COLORED.filter(func(m: String) -> bool: return own.has(m))
+
+
+static func _saved(model: String) -> Dictionary:
+	var d := preset(int(ORIGIN.get(model, 0)))
+	d.merge(Custom.section(section(model)), true)
+	return d
+
+
+static var _checked: Array = []   # voiles possédées au dernier contrôle
+
+## Sépare les voiles qui portent déjà le même coloris (ancien décor commun recopié partout, ou voile achetée
+## aux couleurs d'une autre). Une voile personnalisée passe avant une neuve, une voile à ses couleurs d'origine
+## avant une copie ; le décor remplacé reste dans la section "sail_<modèle>_avant".
+static func _split_colors() -> void:
+	var own := _owned_colored()
+	if own == _checked:
+		return
+	_checked = own
+	var worn := str(UITheme.sget("sail_model", "slalom"))
+	var rank := func(m: String) -> int:
+		if Custom.section(section(m)).is_empty():
+			return 3
+		if same_colors(_saved(m), preset(ORIGIN[m])):
+			return 0
+		return 1 if m == worn else 2
+	var kept: Array = []
+	for r in 4:
+		for m: String in own.filter(func(x: String) -> bool: return rank.call(x) == r):
+			var d := _saved(m)
+			if kept.any(func(k: String) -> bool: return same_colors(d, _saved(k))):
+				var old := Custom.section(section(m))
+				if not old.is_empty():
+					Custom.set_many(section(m) + "_avant", old)
+				var fresh := origin(m)
+				for k in ["num_on", "country", "number"]:
+					fresh[k] = d[k]
+				_write(fresh, m)
+			kept.append(m)
+
+
+## Design du joueur pour une voile : son décor d'origine complété par la sauvegarde de cette voile, avec
 ## son wishbone équipé.
 static func player(model: String = "") -> Dictionary:
 	_split_old_design()
-	var d := DEFAULT.duplicate()
+	_split_colors()
+	var d := preset(int(ORIGIN.get(model if model != "" else str(UITheme.sget("sail_model", "slalom")), 0)))
 	var saved := Custom.section(section(model))
 	for k in saved:
 		if d.has(k):
@@ -156,6 +243,10 @@ static func save_boom(id: String, d: Dictionary) -> void:
 ## Décor de la voile seule : le wishbone a sa propre sauvegarde (save_boom).
 static func save_player(d: Dictionary, model: String = "") -> void:
 	_split_old_design()
+	_write(d, model)
+
+
+static func _write(d: Dictionary, model: String) -> void:
 	var out := {}
 	for k in DEFAULT:
 		if k != "boom_model" and not BOOM_KEYS.has(k):

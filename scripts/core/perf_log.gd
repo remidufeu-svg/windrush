@@ -131,6 +131,7 @@ func _ready() -> void:
 			shown[k] = Settings.q.get(k, "?")
 		f.store_line("# reglages " + str(shown))
 		f.store_line("# img = temps moyen par image ; cpu = pire temps des scripts sur la seconde ; scripts = moyenne par image")
+		f.store_line("# processeur = vitesse mesurée à cet instant, 100 % = la meilleure depuis le lancement ; plus bas : un autre programme ou une bride le ralentit")
 
 ## Vitesse du processeur pour les scripts : boucle fixe de calcul (à comparer d'une machine à l'autre).
 static func _cpu_bench() -> float:
@@ -153,6 +154,22 @@ func _split_gpu() -> float:
 		RenderingServer.viewport_set_measure_render_time(rid, true)
 		g += RenderingServer.viewport_get_measured_render_time_gpu(rid)
 	return g
+
+## Même boucle en court (environ 0,3 ms), à chaque ligne : plus lente = processeur pris par autre chose
+## (conversion vidéo, autre programme) ou bridé (batterie, chaleur). Renvoie 1 à la meilleure
+## vitesse vue depuis le lancement, 0,5 si deux fois plus lent.
+var _probe_ref := 0.0
+func _probe() -> float:
+	var best := 1.0e9
+	for k in 3:
+		var t0 := Time.get_ticks_usec()
+		var x := 0.0
+		for i in 2000:
+			x += sin(float(i) * 0.001)
+		best = minf(best, float(Time.get_ticks_usec() - t0))
+	best = maxf(best, 1.0)
+	_probe_ref = best if _probe_ref <= 0.0 else minf(_probe_ref, best)
+	return _probe_ref / best
 
 func _gpu_ms() -> float:
 	var vp := get_viewport().get_viewport_rid()
@@ -200,7 +217,7 @@ func _process(delta: float) -> void:
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		str(vp.get_visible_rect().size), vp.scaling_3d_scale,
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, "" if DisplayServer.window_is_focused() else " | fenetre en arriere-plan"]
-	_append([line])
+	_append([line + " | processeur %d %%" % roundi(100.0 * _probe()) + (" | prise video" if _rec_from > 0.0 else "")])
 	_t = 0.0
 	_gpu = 0.0
 	_gpu_sp = 0.0
