@@ -3169,16 +3169,16 @@ func _take_off() -> void:
 ## Pas pendant une figure lancée par le joueur.
 func _air_hand_step(dt: float) -> void:
 	var on := false
-	if state == S.AIR and air_time > 0.35:
+	if state == S.AIR and air_time > 0.25:
 		var h := maxf(pos.y - water_h, 0.0)
 		var g := G * maxf(air_grav, 1.0)
 		var top := maxf(h + pow(maxf(vy, 0.0), 2.0) / (2.0 * g), max_height)
 		var left := (vy + sqrt(vy * vy + 2.0 * g * h)) / g   # temps avant l'eau
-		on = top > float(Tuning.sail_of().get("air_hand_h", AIR_HAND_H)) and vy < 5.0 and left > 0.5 \
+		on = top > float(Tuning.sail_of().get("air_hand_h", AIR_HAND_H)) and vy < 5.0 and left > 0.42 \
 				and maxf(maxf(_tt, _tw), maxf(_fo1, _fo2)) < 0.05 and absf(air_rot) < 1.0 and absf(air_spin) < 1.0
 		if on and _grab_roll < 0:
 			# tiré au sort une fois par saut ; trop près de l'eau pour aller et revenir : pas cette fois
-			_grab_roll = 1 if left > 1.1 and randf() < float(Tuning.sail_of().get("air_grab_p", AIR_GRAB_P)) else 0
+			_grab_roll = 1 if left > 0.88 and randf() < float(Tuning.sail_of().get("air_grab_p", AIR_GRAB_P)) else 0
 		on = on and _grab_roll == 1
 	_air_hand = move_toward(_air_hand, 1.0 if on else 0.0, (2.4 if on else 2.6) * dt)
 
