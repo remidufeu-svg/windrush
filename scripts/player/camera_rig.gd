@@ -403,7 +403,8 @@ func follow(dt: float) -> void:
 		var vel_yaw := atan2(-player.vh.x, -player.vh.z)
 		heading = lerp_angle(player.yaw, vel_yaw, 0.5)
 	# virages : la caméra suit en souplesse, avec un léger retard qui laisse voir la courbe
-	var c3: Dictionary = c if mode != 4 else Tuning.cam_of(0, tw)
+	# (POV : valeurs du code, pas celles que le joueur a réglées pour la poursuite)
+	var c3: Dictionary = c if mode != 4 else Tuning.CAM_DEFAULTS[0]
 	# virement de bord : le planchiste passe face au vent et change de côté. Avant, la caméra
 	# restait décalée du mauvais côté (décalage au vent + retard de virage) et regardait loin
 	# devant le long d'un cap qui tourne : le rider sortait de l'écran. Pendant le virement elle
