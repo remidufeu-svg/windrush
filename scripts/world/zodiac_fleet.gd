@@ -904,8 +904,11 @@ func _update_audio(b: ZBoat, dt: float) -> void:
 	if b.snd == null:
 		return
 	var pl = main.player
-	var cv := get_viewport().get_camera_3d()
-	var cam: Vector3 = cv.global_position if cv != null else pl.pos
+	# point d'écoute : la tête du rider en jeu (CameraRig.hear), sinon la caméra
+	var ear: Node3D = get_viewport().get_audio_listener_3d()
+	if ear == null:
+		ear = get_viewport().get_camera_3d()
+	var cam: Vector3 = ear.global_position if ear != null else pl.pos
 	# caméra accrochée au planchiste : elle avance avec lui ; caméra libre ou plan fixe : à l'arrêt
 	var lv: Vector3 = pl.vh if cam.distance_to(pl.pos) < 40.0 else Vector3.ZERO
 	var fwd := Vector3(-sin(b.yaw), 0.0, -cos(b.yaw))

@@ -15,7 +15,8 @@ const Model := preload("res://scripts/world/ferry_model.gd")
 const Route := preload("res://scripts/world/ferry_route.gd")
 const BoatWake := preload("res://scripts/world/boat_wake.gd")
 const Spray := preload("res://scripts/player/spray_fx.gd")
-const HORN := "res://assets/sounds/horn_long.ogg"
+const HORN := "res://assets/sounds/ferry_horn.ogg"
+const ENGINE := "res://assets/sounds/ferry_loop.ogg"
 
 const COUNT := 2
 const CRUISE := 10.0             # m/s (19 nds)
@@ -72,7 +73,6 @@ var _pass_dist := 0.0            # m : distance de passage prévue
 var _on := false
 var _frame := 0
 var _fx: Node3D                  # fabrique de particules (SprayFX)
-static var _engine_wav: AudioStreamWAV
 
 func setup(p_main: Node) -> void:
 	main = p_main
@@ -109,7 +109,7 @@ func _make(i: int) -> Ferry:
 	f.engine.position = Vector3(0.0, 2.0, 14.0)
 	f.root.add_child(f.engine)
 	SoundTune.attach(f.engine, "ferry_engine")
-	f.horn = _sound(load(HORN), 70.0, 2.0, 2200.0)
+	f.horn = _sound(load(HORN), 70.0, 5.0, 2200.0)
 	f.horn.position = Vector3(0.0, 11.0, -5.0)
 	f.root.add_child(f.horn)
 	SoundTune.attach(f.horn, "ferry_horn")
@@ -196,7 +196,7 @@ func _set_on(on: bool) -> void:
 	for f in ferries:
 		if on:
 			main.props.dyn_obstacles.append(f.obs)
-			f.engine.play(_rng.randf() * 2.0)
+			f.engine.play(_rng.randf() * 30.0)
 		else:
 			main.props.dyn_obstacles.erase(f.obs)
 			f.engine.stop()
@@ -397,7 +397,7 @@ func _steer(f: Ferry, pp: Vector2, dt: float) -> void:
 	f.rate = lerpf(f.rate, clampf(err * 0.6, -TURN, TURN), 1.0 - exp(-dt * 1.2))
 	f.yaw = wrapf(f.yaw + f.rate * dt, -PI, PI)
 	f.p += f.fwd() * f.spd * dt
-	f.engine.pitch_scale = 0.75 + 0.3 * f.spd / CRUISE
+	f.engine.pitch_scale = 0.88 + 0.12 * f.spd / CRUISE
 
 ## Un bateau de 46 m ne suit que la houle longue : hauteur, tangage et gîte filtrés. Au loin, une mesure sur quatre.
 func _float(f: Ferry, pp: Vector2, dt: float) -> void:
@@ -457,44 +457,8 @@ func _spray(f: Ferry, cam: Camera3D, dt: float) -> void:
 
 # --- son --------------------------------------------------------------------------------------------------------------------
 
-## Son du moteur, fabriqué une seule fois.
-static func engine_stream() -> AudioStreamWAV:
-	if _engine_wav == null:
-		_engine_wav = _make_engine()
-	return _engine_wav
-
-## Diesel lent : 2 s en boucle, harmoniques de 21 Hz et souffle grave.
-static func _make_engine() -> AudioStreamWAV:
-	const SR := 22050
-	var n := SR * 2
-	var r := RandomNumberGenerator.new()
-	r.seed = 77
-	var ph := PackedFloat32Array()
-	for h in 10:
-		ph.append(r.randf() * TAU)
-	# bruit grave en boucle : la fin est fondue dans le début
-	var nz := PackedFloat32Array()
-	nz.resize(n + 4000)
-	var y := 0.0
-	for i in nz.size():
-		y += (r.randf_range(-1.0, 1.0) - y) * 0.05
-		nz[i] = y
-	var bytes := PackedByteArray()
-	bytes.resize(n * 2)
-	for i in n:
-		var t := float(i) / float(SR)
-		var v := 0.0
-		for h in 10:
-			v += sin(TAU * 21.0 * float(h + 1) * t + ph[h]) / pow(float(h + 1), 0.6)
-		var b := nz[i]
-		if i < 4000:
-			b = lerpf(nz[n + i], nz[i], float(i) / 4000.0)
-		var beat := 0.75 + 0.25 * sin(TAU * 10.5 * t)
-		bytes.encode_s16(i * 2, int(clampf(v * 0.13 * beat + b * 1.3, -1.0, 1.0) * 30000.0))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = SR
-	w.data = bytes
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = n
-	return w
+## Moteur et coque (choix de remi, 26 déc. 2026) : enregistrement en boucle.
+static func engine_stream() -> AudioStream:
+	var st := load(ENGINE) as AudioStreamOggVorbis
+	st.loop = true
+	return st
