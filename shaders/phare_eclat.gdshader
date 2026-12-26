@@ -5,6 +5,7 @@ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, depth_test_dis
 uniform float angle = 0.0;
 uniform vec4 pinceaux = vec4(0.0);
 uniform int nb = 1;
+uniform float nuit = 0.0;         // lueur fixe de la lanterne, le soir
 uniform float jour = 0.3;         // force de l'éclat : faible en plein soleil, 1 la nuit
 uniform float brume = 0.2;
 uniform float portee = 2400.0;
@@ -30,7 +31,7 @@ void vertex() {
 	vec4 cc = PROJECTION_MATRIX * VIEW_MATRIX * vec4(c, 1.0);
 	centre = vec3(cc.xy / max(cc.w, 0.001) * 0.5 + 0.5, cc.w);
 	// taille apparente minimale : le feu se lit encore à 2 km ; halo plus large dans la brume
-	float s = max(3.0, d * mix(0.05, 0.075, brume)) * (0.45 + 1.0 * e);
+	float s = max(3.0, d * mix(0.05, 0.075, brume)) * (0.45 + 0.75 * nuit + 0.7 * e);
 	vec3 p = c + f * min(2.6, d * 0.5) + (INV_VIEW_MATRIX[0].xyz * VERTEX.x + INV_VIEW_MATRIX[1].xyz * VERTEX.y) * s;
 	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(p, 1.0);
 }
@@ -48,6 +49,6 @@ void fragment() {
 	float coeur = exp(-r * r * 260.0) * 14.0;
 	float halo = (exp(-r * 13.0) * 2.6 + exp(-r * 5.0) * 0.35) * mix(0.8, 1.4, brume);
 	float raies = exp(-abs(q.y) * 70.0) * exp(-abs(q.x) * 6.0) * 0.5;
-	float k = coeur * (0.10 + eclat) + (halo + raies) * (0.05 + eclat);
+	float k = coeur * (0.10 + 0.6 * nuit + eclat) + halo * (0.05 + 0.75 * nuit + eclat) + raies * (0.05 + eclat);
 	ALBEDO = teinte * k * jour * vis * o * (1.0 - smoothstep(0.7, 1.0, r));
 }
