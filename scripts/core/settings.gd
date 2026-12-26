@@ -6,6 +6,7 @@ signal changed(key: String)
 
 const KTS := 0.514444
 const Keybinds := preload("res://scripts/core/keybinds.gd")
+const Custom := preload("res://scripts/core/custom.gd")
 const SailSizes := preload("res://scripts/core/sail_sizes.gd")
 const CFG_PATH := "user://reglages.cfg"
 ## Version des réglages graphiques : quand elle monte, les clés de PERF_KEYS reprennent
@@ -509,6 +510,15 @@ func _apply_lang() -> void:
 	if is_inside_tree():
 		for n in get_tree().root.find_children("*", "CanvasItem", true, false):
 			(n as CanvasItem).queue_redraw()
+
+## Fermeture du jeu (un autoload ne sort de l'arbre qu'à ce moment) : ce que le moteur ou une variable statique
+## garde au-delà de la fin de GDScript fait planter Godot (corruption mémoire). Ici, la traduction (lang_en.gd,
+## une Translation avec un script, gardée par le serveur du moteur) et les abonnés de Custom.
+func _exit_tree() -> void:
+	if _lang_tr != null:
+		TranslationServer.remove_translation(_lang_tr)
+		_lang_tr = null
+	Custom.close()
 
 # --- Commandes -------------------------------------------------------------
 # Touches physiques : Z/Q/S/D sur AZERTY = W/A/S/D sur QWERTY.

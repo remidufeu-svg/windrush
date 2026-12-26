@@ -21,6 +21,12 @@ static func bus() -> Bus:
 	return _bus
 
 
+## Fermeture du jeu : à lâcher avant la fin de GDScript. Les abonnés sont des fonctions de scripts que Godot
+## libère sans ordre garanti : un _bus encore vivant à ce moment-là le fait planter.
+static func close() -> void:
+	_bus = null
+
+
 static func _file() -> ConfigFile:
 	if _cfg == null:
 		_cfg = ConfigFile.new()
