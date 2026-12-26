@@ -357,12 +357,14 @@ const LOOP_PIVOT := Vector3(0.0, 1.6, 0.25)   # centre de rotation des loopings 
 var _tuck := 0.0
 var _wet_soft := false        # après un saut : la voile se relève de l'eau en souplesse, pas d'un coup
 var _wet_c := Vector2.ZERO    # ce relevé, lissé (inclinaison, tirage)
-var _air_hand := 0.0          # main arrière lâchée en plein vol (0..1)
+var _air_hand := 0.0          # main arrière descendue au footstrap arrière (0..1)
+var _grab_roll := -1          # ce saut : -1 = pas encore tiré au sort, 0 = non, 1 = main au footstrap
 const AIR_RAKE_LOW := deg_to_rad(10.0)   # le mât se redresse un peu avant l'eau, genoux qui se détendent
 var _air_up_l := Vector3.UP   # vraie verticale dans le repère de la planche, lissée
 var _air_up_u := Vector3.UP   # la même, brute, à l'image d'avant
 var _air_up_w := 0.0          # vitesse de rotation de la planche par rapport à elle (rad/s)
-const AIR_HAND_H := 2.2       # m : hauteur de saut à partir de laquelle la main se lâche
+const AIR_HAND_H := 2.2       # m : hauteur de saut à partir de laquelle la main peut aller au footstrap
+const AIR_GRAB_P := 0.2       # part de ces sauts où elle y va (remi 26 déc. : « genre 1 fois sur 5 »)
 const AIR_OPEN := 38.0        # ° : ouverture de la voile en saut
 var _air_pose := 0.0          # saut : 0..1, rider pendu au wishbone (voir MeshyRider, pose de saut)
 # sauts_b (22 déc.) : saut moins rigide
@@ -3149,6 +3151,7 @@ func _take_off() -> void:
 	air_rot = 0.0
 	air_start_y = pos.y
 	_air_p0 = pos
+	_grab_roll = -1
 	max_height = 0.0
 	air_pitch_rate = 0.0
 	air_spin = 0.0
@@ -3160,8 +3163,9 @@ func _take_off() -> void:
 	_air_drift = Vector2(randf_range(0.25, 0.6) * (1.0 if randf() < 0.5 else -1.0),
 			randf_range(0.2, 0.55) * (1.0 if randf() < 0.5 else -1.0)) * kk
 
-## Lâcher de main automatique (remi 26 déc.) : saut assez haut = la main arrière quitte le wishbone
-## autour du sommet et revient avant la réception. Pas pendant une figure lancée par le joueur.
+## Main au footstrap (remi 26 déc.) : les deux mains restent au wishbone ; un saut assez haut sur cinq,
+## la main arrière descend tenir le footstrap arrière autour du sommet et revient avant la réception.
+## Pas pendant une figure lancée par le joueur.
 func _air_hand_step(dt: float) -> void:
 	var on := false
 	if state == S.AIR and air_time > 0.35:
@@ -3169,9 +3173,13 @@ func _air_hand_step(dt: float) -> void:
 		var g := G * maxf(air_grav, 1.0)
 		var top := maxf(h + pow(maxf(vy, 0.0), 2.0) / (2.0 * g), max_height)
 		var left := (vy + sqrt(vy * vy + 2.0 * g * h)) / g   # temps avant l'eau
-		on = top > float(Tuning.sail_of().get("air_hand_h", AIR_HAND_H)) and vy < 3.5 and left > 0.5 \
+		on = top > float(Tuning.sail_of().get("air_hand_h", AIR_HAND_H)) and vy < 5.0 and left > 0.5 \
 				and maxf(maxf(_tt, _tw), maxf(_fo1, _fo2)) < 0.05 and absf(air_rot) < 1.0 and absf(air_spin) < 1.0
-	_air_hand = move_toward(_air_hand, 1.0 if on else 0.0, (3.2 if on else 3.6) * dt)
+		if on and _grab_roll < 0:
+			# tiré au sort une fois par saut ; trop près de l'eau pour aller et revenir : pas cette fois
+			_grab_roll = 1 if left > 1.1 and randf() < float(Tuning.sail_of().get("air_grab_p", AIR_GRAB_P)) else 0
+		on = on and _grab_roll == 1
+	_air_hand = move_toward(_air_hand, 1.0 if on else 0.0, (2.4 if on else 2.6) * dt)
 
 ## Vraie verticale vue de la planche : le corps pend selon elle, jusqu'à 50° d'écart. Planche presque
 ## à l'envers ou qui tourne vite (looping), il reste dans l'axe de la planche, tenu par les straps.
@@ -4810,6 +4818,7 @@ func _pose_rider(vis_side: float) -> void:
 		"air_tuck": _tuck,
 		"air_up": _air_up_l,
 		"air_hand": _air_hand,
+		"strap_grab": Gear.strap_back_grab(s, MeshyRider.AIR_GRAB_U) if _air_hand > 0.0 else Transform3D.IDENTITY,
 		# navigation normale (pas de manœuvre) : pose « bras tendus, corps au vent » à basse vitesse
 		"cruise": 1.0 if ((state == S.SAILING or state == S.JIBE or ws_on) and flip_anim <= 0.0 and beach_t <= 0.0) else 0.0,
 		"harness": harness,
