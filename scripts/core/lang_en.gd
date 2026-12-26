@@ -2154,6 +2154,7 @@ const D := {
 	"Taille de l'aileron": "Fin size",
 	"RÉGLAGE CONSEILLÉ EN PLACE": "RECOMMENDED SETUP ON",
 	"METTRE LE RÉGLAGE CONSEILLÉ": "USE RECOMMENDED SETUP",
+	"RÉGLAGE CONSEILLÉ : %s FINS": "RECOMMENDED SETUP: %s FINS",
 	"Plane dès": "Planes from",
 	"Départ au planing": "Early planing",
 	"Pas assez": "Not enough",

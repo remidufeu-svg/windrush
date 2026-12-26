@@ -8,7 +8,6 @@ const SOFT := Color(0.85, 0.915, 0.985)     # clair teinté de bleu : jamais de 
 const PICK := Color(0.4, 0.62, 0.9, 0.42)   # fond de ce qui est choisi (onglet, taille, modèle)
 const EDGE := Color(0.66, 0.83, 1.0, 0.9)   # son contour
 const DarkCard := preload("res://scripts/ui/dark_card.gd")
-const PALE := Color(0.62, 0.72, 0.86, 0.55)
 const ADVICE := Color(0.45, 0.76, 1.0)      # bleu clair : tout ce qui est « conseillé »
 
 
@@ -39,10 +38,62 @@ class Art:
 		return fs
 
 
-	static func draw_tex(ci: CanvasItem, t: Texture2D, box: Rect2, mod: Color = Color.WHITE) -> void:
+	static func draw_tex(ci: CanvasItem, t: Texture2D, box: Rect2, sc: float, mod: Color = Color.WHITE) -> void:
 		var ts := t.get_size()
 		var ds := ts * minf(box.size.x / ts.x, box.size.y / ts.y)
-		ci.draw_texture_rect(t, Rect2(box.get_center() - ds * 0.5, ds), false, mod)
+		draw_lit(ci, t, Rect2(box.get_center() - ds * 0.5, ds), sc, mod)
+
+
+	const HALO := 4.0            # portée du halo, en pixels de maquette
+	const DARK := 0.28           # luminosité moyenne sous laquelle un objet se perd sur le fond bleu
+	static var _halos := {}      # texture -> silhouette blanche, ou null si l'objet est assez clair
+
+	## Image, avec un halo blanc doux derrière si l'objet est trop sombre pour le fond.
+	static func draw_lit(ci: CanvasItem, t: Texture2D, r: Rect2, sc: float, mod: Color = Color.WHITE) -> void:
+		var h := halo(t)
+		if h != null:
+			for ring in 4:
+				var d := HALO * sc * float(ring + 1) / 4.0
+				var c := Color(1, 1, 1, [0.30, 0.13, 0.06, 0.03][ring] * mod.a)
+				for i in 12:
+					ci.draw_texture_rect(h, Rect2(r.position + Vector2.from_angle(TAU * i / 12.0) * d, r.size), false, c)
+			if mod.a > 0.5:
+				mod.a = 1.0          # opaque : sinon le halo se voit à travers et grise l'objet
+		ci.draw_texture_rect(t, r, false, mod)
+
+
+	static func halo(t: Texture2D) -> Texture2D:
+		var id := t.get_instance_id()
+		if not _halos.has(id):
+			_halos[id] = _silhouette(t)
+		return _halos[id]
+
+
+	static func _silhouette(t: Texture2D) -> Texture2D:
+		var img := t.get_image()
+		if img == null or img.is_empty():
+			return null
+		if img.is_compressed():
+			img.decompress()
+		img.clear_mipmaps()
+		img.convert(Image.FORMAT_RGBA8)
+		var k := minf(1.0, 256.0 / maxf(img.get_width(), img.get_height()))
+		img.resize(maxi(1, roundi(img.get_width() * k)), maxi(1, roundi(img.get_height() * k)), Image.INTERPOLATE_BILINEAR)
+		var px := img.get_data()
+		var sum := 0.0
+		var n := 0.0
+		for i in range(0, px.size(), 4):
+			var a := px[i + 3] / 255.0
+			sum += a * (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255.0
+			n += a
+			px[i] = 255
+			px[i + 1] = 255
+			px[i + 2] = 255
+		if n <= 0.0 or sum / n > DARK:
+			return null
+		img = Image.create_from_data(img.get_width(), img.get_height(), false, Image.FORMAT_RGBA8, px)
+		img.generate_mipmaps()
+		return ImageTexture.create_from_image(img)
 
 
 # ==========================================================================================
@@ -88,17 +139,15 @@ class PartTab extends FlatButton:
 		var ink := SOFT
 		var box := Rect2(Vector2(10, 9) * sc, Vector2(size.x - 20.0 * sc, 44.0 * sc))
 		if thumb != null:
-			if kind in ["boom", "fin", "foil", "w_foil"]:   # objets noirs et fins
-				draw_rect(box, PALE)
 			if kind in ["board", "w_board", "boom"]:
 				# planche ou wishbone couché dans l'onglet
 				var ts := thumb.get_size()
 				var k := minf(box.size.x / ts.y, box.size.y / ts.x)
-				draw_set_transform(box.get_center(), PI * 0.5, Vector2.ONE * k)
-				draw_texture(thumb, -ts * 0.5)
+				draw_set_transform(box.get_center(), PI * 0.5, Vector2.ONE)
+				Art.draw_lit(self, thumb, Rect2(-ts * 0.5 * k, ts * k), sc)
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			else:
-				Art.draw_tex(self, thumb, box.grow((-3.0 if kind in ["fin", "foil", "w_foil"] else 3.0) * sc))
+				Art.draw_tex(self, thumb, box.grow((-1.0 if kind in ["fin", "foil", "w_foil"] else 3.0) * sc), sc)
 		elif kind == "fine":
 			for i in 3:
 				var y := box.position.y + (8.0 + 14.0 * i) * sc
@@ -119,8 +168,8 @@ class ModelCard extends FlatButton:
 	var title := ""
 	var thumb: Texture2D
 	var selected := false
+	var kind_text := ""         # type sous le nom (Freeride, Slalom...)
 	var plus := false           # accès au SURF SHOP
-	var pale := false           # fond clair derrière un objet fin et noir (wishbone)
 
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
@@ -129,19 +178,19 @@ class ModelCard extends FlatButton:
 			draw_rect(r, PICK)
 		else:
 			DarkCard.paint(self, PackedVector2Array([r.position, Vector2(r.end.x, 0), r.end, Vector2(0, r.end.y)]), hot)
-		var box := Rect2(Vector2(8, 8) * sc, Vector2(size.x - 16.0 * sc, size.y - 46.0 * sc))
+		var box := Rect2(Vector2(8, 8) * sc, Vector2(size.x - 16.0 * sc, size.y - (46.0 if kind_text == "" else 64.0) * sc))
 		if plus:
 			var c := box.get_center()
 			var l := 15.0 * sc
 			draw_line(c - Vector2(l, 0), c + Vector2(l, 0), Color(1, 1, 1, 0.85), 4.0 * sc)
 			draw_line(c - Vector2(0, l), c + Vector2(0, l), Color(1, 1, 1, 0.85), 4.0 * sc)
 		elif thumb != null:
-			if pale:
-				draw_rect(box, PALE)
-			Art.draw_tex(self, thumb, box.grow(3.0 * sc * hot), Color(1, 1, 1, a))
+			Art.draw_tex(self, thumb, box.grow(3.0 * sc * hot), sc, Color(1, 1, 1, a))
 		var f := UITheme.font_num()
 		var t := tr(title)
-		UITheme.text(self, f, Vector2(size.x * 0.5, size.y - 13.0 * sc), t, Art.fit(f, t, UITheme.px(20, sc), size.x - 12.0 * sc), Color(1, 1, 1, a), 0)
+		UITheme.text(self, f, Vector2(size.x * 0.5, size.y - (13.0 if kind_text == "" else 32.0) * sc), t, Art.fit(f, t, UITheme.px(20, sc), size.x - 12.0 * sc), Color(1, 1, 1, a), 0)
+		if kind_text != "":
+			UITheme.text(self, UITheme.font_caps(1), Vector2(size.x * 0.5, size.y - 12.0 * sc), tr(kind_text).to_upper(), UITheme.px(15, sc), Color(ADVICE, a), 0)
 		if selected:
 			draw_rect(r.grow(-1.0 * sc), EDGE, false, 2.0 * sc)
 
@@ -241,7 +290,7 @@ class SizePicker extends Control:
 				UITheme.text_mid(self, UITheme.font_num(), Vector2(r.get_center().x, (top + bottom) * 0.5), "A", UITheme.px(34, sc), SOFT if on else Color(SOFT, 0.7), 0)
 			elif pics.has(v) and pics[v][0] != null:
 				var ds: Vector2 = pics[v][1] * ppu
-				draw_texture_rect(pics[v][0], Rect2(Vector2(r.get_center().x - ds.x * 0.5, bottom - 6.0 * sc - ds.y), ds), false, Color(1, 1, 1, 1.0 if on else (0.95 if i == _hover else 0.75)))
+				Art.draw_lit(self, pics[v][0], Rect2(Vector2(r.get_center().x - ds.x * 0.5, bottom - 6.0 * sc - ds.y), ds), sc, Color(1, 1, 1, 1.0 if on else (0.95 if i == _hover else 0.75)))
 			var t := "AUTO" if v <= 0.0 else (UITheme.fr(v) if decimals else str(roundi(v)))
 			UITheme.text(self, UITheme.font_bold(), Vector2(r.get_center().x, size.y - 7.0 * sc), t, fs, SOFT if on else Color(SOFT, 0.8), 0)
 			if absf(v - advised) < 0.05:

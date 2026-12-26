@@ -13,9 +13,9 @@ const GearStage := preload("res://scripts/ui/gear_stage.gd")
 const GearThumbs := preload("res://scripts/ui/gear_thumbs.gd")
 const Widgets := preload("res://scripts/ui/gear_widgets.gd")
 const ForecastStrip := preload("res://scripts/ui/forecast_strip.gd")
+const Wallet := preload("res://scripts/core/wallet.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const ShopData := preload("res://scripts/core/shop.gd")
-const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
 const Keybinds := preload("res://scripts/core/keybinds.gd")
 const JIBE_TUNE := "res://scripts/player/jibe_tune.gd"
 
@@ -70,6 +70,7 @@ const SPOTS := {
 const LEFT_X := BackArrow.MARGIN
 const LEFT_W := 456.0
 const RIGHT_X := 64.0
+const ADVICE_FINS := 500      # prix du réglage conseillé : dix chutes, ou plus de trois figures simples
 const RIGHT_W := 456.0
 
 static var _last_tab := {}       # sport -> onglet ouvert, gardé entre deux ouvertures
@@ -87,7 +88,6 @@ var _s := 1.0
 var _stage: GearStage
 var _thumbs: GearThumbs
 var _ctx: Label
-var _fins: Control
 var _tabs := {}                  # id -> Widgets.PartTab
 var _panels := {}                # id -> Control
 var _tab := ""
@@ -103,6 +103,8 @@ var _gauge: Widgets.PowerGauge
 var _nums := {}
 var _bars := {}
 var _advice: Button
+var _advice_miss: Label
+var _advice_paid := -1.0      # voile conseillée déjà payée : gratuite tant que la page reste ouverte et que le conseil ne change pas
 var _fc: Control
 var _est := {}
 var _refresh_pending := false
@@ -341,6 +343,7 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 	grid.add_theme_constant_override("v_separation", roundi(_p(8)))
 	v.add_child(grid)
 	var cw := (_p(LEFT_W) - 2.0 * roundi(_p(8))) / 3.0
+	var ch := _p(184 if kind == "board" else 166)
 	for m in ShopData.owned_models(key):
 		var mdl := str(m)
 		if kind == "board" and (mdl == "wingfoil" or (mdl == "foil") != (sport == "windfoil")):
@@ -348,8 +351,13 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 		var c := Widgets.ModelCard.new()
 		c.sc = _s
 		c.title = str(({"board": BOARD_LABELS, "sail": SAIL_LABELS, "boom": BOOM_LABELS}[kind] as Dictionary).get(mdl, mdl.to_upper()))
-		c.pale = kind == "boom"
-		c.custom_minimum_size = Vector2(cw, _p(166))
+		if kind == "board":
+			# nom de la planche, puis son type : « BERNARD SLALOM » devient BERNARD / SLALOM
+			var it := ShopData.item("board_" + mdl)
+			if not it.is_empty():
+				c.kind_text = str(it.family)
+				c.title = str(it.name).trim_suffix(" " + c.kind_text.to_upper())
+		c.custom_minimum_size = Vector2(cw, ch)
 		c.pressed.connect(_pick_model.bind(kind, key, mdl))
 		grid.add_child(c)
 		_cards[kind][mdl] = c
@@ -359,7 +367,7 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 	sb.sc = _s
 	sb.title = "SURF SHOP"
 	sb.plus = true
-	sb.custom_minimum_size = Vector2(cw, _p(166))
+	sb.custom_minimum_size = Vector2(cw, ch)
 	sb.pressed.connect(func() -> void: shop.emit())
 	grid.add_child(sb)
 	_shop_btns.append(sb)
@@ -458,15 +466,6 @@ func _sync_jibe() -> void:
 
 
 func _build_right() -> void:
-	_fins = HomeScreenScript._FinsChip.new()
-	_fins.sc = _s
-	_fins.anchor_left = 1.0
-	_fins.anchor_right = 1.0
-	_fins.offset_right = -_p(RIGHT_X)
-	_fins.offset_left = _fins.offset_right - _p(640)
-	_fins.offset_top = _p(44)
-	_fins.offset_bottom = _p(114)
-	add_child(_fins)
 	var rc := _vbox(12)
 	rc.anchor_left = 1.0
 	rc.anchor_right = 1.0
@@ -498,6 +497,9 @@ func _build_perf() -> Control:
 	_advice.theme_type_variation = "BigButton"
 	_advice.pressed.connect(_apply_advice)
 	v.add_child(_advice)
+	_advice_miss = _label("", "", 17)
+	_advice_miss.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(_advice_miss)
 	var nums := HBoxContainer.new()
 	nums.add_theme_constant_override("separation", roundi(_p(12)))
 	v.add_child(nums)
@@ -607,8 +609,21 @@ static func _advised_owned_fin(sail: float) -> float:
 	return _nearest(advised_fin(sail), FIN_SIZES.filter(func(x: float) -> bool: return ShopData.size_owned("fin_cm", x)))
 
 
+func _advice_sail() -> float:
+	return _sail() if sail_lock > 0.0 else _advised_sail()
+
+
+func _advice_bought() -> bool:
+	return absf(_advice_paid - _advice_sail()) < 0.05
+
+
 func _apply_advice() -> void:
-	var a := _sail() if sail_lock > 0.0 else _advised_sail()
+	var a := _advice_sail()
+	if not _advice_bought():
+		if not Wallet.spend(ADVICE_FINS):
+			sync()
+			return
+		_advice_paid = a
 	if sail_lock <= 0.0:
 		UITheme.sset("sail_m2", a)
 	if sport == "windsurf":
@@ -655,10 +670,10 @@ func sync() -> void:
 				sp.values = [cur] if sp.locked else SAIL_SIZES.filter(func(x: float) -> bool: return SailSizes.fits(sm, x))
 				sp.value_text = "%s m²" % UITheme.fr(cur)
 				sp.detail = "IMPOSÉE" if sp.locked else ""
-				sp.advised = -1.0 if sp.locked else adv
+				sp.advised = adv if _advice_bought() and not sp.locked else -1.0   # repère montré une fois le conseil payé
 			"fin_cm":
 				sp.value_text = "%d cm" % roundi(cur)
-				sp.advised = _advised_owned_fin(_sail())
+				sp.advised = _advised_owned_fin(_sail()) if _advice_bought() else -1.0
 			"wing_m2":
 				sp.value_text = "AUTO" if cur <= 0.0 else "%s m²" % UITheme.fr(cur, 0)
 			"wing_board_l":
@@ -673,13 +688,19 @@ func sync() -> void:
 		(_sliders[key] as Widgets.Tuner).show_value(x, _fine_value(key, x), _fine_hint(key, x))
 	_sync_tabs(bm, sm)
 	_sync_hints(bm)
-	if _fins != null:
-		_fins.call("refresh")
 	if _advice != null:
 		var fin_ok := sport != "windsurf" or absf(float(UITheme.sget("fin_cm", 44.0)) - _advised_owned_fin(_sail() if sail_lock > 0.0 else adv)) < 0.5
 		var ok := fin_ok and (sail_lock > 0.0 or absf(_sail() - adv) < 0.05)
-		_advice.disabled = ok
-		_advice.text = tr("RÉGLAGE CONSEILLÉ EN PLACE") if ok else tr("METTRE LE RÉGLAGE CONSEILLÉ")
+		var miss := 0 if ok or _advice_bought() else maxi(0, ADVICE_FINS - Wallet.get_balance())
+		_advice.disabled = ok or miss > 0
+		if ok:
+			_advice.text = tr("RÉGLAGE CONSEILLÉ EN PLACE")
+		elif _advice_bought():
+			_advice.text = tr("METTRE LE RÉGLAGE CONSEILLÉ")
+		else:
+			_advice.text = tr("RÉGLAGE CONSEILLÉ : %s FINS") % ShopData.fmt(ADVICE_FINS)
+		_advice_miss.visible = miss > 0
+		_advice_miss.text = tr("Il manque %s FINS") % ShopData.fmt(miss)
 
 
 ## Vraies images des tailles : le modèle choisi du joueur pour la planche et la voile, la boutique pour le reste.
