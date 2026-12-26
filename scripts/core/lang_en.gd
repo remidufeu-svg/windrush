@@ -2159,7 +2159,6 @@ const D := {
 	"Bonne puissance": "Good power",
 	"Trop": "Too much",
 	"Vent %d nds": "Wind %d kts",
-	"Glisse pour tourner, molette pour zoomer": "Drag to rotate, scroll to zoom",
 	"Puissance": "Power",
 	"Planche libre": "Free board",
 	"Planche collée": "Stuck board",

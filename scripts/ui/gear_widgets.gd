@@ -1,10 +1,12 @@
 extends RefCounted
 ## Éléments dessinés de la page TON MATÉRIEL (gear_page.gd) : onglets de pièces, cartes de modèles,
-## tailles en silhouettes, curseurs, jauge de toilage, repères posés sur la vue 3D.
+## tailles en images à l'échelle, curseurs, jauge de toilage, repères posés sur la vue 3D.
 ## Pas de class_name : const Widgets := preload("res://scripts/ui/gear_widgets.gd").
 
-const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const INK := Color(0.04, 0.07, 0.13)
+const SOFT := Color(0.85, 0.915, 0.985)     # clair teinté de bleu : jamais de blanc pur sur une forme
+const PICK := Color(0.4, 0.62, 0.9, 0.42)   # fond de ce qui est choisi (onglet, taille, modèle)
+const EDGE := Color(0.66, 0.83, 1.0, 0.9)   # son contour
 const DarkCard := preload("res://scripts/ui/dark_card.gd")
 const PALE := Color(0.62, 0.72, 0.86, 0.55)
 const ADVICE := Color(0.45, 0.76, 1.0)      # bleu clair : tout ce qui est « conseillé »
@@ -43,43 +45,6 @@ class Art:
 		ci.draw_texture_rect(t, Rect2(box.get_center() - ds * 0.5, ds), false, mod)
 
 
-	## Silhouette d'une pièce posée sur le bas de la boîte, k = taille relative (0..1).
-	static func draw_glyph(ci: CanvasItem, kind: String, box: Rect2, k: float, col: Color) -> void:
-		var h := box.size.y * k
-		var x := box.get_center().x
-		var y := box.end.y
-		var pts := PackedVector2Array()
-		match kind:
-			"sail":
-				var w := minf(h * 0.42, box.size.x * k)
-				h = w / 0.42
-				for q in [[0.62, 0.0], [0.4, 0.02], [0.2, 0.35], [0.0, 0.74], [0.45, 0.86], [0.92, 1.0], [1.0, 0.7], [0.9, 0.3]]:
-					pts.append(Vector2(x + (float(q[0]) - 0.5) * w, y - h + float(q[1]) * h))
-			"fin":
-				var w := h * 0.34
-				for q in [[0.0, 0.0], [1.0, 0.0], [1.02, 0.35], [1.12, 0.7], [1.2, 0.97], [1.05, 1.0], [0.8, 0.9], [0.45, 0.6], [0.15, 0.25]]:
-					pts.append(Vector2(x + (float(q[0]) - 0.6) * w, y - h + float(q[1]) * h))
-			"foil", "wing":
-				var w := box.size.x * k
-				var d := w * (0.2 if kind == "foil" else 0.42)
-				var cy := box.end.y - box.size.y * 0.35
-				for i in 13:
-					var u := float(i) / 12.0 * 2.0 - 1.0
-					pts.append(Vector2(x + u * w * 0.5, cy - d * 0.5 + d * 0.7 * u * u))
-				for i in 13:
-					var u := 1.0 - float(i) / 12.0 * 2.0
-					pts.append(Vector2(x + u * w * 0.5, cy + d * 0.5 - d * 0.22 * u * u))
-			_:
-				var w := minf(h * 0.34, box.size.x * k)
-				for i in 24:
-					var a := TAU * float(i) / 24.0
-					var sy := sin(a)
-					pts.append(Vector2(x + cos(a) * w * 0.5 * (1.0 if sy < 0.0 else 1.0 - 0.25 * sy * sy), y - h * 0.5 + sy * h * 0.5))
-		ci.draw_colored_polygon(pts, col)
-		pts.append(pts[0])
-		ci.draw_polyline(pts, col, 1.0, true)
-
-
 # ==========================================================================================
 ## Fond : bleu de l'accueil, éclairé derrière le matériel, tramé pour éviter les bandes.
 class Backdrop extends ColorRect:
@@ -116,15 +81,16 @@ class PartTab extends FlatButton:
 	func _draw() -> void:
 		var r := Rect2(Vector2.ZERO, size)
 		if selected:
-			draw_rect(r, Color(1, 1, 1, 0.95))
+			draw_rect(r, PICK)
+			draw_rect(r.grow(-1.0 * sc), EDGE, false, 2.0 * sc)
 		else:
 			DarkCard.paint(self, PackedVector2Array([r.position, Vector2(r.end.x, 0), r.end, Vector2(0, r.end.y)]), hot)
-		var ink := INK if selected else Color.WHITE
+		var ink := SOFT
 		var box := Rect2(Vector2(10, 9) * sc, Vector2(size.x - 20.0 * sc, 44.0 * sc))
 		if thumb != null:
-			if kind == "boom" and not selected:
+			if kind in ["boom", "fin", "foil", "w_foil"]:   # objets noirs et fins
 				draw_rect(box, PALE)
-			if kind == "board" or kind == "boom":
+			if kind in ["board", "w_board", "boom"]:
 				# planche ou wishbone couché dans l'onglet
 				var ts := thumb.get_size()
 				var k := minf(box.size.x / ts.y, box.size.y / ts.x)
@@ -132,17 +98,13 @@ class PartTab extends FlatButton:
 				draw_texture(thumb, -ts * 0.5)
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			else:
-				Art.draw_tex(self, thumb, box.grow(3.0 * sc))
+				Art.draw_tex(self, thumb, box.grow((-3.0 if kind in ["fin", "foil", "w_foil"] else 3.0) * sc))
 		elif kind == "fine":
 			for i in 3:
 				var y := box.position.y + (8.0 + 14.0 * i) * sc
 				var x0 := box.get_center().x - 26.0 * sc
 				draw_line(Vector2(x0, y), Vector2(x0 + 52.0 * sc, y), Color(ink, 0.45), 2.5 * sc)
 				draw_circle(Vector2(x0 + [36.0, 16.0, 28.0][i] * sc, y), 5.5 * sc, ink, true, -1.0, true)
-		else:
-			var g: String = {"fin": "fin", "foil": "foil", "w_foil": "foil", "wing": "wing"}.get(kind, "board")
-			var gw := minf(box.size.x, 66.0 * sc)
-			Art.draw_glyph(self, g, Rect2(box.get_center().x - gw * 0.5, box.position.y, gw, box.size.y), 0.95, ink)
 		var f := UITheme.font_caps(1)
 		var t := tr(title)
 		UITheme.text(self, f, Vector2(size.x * 0.5, 72.0 * sc), t, Art.fit(f, t, UITheme.px(14, sc), size.x - 8.0 * sc), Color(ink, 0.75), 0)
@@ -164,7 +126,7 @@ class ModelCard extends FlatButton:
 		var r := Rect2(Vector2.ZERO, size)
 		var a := 0.35 if disabled else 1.0
 		if selected:
-			draw_rect(r, Color(1, 1, 1, 0.2))
+			draw_rect(r, PICK)
 		else:
 			DarkCard.paint(self, PackedVector2Array([r.position, Vector2(r.end.x, 0), r.end, Vector2(0, r.end.y)]), hot)
 		var box := Rect2(Vector2(8, 8) * sc, Vector2(size.x - 16.0 * sc, size.y - 46.0 * sc))
@@ -181,7 +143,7 @@ class ModelCard extends FlatButton:
 		var t := tr(title)
 		UITheme.text(self, f, Vector2(size.x * 0.5, size.y - 13.0 * sc), t, Art.fit(f, t, UITheme.px(20, sc), size.x - 12.0 * sc), Color(1, 1, 1, a), 0)
 		if selected:
-			draw_rect(r.grow(-1.5 * sc), Color.WHITE, false, 3.0 * sc)
+			draw_rect(r.grow(-1.0 * sc), EDGE, false, 2.0 * sc)
 
 
 # ==========================================================================================
@@ -190,7 +152,8 @@ class SizePicker extends Control:
 	signal picked(v: float)
 	var sc := 1.0
 	var title := ""
-	var glyph := "board"
+	var pics := {}               # taille -> [Texture2D, dimensions] ; même unité pour toute la rangée
+	var decimals := false        # surface de voile : 5,3 ; volume et longueur : 122
 	var values: Array = []
 	var current := 0.0
 	var advised := -1.0
@@ -257,12 +220,11 @@ class SizePicker extends Control:
 		var top := 40.0 * sc
 		var bottom := size.y - 24.0 * sc
 		var cw := _cell()
-		var big := 0.0
-		var small := INF
-		for v in values:
-			big = maxf(big, float(v))
-			if float(v) > 0.0:
-				small = minf(small, float(v))
+		# une seule échelle pour toute la rangée : les écarts dessinés sont les vrais
+		var span := Vector2(0.01, 0.01)
+		for v in pics:
+			span = span.max(pics[v][1])
+		var ppu := minf(cw * 0.86 / span.x, (bottom - top - 26.0 * sc) / span.y)
 		var ci := _current_index()
 		var fs := UITheme.px(17 if values.size() < 10 else 15, sc)
 		for i in values.size():
@@ -270,23 +232,22 @@ class SizePicker extends Control:
 			var r := Rect2(Vector2(cw * i, top), Vector2(cw, bottom - top))
 			var on := i == ci
 			if on:
-				draw_rect(Rect2(r.position + Vector2(1, 0), Vector2(cw - 2.0, size.y - top)), Color(1, 1, 1, 0.96))
+				var cell := Rect2(r.position + Vector2(1, 0), Vector2(cw - 2.0, size.y - top))
+				draw_rect(cell, PICK)
+				draw_rect(cell.grow(-1.0 * sc), EDGE, false, 2.0 * sc)
 			elif i == _hover and not locked:
 				draw_rect(Rect2(r.position + Vector2(1, 0), Vector2(cw - 2.0, size.y - top)), Color(1, 1, 1, 0.12))
-			var ink := INK if on else Color(1, 1, 1, 0.62 if i != _hover else 0.95)
-			var box := Rect2(r.position + Vector2(cw * 0.1, 20.0 * sc), Vector2(cw * 0.8, r.size.y - 26.0 * sc))
 			if v <= 0.0:
-				UITheme.text_mid(self, UITheme.font_num(), box.get_center(), "A", UITheme.px(34, sc), ink, 0)
-			else:
-				# écart de taille accentué : les silhouettes voisines se distinguent
-				var k := 1.0 if big <= small else lerpf(0.55, 1.0, (v - small) / (big - small))
-				Art.draw_glyph(self, glyph, box, k, ink)
-			var t := "AUTO" if v <= 0.0 else (UITheme.fr(v) if glyph == "sail" else str(roundi(v)))
-			UITheme.text(self, UITheme.font_bold(), Vector2(r.get_center().x, size.y - 7.0 * sc), t, fs, INK if on else Color(1, 1, 1, 0.85), 0)
+				UITheme.text_mid(self, UITheme.font_num(), Vector2(r.get_center().x, (top + bottom) * 0.5), "A", UITheme.px(34, sc), SOFT if on else Color(SOFT, 0.7), 0)
+			elif pics.has(v) and pics[v][0] != null:
+				var ds: Vector2 = pics[v][1] * ppu
+				draw_texture_rect(pics[v][0], Rect2(Vector2(r.get_center().x - ds.x * 0.5, bottom - 6.0 * sc - ds.y), ds), false, Color(1, 1, 1, 1.0 if on else (0.95 if i == _hover else 0.75)))
+			var t := "AUTO" if v <= 0.0 else (UITheme.fr(v) if decimals else str(roundi(v)))
+			UITheme.text(self, UITheme.font_bold(), Vector2(r.get_center().x, size.y - 7.0 * sc), t, fs, SOFT if on else Color(SOFT, 0.8), 0)
 			if absf(v - advised) < 0.05:
 				var c := Vector2(r.get_center().x, top + 9.0 * sc)
 				var d := 6.0 * sc
-				draw_colored_polygon(PackedVector2Array([c + Vector2(-d, -d * 0.7), c + Vector2(d, -d * 0.7), c + Vector2(0, d * 0.7)]), ShopStyle.BLUE if on else ADVICE)
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-d, -d * 0.7), c + Vector2(d, -d * 0.7), c + Vector2(0, d * 0.7)]), ADVICE)
 		draw_line(Vector2(0, bottom), Vector2(cw * values.size(), bottom), Color(1, 1, 1, 0.25), 1.0)
 		if has_focus():
 			draw_rect(Rect2(Vector2(0, top), Vector2(cw * values.size(), size.y - top)), Color(1, 1, 1, 0.5), false, 1.5 * sc)

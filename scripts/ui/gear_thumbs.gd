@@ -16,6 +16,11 @@ const SHOP_BOARD := {"rocket": "board_rocket", "slalom": "board_slalom", "bernar
 const SHOP_SAIL := {"slalom": "sail_freeride", "rafale": "sail_slalom", "race": "sail_race", "foil": "sail_foil", "wave": "sail_wave"}
 const SHOP_BOOM := {"alu": "boom_alu", "carbon": "boom_carbon", "pro": "boom_pro"}
 
+## Image de la boutique par taille (clé de Settings) ; dans une même série, toutes sont à la même échelle.
+const SHOP_SIZE := {"fin_cm": {36: "fin_brise", 40: "fin_babou", 44: "fin_babou", 48: "fin_large"},
+	"foil_cm2": "foil_%d", "wing_foil_cm2": "wfoil_%d", "wing_m2": "wing_%d", "wing_board_l": "board_skywing_%d"}
+static var _cut := {}          # images de la boutique rognées au ras de l'objet : nom -> Texture2D
+
 var _vp: SubViewport
 var _cam: Camera3D
 var _queue: Array = []
@@ -73,6 +78,26 @@ func get_thumb(kind: String, model: String) -> Texture2D:
 		return _kept[k]
 	var path := SHOP_DIR + str(({"board": SHOP_BOARD, "sail": SHOP_SAIL, "boom": SHOP_BOOM}[kind] as Dictionary).get(model, "")) + ".png"
 	return load(path) as Texture2D if ResourceLoader.exists(path) else null
+
+
+## [image rognée, dimensions relatives] d'une taille d'aileron, de foil, de wing ou de planche de wing.
+static func size_pic(key: String, v: float) -> Array:
+	var n := roundi(v)
+	var f = SHOP_SIZE.get(key, "")
+	var id: String = str(f.get(n, "")) if f is Dictionary else str(f) % n
+	if not _cut.has(id):
+		var path := SHOP_DIR + id + ".png"
+		if not ResourceLoader.exists(path):
+			return [null, Vector2.ONE]
+		var img := (load(path) as Texture2D).get_image()
+		if img.is_compressed():
+			img.decompress()
+		img = img.get_region(img.get_used_rect())
+		img.generate_mipmaps()
+		_cut[id] = ImageTexture.create_from_image(img)
+	var t: Texture2D = _cut[id]
+	# le 40 cm et le 44 cm partagent la photo du 44
+	return [t, t.get_size() * (40.0 / 44.0 if key == "fin_cm" and n == 40 else 1.0)]
 
 
 func _process(dt: float) -> void:

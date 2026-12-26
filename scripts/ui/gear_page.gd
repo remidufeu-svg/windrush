@@ -299,25 +299,25 @@ func _build_left() -> void:
 			"board":
 				_build_models(v, "board", "board_model")
 				v.add_child(_gap(6))
-				_add_sizes(v, "board_l", "Volume", "board")
+				_add_sizes(v, "board_l", "Volume", [], 150)
 			"sail":
 				_build_models(v, "sail", "sail_model")
 				v.add_child(_gap(6))
-				_add_sizes(v, "sail_m2", "Taille de voile", "sail", SAIL_SIZES, 104)
+				_add_sizes(v, "sail_m2", "Taille de voile", SAIL_SIZES, 130)
 			"fin":
-				_add_sizes(v, "fin_cm", "Taille de l'aileron", "fin", FIN_SIZES, 240)
+				_add_sizes(v, "fin_cm", "Taille de l'aileron", FIN_SIZES, 215)
 			"boom":
 				_build_models(v, "boom", "boom_model")
 				v.add_child(_gap(6))
 				_add_tuner(v, BOOM_H, true)
 			"foil":
-				_add_sizes(v, "foil_cm2", "Aile de foil", "foil", FOIL_SIZES, 130)
+				_add_sizes(v, "foil_cm2", "Aile de foil", FOIL_SIZES, 130)
 			"wing":
-				_add_sizes(v, "wing_m2", "Surface de la wing", "wing", WING_M2, 130)
+				_add_sizes(v, "wing_m2", "Surface de la wing", WING_M2, 130)
 			"w_board":
-				_add_sizes(v, "wing_board_l", "Volume", "board", WING_BOARD, 170)
+				_add_sizes(v, "wing_board_l", "Volume", WING_BOARD, 170)
 			"w_foil":
-				_add_sizes(v, "wing_foil_cm2", "Aile avant du foil", "foil", WING_FOIL, 130)
+				_add_sizes(v, "wing_foil_cm2", "Aile avant du foil", WING_FOIL, 130)
 			"fine":
 				_build_fine(v)
 		if id != "fine":
@@ -373,12 +373,12 @@ func _add_shop_button(v: VBoxContainer) -> void:
 	_shop_btns.append(b)
 
 
-## Tailles en silhouettes à l'échelle : clic, glissement ou flèches.
-func _add_sizes(v: VBoxContainer, key: String, title: String, glyph: String, values: Array = [], h: float = 130.0) -> void:
+## Tailles en images, toutes à la même échelle : clic, glissement ou flèches.
+func _add_sizes(v: VBoxContainer, key: String, title: String, values: Array = [], h: float = 130.0) -> void:
 	var sp := Widgets.SizePicker.new()
 	sp.sc = _s
 	sp.title = title
-	sp.glyph = glyph
+	sp.decimals = key == "sail_m2"
 	sp.custom_minimum_size = Vector2(0, _p(h + 62.0))
 	for x in values:
 		if ShopData.size_owned(key, float(x)):
@@ -407,6 +407,15 @@ func _build_fine(v: VBoxContainer) -> void:
 		b.button_pressed = i == 0
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(_show_fine.bind(i))
+		for sn in ["pressed", "hover_pressed"]:
+			var f := StyleBoxFlat.new()
+			f.bg_color = Widgets.PICK
+			f.border_color = Widgets.EDGE
+			f.set_border_width_all(maxi(1, roundi(_p(2))))
+			f.skew = Vector2(UITheme.BUTTON_SKEW, 0.0)
+			b.add_theme_stylebox_override(sn, f)
+		for cn in ["font_pressed_color", "font_hover_pressed_color"]:
+			b.add_theme_color_override(cn, Widgets.SOFT)
 		bar.add_child(b)
 		var box := _vbox(6)
 		box.visible = i == 0
@@ -524,17 +533,6 @@ func _build_foot() -> void:
 	_go.add_theme_font_size_override("font_size", UITheme.px(34, _s))
 	_go.pressed.connect(func() -> void: done.emit())
 	add_child(_go)
-	var tip := _label("Glisse pour tourner, molette pour zoomer", "DimLabel", 16)
-	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tip.anchor_right = 1.0
-	tip.anchor_top = 1.0
-	tip.anchor_bottom = 1.0
-	tip.offset_left = _p(LEFT_X + LEFT_W)
-	tip.offset_right = -_p(RIGHT_X + RIGHT_W)
-	tip.offset_top = -_p(78)
-	tip.offset_bottom = -_p(54)
-	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(tip)
 
 
 # --- Choix ------------------------------------------------------------------------------
@@ -666,6 +664,7 @@ func sync() -> void:
 			_:
 				sp.value_text = "AUTO" if cur <= 0.0 else "%d cm²" % roundi(cur)
 		sp.current = cur
+		_sync_pics(key, sp)
 		sp.queue_redraw()
 	for key in _sliders:
 		var x := float(UITheme.sget(key, 0.5))
@@ -679,6 +678,37 @@ func sync() -> void:
 		var ok := fin_ok and (sail_lock > 0.0 or absf(_sail() - adv) < 0.05)
 		_advice.disabled = ok
 		_advice.text = tr("RÉGLAGE CONSEILLÉ EN PLACE") if ok else tr("METTRE LE RÉGLAGE CONSEILLÉ")
+
+
+## Vraies images des tailles : le modèle choisi du joueur pour la planche et la voile, la boutique pour le reste.
+func _sync_pics(key: String, sp: Widgets.SizePicker) -> void:
+	sp.pics.clear()
+	for x in sp.values:
+		var v := float(x)
+		if v <= 0.0:
+			continue
+		match key:
+			"board_l":
+				var bm := str(UITheme.sget("board_model", "slalom"))
+				var bs := Gear.board_specs(bm, v)
+				sp.pics[v] = [_thumbs.get_thumb("board", bm), Vector2(float(bs.width_cm), float(bs.length_cm))]
+			"sail_m2":
+				var t := _thumbs.get_thumb("sail", str(UITheme.sget("sail_model", "slalom")))
+				if t != null:
+					# mât et wishbone suivent la racine de la surface (SailRig)
+					sp.pics[v] = [t, t.get_size() / t.get_size().y * sqrt(v)]
+			_:
+				sp.pics[v] = GearThumbs.size_pic(key, v)
+	sp.queue_redraw()
+
+
+## Image de la taille en cours (celle du milieu en AUTO).
+func _size_tex(key: String) -> Texture2D:
+	var sp: Widgets.SizePicker = _sizes[key]
+	var ks := sp.pics.keys()
+	if ks.is_empty():
+		return null
+	return sp.pics.get(sp.current, sp.pics[ks[ks.size() / 2]])[0]
 
 
 func _sync_tabs(bm: String, sm: String) -> void:
@@ -701,14 +731,19 @@ func _sync_tabs(bm: String, sm: String) -> void:
 				t.value = "NEUTRE" if neutral else "PERSO"
 			"fin":
 				t.value = (_sizes["fin_cm"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("fin_cm")
 			"foil":
 				t.value = (_sizes["foil_cm2"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("foil_cm2")
 			"wing":
 				t.value = (_sizes["wing_m2"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("wing_m2")
 			"w_board":
 				t.value = (_sizes["wing_board_l"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("wing_board_l")
 			"w_foil":
 				t.value = (_sizes["wing_foil_cm2"] as Widgets.SizePicker).value_text
+				t.thumb = _size_tex("wing_foil_cm2")
 		t.queue_redraw()
 
 
@@ -717,6 +752,9 @@ func _on_thumb(kind: String, mdl: String, tex: Texture2D) -> void:
 		var c: Widgets.ModelCard = _cards[kind][mdl]
 		c.thumb = tex
 		c.queue_redraw()
+	var key := str({"board": "board_l", "sail": "sail_m2"}.get(kind, ""))
+	if _sizes.has(key):
+		_sync_pics(key, _sizes[key])
 	_sync_tabs(str(UITheme.sget("board_model", "slalom")), str(UITheme.sget("sail_model", "slalom")))
 
 
