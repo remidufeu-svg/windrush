@@ -32,6 +32,8 @@ var plain := false
 var title_size := 72.0
 ## Marge supplémentaire sous le titre (en px d'interface), pour les cartes sans description.
 var title_pad := 0.0
+## Titre centré dans la vignette, à la même taille que ses voisines de rangée (la plus longue décide) (remi 26 déc.).
+var row_mates: Array = []
 const LOGO_STRETCH := 1.15
 
 var _hot := 0.0
@@ -170,14 +172,15 @@ func _draw() -> void:
 		# logo étiré de 15 % en largeur (demande de remi), hauteur inchangée
 		draw_texture_rect(logo, Rect2(Vector2(x, y - lh), Vector2(lw * LOGO_STRETCH, lh)), false)
 	elif title != "":
-		# taille réduite si le titre est plus large que la vignette ; sans description il va plus près du bord droit
-		if detail == "":
-			dw += pad * 0.6
-		var fs := int(title_size * s)
-		var tw := UITheme.font_title().get_string_size(tr(title), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		if tw > dw:
-			fs = int(float(fs) * dw / tw)
-		UITheme.text(self, UITheme.font_title(), Vector2(x, y), title, fs, Color.WHITE)
+		if row_mates.is_empty():
+			UITheme.text(self, UITheme.font_title(), Vector2(x, y), title, _fit_title(dw, s), Color.WHITE)
+		else:
+			var fs := 1000
+			for c: ModeCard in row_mates:
+				fs = mini(fs, c._fit_title(size.x - k - 20.0 * s, s))
+			# milieu de la vignette penchée, à la hauteur du titre
+			var mx := (size.x - k) * 0.5 + k * (1.0 - (y + lift - float(fs) * 0.35) / h)
+			UITheme.text(self, UITheme.font_title(), Vector2(mx, y), title, fs, Color.WHITE, 0)
 	if selected and flat_select and not blue_select and not plain:
 		var ring := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]])
 		draw_polyline(ring, Color.WHITE, 2.0, true)   # contour 2 px (remi 20 déc.)
@@ -212,6 +215,12 @@ static func draw_lock(ci: CanvasItem, c: Vector2, s: float, col: Color) -> void:
 	ci.draw_rect(Rect2(c + Vector2(-hs * 0.5, -bh * 0.18 - hs * 0.5), Vector2(hs, hs)), hole)
 	ci.draw_rect(Rect2(c + Vector2(-hs * 0.22, -bh * 0.18), Vector2(hs * 0.44, bh * 0.36)), hole)
 
+## Taille du titre, réduite s'il est plus large que la place donnée.
+func _fit_title(width: float, s: float) -> int:
+	var fs := int(title_size * s)
+	var tw := UITheme.font_title().get_string_size(tr(title), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	return fs if tw <= width else int(float(fs) * width / tw)
+
 ## Texte sur plusieurs lignes, posé de bas en haut (y = ligne de base de la dernière ligne).
 ## Retourne le haut du bloc.
 func _wrap(pos: Vector2, txt: String, width: float, fsize: int, col: Color, _up: bool) -> float:
@@ -239,93 +248,54 @@ func _wrap(pos: Vector2, txt: String, width: float, fsize: int, col: Color, _up:
 
 const BUOY := Color(1.0, 0.46, 0.12)
 
-## Schéma du parcours en haut de la vignette. Mêmes signes partout : flèche du vent en haut, barre blanche au
-## départ, damier à l'arrivée, bouées orange, parcours blanc fléché.
+## Schéma du parcours en haut de la vignette. Le strict minimum (remi 26 déc.) : bouées orange,
+## trace blanche, une seule pointe pour le sens. Pas de vent, ni départ, ni arrivée.
 func _draw_diagram(s: float, lift: float) -> void:
 	var h := size.y
 	var k := _sk()
-	var top := h * 0.21 - lift
-	var bot := h * 0.78 - lift
+	var top := h * 0.12 - lift
+	var bot := minf(h * 0.74, h - 60.0 * s) - lift       # au-dessus du titre
 	var cx := size.x * 0.5 + k * 0.08
 	var w := minf((size.x - k) * 0.5 - 20.0 * s, 96.0 * s)
-	var r := 12.0 * s
+	var mid := Vector2(cx, (top + bot) * 0.5)
+	s *= clampf((bot - top) / (150.0 * s), 0.55, 1.0)       # trait et bouées plus fins sur les cartes basses du lobby
 	match diagram:
 		"downwind", "storm":
 			# descente sous le vent : un jibe autour de chaque bouée
-			if diagram == "storm":
-				_swell(cx, top, bot, s)
-			var m: Array[Vector2] = []
-			for i in 4:
-				m.append(Vector2(cx + (w * 0.5 if i % 2 == 0 else -w * 0.5), lerpf(top + 24.0 * s, bot - 26.0 * s, float(i) / 3.0)))
-			_slalom(m, r, w * 0.8, s)
+			_slalom(mid, w * 0.5, (bot - top) * 0.3, 14.0 * s, s)
 		"foil":
 			# longs bords presque au travers, d'un bord à l'autre de la vignette
-			var m: Array[Vector2] = []
-			for i in 4:
-				m.append(Vector2(cx + (w if i % 2 == 0 else -w), lerpf(top + 34.0 * s, bot - 34.0 * s, float(i) / 3.0)))
-			_slalom(m, r * 0.75, w * 2.3, s)
+			_slalom(mid, w * 0.94, (bot - top) * 0.25, 12.0 * s, s)
 		"fig8":
-			_fig8(Vector2(cx, (top + bot) * 0.5 - 6.0 * s), w * 0.64, minf(w * 0.46, (bot - top) * 0.33), s)
+			_fig8(mid, w * 0.6, minf(w * 0.43, (bot - top) * 0.33), s)
 		"speed":
-			_speed(Vector2(cx, (top + bot) * 0.5 - 6.0 * s), w, (bot - top) * 0.86, s)
-	# vent : une flèche pleine, trois dans la tempête
-	var wx := size.x - 26.0 * s if diagram == "speed" else k + 24.0 * s
-	for i in (3 if diagram == "storm" else 1):
-		_wind_arrow(Vector2(wx + float(i) * 13.0 * s, 16.0 * s - lift + float(i % 2) * 7.0 * s), s)
+			_speed(mid, w, bot - top, s)
 
 
-func _wind_arrow(p: Vector2, s: float) -> void:
-	var c := Color(0.62, 0.84, 1.0)
-	draw_line(p, p + Vector2(0, 18.0 * s), c, maxf(2.0, 3.0 * s), true)
-	draw_colored_polygon(PackedVector2Array([p + Vector2(-6.5 * s, 16.0 * s), p + Vector2(6.5 * s, 16.0 * s), p + Vector2(0, 28.0 * s)]), c)
-
-
-## Houle de tempête derrière le parcours.
-func _swell(cx: float, top: float, bot: float, s: float) -> void:
-	var hw := (size.x - _sk()) * 0.5 - 8.0 * s
-	for j in 4:
-		var y := lerpf(top + 8.0 * s, bot, float(j) / 3.0)
-		var off := _sk() * (0.5 - y / size.y)
-		var pts := PackedVector2Array()
-		for i in 49:
-			var u := float(i) / 48.0
-			pts.append(Vector2(size.x * 0.5 + off + lerpf(-hw, hw, u), y - absf(sin(u * PI * 3.0 + float(j) * 0.9)) * 11.0 * s))
-		draw_polyline(pts, Color(0.62, 0.84, 1.0, 0.42), maxf(1.5, 2.0 * s), true)
-
-
-## Parcours en zigzag : lignes droites tangentes à un demi-tour autour de chaque bouée (première à droite).
-func _slalom(m: Array[Vector2], r: float, run: float, s: float) -> void:
+## Parcours en zigzag autour de trois bouées (droite, gauche, droite) : lignes droites tangentes aux demi-tours.
+## dx = écart des bouées au centre, dy = hauteur entre deux bouées.
+func _slalom(c: Vector2, dx: float, dy: float, r: float, s: float) -> void:
+	var m: Array[Vector2] = [c + Vector2(dx, -dy), c + Vector2(-dx, 0), c + Vector2(dx, dy)]
+	r = minf(r, dy * 0.42)
+	var leg := m[1] - m[0]
+	var a := atan2(leg.y, absf(leg.x)) - asin(clampf(2.0 * r / leg.length(), 0.0, 0.95))
 	var path := PackedVector2Array()
-	var a := 0.0
-	var ang: Array[float] = []
-	for i in m.size() - 1:
-		var d := m[i + 1] - m[i]
-		ang.append(atan2(d.y, absf(d.x)) - asin(clampf(2.0 * r / d.length(), 0.0, 0.95)))
-	var first := Vector2(-cos(ang[0]), -sin(ang[0]))
 	for i in m.size():
 		var side := 1.0 if i % 2 == 0 else -1.0
-		var a_in := ang[maxi(i - 1, 0)]
-		a = ang[mini(i, ang.size() - 1)]
-		var t0 := -PI * 0.5 + a_in
-		var t1 := PI * 0.5 - a
 		for j in 17:
-			var t := lerpf(t0, t1, float(j) / 16.0)
+			var t := lerpf(-PI * 0.5 + a, PI * 0.5 - a, float(j) / 16.0)
 			path.append(m[i] + Vector2(cos(t) * side, sin(t)) * r)
-	path.insert(0, path[0] + first * run * 0.62)
-	var last := Vector2(-cos(a) if (m.size() - 1) % 2 == 0 else cos(a), sin(a))
-	path.append(path[path.size() - 1] + last * run * 0.62)
+	# entrée et sortie : un bord de même longueur, arrêté à l'aplomb de la bouée de gauche
+	path.insert(0, path[0] + Vector2(-cos(a), -sin(a)) * dx * 1.8)
+	var out := Vector2(-cos(a), sin(a))
+	path.append(path[path.size() - 1] + out * dx * 1.8)
 	_track(path, s)
-	for i in range(0, m.size() - 1):
-		var p := path[1 + i * 17 + 16]
-		var q := path[1 + (i + 1) * 17]
-		_arrow(p.lerp(q, 0.56), (q - p).normalized(), s)
-	_start(path[0], -first, s)
-	_finish(path[path.size() - 1], last, s)
+	_arrow(path[path.size() - 1], out, s)
 	for p in m:
 		_buoy(p, s)
 
 
-## Deux bouées en travers du vent, départ et arrivée sur la ligne du milieu.
+## Deux bouées en travers du vent, un huit autour.
 func _fig8(c: Vector2, d: float, r: float, s: float) -> void:
 	var b := asin(clampf(r / d, 0.0, 0.95))
 	var path := PackedVector2Array()
@@ -336,61 +306,38 @@ func _fig8(c: Vector2, d: float, r: float, s: float) -> void:
 		var t := lerpf(-PI * 0.5 + b, -PI * 1.5 - b, float(j) / 32.0)
 		path.append(c - Vector2(d, 0) + Vector2(cos(t), sin(t)) * r)
 	path.append(path[0])
-	_finish(c, Vector2.RIGHT, s, 3.0)
 	_track(path, s)
 	_arrow(path[16], Vector2.DOWN, s)
-	_arrow(path[49], Vector2.DOWN, s)
 	_buoy(c + Vector2(d, 0), s)
 	_buoy(c - Vector2(d, 0), s)
 
 
-## Couloir de 500 m en ligne droite, au largue : deux portes de bouées, la vitesse en chevrons.
+## Ligne droite au largue, d'une porte de bouées à l'autre.
 func _speed(c: Vector2, w: float, hh: float, s: float) -> void:
 	var d := Vector2(sin(deg_to_rad(125.0)), -cos(deg_to_rad(125.0)))
 	var n := Vector2(-d.y, d.x)
 	var ln := minf(w * 2.0 / d.x, hh / d.y) * 0.74
 	var a := c - d * ln * 0.5
 	var b := c + d * ln * 0.5
-	var g := 17.0 * s
-	draw_colored_polygon(PackedVector2Array([a + n * g, b + n * g, b - n * g, a - n * g]), Color(1, 1, 1, 0.16))
-	_track(PackedVector2Array([a - d * 16.0 * s, b + d * 22.0 * s]), s)
-	_arrow(b + d * 24.0 * s, d, s)
-	for i in 3:
-		_arrow(a.lerp(b, 0.26 + 0.24 * float(i)), d, s)
-	_start(a, d, s)
-	_finish(b, d, s)
+	var g := 18.0 * s
+	_track(PackedVector2Array([a - d * 10.0 * s, b + d * 14.0 * s]), s)
+	_arrow(b + d * 16.0 * s, d, s)
 	for p: Vector2 in [a + n * g, a - n * g, b + n * g, b - n * g]:
 		_buoy(p, s)
-	UITheme.text_mid(self, UITheme.font_caps(1), c + n * (g + 16.0 * s) + Vector2(-16.0 * s, 0), "500 M", int(15.0 * s), Color.WHITE, 0)
 
 
 ## Trace blanche sur un liseré sombre : lisible sur toutes les photos.
 func _track(path: PackedVector2Array, s: float) -> void:
-	draw_polyline(path, Color(0.01, 0.05, 0.12, 0.5), maxf(4.0, 7.0 * s), true)
-	draw_polyline(path, Color.WHITE, maxf(2.0, 3.2 * s), true)
+	draw_polyline(path, Color(0.01, 0.05, 0.12, 0.5), maxf(4.0, 8.0 * s), true)
+	draw_polyline(path, Color.WHITE, maxf(2.0, 4.0 * s), true)
 
 
+## Sens du parcours : une seule pointe par schéma.
 func _arrow(p: Vector2, d: Vector2, s: float) -> void:
 	var n := Vector2(-d.y, d.x)
-	draw_colored_polygon(PackedVector2Array([p + d * 8.0 * s, p - d * 5.0 * s + n * 7.0 * s, p - d * 5.0 * s - n * 7.0 * s]), Color.WHITE)
+	draw_colored_polygon(PackedVector2Array([p + d * 12.0 * s, p - d * 7.0 * s + n * 10.0 * s, p - d * 7.0 * s - n * 10.0 * s]), Color.WHITE)
 
 
 func _buoy(p: Vector2, s: float) -> void:
-	draw_circle(p, 7.5 * s, Color(0.01, 0.05, 0.12, 0.55), true, -1.0, true)
-	draw_circle(p, 6.0 * s, BUOY, true, -1.0, true)
-
-
-func _start(p: Vector2, d: Vector2, s: float) -> void:
-	var n := Vector2(-d.y, d.x) * 11.0 * s
-	draw_line(p - n, p + n, Color.WHITE, maxf(3.0, 5.0 * s), true)
-
-
-## Damier en travers de la route, sur deux rangs.
-func _finish(p: Vector2, d: Vector2, s: float, half: float = 2.0) -> void:
-	var n := Vector2(-d.y, d.x)
-	var q := 6.0 * s
-	for i in roundi(half * 2.0):
-		for j in 2:
-			var o := p + n * (float(i) - half) * q + d * float(j) * q
-			draw_colored_polygon(PackedVector2Array([o, o + n * q, o + n * q + d * q, o + d * q]),
-				Color.WHITE if (i + j) % 2 == 0 else Color(0.04, 0.07, 0.12))
+	draw_circle(p, 8.5 * s, Color(0.01, 0.05, 0.12, 0.55), true, -1.0, true)
+	draw_circle(p, 7.0 * s, BUOY, true, -1.0, true)

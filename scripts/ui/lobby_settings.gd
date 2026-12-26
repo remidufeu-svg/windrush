@@ -41,6 +41,8 @@ func build(s: float, w: float, read_only: bool) -> void:
 		_card("mode", m, MODES[m][0], MODES[m][1], "", 46.0)
 	for f in FORMATS:
 		_card("format", f, FORMATS[f], "res://assets/ui/cards/%s.jpg" % ("race" if f == "classic" else f), f, 24.0)
+	for c: ModeCard in _tiles["format"].values():
+		c.row_mates = _tiles["format"].values()
 	for l in LEVELS:
 		_choice("level", l, "%s nds" % LEVELS[l][0], LEVELS[l][1])
 	for n in SEATS:
