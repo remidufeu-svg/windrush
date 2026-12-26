@@ -332,6 +332,51 @@ float boat_shadow(vec2 p) {
 	return s * clamp(sun_dir.y * 4.0, 0.0, 1.0);
 }
 
+// Ferries (ferry_fleet.gd) : deux vagues en V depuis l'étrave et eau blanche des hélices. Mêmes formules que
+// FerryFleet.bump(). Renvoie (relief, écume).
+uniform vec4 ferry_pts[32];   // 2 ferries x 16 points : x, z, âge (s), force ; l'étrave en premier
+uniform vec4 ferry_box[2];    // x min, z min, x max, z max
+uniform ivec2 ferry_n = ivec2(0);
+vec2 ferry_wake(vec2 p) {
+	vec2 res = vec2(0.0);
+	for (int f = 0; f < 2; f++) {
+		int n = f == 0 ? ferry_n.x : ferry_n.y;
+		vec4 bx = ferry_box[f];
+		if (n < 2 || p.x < bx.x || p.y < bx.y || p.x > bx.z || p.y > bx.w) continue;
+		float bd = 1e9;
+		float age = 0.0;
+		float k = 0.0;
+		for (int j = 0; j < 15; j++) {
+			if (j + 1 >= n) break;
+			vec4 a = ferry_pts[f * 16 + j];
+			vec4 b = ferry_pts[f * 16 + j + 1];
+			vec2 s = b.xy - a.xy;
+			float t = clamp(dot(p - a.xy, s) / max(dot(s, s), 0.01), 0.0, 1.0);
+			vec2 dv = p - a.xy - s * t;
+			float d = dot(dv, dv);
+			if (d < bd) {
+				bd = d;
+				age = mix(a.z, b.z, t);
+				k = mix(a.w, b.w, t);
+			}
+		}
+		float dist = sqrt(bd);
+		float off = 5.4 * (1.0 - exp(-age * 1.5)) + 2.1 * age;
+		float u = (dist - off) / (1.2 + 0.13 * age);
+		float tail = 1.0 - smoothstep(0.7, 1.0, age / 23.0);
+		float up = k * smoothstep(0.1, 1.4, age) * tail;
+		res.x += 0.85 * up * exp(-age / 9.0) * exp(-0.5 * u * u);
+		// écume : crête des deux vagues, puis remous des hélices derrière le tableau
+		float ua = (dist - off) / (0.9 + 0.09 * age);
+		float arm = exp(-ua * ua) * exp(-age / 7.0) * 1.35;
+		float wc = 3.0 + 0.22 * age;
+		float churn = exp(-dist * dist / (wc * wc)) * smoothstep(3.5, 5.0, age) * exp(-(age - 5.0) / 11.0);
+		float veil = (1.0 - smoothstep(off * 0.6, off, dist)) * 0.16 * smoothstep(1.0, 5.0, age);
+		res.y = max(res.y, max(max(arm, churn), veil) * up);
+	}
+	return res;
+}
+
 // Sillage au planing (d'après photos) : l'eau blanche naît sous les pieds, côté rail sous le
 // vent, et jaillit en gerbe déchiquetée derrière la poupe ; deux traînées étroites,
 // irrégulières et fragmentées, qui s'écartent lentement et se dissipent vite en mousse
@@ -731,6 +776,9 @@ void vertex() {
 	v_crest = crest;
 	v_height = disp.y;
 	v_dist = dist;
+	float fh = ferry_wake(p).x;
+	VERTEX.y += fh;
+	v_height += fh;
 }
 
 void fragment() {
@@ -1015,6 +1063,12 @@ void fragment() {
 	}
 	ai_far *= ai_fk;
 	wk.y = max(wk.y, ai_far);
+	// vagues d'étrave des ferries
+	vec2 fwk = ferry_wake(p);
+	if (fwk.x > 0.001) {
+		float e = 0.25;
+		grad += vec2(ferry_wake(p + vec2(e, 0.0)).x - fwk.x, ferry_wake(p + vec2(0.0, e)).x - fwk.x) / e;
+	}
 	// petits remous autour de la planche : l'eau bouge un peu sous et autour du rider
 	vec2 bdl = pw - board_fx.xy;
 	float br2 = dot(bdl, bdl);
@@ -1412,6 +1466,8 @@ void fragment() {
 		}
 		// au loin le détail se perd : densité moyenne, encore modulée par les grandes taches
 		foam = mix(foam, foam_cov * (0.22 + 0.4 * blob), smoothstep(220.0, 1100.0, v_dist));
+		// ferries : eau blanche trouée par la dentelle, visible de loin
+		foam = max(foam, smoothstep(0.1, 0.7, fwk.y * (0.55 + 0.9 * (blob - 0.25)) + fwk.y * 0.35 * lace) * 0.92);
 		// traînées des IA : restent blanches de loin (la moyenne ci-dessus les rendait grises)
 		foam = max(foam, clamp(ai_far, 0.0, 1.0) * 0.85);
 		// barre du récif (Hookoka) : blanc franc même de loin, la dentelle seule y paraît grise

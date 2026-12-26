@@ -1592,6 +1592,10 @@ const D := {
 	"Dauphins : modèle introuvable": "Dolphins: model not found",
 	"Lancer les dauphins": "Start dolphins",
 	"Arrêter les dauphins": "Stop dolphins",
+	# ferries (25 déc.)
+	"Percuté par un ferry !": "Hit by a ferry!",
+	"Ferry devant": "Ferry ahead",
+	"Pas de place pour un ferry ici": "No room for a ferry here",
 	"PLANING": "PLANING",
 	"1er": "1st",
 	"Abattre": "Bear away",
