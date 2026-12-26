@@ -87,16 +87,37 @@ func _manche(b, nom: String, taille: Vector2i, l: Vector2, dist: float, kind: St
 	nat.main = b.main
 	nat._rng.seed = int(o.get("graine", 4))
 	nat.call("_" + kind, c)
-	nat.groups = [{"kind": kind, "c": c, "r": 10.0}]
+	nat.groups = [{"kind": kind, "c": c, "r": nat.RADIUS[kind]}]
+	# le jeu tourne en Free Ride pendant la photo : il doit y trouver les tas de la manche
+	var sg = b.main.sargasses
+	var zones: Image = sg.zones
+	sg.zones = sg._race
+	sg.use(sg.zones)
 	b.main.rock_surf.set_extra(nat._foam)
 	nat.update(0.0)
-	b.hook = func() -> void: nat.update(b.dt)
+	b.hook = func() -> void:
+		nat.update(b.dt)
+		sg.float_tufts(b.dt)
 	b.cadre(a[0], ang, float(o.get("d", 15.0)), float(o.get("up", 2.2)), float(o.get("ox", -0.3)), float(o.get("oy", 0.0)), float(o.get("fov", 40.0)))
 	_dof(b, float(o.get("net", 45.0)), 90.0, 0.03)
 	await b.sim(71)
 	await b.sim(24, true)
 	await b.shoot(nom)
 	nat.clear()
+	sg.zones = zones
+
+## Sargasses du Free Ride (assets/bretagne/sargasses.png) : passage à travers les tas d'un recoin fermé.
+func sargasses(b, nom := "sargasses", p := Vector2(-655.0, 735.0), cap := S, o := {}) -> void:
+	b.size = MODE
+	b.scene("windsurf", 18.0, 0.6, 0.15, 15.0, -1.0, {"sol": Vector2(-0.8, 0.6)})
+	var a := _pack(b, p, cap, 11.0, _race_gear(), _rank(165.0, cap, []))
+	var sg = b.main.sargasses
+	sg.use(sg.zones)
+	b.hook = func() -> void: sg.float_tufts(b.dt)
+	b.cadre(a[0], float(o.get("ang", 165.0)), float(o.get("d", 15.0)), float(o.get("up", 4.0)), -0.35, 0.0, 45.0)
+	await b.sim(71)
+	await b.sim(24, true)
+	await b.shoot(nom)
 
 func tournament(b) -> void:
 	await _manche(b, "tournament", MODE, Vector2(571.2, -892.0), 190.0, "aiguilles",

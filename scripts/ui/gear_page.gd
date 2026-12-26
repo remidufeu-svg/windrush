@@ -17,7 +17,6 @@ const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const ShopData := preload("res://scripts/core/shop.gd")
-const Keybinds := preload("res://scripts/core/keybinds.gd")
 const JIBE_TUNE := "res://scripts/player/jibe_tune.gd"
 
 const SailSizes := preload("res://scripts/core/sail_sizes.gd")
@@ -32,13 +31,6 @@ const WING_FOIL := [0.0, 1100.0, 1500.0, 1900.0, 2400.0]
 const BOARD_LABELS := {"slalom": "SLALOM", "bernard": "BERNARD", "rocket": "FREERIDE", "wave": "WAVE", "foil": "SKYFISH"}
 const SAIL_LABELS := {"slalom": "FREERIDE", "race": "RACE CAM", "rafale": "SLALOM CAM", "foil": "FOIL RACE", "wave": "WAVE"}
 const BOOM_LABELS := {"alu": "ALU", "carbon": "CARBONE", "pro": "PRO"}
-const BOARD_HINTS := {
-	"slalom": "Slalom : la plus rapide, nez qui vole, décolle facilement du clapot. Large en virage et nerveuse.",
-	"bernard": "Bernard : slalom de course, la plus rapide de toutes. Encore plus nerveuse et large en virage que la slalom.",
-	"rocket": "Freeride : colle à l'eau, déjauge tôt, stable et tolérante. Moins rapide qu'une slalom.",
-	"wave": "Vague : courte et vive, tourne serré, saute haut et file sur la face des vagues. Lente en ligne droite.",
-	"foil": "Foil : vole au-dessus de l'eau dès 8 à 10 nœuds de vitesse, très rapide et silencieuse. Technique : {saut} cabre, il faut doser la hauteur.",
-}
 
 ## Onglets par sport : [id, titre, pièce cadrée]
 const PARTS := {
@@ -71,7 +63,8 @@ const SPOTS := {
 const LEFT_X := 72.0
 const LEFT_W := 456.0
 const RIGHT_X := 64.0
-const FOOT_Y := 52.0          # bouton NAVIGUER : écart au bas de l'écran, puis hauteur
+const TOP_Y := BackArrow.POS.y   # les deux colonnes vont de la flèche de retour...
+const FOOT_Y := TOP_Y            # ... au bas du bouton NAVIGUER, à la même distance des bords de l'écran
 const FOOT_H := 82.0
 const ADVICE_FINS := 500      # prix du réglage conseillé : dix chutes, ou plus de trois figures simples
 const RIGHT_W := 456.0
@@ -266,12 +259,10 @@ func _build_spots() -> void:
 func _build_left() -> void:
 	var lc := _vbox(8)
 	lc.position = Vector2(_p(LEFT_X), _p(158))
-	lc.size = Vector2(_p(LEFT_W), 0)
+	lc.size = Vector2(_p(LEFT_W), size.y - _p(158 + FOOT_Y))
 	lc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(lc)
-	_ctx = _label("", "CapsLabel", 22)
-	_ctx.add_theme_font_override("font", UITheme.font_caps(roundi(_p(2))))
-	_ctx.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0))
+	_ctx = _label("", "HeaderLabel")   # police et couleur des titres (remi 26 déc.)
 	var bk := BackArrow.new()
 	bk.sc = _s
 	bk.position = BackArrow.POS * _s   # même place que sur les autres pages
@@ -301,6 +292,7 @@ func _build_left() -> void:
 		_tabs[id] = t
 		var v := _vbox(8)
 		v.visible = false
+		v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		lc.add_child(v)
 		_panels[id] = v
 		match id:
@@ -328,14 +320,16 @@ func _build_left() -> void:
 				_add_sizes(v, "wing_foil_cm2", "Aile avant du foil", WING_FOIL, 130)
 			"fine":
 				_build_fine(v)
-		if id != "fine":
+		if id == "w_board":
+			_add_shop_button(v)
+		elif id not in ["fine", "board"]:
 			var h := _label("", "DimLabel", 17)
 			h.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			h.custom_minimum_size = Vector2(_p(LEFT_W), 0)
 			h.add_theme_color_override("font_color", Color(1, 1, 1, 0.82))
 			v.add_child(h)
 			_hints[id] = h
-			if id in ["fin", "foil", "wing", "w_board", "w_foil"]:
+			if id in ["fin", "foil", "wing", "w_foil"]:
 				_add_shop_button(v)
 
 
@@ -347,7 +341,7 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 	grid.add_theme_constant_override("v_separation", roundi(_p(8)))
 	v.add_child(grid)
 	var cw := (_p(LEFT_W) - 2.0 * roundi(_p(8))) / 3.0
-	var ch := _p(184 if kind == "board" else 166)
+	var ch := _p({"board": 184, "sail": 210}.get(kind, 166))
 	for m in ShopData.owned_models(key):
 		var mdl := str(m)
 		if kind == "board" and (mdl == "wingfoil" or (mdl == "foil") != (sport == "windfoil")):
@@ -393,11 +387,17 @@ func _add_sizes(v: VBoxContainer, key: String, title: String, values: Array = []
 	sp.sc = _s
 	sp.title = title
 	sp.decimals = key == "sail_m2"
+	if key in ["board_l", "wing_board_l"]:   # volumes : « 100 L » sous chaque planche, rien d'autre (remi 26 déc.)
+		sp.headline = false
+		sp.unit = " L"
 	sp.custom_minimum_size = Vector2(0, _p(h + 62.0))
 	for x in values:
 		if ShopData.size_owned(key, float(x)):
 			sp.values.append(float(x))
 	sp.picked.connect(func(x: float) -> void: UITheme.sset(key, x))
+	var models: Dictionary = _cards.get({"board_l": "board", "sail_m2": "sail"}.get(key, ""), {})
+	if models.size() >= 3:   # deux rangées de cartes
+		sp.size_flags_vertical = Control.SIZE_EXPAND_FILL   # la colonne finit au même niveau que NAVIGUER
 	v.add_child(sp)
 	_sizes[key] = sp
 
@@ -475,9 +475,9 @@ func _build_right() -> void:
 	rc.anchor_right = 1.0
 	rc.offset_left = -_p(RIGHT_X + RIGHT_W)
 	rc.offset_right = -_p(RIGHT_X)
-	# du haut des onglets jusqu'au bouton NAVIGUER : la fiche prend la hauteur qui reste
+	# de la flèche de retour jusqu'au bouton NAVIGUER : la fiche prend la hauteur qui reste
 	rc.anchor_bottom = 1.0
-	rc.offset_top = _p(158)
+	rc.offset_top = _p(TOP_Y)
 	rc.offset_bottom = -_p(FOOT_Y + FOOT_H + 12)
 	rc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(rc)
@@ -653,10 +653,21 @@ func _apply_advice() -> void:
 
 # --- Synchronisation ----------------------------------------------------------------------
 
+## « RACE / DOWNWIND SLALOM / PORT GWEN », réduit pour ne pas dépasser la colonne de gauche.
+func _sync_title() -> void:
+	var parts: Array = []
+	for t in context_title.split("·", false):
+		parts.append(tr(t.strip_edges()))
+	_ctx.text = " / ".join(parts)
+	var w := _p(LEFT_X + LEFT_W - BackArrow.TITLE_X)
+	var fs := UITheme.px(BackArrow.TITLE_PX, _s)
+	_ctx.add_theme_font_size_override("font_size", Widgets.Art.fit(_ctx.get_theme_font("font"), _ctx.text, fs, w))
+
+
 func sync() -> void:
 	var bm := str(UITheme.sget("board_model", "slalom"))
 	var sm := str(UITheme.sget("sail_model", "slalom"))
-	_ctx.text = context_title
+	_sync_title()
 	for m in _cards.board:
 		var c: Widgets.ModelCard = _cards.board[m]
 		c.selected = m == bm
@@ -679,9 +690,7 @@ func sync() -> void:
 			"board_l":
 				sp.values = (Gear.BOARD_VOLUMES.get(bm, []) as Array).duplicate()
 				cur = Gear.snap_volume(bm, cur)
-				var bs := Gear.board_specs(bm, cur)
 				sp.value_text = "%d L" % roundi(cur)
-				sp.detail = "%d × %d cm" % [int(bs.length_cm), int(bs.width_cm)]
 			"sail_m2":
 				cur = _sail()
 				sp.locked = sail_lock > 0.0
@@ -706,7 +715,7 @@ func sync() -> void:
 		var x := float(UITheme.sget(key, 0.5))
 		(_sliders[key] as Widgets.Tuner).show_value(x, _fine_value(key, x), _fine_hint(key, x))
 	_sync_tabs(bm, sm)
-	_sync_hints(bm)
+	_sync_hints()
 	if _advice != null:
 		var fin_ok := sport != "windsurf" or absf(float(UITheme.sget("fin_cm", 44.0)) - _advised_owned_fin(_sail() if sail_lock > 0.0 else adv)) < 0.5
 		var ok := fin_ok and (sail_lock > 0.0 or absf(_sail() - adv) < 0.05)
@@ -832,8 +841,7 @@ func _set_hint(id: String, t: String) -> void:
 		(_hints[id] as Label).text = t
 
 
-func _sync_hints(bm: String) -> void:
-	_set_hint("board", Keybinds.subst(tr(str(BOARD_HINTS.get(bm, "")))))
+func _sync_hints() -> void:
 	var a := _sail()
 	if a <= 6.0:
 		_set_hint("sail", "Petite voile : maniable et facile à tenir dans la brise, mais il faut du vent pour planer.")
@@ -864,7 +872,6 @@ func _sync_hints(bm: String) -> void:
 	else:
 		_set_hint("foil", "Petite aile de vitesse : décollage tardif, très rapide et nerveuse, pour la brise.")
 	_set_hint("wing", "AUTO : la wing se choisit seule selon le vent (grande dans le petit temps, petite dans la brise).")
-	_set_hint("w_board", "Petit volume : plus vif et plus rapide. Grand volume : décolle tôt et pardonne.")
 	_set_hint("w_foil", "Grande aile : décolle tôt, stable mais lente. Petite aile : plus rapide, demande du vent.")
 
 

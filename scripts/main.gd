@@ -17,6 +17,7 @@ var props: Props
 var zodiacs: ZodiacFleet   # zodiacs_a : zodiacs qui planent (menu debug + patrouilles)
 var reefs: Array = Terrain.reefs()   # Vector4(x, z, rayon, profondeur du plateau) ; vide sur Dakala
 var ocean: Ocean
+var sargasses: Node3D     # amas d'algues flottantes (scripts/world/sargassum.gd)
 var sky: SkyEnv
 var hud: Hud
 var menu: GameMenu
@@ -40,6 +41,9 @@ var dolphins: Node3D
 ## Ferries qui tournent entre les lieux de la Bretagne (25 déc.) : voir scripts/world/ferry_fleet.gd
 const FerryFleetScript := preload("res://scripts/world/ferry_fleet.gd")
 var ferries: Node3D
+## Ombres des planchistes, phares, bouées et bateaux sur la mer : voir scripts/world/sea_shadows.gd
+const SeaShadows := preload("res://scripts/world/sea_shadows.gd")
+var sea_shadows: SeaShadows
 var tune: Control   # mode réglage caméra / personnage (F4), scripts/player/tune_mode.gd
 var _tune_from_pause := false
 const CineStudioScript := preload("res://scripts/player/cine_studio.gd")
@@ -429,6 +433,9 @@ func _build() -> void:
 	race = Race.new()
 	add_child(race)
 	race.setup(self)
+	sargasses = load("res://scripts/world/sargassum.gd").new()
+	add_child(sargasses)
+	sargasses.setup(self)
 	race.message.connect(_on_notify)
 	race.sound.connect(_on_sound)
 	challenge = StormChallenge.new()
@@ -2689,6 +2696,7 @@ func _process(delta: float) -> void:
 			crowd.tick(dt)
 			PerfLog.e("crowd")
 			netgame.frame(dt)
+			sargasses.update(dt)
 			if mode == "race":
 				race.update(dt, player.pos)
 				if race.phase == "finished":
@@ -2736,6 +2744,9 @@ func _process(delta: float) -> void:
 	PerfLog.b()
 	ocean.tick(camera.global_position, time_s, -sun)
 	ocean.update_rig_reflect(player, sky)
+	if sea_shadows == null:
+		sea_shadows = SeaShadows.new(self)
+	sea_shadows.tick(delta, camera.global_position)
 	if rock_surf:
 		rock_surf.tick(camera.global_position, time_s, delta)
 	if dolphins:

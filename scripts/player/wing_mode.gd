@@ -461,6 +461,13 @@ func _step(dt: float) -> void:
 	_height_step(dt, t)
 	w.max_speed = maxf(w.max_speed, w.vh.length())
 	_bottom_check(dt)
+	# rochers, pontons, bateaux, éoliennes : mêmes chocs et même mort qu'en windsurf (avant, la wing
+	# passait à travers)
+	if w.state != Windsurfer.S.FALL:
+		w.rock_hit_start(false)
+	w._rock_cd -= dt
+	w._obstacles(w.vh.length())
+	w._wind_farm_check()
 	w._coast_watch(dt)
 
 ## Écoute : même vitesse, mêmes réflexes et même jibe qu'en windfoil.
@@ -563,7 +570,8 @@ func _bottom_check(dt: float) -> void:
 		return
 	if fly:
 		if w.vf > BOTTOM_V:
-			_crash("", "Le foil a touché le fond")
+			if not w._lethal(w.vf, "Le foil a touché le fond"):
+				_crash("", "Le foil a touché le fond")
 		else:
 			w._foil_ground(false)
 			fly = false
@@ -594,6 +602,11 @@ func _side_check() -> void:
 	flag = 1.0
 
 func _crash(kind: String, msg: String) -> void:
+	fall_start()
+	w._fall(kind, msg)
+
+## Début de toute chute, choc contre un obstacle compris : figure, vol et élan remis à zéro.
+func fall_start() -> void:
 	if fig != "":
 		_fig_end(false)
 	toe = false
@@ -605,7 +618,6 @@ func _crash(kind: String, msg: String) -> void:
 	w.foil_fly = 0.0
 	w.foil_up = 0.0
 	_wf_on = false
-	w._fall(kind, msg)
 
 ## Wing lâchée : elle garde la vitesse du rider, le vent la prend, puis elle se pose sur l'eau, retenue par le leash.
 const LEASH := 2.4
@@ -1318,6 +1330,14 @@ func _visuals(dt: float) -> void:
 func _sea_y(p: Vector3) -> float:
 	var d := w.basis * p
 	return w.water_h - w.pos.y + w._last_ws.y * d.x + w._last_ws.z * d.z
+
+## Wing réduite à un triangle (deux oreilles, bord de fuite) pour son ombre sur l'eau.
+func shadow_tri() -> PackedVector3Array:
+	if wing == null or not wing.is_visible_in_tree():
+		return PackedVector3Array([w.pos, w.pos, w.pos])
+	var x := wing.global_transform
+	var k := sqrt(m2 / 5.0)
+	return PackedVector3Array([x * (Vector3(-1.7, 0.44, 0.6) * k), x * (Vector3(1.7, 0.44, 0.6) * k), x * (Vector3(0.0, 0.1, 2.0) * k)])
 
 func _half_span() -> float:
 	return 0.5 * sqrt(Gear.WFOIL_AR * foil_s)
