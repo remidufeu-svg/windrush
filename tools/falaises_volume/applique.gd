@@ -202,6 +202,10 @@ func _vec3(o: PackedByteArray) -> PackedVector3Array:
 
 # ================================================================== végétation et rochers
 
+## Bande sans arbres autour de la base sous-marine (m).
+const BASE := Vector2(-1122.0, 512.0)
+const DEGAGE := {"pins": 45.0, "feuillus": 45.0, "masses": 22.0}
+
 func decor(nom: String) -> void:
 	var r: Node = load(DIR + nom + ".scn").instantiate()
 	var modeles := {}
@@ -220,7 +224,9 @@ func decor(nom: String) -> void:
 			var reste := true
 			if zone[k] > 0:
 				var dh := lit(h1, t.origin.x, t.origin.z) - lit(h0, t.origin.x, t.origin.z)
-				if ile[k] > 0 or absf(dh) > 0.02 and (h1[k] < 0.3 or vide[k] < 4.0):
+				# rien de haut contre la base : le béton reste dégagé
+				var pb := (Vector2(t.origin.x, t.origin.z) - BASE).abs() - Vector2(41.5, 52.0)
+				if ile[k] > 0 or maxf(pb.x, pb.y) < DEGAGE.get(nom, 0.0) or absf(dh) > 0.02 and (h1[k] < 0.3 or vide[k] < 4.0):
 					reste = false
 					change = true
 					ote += 1

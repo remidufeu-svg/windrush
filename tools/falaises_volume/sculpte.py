@@ -18,8 +18,8 @@ X0, Z0, PAS, LARG, HAUT = -1982.2, -1234.2, 3.4, 1167, 727
 YB, YH = -9.0, 27.0                       # hauteurs du volume
 # --- base sous-marine : mêmes valeurs que POS dans base_sous_marine.gd, cap 0
 BASE = (-1122.0, 512.0)
-DEMI_X, DEMI_Z, FOND_BASE = 41.5, 40.0, -4.6
-TROU = (10.0, 6.0)                        # trou de bombe du toit (repère de la base)
+DEMI_X, DEMI_Z, FOND_BASE = 41.5, 52.0, -4.6
+SAILLIE = 14.0                            # longueur de béton qui dépasse de la falaise, à chaque bout
 # --- île de la Grotte : cœurs (x, z, rayon), hauteur de la prairie d'ouest en est
 ILE = [(1448, -128, 38), (1492, -141, 50), (1551, -151, 56), (1611, -156, 57), (1652, -153, 46)]
 PLAGE = (1464.0, -82.0)
@@ -278,7 +278,7 @@ def baie(x, z):
     u, v = x - BASE[0], z - BASE[1]
     n = 5.0 * bruit(x.shape, 20, 51) + 2.5 * bruit(x.shape, 9, 52)
     bloc = np.maximum(np.abs(u) - DEMI_X + 0.9, np.abs(v) - DEMI_Z)
-    a = np.abs(v) - DEMI_Z                                                 # avancée devant la façade
+    a = np.abs(v) - DEMI_Z + SAILLIE                                       # avancée devant la falaise
     large = 45.0 + 0.55 * np.clip(a, 0, 60) + 0.012 * np.clip(a, 0, 60) ** 2
     cr = np.maximum(np.abs(u) - large + n * pas(0, 14, a), -a)
     return np.minimum(bloc, cr), a, u
@@ -288,21 +288,16 @@ def cap_base(h):
     x, z, y, forme, b = roche(BOITE_B, 300)
     d, a, u = baie(x, z)
     sol = lit(h, x, z)
-    # la lande remonte jusqu'au toit de la base et l'avale
-    pres = np.hypot(np.maximum(np.abs(u) - DEMI_X, 0), np.maximum(a + 9.0, 0))
-    k = (1.0 - pas(0.0, 46.0, pres))
-    cible = 17.3 + 0.9 * bruit(x.shape, 24, 60)
-    haut = np.where(sol > 0.3, np.maximum(sol, sol + (cible - sol) * k), sol)
-    haut = nd.gaussian_filter(haut, 2.0)
+    # la dune s'abaisse vers la base : le béton (24 m, 31 m avec les tours) domine la falaise
+    pres = np.hypot(np.maximum(np.abs(u) - DEMI_X, 0), np.maximum(a, 0))
+    cible = 8.0 + 1.6 * bruit(x.shape, 24, 60) + 0.8 * bruit(x.shape, 9, 62) + 0.0032 * pres ** 2
+    haut = np.where(sol > 0.3, doux_min(sol, cible, 3.0), sol)
+    haut = np.where((sol > 0.3) & (pres < 30.0), np.maximum(haut, 5.5 * (1.0 - pas(0.0, 30.0, pres))), haut)
+    haut = nd.gaussian_filter(haut, 1.5)
     r = 1.0 * pas(0, 6, a)                                                  # ni bruit ni ressaut contre le béton
     p = d[None] + r * (2.4 * b((9, 12, 12), 11) + 2.0 * b((3.2, 24, 24), 10) + 1.2 * b(5, 12) + 0.5 * b(2.6, 13))
     p = p + r * np.clip(3.0 - y, 0, 12) * 0.9
     dens = doux_min(p * 0.8, haut[None] - y, 2.0)
-    # terre et herbe sur le toit, bords rongés, le trou de bombe et les façades restent à nu
-    toit = np.minimum(DEMI_Z - np.abs(z - BASE[1]) - 9.0 + 7.0 * bruit(x.shape, 14, 61), np.hypot(u - TROU[0], z - BASE[1] - TROU[1]) - 9.0)
-    toit = np.minimum(toit, DEMI_X + 3.0 - np.abs(u))
-    dalle = np.minimum(np.minimum(y - 15.4, 17.3 + 1.9 * pas(0, 8, toit)[None] + 0.5 * bruit(x.shape, 9, 62)[None] - y), toit[None] * 0.7)
-    dens = np.maximum(dens, dalle)
     return x, z, dens, haut, d, sol
 
 
@@ -346,7 +341,7 @@ def main():
     # --- base
     x, z, dens, haut, d, s0 = cap_base(h)
     D, sol, mer = colonnes(dens, haut)
-    refait = (d < 20.0) & (s0 > -3.5)
+    refait = ((d < 20.0) | (np.abs(haut - s0) > 0.25)) & (s0 > -3.5)
     maille(dens, x, z, D, haut, dos, "base", refait)
     nd.binary_erosion(refait, iterations=2).astype("u1").tofile(os.path.join(dos, "coupe.bin"))   # anciennes parois à ôter
     zb = (X >= BOITE_B[0]) & (X <= BOITE_B[1]) & (Z >= BOITE_B[2]) & (Z <= BOITE_B[3])
@@ -398,7 +393,7 @@ def main():
     dep[..., 3] = np.where(ch, an[:364, :584], dep[..., 3])
     # pas de vagues de bord dans la base ni dans le tunnel : eau d'abri
     xc, zc = X[::2, ::2][:364, :584], Z[::2, ::2][:364, :584]
-    abri = 1.0 - pas(0.0, 40.0, np.maximum(np.abs(xc - BASE[0]) - 44, np.abs(zc - BASE[1]) - 60))
+    abri = 1.0 - pas(0.0, 40.0, np.maximum(np.abs(xc - BASE[0]) - 44, np.abs(zc - BASE[1]) - 72))
     abri = np.maximum(abri, 1.0 - pas(14.0, 26.0, ligne(xc, zc, [p for p in GROTTE[1:-1]])[0]))
     dep[..., 2] *= 1.0 - abri
     dep.astype("<f4").tofile(os.path.join(dos, "depth1.bin"))
