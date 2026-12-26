@@ -1946,6 +1946,12 @@ const D := {
 	"Notification": "Notification",
 	"Erreur": "Error",
 	"Musique des menus": "Menu music",
+	# radio en navigation (26 déc.)
+	"Radio en navigation": "Radio while sailing",
+	"Radio, musique suivante": "Radio, next song",
+	"Radio, musique précédente": "Radio, previous song",
+	"Musique du mode": "Mode music",
+	"Radio coupée": "Radio off",
 	"Musique des courses": "Race music",
 	"Musique Vague et Freestyle": "Wave and Freestyle music",
 	"Musique Storm Challenge": "Storm Challenge music",
