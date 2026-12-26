@@ -489,7 +489,6 @@ func _build() -> void:
 	setup_panel.back.connect(_setup_back)
 	setup_panel.shop.connect(_setup_to_shop)
 	setup_panel.customize.connect(_setup_to_custom)
-	setup_panel.studio.connect(_open_photo_studio)
 	debug_menu = DebugMenu.new()
 	debug_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(debug_menu)
@@ -1659,22 +1658,6 @@ func _setup_to_custom(tab: int, title: String) -> void:
 	ScreenTransition.run(func() -> void:
 		_setup_back_now()
 		menu._open_custom_space(tab, title))
-
-## STUDIO PHOTO (remi 20 déc.) : par dessus CUSTOM, le panneau est remis en place à la fermeture.
-var _studio_photo: Control
-
-func _open_photo_studio() -> void:
-	if _studio_photo == null:
-		_studio_photo = preload("res://scripts/ui/photo_studio.gd").new()
-		_studio_photo.set_anchors_preset(Control.PRESET_FULL_RECT)
-		_ui_layer.add_child(_studio_photo)
-		_studio_photo.call("build", UITheme.ui_scale(_studio_photo))
-		_studio_photo.connect("closed", func() -> void:
-			setup_panel.visible = true
-			if home != null:
-				home.call("set_actors_visible", true))
-	setup_panel.visible = false
-	_studio_photo.call("open")
 
 func _setup_back() -> void:
 	ScreenTransition.run(_setup_back_now)

@@ -33,7 +33,7 @@ const RecordsPage := preload("res://scripts/ui/records_page.gd")
 const HomeScreen := preload("res://scripts/ui/home_screen.gd")
 
 ## SPORT = page SOLO (mode, course et sport), NET = page MULTIJOUEUR.
-enum Page { NONE, MAIN, PAUSE, SETTINGS, RACES, FREE, RECORDS, TUTO, MAPS, WEIGHT, CUSTOM, SPORT, SHOP, NET }
+enum Page { NONE, MAIN, PAUSE, SETTINGS, RACES, FREE, RECORDS, TUTO, WEIGHT, CUSTOM, SPORT, SHOP, NET }
 ## Page SOLO (scripts/ui/solo_page.gd), aussi pour l'écran partagé
 const SoloPage := preload("res://scripts/ui/solo_page.gd")
 ## Page MULTIJOUEUR (maps, lobbies, serveurs, écran partagé) : scripts/ui/net_page.gd
@@ -77,10 +77,8 @@ var _pause_box: Control
 var _settings_box: Control
 var _controls_box: Control
 var _sport_box: Control      # page SOLO (solo_page.gd)
-var _maps_box: Control
 var _shop_box: Control     # page SURF SHOP (surf_shop.gd)
 var _custom_box: Control   # personnalisation d'un objet de CUSTOM (custom_page.gd)
-var _map_cards: Array = []
 var _races_box: Control
 var _free_box: Control
 var _tuto_box: Control
@@ -105,7 +103,7 @@ const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 ## Pages qui prennent ce fond (SHOP le dessine lui-même, CUSTOM attend l'image de remi).
-const SETUP_BG_PAGES := [Page.SETTINGS, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS, Page.WEIGHT, Page.SPORT, Page.NET]
+const SETUP_BG_PAGES := [Page.SETTINGS, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.WEIGHT, Page.SPORT, Page.NET]
 var _setup_bg: Control
 var _home_blue: TextureRect
 var _chart_bg: TextureRect
@@ -245,7 +243,6 @@ func _build(step: Callable = Callable()) -> void:
 	if step.is_valid():
 		await step.call(0.95, "Sports et courses")
 	_free_box = _make_free()
-	_maps_box = _make_maps()
 	_tuto_box = _make_tuto()
 	_weight_box = _make_weight()
 	_records_box = RecordsPage.new()
@@ -294,7 +291,7 @@ func _build(step: Callable = Callable()) -> void:
 		_chart_bg.texture = load(CHART_TEX)
 	_chart_bg.visible = false
 	add_child(_chart_bg)
-	for b in [_main_box, _pause_box, _settings_box, _controls_box, _sport_box, _races_box, _free_box, _records_box, _pause_daily, _tuto_box, _maps_box, _weight_box, _custom_box, _shop_box, _net_box]:
+	for b in [_main_box, _pause_box, _settings_box, _controls_box, _sport_box, _races_box, _free_box, _records_box, _pause_daily, _tuto_box, _weight_box, _custom_box, _shop_box, _net_box]:
 		add_child(b)
 		b.visible = false
 	_records_box.build(_s)
@@ -394,20 +391,20 @@ const MODE_TEXT := {
 }
 const SPORT_MODES := {
 	"windsurf": [
-		["races", "RACE", "Downwind Slalom, Figure 8 Slalom ou Speed en ligne droite, contre les autres planchistes.", "res://assets/ui/preview_race.jpg", "Bretagne"],
-		["free", "FREE", "Balade libre, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_free.jpg", "Bretagne"],
-		["disc:wave", "WAVES", "Manche de 5 min dans les vagues : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave.jpg", "Bretagne"],
-		["disc:tidebull", "TIDE BULL", "TIDE BULL CHALLENGE : 4 min de tempête dans la zone des bouées géantes, sauts, figures et BULL PASS.", "res://assets/ui/preview_tidebull.jpg", "Bretagne"],
+		["races", "RACE", "Downwind Slalom, Figure 8 Slalom ou Speed en ligne droite, contre les autres planchistes.", "res://assets/ui/preview_race.jpg", "Port Gwen"],
+		["free", "FREE", "Balade libre, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_free.jpg", "Port Gwen"],
+		["disc:wave", "WAVES", "Manche de 5 min dans les vagues : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave.jpg", "Port Gwen"],
+		["disc:tidebull", "TIDE BULL", "TIDE BULL CHALLENGE : 4 min de tempête dans la zone des bouées géantes, sauts, figures et BULL PASS.", "res://assets/ui/preview_tidebull.jpg", "Port Gwen"],
 	],
 	"windfoil": [
-		["races", "RACE", "Foil Race : longs bords au travers, plus serrés au vent, un jibe en vol à chaque bouée.", "res://assets/ui/preview_race_foil.jpg", "Bretagne"],
-		["free", "FREE", "Balade libre en windfoil, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_free_foil.jpg", "Bretagne"],
-		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en foil : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave_foil.jpg", "Bretagne"],
+		["races", "RACE", "Foil Race : longs bords au travers, plus serrés au vent, un jibe en vol à chaque bouée.", "res://assets/ui/preview_race_foil.jpg", "Port Gwen"],
+		["free", "FREE", "Balade libre en windfoil, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_free_foil.jpg", "Port Gwen"],
+		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en foil : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave_foil.jpg", "Port Gwen"],
 	],
 	"wingfoil": [
-		["races", "RACE", "Foil Race en wing, contre les planchistes en windfoil : longs bords et un jibe en vol à chaque bouée.", "res://assets/ui/preview_vide.jpg", "Bretagne"],
-		["free", "FREE", "Balade libre en wing, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_wing.jpg", "Bretagne"],
-		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en wing : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave_wing.jpg", "Bretagne"],
+		["races", "RACE", "Foil Race en wing, contre les planchistes en windfoil : longs bords et un jibe en vol à chaque bouée.", "res://assets/ui/preview_vide.jpg", "Port Gwen"],
+		["free", "FREE", "Balade libre en wing, sans chrono ni bouées. Choisissez la météo.", "res://assets/ui/preview_wing.jpg", "Port Gwen"],
+		["disc:wave", "WAVES", "Manche de 5 min dans les vagues, en wing : meilleures vagues, meilleur saut et meilleure figure.", "res://assets/ui/preview_wave_wing.jpg", "Port Gwen"],
 	],
 }
 ## Map imposée des modes sans choix de map.
@@ -818,53 +815,10 @@ func _open_solo() -> void:
 ## remi 16 déc. : Frénétrat (côte normande) retirée du jeu ; Hookoka et Dakala affichées mais
 ## verrouillées avec un cadenas (Terrain.LOCKED_MAPS, futures extensions) ; Port Gwen en premier.
 const MAPS := [
-	["bretagne", "BRETAGNE", "Quatre kilomètres et demi de côte : falaises et arches, fort en mer, cinq phares, épave, parc à huîtres, bancs de sable et parcours TIDE BULL.", "res://assets/ui/preview_bretagne.jpg"],
+	["bretagne", "PORT GWEN", "Quatre kilomètres et demi de côte : falaises et arches, fort en mer, cinq phares, épave, parc à huîtres, bancs de sable et parcours TIDE BULL.", "res://assets/ui/preview_bretagne.jpg"],
 ]
 
-func _open_maps() -> void:
-	_pick_map(Terrain.DEFAULT_MAP)
-
-## Choix de la map : une grande vignette par map. Changer de map recharge la scène (relief, mer, carte).
-func _make_maps() -> Control:
-	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := VBoxContainer.new()
-	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(BackArrow.MARGIN)
-	v.offset_right = -_p(BackArrow.MARGIN)
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", roundi(_p(8)))
-	root.add_child(v)
-	_page_head(root, "CHOISIR UNE MAP")
-	v.add_child(_spacer(8))
-	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
-	var ch := minf(_p(440), vp.y * 0.4)
-	var cw := minf(ch * 1.15, (vp.x - _p(2.0 * BackArrow.MARGIN) - _p(18) * (MAPS.size() - 1)) / float(MAPS.size()))
-	_map_cards.clear()
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", roundi(_p(18)))
-	v.add_child(row)
-	for m in MAPS:
-		var c := ModeCard.new()
-		c.title = m[1]
-		c.subtitle = ""   # remi 12 déc. : plus de texte « map actuelle »
-		c.detail = m[2]
-		if ResourceLoader.exists(m[3]):
-			c.preview = load(m[3])
-		c.custom_minimum_size = Vector2(cw, ch)
-		if Terrain.is_locked(str(m[0])):
-			# cadenas : visible mais pas choisissable (future extension)
-			c.locked = true
-			c.subtitle = "Prochaine extension"
-		else:
-			c.chosen.connect(_pick_map.bind(str(m[0])))
-		row.add_child(c)
-		_map_cards.append(c)
-	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
-	return root
-
-## FREE : map choisie -> choix de la météo (après rechargement si la map change).
+## FREE : la map (une seule, pas de page de choix, remi 26 déc.) -> choix de la météo (après rechargement si la map change).
 func _pick_map(id: String) -> void:
 	if not Terrain.is_playable(id):
 		return
@@ -1874,7 +1828,7 @@ func _show_now(p: int) -> void:
 		_race_refresh()
 	if p == Page.SPORT:
 		_sport_box.call("open")
-	var box: Control = {Page.MAIN: _main_box, Page.PAUSE: _pause_box, Page.SETTINGS: _settings_box, Page.TUTO: _tuto_box, Page.MAPS: _maps_box, Page.WEIGHT: _weight_box}.get(p, null)
+	var box: Control = {Page.MAIN: _main_box, Page.PAUSE: _pause_box, Page.SETTINGS: _settings_box, Page.TUTO: _tuto_box, Page.WEIGHT: _weight_box}.get(p, null)
 	if box != null:
 		ScreenTransition.stagger(box.get_children())
 
@@ -1891,7 +1845,6 @@ func _apply_page() -> void:
 	_sport_box.visible = _page == Page.SPORT
 	_races_box.visible = _page == Page.RACES
 	_free_box.visible = _page == Page.FREE
-	_maps_box.visible = _page == Page.MAPS
 	_tuto_box.visible = _page == Page.TUTO
 	_weight_box.visible = _page == Page.WEIGHT
 	_custom_box.visible = _page == Page.CUSTOM
@@ -1935,7 +1888,7 @@ func _apply_page() -> void:
 			first = _wind_slider   # gauche / droite règle le vent tout de suite
 		Page.RECORDS:
 			first = _records_box.first_button()
-		Page.SPORT, Page.MAPS:
+		Page.SPORT:
 			# aucune vignette sélectionnée par défaut : le focus part seulement au clavier
 			var fo := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
 			if fo != null:
@@ -2071,10 +2024,10 @@ func _input(e: InputEvent) -> void:
 	if not visible:
 		return
 	# pages de vignettes sans sélection par défaut : la première flèche sélectionne la première
-	if (_page == Page.SPORT or _page == Page.MAPS) and get_viewport().gui_get_focus_owner() == null:
+	if _page == Page.SPORT and get_viewport().gui_get_focus_owner() == null:
 		for a in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept"]:
 			if e.is_action_pressed(a):
-				var list: Array = _sport_box.call("cards") if _page == Page.SPORT else _map_cards
+				var list: Array = _sport_box.call("cards")
 				if not list.is_empty():
 					(list[0] as Control).grab_focus()
 					get_viewport().set_input_as_handled()
@@ -2082,7 +2035,7 @@ func _input(e: InputEvent) -> void:
 	var esc := e.is_action_pressed("ui_cancel") or (InputMap.has_action("pause") and e.is_action_pressed("pause"))
 	if not esc or e.is_echo():
 		return
-	if _page in [Page.SETTINGS, Page.SPORT, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.MAPS, Page.WEIGHT, Page.CUSTOM, Page.SHOP, Page.NET]:
+	if _page in [Page.SETTINGS, Page.SPORT, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.WEIGHT, Page.CUSTOM, Page.SHOP, Page.NET]:
 		UI_SFX.play("back")
 	if _page == Page.SETTINGS:
 		_close_settings()
@@ -2096,7 +2049,7 @@ func _input(e: InputEvent) -> void:
 	elif _page == Page.NET:
 		_net_box.call("back_step")
 		get_viewport().set_input_as_handled()
-	elif _page == Page.MAPS or _page == Page.RACES:
+	elif _page == Page.RACES:
 		_show(Page.SPORT)
 		get_viewport().set_input_as_handled()
 	elif _page == Page.SPORT:

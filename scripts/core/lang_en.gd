@@ -795,7 +795,7 @@ const D := {
 	"30 ANS": "AGE 30",
 	"40 ANS": "AGE 40",
 	# map Bretagne
-	"BRETAGNE": "BRITTANY", "Bretagne": "Brittany", "Départ": "Start", "Grande plage": "Long beach", "Port": "Harbour", "Île du Port": "Harbour island",
+	"Départ": "Start", "Grande plage": "Long beach", "Port": "Harbour", "Île du Port": "Harbour island",
 	"Au bord du sable": "Right off the sand", "À la sortie des quais": "Just outside the docks",
 	"Le récif": "The reef", "LE RÉCIF": "THE REEF", "Vagues au ras des rochers": "Waves right by the rocks",
 	"Au large": "Offshore", "AU LARGE": "OFFSHORE", "Grosse houle, près du phare carré": "Big swell by the lighthouse",
@@ -1647,7 +1647,6 @@ const D := {
 	"Facile": "Easy",
 	"Difficile": "Hard",
 	"ADVERSAIRES": "OPPONENTS",
-	"CHOISIR UNE MAP": "CHOOSE A MAP",
 	"Reprendre": "Resume",
 	"Mode photo": "Photo mode",
 	"Matériel": "Gear",
