@@ -9,7 +9,7 @@ var _dir := "shots_home_game"
 var _cam := ""
 var _travel := false
 var _went := false
-var _page := GameMenu.Page.MODES   # page visée par travel (custom = page CUSTOM)
+var _page := GameMenu.Page.SPORT   # page visée par travel (custom = page CUSTOM)
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():

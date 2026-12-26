@@ -1,8 +1,8 @@
 extends RefCounted
 ## Personnalisation du joueur (page CUSTOM de l'accueil), sauvegardée dans user://custom.cfg.
-## Sections : "sail" (voile, fil voiles) et "rider" (planchiste, fil rider).
+## Sections : "sail_<modèle>" (décor de chaque voile, voir SailDesign ; "sail" = ancien décor commun) et "rider" (planchiste, fil rider).
 ## Pas de class_name (cache global de l'éditeur) : const Custom = preload("res://scripts/core/custom.gd").
-##   Custom.get_v("sail", "main", "#0e5e66")   Custom.set_v("sail", "main", "#c8202a")
+##   Custom.get_v("sail_slalom", "main", "0e5e66")   Custom.set_v("sail_slalom", "main", "c8202a")
 ##   Custom.bus().changed.connect(func(section: String) -> void: ...)
 
 const PATH := "user://custom.cfg"

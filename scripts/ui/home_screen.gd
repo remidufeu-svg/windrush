@@ -30,7 +30,7 @@ var _sport_cards: Array = []   # [id, ModeCard]
 const HOME_V1 := false
 
 ## home_mosaic_a (22 déc., remi) : accueil en mosaïque penchée d'un bloc (SURF SHOP en grande tuile,
-## MY RACK, CUSTOM, RÉGLAGES, JOUER). false = accueil précédent (menu de gauche + JOUER).
+## CUSTOM, RÉGLAGES, JOUER). false = accueil précédent (menu de gauche + JOUER).
 const HOME_MOSAIC := true
 ## home_hero_a : rider + planche wave à gauche de la mosaïque (home_hero.gd). false = pas de rider.
 const HOME_HERO := true
@@ -68,7 +68,7 @@ func build(p_menu: Control, s: float) -> Control:
 	play.offset_left = -right - row_w
 	play.offset_bottom = -bottom
 	play.offset_top = -bottom - play_h
-	play.pressed.connect(Callable(menu, "_open_modes"))
+	play.pressed.connect(Callable(menu, "_open_solo"))
 	add_child(play)
 	# CONTINUER : relance la dernière session (sport, mode, map) ; caché tant qu'il n'y en a pas
 	cont = _PlayButton.new()
@@ -174,7 +174,7 @@ func build(p_menu: Control, s: float) -> Control:
 	col.offset_bottom = _p(4.0 * 70.0) * 0.5
 	col.add_theme_constant_override("separation", 0)
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for d in [["Surf Shop", "_open_shop"], ["My Rack", "_open_home_setup"], ["Custom", "_open_custom"], ["Réglages", "_open_settings"]]:
+	for d in [["Surf Shop", "_open_shop"], ["Custom", "_open_home_setup"], ["Réglages", "_open_settings"]]:
 		var it := _HomeItem.new()
 		it.sc = s
 		it.text = str(d[0]).to_upper()
@@ -323,8 +323,8 @@ const MOS_RIGHT := 150.0      # bord droit de la grille non penchée, depuis le 
 
 var _cont_link: Control
 
-## Grille 6 colonnes x 4 rangées : SURF SHOP (4 x 3), MY RACK / CUSTOM / RÉGLAGES (2 x 1 chacun
-## à droite), JOUER (6 x 1). Rider à gauche (home_hero, phase suivante).
+## Grille 6 colonnes x 4 rangées : SURF SHOP (4 x 3), CUSTOM (2 x 2) et RÉGLAGES (2 x 1)
+## à droite, SOLO (2 x 1) et MULTIJOUEUR (4 x 1). Rider à gauche (home_hero, phase suivante).
 func _build_mosaic(s: float) -> void:
 	# home_hero_a : le rider du CUSTOM debout à gauche, une main sur sa planche wave, idle animé
 	if HOME_BLUE:
@@ -356,13 +356,13 @@ func _build_mosaic(s: float) -> void:
 	var pad := MOS_H * 0.5 * MOS_SKEW
 	var defs := [
 		# [kind, titre, sous-titre, c0, c1, r0, r1, image]
-		["play", "Jouer", "", 0, 5, 3, 3, ""],
+		["play", "Solo", "", 0, 1, 3, 3, ""],
+		["play", "Multijoueur", "", 2, 5, 3, 3, ""],
 		["art", "Surf Shop", "Voiles, planches, foils, accessoires", 0, 3, 0, 2, "home_tile_shop"],
-		["art", "My Rack", "", 4, 5, 0, 0, "home_tile_rack"],
-		["art", "Custom", "", 4, 5, 1, 1, "home_tile_custom"],
+		["art", "Custom", "", 4, 5, 0, 1, "home_tile_custom"],
 		["settings", "Réglages", "", 4, 5, 2, 2, ""],
 	]
-	var calls := {"Jouer": "_open_modes", "Surf Shop": "_open_shop", "My Rack": "_open_home_setup", "Custom": "_open_custom", "Réglages": "_open_settings"}
+	var calls := {"Solo": "_open_solo", "Multijoueur": "_open_net", "Surf Shop": "_open_shop", "Custom": "_open_home_setup", "Réglages": "_open_settings"}
 	for d in defs:
 		var c0: int = d[3]
 		var c1: int = d[4]
@@ -396,8 +396,8 @@ func _build_mosaic(s: float) -> void:
 		t.offset_top = _p(y - MOS_H * 0.5)
 		t.offset_bottom = t.offset_top + _p(h)
 		t.pressed.connect(Callable(menu, str(calls[str(d[1])])))
-		add_child(t)   # JOUER en premier : il prend le focus à l'ouverture
-		if str(d[0]) == "play":
+		add_child(t)   # SOLO en premier : il prend le focus à l'ouverture
+		if str(d[1]) == "Solo":
 			play = t
 	# FINS en haut à droite
 	_fins = _FinsChip.new()
@@ -452,6 +452,7 @@ const LOGO_MARGIN := 80.0      # marge gauche commune au logo et aux liens du ba
 const LOGO_H := 190.0          # hauteur d'une ligne du logo en 16:9
 const LOGO_CLEAR := 70.0       # espace net entre le logo et le bord (penché) de la mosaïque
 const LINKS_GAP := 64.0        # espace entre le logo et les liens
+const LINKS_INK := 29.4        # du haut de la rangée de liens au bas visible des lettres (_TextButton)
 var _lg1: TextureRect
 var _lg2: TextureRect
 var _lg_box: Control
@@ -481,8 +482,8 @@ func _build_big_logo(_s2: float) -> void:
 	_layout_left()
 
 
-## Logo + liens du bas sur une grille commune : même marge gauche, logo centré en hauteur avec le bloc
-## tuiles + JOUER, liens juste sous le logo, logo jamais sous la mosaïque quelle que soit la largeur d'écran.
+## Logo + liens du bas sur une grille commune : même marge gauche, liens juste sous le logo, l'ensemble logo + liens
+## centré en hauteur avec le bloc tuiles + JOUER, logo jamais sous la mosaïque quelle que soit la largeur d'écran.
 func _layout_left() -> void:
 	if _lg_box == null or _lg1 == null or size.x <= 0.0 or _s <= 0.0:
 		return
@@ -498,10 +499,11 @@ func _layout_left() -> void:
 	var h2 := float(t2.get_height()) * k
 	var gap := _p(20.0) * (k * float(t2.get_height()) / _p(LOGO_H))
 	var tot := h1 + gap + h2
+	var top := -(tot + _p(LINKS_GAP + LINKS_INK)) * 0.5
 	_lg_box.offset_left = m
 	_lg_box.offset_right = m + maxf(w1, w2)
-	_lg_box.offset_top = -tot * 0.5
-	_lg_box.offset_bottom = tot * 0.5
+	_lg_box.offset_top = top
+	_lg_box.offset_bottom = top + tot
 	_lg1.position = Vector2.ZERO
 	_lg1.size = Vector2(w1, h1)
 	_lg2.position = Vector2(0.0, h1 + gap)
@@ -511,7 +513,7 @@ func _layout_left() -> void:
 		_links_row.anchor_bottom = 0.5
 		_links_row.offset_left = m
 		_links_row.offset_right = m + _p(760.0)
-		_links_row.offset_top = tot * 0.5 + _p(LINKS_GAP)
+		_links_row.offset_top = top + tot + _p(LINKS_GAP)
 		_links_row.offset_bottom = _links_row.offset_top + _p(44.0)
 
 
@@ -525,7 +527,10 @@ func _mosaic_refresh() -> void:
 ## droit. Genres : "art" (image plein cadre + titre), "settings" (aplat bleu + roue crantée),
 ## "play" (aplat bleu JOUER + chevron). Survol / focus : l'image s'éclaircit, un reflet traverse JOUER.
 class _MosaicTile extends Button:
+	const SAIL := preload("res://assets/ui/sports/windsurf.png")
 	const PREVIEW_EXTS := ["png", "jpg", "jpeg", "webp"]
+	## text_mid centre la ligne entière (jambages compris) : des capitales y tombent trop bas de 5 % du corps.
+	const CAPS_UP := 0.05
 	var sc := 1.0
 	var kind := "art"
 	var label := ""
@@ -606,17 +611,21 @@ class _MosaicTile extends Button:
 				var sh := PackedVector2Array([Vector2(x0 + band * 0.5, 0), Vector2(x0 + band * 1.5, 0), Vector2(x0 + band, h), Vector2(x0, h)])
 				for poly in Geometry2D.intersect_polygons(sh, pts):
 					draw_colored_polygon(poly, Color(1, 1, 1, 0.16 * _hot))
-			var fs := int(h * 0.55)
-			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 40.0 * sc, h * 0.5), tr(label).to_upper(), fs, Color.WHITE)
-			var ax := _edge(h * 0.5) + w - 52.0 * sc + 8.0 * sc * _hot
+			# voiles qui filent vers la droite au survol : une en SOLO, deux en MULTIJOUEUR
+			var n := 1 if label == "Solo" else 2
+			for i in n:
+				var sh2 := h * (0.74 - 0.13 * float(i))
+				var sx := _edge(h * 0.5) + w - 156.0 * sc - float(i) * 76.0 * sc + _hot * (16.0 - 4.0 * float(i)) * sc
+				draw_texture_rect(SAIL, Rect2(sx, h * 0.87 - sh2, sh2, sh2), false, Color(1, 1, 1, 0.34 - 0.09 * float(i) + 0.2 * _hot))
+			var fs := int(h * 0.5)
+			UITheme.text_mid(self, UITheme.font_title(3), Vector2(_edge(h * 0.5) + 34.0 * sc, h * 0.5 - float(fs) * CAPS_UP), tr(label).to_upper(), fs, Color.WHITE)
+			var ax := _edge(h * 0.5) + w - 44.0 * sc + 8.0 * sc * _hot
 			var ay := h * 0.5
 			var a := 14.0 * sc
 			draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), Color.WHITE, 4.0 * sc, true)
 			return
 		if kind == "settings":
-			var s0 := Color(0.10, 0.24, 0.41).lightened(0.10 * _hot)
-			var s1 := Color(0.05, 0.14, 0.26).lightened(0.06 * _hot)
-			draw_polygon(pts, PackedColorArray([s0, s0, s1, s1]))
+			preload("res://scripts/ui/dark_card.gd").paint(self, pts, _hot)
 			var gc := Vector2(_edge(h * 0.5) + 52.0 * sc, h * 0.5)
 			var gr := minf(h * 0.2, 20.0 * sc)
 			for i in 8:
@@ -625,7 +634,8 @@ class _MosaicTile extends Button:
 				draw_line(gc + dv * gr * 0.82, gc + dv * gr * 1.18, Color.WHITE, 3.2 * sc, true)
 			draw_arc(gc, gr, 0.0, TAU, 28, Color.WHITE, 2.4 * sc, true)
 			draw_arc(gc, gr * 0.5, 0.0, TAU, 20, Color.WHITE, 2.4 * sc, true)
-			UITheme.text_mid(self, UITheme.font_title(2), Vector2(gc.x + gr + 22.0 * sc, h * 0.5), tr(label).to_upper(), int(minf(h * 0.38, 34.0 * sc)), Color.WHITE)
+			var fs1 := int(minf(h * 0.38, 34.0 * sc))
+			UITheme.text_mid(self, UITheme.font_title(2), Vector2(gc.x + gr + 22.0 * sc, h * 0.5 - float(fs1) * CAPS_UP), tr(label).to_upper(), fs1, Color.WHITE)
 			return
 		# genre "art" : image plein cadre (couvre le parallélogramme), voile sombre en bas, titre
 		if tex != null:
@@ -668,7 +678,7 @@ class _MosaicTile extends Button:
 			var bl := br - btw - 32.0 * sc
 			var sk := bh * 0.12
 			draw_colored_polygon(PackedVector2Array([Vector2(bl + sk, by), Vector2(br + sk, by), Vector2(br - sk, by + bh), Vector2(bl - sk, by + bh)]), Color(1.0, 0.54, 0.12))
-			UITheme.text_mid(self, bf, Vector2(bl + 16.0 * sc, by + bh * 0.5), bt, bs, Color(0.04, 0.1, 0.19))
+			UITheme.text_mid(self, bf, Vector2(bl + 16.0 * sc, by + bh * 0.5 - float(bs) * CAPS_UP), bt, bs, Color(0.04, 0.1, 0.19))
 
 
 ## Bouton JOUER (remi 13 déc. : plus sobre) : aplat bleu penché sans liseré, texte blanc,

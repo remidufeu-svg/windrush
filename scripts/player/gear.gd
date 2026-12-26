@@ -532,21 +532,26 @@ static func deck_normal(x: float, z: float) -> Vector3:
 ## Planches déjà construites (prototypes hors scène) : on rend une copie, qui partage
 ## maillages et matériaux. Changer d'aileron ou de modèle devient quasi instantané.
 static var _board_protos := {}
-static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "slalom", vol: float = -1.0, wing_cm2: float = FOIL_DEFAULT) -> Node3D:
+## custom = false : livrée d'origine (IA, joueurs en ligne, décor), sans les couleurs du joueur.
+static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "slalom", vol: float = -1.0, wing_cm2: float = FOIL_DEFAULT, custom: bool = true) -> Node3D:
 	var v := snap_volume(model, vol)
 	var wg := snap_wing(wing_cm2) if model == "foil" else (snap_wfoil(wing_cm2) if model == "wingfoil" else 0.0)
 	var key := "%s|%s|%s|%s|%s" % [accent.to_html(), fin_cm, model, v, wg]
 	if model == "wave":
 		# straps et couleurs de l'atelier (wave_board.gd)
 		key += "|%s|%s" % [wave_strap_offsets(), (load("res://scripts/player/wave_board.gd") as Script).call("signature")]
+	var dd: Script = load("res://scripts/player/deck_design.gd")
+	custom = custom and bool(dd.call("handles", model))
+	if custom:
+		key += "|custom"
 	if not _board_protos.has(key):
-		_board_protos[key] = _build_board_raw(accent, fin_cm, model, v, wg)
+		_board_protos[key] = _build_board_raw(accent, fin_cm, model, v, wg, custom)
 	var b: Node3D = (_board_protos[key] as Node3D).duplicate()
 	_set_model(model, v)
 	return b
 
 
-static func _build_board_raw(accent: Color, fin_cm: float = 44.0, model: String = "slalom", vol: float = -1.0, wing_cm2: float = FOIL_DEFAULT) -> Node3D:
+static func _build_board_raw(accent: Color, fin_cm: float = 44.0, model: String = "slalom", vol: float = -1.0, wing_cm2: float = FOIL_DEFAULT, custom: bool = false) -> Node3D:
 	_set_model(model, vol)
 	if _foil:
 		return _build_foil_board(accent, wing_cm2)
@@ -637,7 +642,7 @@ static func _build_board_raw(accent: Color, fin_cm: float = 44.0, model: String 
 
 	var st_hw := SurfaceTool.new()
 	st_hw.begin(Mesh.PRIMITIVE_TRIANGLES)
-	begin_straps()
+	begin_straps(custom)
 	_build_hardware(st_hw, accent)
 	var hw_mat := StandardMaterial3D.new()
 	hw_mat.vertex_color_use_as_albedo = true
@@ -645,6 +650,13 @@ static func _build_board_raw(accent: Color, fin_cm: float = 44.0, model: String 
 	add_micro_tri(hw_mat, "grain", 3.0, 30.0, 0.2)
 	_commit(st_hw, mesh, hw_mat)
 	commit_straps(mesh)
+	if custom:
+		# couleurs du joueur, suivies en direct ; ordre des surfaces engagées ci-dessus
+		var dd: Script = load("res://scripts/player/deck_design.gd")
+		var parts := ["deck", "bottom", "pad", "pad2", "pad_edge"]
+		for i in parts.size():
+			dd.call("track", mesh, i, model, parts[i])
+		dd.call("track", mesh, mesh.get_surface_count() - 1, model, "patch")
 
 	var mi := MeshInstance3D.new()
 	mi.name = "Hull"
@@ -774,6 +786,7 @@ static var _gx_cache := {}
 static var _strap_st: SurfaceTool = null
 static var _strap_used := false
 static var _strap_st2: SurfaceTool = null   # velcro + patch (2e tissu)
+static var _strap_st3: SurfaceTool = null   # patch seul, si sa couleur se règle (DeckDesign)
 
 static func _gx_tex(name: String) -> Texture2D:
 	if _gx_cache.has(name):
@@ -799,7 +812,12 @@ static func _gx_tex(name: String) -> Texture2D:
 
 
 ## Ouvre la surface des straps : tout _strap() y ecrit jusqu'a commit_straps().
-static func begin_straps() -> void:
+## split_patch : patch de marque sur sa propre surface (la derniere du maillage).
+static func begin_straps(split_patch: bool = false) -> void:
+	_strap_st3 = null
+	if split_patch:
+		_strap_st3 = SurfaceTool.new()
+		_strap_st3.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_strap_st = SurfaceTool.new()
 	_strap_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_strap_used = false
@@ -810,14 +828,18 @@ static func begin_straps() -> void:
 static func commit_straps(mesh: ArrayMesh) -> void:
 	var st := _strap_st
 	var st2 := _strap_st2
+	var st3 := _strap_st3
 	var used := _strap_used
 	_strap_st = null
 	_strap_st2 = null
+	_strap_st3 = null
 	_strap_used = false
 	if st != null and used:
 		_commit(st, mesh, strap_fabric_material(false))
 		if st2 != null:
 			_commit(st2, mesh, strap_fabric_material(true))
+		if st3 != null:
+			_commit(st3, mesh, strap_fabric_material(true))
 
 
 static func strap_fabric_material(velcro: bool = false) -> StandardMaterial3D:
@@ -1151,6 +1173,16 @@ static func _build_fin(st: SurfaceTool, fin_cm: float) -> void:
 	ring_strip(st, rings, true, true)
 
 
+## Aileron seul, à sa vraie taille (SURF SHOP, MY RACK).
+static func fin_mesh(fin_cm: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_build_fin(st, fin_cm)
+	var mesh := ArrayMesh.new()
+	_commit(st, mesh, carbon_material(5.2, true))
+	return mesh
+
+
 static func _naca(x: float, tc: float) -> float:
 	return 5.0 * tc * (0.2969 * sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x * x * x - 0.1036 * x * x * x * x)
 
@@ -1370,6 +1402,9 @@ static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Colo
 		var b: Array = vel.call(u)
 		return [float(b[0]) + float(b[2]) - 0.001, 0.0125, 0.0022, 0.0008]
 	var acc := accent
+	if _strap_st3 != null:
+		st = _strap_st3
+		st.set_smooth_group(0)
 	_strap_layer(st, xf, -0.03, 0.03, 8, pat, func(u: float, a: float) -> Color:
 		if absf(sin(a)) > 0.8 or absf(u) > 0.026:
 			return Color(0.9, 0.9, 0.92)
@@ -1584,7 +1619,7 @@ static func carbon_texture() -> ImageTexture:
 
 
 static func _deck_material(accent: Color) -> StandardMaterial3D:
-	var img := paint_cached("deck_" + accent.to_html(), _deck_image.bind(accent))
+	var img := paint_cached("deck_" + accent.to_html(), _at_default_shape.bind("slalom", _deck_image.bind(accent)))
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
 	add_micro_uv2(m, "peel", 0.45)
@@ -1595,7 +1630,33 @@ static func _deck_material(accent: Color) -> StandardMaterial3D:
 	m.clearcoat_roughness = 0.15
 	return m
 
-static func _deck_image(accent: Color) -> Image:
+## Peint à la forme du volume par défaut (l'image sert à tous les volumes) : la livrée et son masque
+## de zones tombent ainsi toujours l'un sur l'autre.
+static func _at_default_shape(model: String, paint: Callable) -> Image:
+	var keep := _shape_key.split("|")
+	_set_model(model, default_volume(model))
+	var img: Image = paint.call()
+	if keep.size() > 1:
+		_set_model(keep[0], float(keep[1]))
+	return img
+
+
+## Poids des zones recolorables (DeckDesign) : rouge deck_a, vert deck_b, bleu deck_c, alpha accent,
+## tout à zéro = lettrage.
+const ZONE_A := Color(1, 0, 0, 0)
+const ZONE_B := Color(0, 1, 0, 0)
+const ZONE_C := Color(0, 0, 1, 0)
+const ZONE_ACCENT := Color(0, 0, 0, 1)
+const ZONE_INK := Color(0, 0, 0, 0)
+
+## Masque des zones d'une livrée peinte par code (pont SLALOM, carènes SLALOM et STARSHIPS).
+static func deck_zone_mask(model: String, bottom: bool) -> ImageTexture:
+	var paint := _bottom_image.bind(true) if bottom else _deck_image.bind(Color.WHITE, true)
+	var key := "zones_%s_%s" % [model, "bottom" if bottom else "deck"]
+	return ImageTexture.create_from_image(paint_cached(key, _at_default_shape.bind(model, paint)))
+
+
+static func _deck_image(accent: Color, zones: bool = false) -> Image:
 	# Grands aplats diagonaux : nez rouge brique, bande prune en travers, arrière bleu nuit,
 	# un coin rouge qui revient sur la poupe. Pas de logo.
 	var w := 256
@@ -1621,6 +1682,14 @@ static func _deck_image(accent: Color) -> Image:
 			var d2 := t - 0.2 * sx
 			if d2 > 0.86 and t > 0.7:
 				c = red.darkened(0.15)
+			if zones:
+				c = ZONE_C if d > 0.62 else (ZONE_B if d > 0.42 else ZONE_A)
+				if d > 0.418 and d < 0.424:
+					c = ZONE_ACCENT
+				if d2 > 0.86 and t > 0.7:
+					c = ZONE_A
+				img.set_pixel(x, y, _deck_decals(c, sx, t, "SLALOM", ZONE_INK, ZONE_ACCENT, ZONE_ACCENT, "100L 238X75"))
+				continue
 			c = _deck_decals(c, sx, t, "SLALOM", Color(0.95, 0.93, 0.9), accent.lightened(0.15), Color(0.85, 0.3, 0.2), "100L 238X75")
 			if a > 0.93:
 				c = c.darkened(0.3)
@@ -1716,7 +1785,7 @@ static func _rocket_deck_image() -> Image:
 ## Carène : teinte unie, grand lettrage dans l'axe, hexagones vers le nez, cut-outs rouges
 ## de chaque côté de la poupe (creusés dans la coque, voir _build_hull).
 static func _bottom_material() -> StandardMaterial3D:
-	var img := paint_cached("bottom_rocket" if _rocket else "bottom", _bottom_image)
+	var img := paint_cached("bottom_rocket" if _rocket else "bottom", _at_default_shape.bind("rocket" if _rocket else "slalom", _bottom_image))
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = ImageTexture.create_from_image(img)
 	m.roughness = 0.34
@@ -1724,13 +1793,17 @@ static func _bottom_material() -> StandardMaterial3D:
 	add_micro_uv2(m, "peel", 0.4)
 	return m
 
-static func _bottom_image() -> Image:
+static func _bottom_image(zones: bool = false) -> Image:
 	var w := 256
 	var h := 1024
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var base := Color(0.36, 0.8, 0.76) if _rocket else Color(0.2, 0.2, 0.32)
 	var ink := Color(0.16, 0.45, 0.78) if _rocket else Color(0.85, 0.86, 0.9)
 	var red := Color(0.86, 0.2, 0.17)
+	if zones:
+		base = ZONE_A
+		ink = ZONE_INK
+		red = ZONE_ACCENT
 	var L := _len
 	for y in h:
 		var t := (float(y) + 0.5) / h
@@ -1748,7 +1821,7 @@ static func _bottom_image() -> Image:
 			# cut-outs (côté rail, derrière les wings)
 			if t > WING_T - 0.004 and a > 0.68:
 				c = red
-			if a > 0.96:
+			if a > 0.96 and not zones:
 				c = c.darkened(0.15)
 			img.set_pixel(x, y, c)
 	img.generate_mipmaps()
@@ -2085,35 +2158,32 @@ static func carbon_material(scale: float, force: bool) -> ShaderMaterial:
 	return m
 
 
-## Cache des matériaux peints pixel par pixel (pont, carène) : changer d'aileron ou de
-## planche dans l'écran Matériel ne repeint plus ~1 Mpixel à chaque clic.
-## Cache disque des textures peintes en GDScript (remi 13 déc. : chargement trop long).
-## Une image peinte pixel par pixel (voiles, ponts, carène : ~4 s au 1er lancement) est
-## sauvée dans user://cache puis relue ; la clé contient le texte de gear.gd et sail_rig.gd,
-## donc tout changement de la peinture la recalcule.
+## Textures peintes en GDScript (remi 13 déc. : chargement trop long) : l'image livrée avec le jeu
+## (paint_store.gd), sinon celle du cache disque user://cache, sinon on la peint et on la garde. Le nom
+## du fichier de cache contient l'empreinte du code de peinture : le changer fait repeindre.
+const PaintStore := preload("res://scripts/player/paint_store.gd")
 const PAINT_DIR := "user://cache"
 static var _paint_hash := ""
 
 static func _paint_src() -> String:
 	if _paint_hash == "":
-		var h := str(Engine.get_version_info().get("string", ""))
-		for p in ["res://scripts/player/gear.gd", "res://scripts/player/sail_rig.gd"]:
-			var sc := load(p) as Script
-			if sc != null:
-				h += "|%d:%d" % [sc.source_code.hash(), sc.source_code.length()]
-				if sc.source_code == "":
-					# jeu exporté : pas de texte source, la date de l'exécutable sert de version
-					h += "|exe%d" % FileAccess.get_modified_time(OS.get_executable_path())
-		_paint_hash = h.md5_text().substr(0, 10)
+		_paint_hash = PaintStore.signature()
+		if _paint_hash == "":
+			# jeu exporté : pas de texte source, la date de l'exécutable sert de version
+			_paint_hash = ("exe%d" % FileAccess.get_modified_time(OS.get_executable_path())).md5_text().substr(0, 10)
 	return _paint_hash
 
 static func paint_cached(key: String, paint: Callable) -> Image:
 	var tag := key.validate_filename().replace(" ", "_")
 	var path := PAINT_DIR.path_join("paint_%s_%s.res" % [tag, _paint_src()])
-	if OS.get_environment("WINDRUSH_NO_CACHE") == "" and FileAccess.file_exists(path):
-		var got = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
-		if got is Image and not (got as Image).is_empty():
-			return got
+	if OS.get_environment("WINDRUSH_NO_CACHE") == "":
+		var made := PaintStore.fetch(tag)
+		if made != null:
+			return made
+		if FileAccess.file_exists(path):
+			var got = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+			if got is Image and not (got as Image).is_empty():
+				return got
 	var img: Image = paint.call()
 	if OS.get_environment("WINDRUSH_NO_CACHE") == "" and img != null and not img.is_empty():
 		DirAccess.make_dir_recursive_absolute(PAINT_DIR)
@@ -2124,6 +2194,8 @@ static func paint_cached(key: String, paint: Callable) -> Image:
 			DirAccess.rename_absolute(path + ".tmp.res", path)
 	return img
 
+## Cache des matériaux peints pixel par pixel (pont, carène) : changer d'aileron ou de
+## planche dans l'écran Matériel ne repeint plus ~1 Mpixel à chaque clic.
 static var _mat_cache := {}
 static func _mat_cached(kind: String, col: Color) -> Material:
 	var key := kind + "|" + col.to_html() + ("|r" if kind == "bottom" and _rocket else "")

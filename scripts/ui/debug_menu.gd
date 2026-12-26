@@ -21,6 +21,7 @@ const LABELS := {
 	"rig_reflect": "Reflet de la voile",
 	"fog": "Brume",
 	"volumetric_fog": "Brouillard volumétrique",
+	"volfog_dist": "Distance du brouillard volumétrique",
 	"shadows": "Ombres",
 	"ssao": "Occlusion ambiante (SSAO)",
 	"glow": "Halo lumineux",
@@ -68,7 +69,7 @@ const LABELS := {
 
 const GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "shore_waves", "breakers_3d", "ocean_ssr", "rig_reflect"]],
-	["Ciel et lumière", ["clouds", "clouds_hq", "fog", "volumetric_fog", "shadows", "ssao", "glow", "auto_exposure"]],
+	["Ciel et lumière", ["clouds", "clouds_hq", "fog", "volumetric_fog", "volfog_dist", "shadows", "ssao", "glow", "auto_exposure"]],
 	["Image", ["photo_fx", "grading", "vignette", "grain", "chromatic", "msaa", "fxaa", "taa", "render_scale", "vsync", "fullscreen", "show_fps"]],
 	["Effets et scène", ["speed_lines", "spray", "wake", "droplets", "camera_shake", "rider", "props", "rocks_detail", "veg_trees", "veg_mass", "veg_bush", "veg_oyat", "veg_debris", "rocks_coast", "shore_blocks", "weather_fx", "sun_rays"]],
 	["Blocs entiers (debug)", ["dbg_ocean", "dbg_terrain", "dbg_cliffs", "dbg_sky", "dbg_sun", "dbg_post", "dbg_hud", "dbg_audio", "dbg_sail", "dbg_board"]],
@@ -258,6 +259,7 @@ func _add_dev(list: VBoxContainer) -> void:
 	row.add_theme_constant_override("v_separation", roundi(_p(6)))
 	list.add_child(row)
 	var acts: Array = [
+		["Caméra libre (Ctrl+T)", _free_cam],
 		["Partir au planing", func() -> void: _player_call("dbg_plane")],
 		["Se relever", func() -> void: _player_call("dbg_up")],
 		["TP départ libre", func() -> void: _tp("free")],
@@ -267,6 +269,7 @@ func _add_dev(list: VBoxContainer) -> void:
 		["TP 150 m devant", func() -> void: _tp("ahead")],
 		["Zodiac devant", func() -> void: _zodiac("ahead")],
 		["Retirer les zodiacs", func() -> void: _zodiac("clear")],
+		["Ferry devant", _ferry],
 		["Lancer les dauphins", func() -> void: _dolphins(true)],
 		["Arrêter les dauphins", func() -> void: _dolphins(false)],
 	]
@@ -278,6 +281,14 @@ func _add_dev(list: VBoxContainer) -> void:
 
 func _main() -> Node:
 	return get_tree().current_scene if is_inside_tree() else null
+
+## Caméra libre : ce menu se ferme et la souris passe à la caméra.
+func _free_cam() -> void:
+	var m := _main()
+	if m == null or not m.has_method("open_free_cam"):
+		return
+	toggle()
+	m.open_free_cam(m.paused)
 
 func _player_call(fn: String) -> void:
 	var m := _main()
@@ -294,6 +305,14 @@ func _dolphins(on: bool) -> void:
 		m.dolphins.start(true)
 	else:
 		m.dolphins.stop()
+
+## Amène un ferry à 200 ou 300 m devant le joueur.
+func _ferry() -> void:
+	var m := _main()
+	if m == null or m.get("ferries") == null:
+		return
+	if not m.ferries.call_ahead() and m.get("hud") != null:
+		m.hud.notify("Pas de place pour un ferry ici", "warn")
 
 func _zodiac(what: String) -> void:
 	var m := _main()

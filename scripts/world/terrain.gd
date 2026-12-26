@@ -24,7 +24,7 @@ const PG_BRETAGNE := preload("res://scripts/world/bretagne.gd")
 static var PG = PG_PORZ
 static var _br := false
 const MAP_CFG := "user://map.cfg"
-const MAP_NAMES := {"dakala": "Dakala", "hookoka": "Hookoka", "porz_gwenn": "Port Gwen", "bretagne": "Bretagne"}
+const MAP_NAMES := {"dakala": "Dakala", "hookoka": "Hookoka", "porz_gwenn": "Port Gwen (ancienne)", "bretagne": "Port Gwen"}   # noms affichés (remi 25 déc.) ; « bretagne » reste l'identifiant
 ## Map par défaut (démarrage, accueil, sauvegarde absente ou périmée, modes à map imposée).
 const DEFAULT_MAP := "bretagne"
 ## Maps visibles mais verrouillées (cadenas dans le menu) : futures extensions.
@@ -238,6 +238,10 @@ static func race_area(prefer: Vector2, bay_min: Vector2, bay_max: Vector2) -> Ar
 	if _hk:
 		return [Vector2(0.0, -880.0), Vector2(-1100.0, -1350.0), Vector2(1100.0, -580.0)]
 	return [prefer, bay_min, bay_max]
+
+## Zone où le lieu de course est tiré au hasard ; vide : on reste dans race_area.
+static func race_zone() -> Rect2:
+	return PG_BRETAGNE.race_zone() if _br else Rect2()
 
 ## Zone navigable (x, z) : au-delà, « Trop au large » (windsurfer._bounds, sondes des IA).
 static func play_bounds() -> Rect2:
@@ -611,7 +615,10 @@ func _build_porz() -> void:
 	if pv != null:
 		porz_scene.remove_child(pv)
 		pv.free()
+	if _br:
+		load("res://scripts/world/bretagne/hameaux.gd").appliquer(porz_scene)   # villages en hameaux (25 déc.)
 	add_child(porz_scene)
+	load("res://scripts/world/veg_lod.gd").apply(porz_scene)
 	_porz_veg()
 	var stream: Node = load("res://scripts/world/porz_stream.gd").new()
 	stream.name = "PorzStream"

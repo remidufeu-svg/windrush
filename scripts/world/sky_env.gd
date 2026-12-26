@@ -124,7 +124,7 @@ func build() -> void:
 	env.fog_sky_affect = 0.2
 	env.volumetric_fog_density = 0.0025
 	env.volumetric_fog_albedo = Color(0.85, 0.9, 0.95)
-	env.volumetric_fog_length = 220.0
+	env.volumetric_fog_length = 220.0   # réglable : Settings.q.volfog_dist (apply_settings)
 	env.volumetric_fog_anisotropy = 0.6
 	env.ssao_radius = 1.5
 	env.ssao_intensity = 1.4
@@ -329,6 +329,19 @@ func set_mist(m: float) -> void:
 	mist = m
 	apply_weather(_last_w.x, _last_w.y, _last_w.z)
 
+## Posés par Weather : beau temps 0..1 (le vent fort ne charge plus le ciel), et quantité de
+## nuages choisie par le joueur (jamais relevée par le vent).
+var fair := 0.0
+var nuages_fixes := false
+## Couche choisie par le joueur : opacités des nappes hautes (cirrus, altocumulus, voile),
+## lues par CloudShadow ; couche_type pilote les nuages bas (uniform cloud_type), 0 = auto.
+var couche_type := 0
+var couche_haut := Vector3.ZERO
+var couche_on := false
+
+func _storm_look() -> float:
+	return Settings.storm_look() * (1.0 - fair)
+
 func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	_last_w = Vector3(cover, p_dark, rain)
 	_look = MapLook.of(Terrain.map_id)
@@ -338,19 +351,22 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 		p_dark = float(menu_dbg.get("dark", minf(p_dark, 0.04)))
 		rain = float(menu_dbg.get("rain", 0.0))
 	# 23 déc. : intensité de gros temps continue (15 -> 35 nds) : le ciel se charge même sans palier de météo
-	var sk := 0.0 if menu_mood else Settings.storm_look()
-	if sk > 0.0:
-		cover = maxf(cover, 0.45 + 0.55 * sk)
+	var sk := 0.0 if menu_mood else _storm_look()
+	if sk > 0.0 and not nuages_fixes:
+		cover = maxf(cover, 0.95 * sk)
 		p_dark = maxf(p_dark, 0.6 * sk)
 	dark = p_dark
 	# même par tempête le ciel reste lisible : on n'assombrit qu'aux trois quarts
 	var d := p_dark * 0.72
 	sky_mat.set_shader_parameter("cover", cover)
+	sky_mat.set_shader_parameter("cloud_type", 0.0 if menu_mood else float(couche_type))
 	# gros temps : mêmes gris qu'avant, assombris aux heures basses
 	var lowk := clampf(float(mo.amb), 0.4, 1.0)
 	# gros temps (16 déc., photoréalisme) : comme sur une vraie photo de tempête, le ciel reste
 	# plus clair que la mer à l'horizon (brume lumineuse), le zénith seul est plombé
 	var zen: Color = mo.zen
+	if not menu_mood:
+		zen = zen.lerp(_bluer(zen), fair)   # beau temps : bleu plus franc
 	var lk_: Dictionary = _look
 	sky_mat.set_shader_parameter("zenith", zen.lerp(Color(0.23, 0.25, 0.28) * lowk, d) * (lk_.zen_mul as Color))
 	var hor: Color = (mo.hor as Color) * (lk_.hor_mul as Color)
@@ -412,6 +428,11 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 		_glow_base *= float(menu_dbg.get("glow_k", 1.0))
 	env.glow_intensity = _glow_base * float(Looks.cur().glow)
 
+## Même teinte, plus saturée, sans changer la luminance (l'exposition ne bouge pas).
+static func _bluer(c: Color) -> Color:
+	var l := c.get_luminance()
+	return Color(maxf(l + (c.r - l) * 1.5, 0.0), maxf(l + (c.g - l) * 1.5, 0.0), l + (c.b - l) * 1.5)
+
 var _clear := 1.0
 ## Halo de base selon la météo, avant le multiplicateur du style d'image.
 var _glow_base := 0.35
@@ -443,19 +464,34 @@ func _apply_light() -> void:
 	var brk := smoothstep(0.3, 0.8, 0.5 + 0.5 * sin(tt * 0.045) * sin(tt * 0.029 + 1.3)) * (1.0 - clear)
 	if not Settings.fx():
 		brk = 0.0   # sans effets : pas de percées de soleil
+	# gros temps : la couche est trop épaisse, le soleil ne perce plus (percées gardées par temps variable)
+	brk *= 1.0 - smoothstep(0.35, 0.7, dark)
 	_break = brk
 	var lit := clampf(clear + brk * 0.75, 0.0, 1.0)
 	var lk_: Dictionary = _look
-	sun.light_energy = lerpf(0.95, 1.7, pow(lit, 0.8)) * float(mo.e) * float(lk_.sun_k)
+	# ciel couvert : peu de soleil direct, la lumière vient surtout du ciel (ambiance plus bas)
+	sun.light_energy = lerpf(0.25, 1.7, pow(lit, 1.5)) * float(mo.e) * float(lk_.sun_k)
 	var sc: Color = mo.sun
 	sun.light_color = (Color(0.82, 0.86, 0.92) * sc.lerp(Color(1, 1, 1), 0.5)).lerp(sc, lit) * (lk_.sun_mul as Color)
-	sun.shadow_opacity = lerpf(0.6, 1.0, lit)
+	# ciel couvert : pas de traînée de soleil brûlée sur l'eau ni sur la voile
+	sun.light_specular = lit
+	sun.shadow_opacity = lerpf(0.25, 1.0, lit)
 	# percée : disque du soleil moins voilé -> ombres plus nettes
-	sun.light_angular_distance = lerpf(1.4, 0.6, lit)
+	sun.light_angular_distance = lerpf(4.0, 0.6, lit)
 	# soleil sous l'horizon (heure bleue) : pas d'ombres portées
 	sun.shadow_enabled = Settings.get_q("shadows") and float(mo.el) > 0.5
-	# moins de lumière d'ambiance : c'est le contraste soleil / ombre qui donne du relief
-	env.ambient_light_energy = lerpf(0.72, 0.92, lit) * float(mo.amb) * float(lk_.amb_k)
+	# l'ambiance monte quand le ciel se couvre (lumière diffuse) ; par beau temps c'est le contraste
+	# soleil / ombre qui donne du relief
+	env.ambient_light_energy = lerpf(2.0, 0.92, lit) * float(mo.amb) * float(lk_.amb_k)
+	# Godot ignore ambient_light_energy et ambient_light_color quand sky_contribution vaut 1 :
+	# on descend sous 1 par temps couvert, sinon l'ambiance ne compense pas la baisse du soleil
+	env.ambient_light_sky_contribution = lerpf(0.3, 1.0, lit)
+	env.ambient_light_color = Color(0.74, 0.78, 0.83)
+	# 26 déc. (tour photo) : soleil bas et ciel dégagé, le zénith bleu était la seule lumière des ombres ;
+	# sable, rochers et herbe viraient au violet. On y mêle une lumière neutre (pas à l'accueil ni à l'heure bleue).
+	var bas := 0.0 if menu_mood else smoothstep(-2.0, 2.0, float(mo.el)) * (1.0 - smoothstep(6.0, 20.0, float(mo.el))) * lit
+	env.ambient_light_sky_contribution = lerpf(env.ambient_light_sky_contribution, 0.35, bas)
+	env.ambient_light_color = env.ambient_light_color.lerp(Color(0.66, 0.62, 0.6), bas)
 	# style d'image du joueur (Looks) : tonemap, exposition, étalonnage et halo, sans passe en plus
 	var lk: Dictionary = Looks.cur()
 	env.tonemap_mode = int(lk.tm)
@@ -466,14 +502,14 @@ func _apply_light() -> void:
 	# réglages d'image du joueur (Réglages > Graphismes > Image) : multiplient l'étalonnage météo,
 	# ils ne le remplacent pas (actifs même en mode « sans effets »)
 	env.adjustment_brightness = clampf(float(Settings.q.get("img_brightness", 1.0)), 0.5, 1.6) * float(lk.e_b) * float(lk_.bright)
-	env.adjustment_contrast = lerpf(1.14, 1.06, clear) * clampf(float(Settings.q.get("img_contrast", 1.0)), 0.5, 1.6) * float(lk.e_c) * float(lk_.contrast)
+	env.adjustment_contrast = lerpf(0.98, 1.06, clear) * clampf(float(Settings.q.get("img_contrast", 1.0)), 0.5, 1.6) * float(lk.e_c) * float(lk_.contrast)
 	# gros temps : couleurs posées (voiles moins criardes), pas de sursaturation
 	env.adjustment_saturation = lerpf(0.98, 1.02, clear) * clampf(float(Settings.q.get("img_saturation", 1.0)), 0.0, 1.8) * float(lk.e_s) * float(lk_.sat)
-	# 23 déc. gros temps : lumière plus grise et plus contrastée (jusqu'à -12 % de saturation, +10 % de contraste à 35 nds)
-	var stk := Settings.storm_look()
+	# 23 déc. gros temps : lumière plus grise (jusqu'à -12 % de saturation à 35 nds)
+	# 25 déc. (remi : trop contrasté et trop sombre) : plus de contraste ajouté, post.gdshader en met déjà
+	var stk := _storm_look()
 	if stk > 0.0:
 		env.adjustment_saturation *= 1.0 - 0.12 * stk
-		env.adjustment_contrast *= 1.0 + 0.10 * stk
 		sun.light_color = sun.light_color.lerp(Color(0.84, 0.87, 0.92) * sun.light_color.v, 0.3 * stk)
 	if menu_mood and not menu_dbg.is_empty():
 		# debug de l'accueil : multiplicateurs par-dessus l'étalonnage
@@ -493,6 +529,7 @@ func apply_settings() -> void:
 	sun.shadow_enabled = Settings.get_q("shadows") and float(mo.el) > 0.5
 	env.fog_enabled = Settings.get_q("fog")
 	env.volumetric_fog_enabled = Settings.get_q("volumetric_fog")
+	env.volumetric_fog_length = clampf(float(Settings.q.get("volfog_dist", 220.0)), 20.0, 220.0)
 	env.ssao_enabled = Settings.get_q("ssao")
 	env.glow_enabled = Settings.get_q("glow")
 	if cam_attr != null:

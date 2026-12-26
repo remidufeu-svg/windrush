@@ -3,9 +3,12 @@ extends Control
 ## Vue 3D du matos qui tourne (glisser pour tourner, molette pour zoomer), description, fiche technique,
 ## jauges VIT / PLAN / VIR / SAUT, roue de performance selon le vent, bouton ÉQUIPER / ACHETER.
 ## Ouverture animée (panneau, texte, jauges, roue). Données : scripts/core/shop.gd + INFO ci-dessous.
+## Sert aussi à l'atelier de CUSTOM (rack_workshop.gd) : open(id, opts) montre alors l'objet du joueur (son décor, sa
+## taille) et ajoute le bouton CUSTOMISER.
 ## Pas de class_name.
 
 signal closed
+signal customize
 
 const Shop := preload("res://scripts/core/shop.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
@@ -24,6 +27,10 @@ const COL2 := 1090.0                                 # colonne de texte (droite)
 const COLW := 730.0
 const CLOSE_R := Rect2(1790.0, 44.0, 76.0, 76.0)
 const BTN_Y := 972.0
+## Objet au repos : trois quarts face, léger balancement. Jamais un tour complet, qui le montrait par la tranche.
+const REST_YAW := 0.42
+const SWAY := 0.3
+const INTRO := 1.0                                   # durée du tour d'ouverture (s)
 static var _warmed := false
 const SECTORS := 10
 const KTS0 := 6.0
@@ -45,19 +52,19 @@ const INFO := {
 		"model": "foil", "wind": [8.0, 10.0, 22.0, 30.0]},
 	"sail_freeride": {"story": "Puissante dès les premiers nœuds, douce dans les rafales. Un profil généreux et facile à régler, pour des sessions longues et sereines.",
 		"sail_model": "slalom", "area": 6.0, "preset": 0, "wind": [12.0, 15.0, 25.0, 35.0],
-		"rows": [["LATTES", "5"], ["CAMS", "0"], ["TAILLES", "4,5 - 7,5 M²"]]},
+		"rows": [["LATTES", "5"], ["CAMS", "0"], ["TAILLES", "5,3 - 8,4 M²"]]},
 	"sail_slalom": {"story": "Sept lattes, trois cams, un profil fixe et tendu comme une aile. Elle transforme chaque rafale en vitesse pure. Elle demande un bon gréement, elle le rend en pointe.",
 		"sail_model": "rafale", "area": 7.0, "preset": 2, "wind": [15.0, 19.0, 30.0, 38.0],
-		"rows": [["LATTES", "7"], ["CAMS", "3"], ["TAILLES", "6,0 - 9,0 M²"]]},
+		"rows": [["LATTES", "7"], ["CAMS", "3"], ["TAILLES", "5,8 - 8,4 M²"]]},
 	"sail_foil": {"story": "Conçue pour voler. Wishbone court pour que la bordure reste loin de l'eau, profil stable et trois cams : elle décolle plus tôt, pompe plus fort et garde l'aile calme en vol. Un peu moins de puissance au planing classique.",
 		"sail_model": "foil", "area": 5.8, "preset": 1, "wind": [8.0, 11.0, 24.0, 32.0],
-		"rows": [["LATTES", "6"], ["CAMS", "3"], ["TAILLES", "5,0 - 6,5 M²"]]},
+		"rows": [["LATTES", "6"], ["CAMS", "3"], ["TAILLES", "4,5 - 7,8 M²"]]},
 	"sail_wave": {"story": "Trois lattes, pas de cambers, une chute qui s'ouvre dans les rafales. Légère au bout des bras, elle pivote dans les surfs et pardonne les réceptions. Faite pour les vagues, pas pour la pointe.",
 		"sail_model": "wave", "area": 4.7, "preset": 0, "wind": [16.0, 20.0, 35.0, 45.0],
-		"rows": [["LATTES", "3"], ["CAMS", "0"], ["TAILLES", "3,7 - 5,8 M²"]]},
+		"rows": [["LATTES", "3"], ["CAMS", "0"], ["TAILLES", "3,3 - 5,8 M²"]]},
 	"sail_race": {"story": "La voile des podiums. Quatre cams, un profil qui ne bouge pas d'un millimètre et une réserve de vitesse que peu savent exploiter.",
 		"sail_model": "race", "area": 7.5, "preset": 4, "wind": [16.0, 20.0, 32.0, 40.0],
-		"rows": [["LATTES", "7"], ["CAMS", "4"], ["TAILLES", "6,5 - 9,5 M²"]]},
+		"rows": [["LATTES", "7"], ["CAMS", "4"], ["TAILLES", "5,8 - 8,4 M²"]]},
 }
 
 var _id := ""
@@ -69,7 +76,8 @@ var _msg := ""
 var _msg_t := 0.0
 var _hover := ""                  # "primary" | "close" | ""
 var _btn_primary := Rect2()
-var _btn_close := Rect2()
+var _btn_custom := Rect2()        # CUSTOMISER (atelier), vide sinon
+var _opts: Dictionary = {}        # voir open()
 var _sc := 1.0
 var _off := Vector2.ZERO
 var _view: SubViewportContainer
@@ -78,7 +86,6 @@ var _pivot: Node3D
 var _cam: Camera3D
 var _cam_dist := 5.0
 var _zoom := 1.0
-var _yaw := -0.6
 var _drag := false
 var _t_view := 0.0
 var _idle := 0.0
@@ -88,7 +95,7 @@ var _built := false
 var _view_pending := false
 var tex: Texture2D                # image de la carte, posée par la page avant open() : affichée tout de suite, puis remplacée par la 3D
 var _orient := Basis.IDENTITY     # orientation libre de l'objet (tous les axes)
-var _spin := 0.0                  # vitesse de rotation à l'ouverture (rad/s autour de l'axe vertical)
+var _free := false                # le joueur a tourné l'objet : on garde son orientation
 var _drag_btn := 0
 var _glow: GradientTexture2D
 var _bt := -1.0                   # temps depuis un achat (< 0 : aucun)
@@ -96,8 +103,14 @@ var _spent := 0
 var _parts: Array = []            # éclats : {p, v, rot, w, c, life}
 
 
-func open(id: String) -> void:
+## opts (atelier de CUSTOM) : mine = objet du joueur, vol = volume (L), area = surface (m²), custom = bouton CUSTOMISER,
+## equip = Callable appelé à la place de Shop.equip, worn = toujours montré comme équipé.
+func open(id: String, opts: Dictionary = {}) -> void:
 	_id = id
+	_opts = opts
+	_hover = ""
+	_drag = false
+	_free = false
 	_t = 0.0
 	_closing = false
 	_ct = 0.0
@@ -108,7 +121,6 @@ func open(id: String) -> void:
 	_zoom = 1.0
 	_idle = 0.0
 	_orient = Basis.IDENTITY
-	_spin = 5.5
 	visible = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_ALL
@@ -199,15 +211,40 @@ static func _info_of(id: String) -> Dictionary:
 			out["model"] = "wingfoil"
 			out["vol"] = float(it.vol)
 			out["rows"] = [["VOLUMES", _join(it.get("sizes", [it.vol])) + " L"]]
+		"boom":
+			out["nowheel"] = true
+			var bid := str(it.set.boom_model)
+			out["rows"] = [["MATIÈRE", "ALUMINIUM" if bid == "alu" else "CARBONE"],
+				["BORDURE", "RÉGLABLE EN NAVIGATION" if bid == "pro" else "RÉGLÉE À TERRE"]]
+			return out
+		"fin":
+			out["nowheel"] = true
+			out["rows"] = [["TAILLES", _join(it.sizes) + " CM"]]
+			return out
 		_:
 			out["nowheel"] = true
-			out["rows"] = [["EFFET", "-25 % FINS PERDUS"]]
+			if kind == "helmet" or kind == "vest":   # casquette et lunettes : aucun effet en jeu
+				out["rows"] = [["EFFET", "-25 % FINS PERDUS"]]
 			return out
 	# grande surface = plane tôt ; petite surface = supporte plus de vent (plage couvrant toutes les tailles du modèle)
 	var plane := 14.0 - 6.5 * k
 	var ideal_hi := 34.0 - 14.0 * k2
 	out["wind"] = [plane, plane + 3.0, ideal_hi, ideal_hi + 8.0]
 	return out
+
+
+## Infos de l'objet ouvert, avec la taille du joueur quand la fiche vient de l'atelier.
+func _info() -> Dictionary:
+	var info: Dictionary = _info_of(_id)
+	if _opts.is_empty():
+		return info
+	info = info.duplicate(true)
+	if _opts.has("vol"):
+		info["vol"] = float(_opts.vol)
+	if _opts.has("area"):
+		info["area"] = float(_opts.area)
+		info["mine_rows"] = [["SURFACE", "%s M²" % UITheme.fr(float(_opts.area))]]
+	return info
 
 
 func _free_view() -> void:
@@ -249,17 +286,19 @@ func _stage(vp: SubViewport) -> void:
 
 
 ## Construit l'objet de l'item : planche (Gear.build_board) ou voile (SailRig).
-func _build_item(id: String, holder: Node3D) -> Node3D:
+func _build_item(id: String, holder: Node3D, info: Dictionary) -> Node3D:
 	var it: Dictionary = Shop.item(id)
 	if ShopModels.is_model(it):
-		return ShopModels.build(it, holder)
-	var info: Dictionary = _info_of(id)
+		return ShopModels.build(it, holder, bool(_opts.get("mine", false)), float(_opts.get("size", 0.0)))
 	if str(it.cat) == "sail":
 		var rig: Node3D = SailRigS.new()
 		holder.add_child(rig)
-		rig.set("follow_player", false)
+		var mine := bool(_opts.get("mine", false))   # atelier : la voile garde le décor du joueur
+		if not mine:
+			rig.set("follow_player", false)
 		rig.call("configure", float(info.get("area", 6.5)), 0.5, str(info.get("sail_model", "slalom")), 0.5)
-		rig.call("set_design", SailDesignS.preset(int(info.get("preset", 0))), false)
+		if not mine:
+			rig.call("set_design", SailDesignS.preset(int(info.get("preset", 0))), false)
 		rig.rotation_degrees = Vector3(0, -90, 0)
 		rig.call("set_state", 1.0, 0.25, 0.6, 0.3, 0.0, 0.0)
 		return rig
@@ -269,7 +308,8 @@ func _build_item(id: String, holder: Node3D) -> Node3D:
 	var accent: Color = (cols[0] as Color).lightened(0.25)
 	var node: Node3D = GearS.build_board(accent, 44.0, model, vol)
 	holder.add_child(node)
-	GearS.use_shape(model, vol)
+	# la forme active de Gear sert à placer le rider : on remet celle du joueur
+	GearS.use_shape(str(UITheme.sget("board_model", "slalom")), float(UITheme.sget("board_l", 0.0)))
 	return node
 
 
@@ -290,13 +330,14 @@ func _make_view() -> void:
 	_vp.msaa_3d = Viewport.MSAA_4X
 	_view.add_child(_vp)
 	_stage(_vp)
+	var info := _info()
 	_pivot = Node3D.new()
 	_vp.add_child(_pivot)
 	var holder := Node3D.new()
 	_pivot.add_child(holder)
-	_rig = _build_item(_id, holder) if _is_sail else null
+	_rig = _build_item(_id, holder, info) if _is_sail else null
 	if ShopModels.is_model(it):
-		_build_item(_id, holder)
+		_build_item(_id, holder, info)
 		# modèles du jeu : légère inclinaison pour voir le dessus (aile de foil, wing), casque et gilet de face
 		var kind := str(it.get("kind", ""))
 		if kind == "front":
@@ -306,7 +347,7 @@ func _make_view() -> void:
 		elif kind == "helmet":
 			holder.basis = Basis.from_euler(Vector3(deg_to_rad(10.0), 0.0, 0.0))
 	elif not _is_sail:
-		_build_item(_id, holder)
+		_build_item(_id, holder, info)
 		# planche : l'axe le plus long à la verticale, nez en haut
 		var b0 := _bounds(holder, Transform3D.IDENTITY, AABB(), false)
 		var sz := b0.size
@@ -314,10 +355,11 @@ func _make_view() -> void:
 			holder.basis = Basis(Vector3.BACK, deg_to_rad(90.0))
 		elif sz.z >= sz.x and sz.z >= sz.y:
 			holder.basis = Basis(Vector3.RIGHT, deg_to_rad(-90.0))
-		holder.basis = Basis(Vector3.BACK, PI) * holder.basis   # nez en haut
+		# nez en haut, pont vers la caméra (on voyait la carène)
+		holder.basis = Basis(Vector3.UP, PI) * Basis(Vector3.BACK, PI) * holder.basis
 	var box := _bounds(holder, Transform3D.IDENTITY, AABB(), false)
 	holder.position = -box.get_center()
-	var rad := maxf(box.size.length() * 0.5, 0.3)
+	var rad := maxf(box.size.length() * 0.5, 0.05)
 	_cam = Camera3D.new()
 	_cam.fov = 30.0
 	_vp.add_child(_cam)
@@ -404,7 +446,7 @@ func prewarm_step(host: Node) -> bool:
 		return true
 	_pw_cur = Node3D.new()
 	_pw_vp.add_child(_pw_cur)
-	_build_item(str(_pw_list[_pw_i]), _pw_cur)
+	_build_item(str(_pw_list[_pw_i]), _pw_cur, _info_of(str(_pw_list[_pw_i])))
 	_pw_i += 1
 	return false
 
@@ -442,11 +484,12 @@ func _process(dt: float) -> void:
 		_msg_t -= dt
 		if _msg_t <= 0.0:
 			_msg = ""
-	# rotation : tour rapide à l'ouverture qui ralentit, puis rotation lente autour de l'axe vertical
-	if not _drag:
-		_spin = lerpf(_spin, 0.0, minf(1.0, dt * 2.4))
-		var w := _spin + (0.4 if _idle > 1.6 else 0.0)
-		_orient = (Basis(Vector3.UP, w * dt) * _orient).orthonormalized()
+	# un tour à l'arrivée de la vue 3D, qui se pose en trois quarts face, puis un léger balancement
+	if not _free:
+		var tv := (_t - _t_view) if _view != null else 0.0
+		var yaw := REST_YAW - TAU * (1.0 - _ease(tv, 0.0, INTRO))
+		yaw += SWAY * sin(maxf(tv - INTRO, 0.0) * 0.7)
+		_orient = Basis(Vector3.UP, yaw)
 	if _pivot != null:
 		var sc3 := 1.0
 		if _bt >= 0.0 and _bt < 0.9:
@@ -492,12 +535,14 @@ func _gui_input(e: InputEvent) -> void:
 		var h := ""
 		if _btn_primary.has_point(d):
 			h = "primary"
+		elif _btn_custom.has_point(d):
+			h = "custom"
 		elif CLOSE_R.has_point(d):
 			h = "close"
 		_hover = h
 		if _drag:
 			_idle = 0.0
-			_spin = 0.0
+			_free = true
 			if _drag_btn == MOUSE_BUTTON_RIGHT:
 				_orient = (Basis(Vector3.BACK, -m.relative.x * 0.01) * _orient).orthonormalized()
 			else:
@@ -515,6 +560,10 @@ func _gui_input(e: InputEvent) -> void:
 			if mb.pressed:
 				if mb.button_index == MOUSE_BUTTON_LEFT and _btn_primary.has_point(d2):
 					_primary()
+				elif mb.button_index == MOUSE_BUTTON_LEFT and _btn_custom.has_point(d2):
+					UI_SFX.play("click")
+					_finish_close()
+					customize.emit()
 				elif mb.button_index == MOUSE_BUTTON_LEFT and CLOSE_R.has_point(d2):
 					close()
 				elif d2.x < COL2 - 40.0:
@@ -526,26 +575,37 @@ func _gui_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("ui_accept"):
 		_primary()
 	elif e.is_action_pressed("ui_left"):
+		_free = true
 		_orient = (Basis(Vector3.UP, -0.4) * _orient).orthonormalized()
 		_idle = 0.0
 	elif e.is_action_pressed("ui_right"):
+		_free = true
 		_orient = (Basis(Vector3.UP, 0.4) * _orient).orthonormalized()
 		_idle = 0.0
 	elif e.is_action_pressed("ui_up"):
+		_free = true
 		_orient = (Basis(Vector3.RIGHT, -0.4) * _orient).orthonormalized()
 		_idle = 0.0
 	elif e.is_action_pressed("ui_down"):
+		_free = true
 		_orient = (Basis(Vector3.RIGHT, 0.4) * _orient).orthonormalized()
 		_idle = 0.0
 	accept_event()
+
+
+func _worn() -> bool:
+	return bool(_opts.get("worn", false)) or Shop.equipped(_id)
 
 
 func _primary() -> void:
 	var st: String = Shop.status(_id)
 	match st:
 		"owned":
-			if not Shop.equipped(_id):
-				Shop.equip(_id)
+			if not _worn():
+				if _opts.has("equip"):
+					(_opts.equip as Callable).call()
+				else:
+					Shop.equip(_id)
 				_toast("ÉQUIPÉ")
 				UI_SFX.play("click")
 		"buyable":
@@ -588,7 +648,6 @@ func _celebrate(price: int) -> void:
 	get_tree().create_timer(0.3).timeout.connect(func() -> void: UI_SFX.play("open", 5.0))
 	if Input.get_connected_joypads().size() > 0:
 		Input.start_joy_vibration(Input.get_connected_joypads()[0], 0.5, 0.8, 0.35)
-	_yaw += 1.2
 	_idle = 0.0
 
 
@@ -640,7 +699,7 @@ func _draw() -> void:
 	_sc = minf(size.y / DH, size.x / DW) * 0.95
 	_off = Vector2((size.x - DW * _sc) * 0.5, (size.y - DH * _sc) * 0.5)
 	var it: Dictionary = Shop.item(_id)
-	var info: Dictionary = _info_of(_id)
+	var info: Dictionary = _info()
 	var t := _t
 	var out := 1.0 - clampf(_ct / 0.18, 0.0, 1.0) if _closing else 1.0
 	var a_bg := clampf(t / 0.2, 0.0, 1.0) * out
@@ -651,8 +710,8 @@ func _draw() -> void:
 		var sk := (1.0 - _bt / 0.5) * 9.0 * _sc
 		shake = Vector2(sin(_bt * 90.0), cos(_bt * 77.0)) * sk
 	# plein écran : voile teinté de la couleur de l'objet sur le flou de la scène, plus sombre à droite
-	var top := Color(c1.r * 0.35, c1.g * 0.35, c1.b * 0.35, 0.97 * a_bg)
-	var bot := Color(0.015, 0.03, 0.07, 0.98 * a_bg)
+	var top := Color(c1.r * 0.35, c1.g * 0.35, c1.b * 0.35, a_bg)
+	var bot := Color(0.015, 0.03, 0.07, a_bg)
 	draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0), size, Vector2(0, size.y)]), PackedColorArray([top, top, bot, bot]))
 	var side := Color(0.01, 0.022, 0.055, 0.5 * a_bg)
 	draw_colored_polygon(PackedVector2Array([Vector2(_pt(Vector2(COL2 - 50.0, 0.0)).x, 0.0), Vector2(size.x, 0), size, Vector2(_pt(Vector2(COL2 - 100.0, DH)).x, size.y)]), side)
@@ -667,7 +726,7 @@ func _draw() -> void:
 	if tex != null:
 		var pa := _ease(t, 0.0, 0.25) * (1.0 - (_view.modulate.a if _view != null else 0.0))
 		if pa > 0.0:
-			var sc_t := minf(520.0 / tex.get_width(), 560.0 / tex.get_height())
+			var sc_t := minf(700.0 / tex.get_width(), 900.0 / tex.get_height())
 			var tsz := Vector2(tex.get_width(), tex.get_height()) * sc_t
 			var tr_c := VIEW.get_center() + Vector2(0.0, -10.0)
 			draw_texture_rect(tex, _pr(Rect2(tr_c - tsz * 0.5, tsz)), false, Color(1, 1, 1, pa))
@@ -748,6 +807,8 @@ func _spec_rows(it: Dictionary, info: Dictionary) -> Array:
 	var w: Array = info.get("wind", [12.0, 15.0, 25.0, 35.0])
 	var rows: Array = []
 	rows.append(["FAMILLE", str(it.family).to_upper()])
+	for r in info.get("mine_rows", []):
+		rows.append(r)
 	if str(it.cat) == "board":
 		var sp: Dictionary = GearS.board_specs(str(info.get("model", "slalom")), float(info.get("vol", -1.0)))
 		if info.has("rows"):
@@ -763,6 +824,8 @@ func _spec_rows(it: Dictionary, info: Dictionary) -> Array:
 	if not info.has("nowheel"):
 		rows.append(["PLANE DÈS", "%d NDS" % int(w[0])])
 		rows.append(["VENT IDÉAL", "%d - %d NDS" % [int(w[1]), int(w[2])]])
+	if info.has("mine_rows"):
+		rows.remove_at(0)   # la famille est déjà dans l'étiquette au-dessus du nom
 	return rows.slice(0, 6)
 
 
@@ -820,6 +883,13 @@ func _draw_buttons(it: Dictionary, t: float) -> void:
 	var e := _ease(t, 0.8, 0.35)
 	var st: String = Shop.status(_id)
 	_btn_primary = Rect2(COL2 + (1.0 - e) * -30.0, BTN_Y, 520.0, 72.0)
+	_btn_custom = Rect2()
+	if bool(_opts.get("custom", false)):
+		_btn_primary.size.x = 350.0
+		_btn_custom = Rect2(_btn_primary.end.x + 14.0, BTN_Y, 350.0, 72.0)
+		var cf := Color(1, 1, 1, (0.28 if _hover == "custom" else 0.16) * e)
+		ShopStyle.draw_slant(self, _pr(_btn_custom), cf)
+		UITheme.text_mid(self, f, _pr(_btn_custom).get_center(), "CUSTOMISER", int(32.0 * _sc), Color(1, 1, 1, e), 0)
 	var pr := _pr(_btn_primary)
 	var fill := Color.WHITE
 	var tc := Color(0.04, 0.07, 0.12)
@@ -827,10 +897,10 @@ func _draw_buttons(it: Dictionary, t: float) -> void:
 	var coin := false
 	match st:
 		"owned":
-			if Shop.equipped(_id):
+			if _worn():
 				fill = Color(0.47, 0.9, 0.67, 0.25)
 				tc = ShopStyle.OWNED_GREEN
-				label = "ÉQUIPÉE"
+				label = Shop.equipped_text(_id)
 			else:
 				label = "ÉQUIPER"
 		"buyable":

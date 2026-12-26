@@ -146,7 +146,7 @@ func _menu_steps() -> void:
 		11:
 			if _t > 0.8:
 				_shot("2c_formats_race_survol")
-				m._show(m.Page.MODES)
+				m._show(m.Page.SPORT)
 				m._cards[2].grab_focus()
 				_t = 0.0
 				_step = 2
@@ -193,31 +193,30 @@ func _setup_steps() -> void:
 		1:
 			if _t > 3.0:
 				_shot("7_materiel")
-				main._focus = "board"
+				main.setup_panel._page.select("board")
 				_t = 0.0
 				_step = 2
 		2:
 			if _t > 3.0:
 				_shot("8_materiel_planche_sable")
-				main._focus = "sail"
+				main.setup_panel._page.select("sail")
 				_t = 0.0
 				_step = 3
 		3:
 			if _t > 3.0:
 				_shot("9_materiel_voile")
-				main._focus = "fin"
+				main.setup_panel._page.select("fin")
 				_t = 0.0
 				_step = 4
 		4:
 			if _t > 3.0:
 				_shot("9b_materiel_aileron")
-				main.camera.orbit = Vector2(1.6 - main.stage._yaw * 0.0, -0.1)
-				main._focus = ""
+				main.setup_panel._page.select("fine")
 				_t = 0.0
 				_step = 5
 		5:
 			if _t > 3.0:
-				_shot("9c_materiel_profil")
+				_shot("9c_materiel_reglages")
 				get_tree().quit()
 
 ## Réglages, lancement Storm / Free via Matériel, Matériel ouvert depuis la pause (HUD masqué).

@@ -13,6 +13,7 @@ const BeaconRocks := preload("res://scripts/world/beacon_rocks.gd")
 const BeaconMussels := preload("res://scripts/world/beacon_mussels.gd")
 const BoatFleet := preload("res://scripts/world/boat_fleet.gd")   # lot bateaux_c
 const TideBuoy := preload("res://scripts/world/tide_buoy.gd")     # bouées géantes TIDE BULL
+const Phares := preload("res://scripts/world/phares.gd")          # feux tournants des phares
 
 var terrain: Terrain
 var flag: MeshInstance3D
@@ -115,6 +116,7 @@ func build(p_terrain: Terrain) -> void:
 		_wind_farm()
 		if Terrain.is_bretagne():
 			_bretagne()
+			_bretagne_ruines()
 		else:
 			TideBuoy.spots_override = []
 			_moored_boats()
@@ -147,36 +149,59 @@ func build(p_terrain: Terrain) -> void:
 # (boat_fleet.gd, GLB res://assets/boats) posés aux mêmes endroits (Porz.boat_shadows()), proue au vent,
 # pivotant autour de leur bouée.
 var _moored: Array = []
+var pontons: Node3D = null       # Bretagne : pontons.gd
 var _moored_clock := 0.0
 
-## Bretagne : parcours TIDE BULL, bateaux des deux mouillages (ils tournent avec le vent) et bateaux à quai.
+## Bretagne : parcours TIDE BULL, bateaux des deux mouillages (ils tournent avec le vent), bateaux à quai
+## et blockhaus en ruine.
 func _bretagne() -> void:
 	var tp: GDScript = load("res://scripts/world/bretagne/tide_bull_parcours.gd")
 	TideBuoy.spots_override = tp.call("buoy_spots")
 	parcours = tp.call("build")
 	add_child(parcours)
 	obstacles.append_array(tp.call("obstacles"))
+	var bk: GDScript = load("res://scripts/world/bretagne/bunkers.gd")
+	add_child(bk.call("build", terrain.height))
+	obstacles.append_array(bk.call("obstacles", terrain.height))
 	var bh: GDScript = load("res://scripts/world/bretagne/bouchots_huitres.gd")
 	var mo: Node3D = bh.call("build_mouillages")
 	add_child(mo)
 	for n in [mo] + mo.find_children("*", "Node3D", true, false):
 		if "wind_fn" in n:
 			n.set("wind_fn", Settings.wind_from_dir)
+			n.set("height_fn", _sea_height)
 	dyn_obstacles.append_array(bh.call("dyn_obstacles", mo))
-	var kinds := ["deux_moteurs", "voilier", "zodiac_a", "voilier", "deux_moteurs"]
+	# grands pontons en bois des deux ports et leurs bateaux. La carte précalculée garde les obstacles des
+	# anciens pontons flottants : on les retire.
+	var pt: GDScript = load("res://scripts/world/bretagne/pontons.gd")
+	pt.call("clean_map", terrain.porz_scene)
+	pontons = pt.call("build")
+	var po := Vector3(Terrain.PG_BRETAGNE.PORT.x, 0.0, Terrain.PG_BRETAGNE.PORT.y)
+	pontons.position = po
+	add_child(pontons)
+	obstacles = obstacles.filter(func(o: Array) -> bool: return o.size() < 5 or String(o[4]) != "Touché le ponton")
+	for o: Array in pt.call("obstacles"):
+		obstacles.append([o[0] + Terrain.PG_BRETAGNE.PORT, o[1] + Terrain.PG_BRETAGNE.PORT, o[2], o[3], o[4]])
+	var kinds := ["deux_moteurs", "voilier", "zodiac_a"]
 	var i := 0
 	for b in load("res://scripts/world/bretagne/digue_ports.gd").call("moorings"):
 		var nm: String = kinds[i % kinds.size()]
 		var md: Dictionary = BoatFleet.MODELS[nm]
 		var p: Vector2 = b[0] + Terrain.PG_BRETAGNE.PORT
 		var bo := BoatFleet.instance(nm, 700.0, i % 2)
-		bo.position = Vector3(p.x, 0.0, p.y)
+		bo.position = Vector3(p.x, float(BoatFleet.LIFT.get(nm, 0.0)), p.y)
 		bo.rotation.y = float(b[1])
 		add_child(bo)
 		var hb := float(md.B) * 0.5
 		var f := Vector2(-sin(float(b[1])), -cos(float(b[1]))) * maxf(float(md.L) * 0.5 - hb, 0.05)
 		obstacles.append([p - f, p + f, hb, 0.8 + float(md.B) * 0.2, "Dans un bateau !"])
 		i += 1
+
+## Hauteur de la mer (les bateaux au mouillage montent avec elle) ; 0 tant que le jeu n'est pas prêt.
+func _sea_height(p: Vector2) -> float:
+	var m := get_parent()
+	var waves = m.get("waves") if m != null else null
+	return waves.height(p.x, p.y, float(m.get("time_s"))) if waves != null else 0.0
 
 func _moored_boats() -> void:
 	var list: Array = Terrain.PG.boat_shadows()
@@ -225,6 +250,15 @@ func _update_moored(delta: float) -> void:
 		BoatFleet.swing(e, wf, _moored_clock, delta)
 		BoatFleet.roll(e, _moored_clock)
 		_sync_moored_obs(e)
+
+## Bretagne : base sous-marine à traverser et cimetière de bateaux.
+func _bretagne_ruines() -> void:
+	var bs := Terrain.PG_BRETAGNE.BaseSousMarine
+	add_child(bs.build())
+	obstacles.append_array(bs.obstacles())
+	var ep := Terrain.PG_BRETAGNE.EpavesBois
+	add_child(ep.build(terrain.height))
+	obstacles.append_array(ep.obstacles())
 
 ## Éoliennes offshore de Port Gwen (remi 17 déc.) : 4 machines au large, mât et fondation en obstacles.
 func _wind_farm() -> void:
@@ -1340,6 +1374,11 @@ func _process(delta: float) -> void:
 	_clock += delta
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	for b in _danger:
+		# perfs : une balise derrière la caméra garde son dernier état, repris dès qu'elle est en vue
+		if cam != null:
+			var hp := (b.halo_node as Node3D).global_position
+			if cam.is_position_behind(hp) and cam.global_position.distance_squared_to(hp) > 1600.0:
+				continue
 		var lv := BeaconKit.flash(_clock + float(b.phase), int(b.kind))
 		# le halo garde une taille apparente minimale au loin (feu lisible à 500 m)
 		if cam != null:
@@ -1360,6 +1399,8 @@ func _process(delta: float) -> void:
 		tide.update(delta, main, waves, t, cam_p)
 	if parcours != null:
 		parcours.update(delta, main, waves, t, cam_p)
+	if pontons != null:
+		pontons.update(delta, waves, t, cam_p)
 	var si := 0
 	for b in _swim:
 		# perfs : une bouée lointaine n'est recalée sur la houle qu'une image sur 3 ou 8

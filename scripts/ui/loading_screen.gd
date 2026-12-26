@@ -20,6 +20,7 @@ const BLUE := Color(0.035, 0.2, 0.62)
 var progress := 0.0
 var _shown := 0.0
 var step_text := ""
+var quiet := false         # lancement d'un mode (ScreenTransition) : ni musique ni clics
 var _t := 0.0
 var _fade_out := -1.0
 var _bg: TextureRect
@@ -43,7 +44,7 @@ var _click_p: AudioStreamPlayer
 
 ## Petit clic à chaque cran, un peu plus aigu à mesure que la barre se remplit.
 func _click(i: int) -> void:
-	if Settings.get("sound_on") == false:
+	if quiet or Settings.get("sound_on") == false:
 		return
 	if _click_p == null:
 		if not ResourceLoader.exists(CLICK_PATH):
@@ -58,8 +59,6 @@ func _click(i: int) -> void:
 ## Musique du chargement (remi 12 déc.) : la musique des menus démarre sur son premier beat
 ## dès l'écran de chargement ; sfx.gd la reprend au même endroit (take_music) pour enchaîner
 ## sans coupure sur l'accueil.
-const MUSIC_PATH := "res://assets/music/menu_music.ogg"
-const MUSIC_BEAT_S := 33.5
 static var _music: AudioStreamPlayer = null
 
 ## Lecteur de la musique du chargement, rendu une seule fois (null s'il n'y en a pas).
@@ -71,24 +70,25 @@ static func take_music() -> AudioStreamPlayer:
 	return null
 
 func _start_music() -> void:
-	if Settings.get("music_on") == false or not ResourceLoader.exists(MUSIC_PATH):
+	if Settings.get("music_on") == false:
 		return
-	var st := load(MUSIC_PATH) as AudioStream
-	if st == null:
+	var tr := MusicList.next("menu", false)
+	if tr.is_empty():
 		return
 	var p := AudioStreamPlayer.new()
-	p.stream = st
-	p.volume_db = -2.0 + linear_to_db(maxf(float(Settings.get("vol_music")), 0.0001))
+	p.stream = tr["stream"]
+	p.set_meta("trim", tr["db"])
+	p.volume_db = -2.0 + float(tr["db"]) + linear_to_db(maxf(float(Settings.get("vol_music")), 0.0001))
 	p.process_mode = Node.PROCESS_MODE_ALWAYS
 	# hors de l'écran de chargement (qui disparaît) : rattaché à la racine
 	get_tree().root.add_child.call_deferred(p)
-	p.ready.connect(func() -> void: p.play(MUSIC_BEAT_S), CONNECT_ONE_SHOT)
+	p.ready.connect(func() -> void: p.play(tr["start"]), CONNECT_ONE_SHOT)
 	_music = p
 
 func _ready() -> void:
 	# sous un CanvasLayer, les ancres seules laissaient une taille nulle : on cale sur la fenêtre
 	_fit()
-	if _music == null or not is_instance_valid(_music):
+	if not quiet and (_music == null or not is_instance_valid(_music)):
 		_start_music()
 	get_viewport().size_changed.connect(_fit)
 	mouse_filter = Control.MOUSE_FILTER_STOP

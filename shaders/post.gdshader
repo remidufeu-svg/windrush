@@ -30,9 +30,7 @@ uniform vec2 sun_uv = vec2(0.5, 0.2);
 uniform float sun_vis = 0.0;      // soleil à l'écran et pas caché par le gros temps
 uniform float sun_rad = 0.025;    // rayon du disque du soleil à l'écran (en hauteur d'écran, dépend du FOV)
 uniform float rays_on = 1.0;
-uniform float lens_size = 0.6;     // 23 déc. : taille des gouttes d'objectif (1 = première version, trop grosse)
-uniform float lens_density = 1.3;   // quantité de gouttes d'objectif
-uniform float wipe = 0.0;         // glissement cumulé des gouttes vers les bords (vitesse)
+uniform sampler2D lens_map : filter_linear, repeat_disable;   // carte d'eau (scripts/world/lens_rain.gd)
 // remi 15 déc. : un peu plus lumineux et contrasté, très légèrement moins saturé
 // (avant : contraste 1.07, saturation 1.04, pas de luminosité). photo_mode.gd reprend ces valeurs.
 uniform float vig_k = 1.0;        // style d'image (Looks) : force de la vignette
@@ -45,151 +43,6 @@ uniform vec3 shadow_tint = vec3(0.93, 1.0, 1.05);
 uniform vec3 high_tint = vec3(1.04, 1.01, 0.96);
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-vec3 hash3(vec2 p) {
-	return fract(sin(vec3(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)), dot(p, vec2(419.2, 371.9)))) * 43758.5453);
-}
-
-// Gouttes posées : chaque cellule porte une goutte qui apparaît, grossit un peu et s'évapore.
-// Renvoie (décalage de réfraction xy, masque).
-vec3 static_drops(vec2 uv, float t, float amount, float scale) {
-	vec2 g = uv * vec2(aspect, 1.0) * scale;
-	// 20 déc. (remi : gouttes trop régulières, ça fait cheap) : grille tournée selon l'échelle et
-	// déformée par un bruit lent, donc plus d'alignement visible ; centres répartis sur toute la cellule
-	float ga = 0.45 + scale * 0.031;
-	g = mat2(vec2(cos(ga), sin(ga)), vec2(-sin(ga), cos(ga))) * g;
-	g += 0.55 * vec2(sin(g.y * 0.83 + 1.3) + 0.5 * sin(g.y * 2.1), cos(g.x * 0.71 + 0.4) + 0.5 * sin(g.x * 1.9));
-	vec2 id = floor(g);
-	vec2 f = fract(g) - 0.5;
-	vec3 h = hash3(id);
-	float life = fract(t * (0.06 + h.z * 0.08) + h.x);
-	float show = step(h.y, amount * 0.55) * smoothstep(0.0, 0.08, life) * (1.0 - smoothstep(0.6, 1.0, life));
-	vec2 c = (hash3(id + 7.7).xy - 0.5) * 0.62;
-	vec2 d = f - c;
-	// formes variées : rondes, ovales, gouttes étirées par le vent de la course
-	float ang = h.x * 6.283;
-	mat2 rot = mat2(vec2(cos(ang), sin(ang)), vec2(-sin(ang), cos(ang)));
-	vec2 ds = rot * d;
-	ds *= vec2(1.0, 0.55 + h.z * 0.9);
-	ds.x /= 1.0 + speed01 * 1.8;
-	// beaucoup de petites gouttes, quelques grosses ; bord plus net, réfraction plus douce
-	float r = 0.035 + 0.26 * h.z * h.z * h.z;
-	float m = smoothstep(r, r * 0.7, length(ds)) * show;
-	return vec3(d * m * 1.1, m);
-}
-
-// Gouttes qui coulent : une par colonne, elle zigzague vers le bas en laissant un sillage de gouttelettes.
-vec3 sliding_drops(vec2 uv, float t, float amount) {
-	vec2 g = uv * vec2(aspect, 1.0) * vec2(9.0, 3.0);
-	// colonnes irrégulières : léger penchant et ondulation lente (plus de 9 colonnes alignées)
-	g = mat2(vec2(0.985, 0.17), vec2(-0.17, 0.985)) * g;
-	g.x += 0.45 * sin(g.y * 0.9 + 2.0) + 0.3 * sin(g.y * 2.3);
-	vec2 id = floor(g);
-	vec2 f = fract(g);
-	vec3 h = hash3(id + 3.1);
-	if (h.z > amount * 0.45) return vec3(0.0);
-	float speed = 0.18 + h.x * 0.35;
-	float y = fract(t * speed + h.y);
-	y = y * y * 1.1 - 0.05;                      // accélère en descendant
-	float x = 0.5 + (h.x - 0.5) * 0.6 + sin(f.y * 9.0 + h.y * 6.0) * 0.06 * (1.0 - f.y);
-	vec2 dp = vec2((f.x - x) * 3.0, (f.y - y) * 1.0);
-	float m = smoothstep(0.16, 0.08, length(dp * vec2(1.0, 2.2)));
-	// sillage : petites gouttes au-dessus de la goutte qui descend
-	float above = smoothstep(y, y - 0.04, f.y) * smoothstep(y - 0.9, y - 0.1, f.y);
-	float tf = fract(f.y * 22.0);
-	float trail = smoothstep(0.08, 0.03, length(vec2((f.x - x) * 3.0, (tf - 0.5) * 0.18))) * above;
-	trail *= step(0.4, hash(vec2(id.x, floor(f.y * 22.0))));
-	float mm = max(m, trail * 0.8);
-	return vec3(dp * mm * 0.5, mm);
-}
-
-// ---- gouttes d'objectif v2 (23 déc., code original) --------------------------------------------
-// Perles posées : lentilles d'eau (image inversée, bord sombre, reflet, liseré clair en bas) qui
-// naissent vite, tiennent, puis rétrécissent. Renvoie (déplacement de lecture xy en UV, masque, éclairage).
-vec4 lens_beads(vec2 uv, float t, float amount, float scale, float seed) {
-	vec2 g = uv * vec2(aspect, 1.0) * scale + seed * 5.3;
-	float ga = 0.4 + seed * 0.9;
-	g = mat2(vec2(cos(ga), sin(ga)), vec2(-sin(ga), cos(ga))) * g;
-	g += 0.5 * vec2(sin(g.y * 0.77 + seed), cos(g.x * 0.63 + 2.0 * seed));
-	vec2 id = floor(g);
-	vec2 f = fract(g) - 0.5;
-	vec3 h = hash3(id + seed);
-	float life = fract(t * (0.035 + h.z * 0.04) + h.x);
-	float env = smoothstep(0.0, 0.04, life) * (1.0 - smoothstep(0.5, 1.0, life));
-	float on = step(h.y, amount * 0.62);
-	vec2 c = (hash3(id + 7.7).xy - 0.5) * 0.46;
-	float R = (0.045 + 0.27 * h.z * h.z * h.z) * env * on * lens_size;
-	if (R < 0.008) return vec4(0.0);
-	vec2 d = f - c;
-	// les grosses s'affaissent, le vent de la course les étire
-	d.y *= 1.0 - 0.3 * smoothstep(0.08, 0.28, R);
-	d.x /= 1.0 + speed01 * 1.3;
-	float r = length(d);
-	float m = smoothstep(R, R * 0.8, r);
-	if (m <= 0.0) return vec4(0.0);
-	float q = clamp(r / R, 0.0, 1.0);
-	// lentille : lecture de l'autre côté du centre (image inversée), de plus en plus forte vers le bord
-	vec2 off = d / scale * vec2(1.0 / aspect, 1.0) * (1.8 + 2.6 * q);
-	float rim = smoothstep(0.62, 1.0, q);
-	float spec = smoothstep(0.30 * R, 0.0, length(d - vec2(-0.35, -0.42) * R));
-	float low = smoothstep(0.35, 0.95, q) * smoothstep(0.0, 0.7 * R, d.y);
-	float shade = spec * 0.55 + low * 0.16 - rim * (0.10 + 0.14 * smoothstep(0.0, -0.8 * R, d.y));
-	return vec4(off * m, m, shade * m);
-}
-
-float lens_path(float y, float h1, float h2) {
-	return (h1 - 0.5) * 0.3 + 0.03 * sin(y * 17.0 + h2 * 6.0) + 0.015 * sin(y * 41.0 + h1 * 9.0);
-}
-
-// Gouttes qui coulent : une par colonne, avancent par à-coups, laissent un fil d'eau et des perles.
-vec4 lens_runs(vec2 uv, float t, float amount, float cols, float seed) {
-	float gx = uv.x * aspect * cols + 0.4 * sin(uv.y * 2.6 + seed * 3.0);
-	float cid = floor(gx);
-	float fx = fract(gx) - 0.5;
-	vec3 h = hash3(vec2(cid, seed * 13.7));
-	if (h.z > amount * 0.55) return vec4(0.0);
-	float v0 = 0.035 + 0.075 * h.x;
-	float w = 1.6 + 2.6 * h.y;
-	float span = 1.45;
-	float p = v0 * (t + 0.93 / w * sin(w * t + h.z * 40.0)) + h.y * 7.0;
-	float u = fract(p / span);
-	float y = -0.15 + u * span;
-	float R = (0.015 + 0.02 * h.y) * lens_size * 1.3;
-	vec2 d = vec2((fx - lens_path(uv.y, h.x, h.y)) / cols, uv.y - y);
-	vec2 e = d / vec2(R * 0.9, R * 1.3);
-	float body = smoothstep(1.0, 0.78, length(e));
-	// fil d'eau au-dessus de la goutte
-	float up = -d.y;
-	float L = u * span;
-	float tw = R * (0.28 + 0.1 * sin(uv.y * 60.0 + h.x * 9.0)) * (1.0 - 0.6 * clamp(up / max(L, 0.05), 0.0, 1.0));
-	float tr = smoothstep(tw, tw * 0.35, abs(d.x)) * step(0.0, up) * (1.0 - smoothstep(0.1, min(L, 0.55), up));
-	// perles laissées dans le fil
-	float by = uv.y * 16.0 + h.x * 5.0;
-	float bid = floor(by);
-	float bh = hash(vec2(bid, cid + seed));
-	vec2 bd = vec2(d.x, (fract(by) - 0.5) / 16.0);
-	float br = R * 0.3 * bh;
-	float bead = smoothstep(br, br * 0.6, length(bd)) * step(0.45, bh) * step(0.0, up) * (1.0 - smoothstep(0.15, min(L, 0.7), up));
-	float m = max(body, max(tr * 0.8, bead));
-	if (m <= 0.0) return vec4(0.0);
-	float q = clamp(length(e), 0.0, 1.0);
-	vec2 off = vec2(d.x / R, d.y / R) * R * vec2(1.0 / aspect, 1.0) * 2.8 * body;
-	off += vec2(d.x * 0.5 / aspect, 0.0) * tr;
-	float spec = smoothstep(0.34, 0.0, length(e - vec2(-0.3, -0.35))) * body;
-	float shade = spec * 0.5 + body * (smoothstep(0.55, 1.0, q) * -0.2 + smoothstep(0.4, 0.95, q) * max(e.y, 0.0) * 0.2) + tr * 0.06 + bead * 0.1;
-	return vec4(off, m, shade);
-}
-
-// somme des couches : (déplacement xy en UV, masque, éclairage)
-vec4 lens_drops(vec2 uv, float t, float amount) {
-	vec4 a = lens_beads(uv, t, amount, 46.0, 1.0);
-	vec4 b = lens_beads(uv, t * 0.9, amount * 0.6, 24.0, 2.0);
-	vec4 c = vec4(0.0);   // grosse couche (échelle 11) retirée : trop de grosses gouttes
-	vec4 r1 = lens_runs(uv, t, amount, 8.0, 1.0);
-	vec4 r2 = lens_runs(uv * 1.0 + vec2(0.37, 0.0), t * 1.1, amount, 13.0, 2.0);
-	vec4 s = a + b + c + r1 + r2;
-	s.z = clamp(s.z, 0.0, 1.0);
-	return s;
-}
 
 // perfs : les rayons de soleil (28 lectures floues) et le test d'occultation du soleil (5 lectures
 // au même endroit pour tous les pixels) sont calculés aux sommets de la grille du post
@@ -244,22 +97,21 @@ void vertex() {
 
 void fragment() {
 	vec2 uv = SCREEN_UV;
-	// eau sur l'objectif : les gouttes réfractent l'image (vue inversée, légèrement floue)
+	// eau sur l'objectif : une lecture de la carte d'eau dit où est l'eau et sa pente ; chaque goutte
+	// montre la scène en grand angle et à l'envers (ciel en bas, mer en haut), comme une vraie goutte.
+	// Méthode « water map » de Lucas Bebber (Codrops), voir scripts/world/lens_rain.gd.
 	float drop_m = 0.0;
-	float rim = 0.0;
-	float lens_shade = 0.0;
+	float drop_h = 1.0;
+	vec2 drop_n = vec2(0.0);
 	if (wet > 0.01) {
-		// 23 déc. : gouttes d'objectif v2 (lentilles d'eau, gouttes qui coulent par à-coups avec fil d'eau).
-		// Pourtour de l'écran seulement : le centre reste net. Ancien rendu : _avant/ (static_drops/sliding_drops gardées).
+		// pourtour de l'écran seulement : le centre reste net
 		vec2 cc = (uv - 0.5) * vec2(aspect / 1.78, 1.0);
-		rim = smoothstep(0.26, 0.56, length(cc * vec2(0.85, 1.15)));
-		if (rim > 0.002) {
-			// avec la vitesse, l'air chasse les gouttes vers les bords gauche et droit
-			vec2 su = uv + vec2(sign(uv.x - 0.5) * wipe, 0.0);
-			vec4 L = lens_drops(su, TIME, wet * lens_density);
-			drop_m = clamp(L.z, 0.0, 1.0) * rim;
-			lens_shade = L.w * rim;
-			uv = clamp(uv - L.xy * rim, vec2(0.001), vec2(0.999));
+		float rim = smoothstep(0.26, 0.56, length(cc * vec2(0.85, 1.15)));
+		vec4 wm = textureLod(lens_map, uv, 0.0);
+		if (wm.a > 0.2 && rim > 0.002) {
+			drop_m = smoothstep(0.30, 0.62, wm.a) * smoothstep(0.0, 0.35, rim);
+			drop_n = wm.rg / wm.a * 2.0 - 1.0;
+			drop_h = clamp(wm.b / wm.a, 0.0, 1.0);
 		}
 	}
 	// objectif grand angle type GoPro : légère déformation en barillet
@@ -313,11 +165,14 @@ void fragment() {
 			col = macc / float(max(mb_n, 1));
 		}
 	}
-	// voile d'eau : l'image entière s'adoucit un peu sous la pluie, plus dans les gouttes
-	if (wet > 0.01) {
-		vec3 soft = textureLod(screen, uv, 1.5 + drop_m * 1.5).rgb;
-		col = mix(col, soft, clamp(wet * 0.12 * rim + drop_m * 0.6, 0.0, 0.85));
-		col += lens_shade * (0.35 + 0.65 * dot(col, vec3(0.33)));
+	// vue à travers la goutte : image retournée, lue floue car rétrécie, bord sombre, petit reflet
+	if (drop_m > 0.001) {
+		vec2 duv = clamp(uv - drop_n * vec2(0.30 / aspect, 0.34), vec2(0.004), vec2(0.996));
+		vec3 dc = textureLod(screen, duv, 3.5).rgb;
+		dc *= mix(0.62, 1.06, smoothstep(0.05, 0.75, drop_h));
+		float glint = smoothstep(0.30, 0.05, length(drop_n - vec2(-0.34, -0.44)));
+		dc += glint * (0.10 + 0.35 * dot(dc, vec3(0.33)));
+		col = mix(col, dc, drop_m * 0.94);
 	}
 	// rayons de soleil : on remonte vers le soleil en accumulant ce qui est très lumineux
 	// perfs : seulement les pixels assez près du soleil (ailleurs near_sun = 0, rien n'est ajouté)

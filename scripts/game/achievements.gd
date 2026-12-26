@@ -207,4 +207,6 @@ func _unlock(d: Array) -> void:
 	if main != null and main.hud != null and main.hud.has_method("add_fins_gain"):
 		main.hud.add_fins_gain(fins)
 	if levelfx != null:
-		levelfx.badge({"name": str(d[1]), "desc": str(d[2]), "tier": int(d[3]), "fins": fins})
+		# picto de l'annonce : celui du groupe, sauf les chutes (rangées dans Manoeuvres)
+		var group := "Chutes" if str(d[5]) == "falls" else str(d[8])
+		levelfx.badge({"name": str(d[1]), "desc": str(d[2]), "tier": int(d[3]), "fins": fins, "group": group})

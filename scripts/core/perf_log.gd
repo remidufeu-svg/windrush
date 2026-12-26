@@ -158,6 +158,9 @@ func _auto_scale(delta: float, g: float) -> void:
 		return
 	if g <= 0.0:
 		return
+	# menus et pause : 3D coupée, le temps GPU ne dit rien de la charge du jeu, on garde l'échelle trouvée
+	if vp.disable_3d and (SPLIT.live == null or not SPLIT.live.active):
+		return
 	_rs_t += delta
 	_rs_g += g
 	_rs_n += 1

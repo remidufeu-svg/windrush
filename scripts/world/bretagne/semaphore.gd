@@ -1092,39 +1092,6 @@ func _flag(o: Vector3, d: Vector3, w: float, h: float, kind: int) -> void:
 
 # ---------------------------------------------------------------- enclos, cour, abri
 
-func _wall_run(a: Vector3, b: Vector3, h: float, th: float, e0 := 0.13, e1 := 0.13) -> void:
-	var d := (b - a)
-	var ln := d.length()
-	d /= ln
-	a -= d * e0
-	b += d * e1
-	ln += e0 + e1
-	var nn := d.cross(Vector3.UP)
-	var n := maxi(1, roundi(ln / 1.3)) if L == 0 else 1
-	var prev := []
-	for i in n + 1:
-		var c := a + d * ln * i / n
-		var e := rr(-0.05, 0.05) if i > 0 and i < n and L == 0 else 0.0
-		var hh := h + (rr(-0.05, 0.05) if L == 0 else 0.0)
-		var cur := [c + nn * (th * 0.5 + e), c - nn * (th * 0.5 - e), hh]
-		if i > 0:
-			var u := ln * (i - 1) / n
-			for s in 2:
-				var o := nn if s == 0 else -nn
-				q(B, prev[s] + Vector3.UP * -FOUNDATION, cur[s] + Vector3.UP * -FOUNDATION, cur[s] + Vector3.UP * cur[2], prev[s] + Vector3.UP * prev[2], o, C_RUB, RUBBLE, Vector2(u if s == 0 else -u, -FOUNDATION))
-			q(B, prev[0] + Vector3.UP * prev[2], cur[0] + Vector3.UP * cur[2], cur[1] + Vector3.UP * cur[2], prev[1] + Vector3.UP * prev[2], Vector3.UP, C_RUB, RUBBLE)
-		prev = cur
-	for e in [[a, -d], [b, d]]:
-		var p: Vector3 = e[0]
-		q(B, p + nn * th * 0.5 - Vector3.UP * FOUNDATION, p - nn * th * 0.5 - Vector3.UP * FOUNDATION, p - nn * th * 0.5 + Vector3.UP * h, p + nn * th * 0.5 + Vector3.UP * h, e[1], C_RUB, RUBBLE)
-	if L == 0:                       # couronnement de pierres brutes
-		var u := 0.0
-		while u < ln - 0.15:
-			var w := minf(rr(0.5, 1.05), ln - u)
-			var bs := Basis(d, Vector3.UP, d.cross(Vector3.UP)).rotated(d, rr(-0.05, 0.05)).rotated(Vector3.UP, rr(-0.04, 0.04))
-			box(B, Transform3D(bs, a + d * (u + w * 0.5) + Vector3.UP * (h + rr(0.05, 0.09))), Vector3(w - 0.03, rr(0.15, 0.22), th + rr(0.02, 0.12)), tone(C_STONE, 0.2), DRESSED, 0.045, 0.03, 1.0, 2)
-			u += w
-
 func _yard() -> void:
 	var x0: float = YARD[0]
 	var x1: float = YARD[1]
@@ -1132,16 +1099,7 @@ func _yard() -> void:
 	var z1: float = YARD[3]
 	if L > 1:
 		return
-	var th := 0.6
-	var h := 0.9
-	var ch := 3.5                    # angles coupes cote mer
-	_wall_run(Vector3(x0, 0, z0 + ch), Vector3(x0 + ch, 0, z0), h, th)
-	_wall_run(Vector3(x0 + ch, 0, z0), Vector3(x1 - ch, 0, z0), h, th)
-	_wall_run(Vector3(x1 - ch, 0, z0), Vector3(x1, 0, z0 + ch), h, th)
-	_wall_run(Vector3(x1, 0, z0 + ch), Vector3(x1, 0, z1), h, th, 0.13, 0.3)
-	_wall_run(Vector3(x1, 0, z1), Vector3(-1.7, 0, z1), h, th, -0.3, 0.0)
-	_wall_run(Vector3(-4.7, 0, z1), Vector3(x0, 0, z1), h, th, 0.0, -0.3)
-	_wall_run(Vector3(x0, 0, z1), Vector3(x0, 0, z0 + ch), h, th, 0.3, 0.13)
+	var ch := 3.5                    # angles coupes cote mer (sans muret : remi 25 dec.)
 	# terrasse dallee cote mer
 	var y := 0.12
 	var zz := -HD
@@ -1158,20 +1116,6 @@ func _yard() -> void:
 	for i in 15:
 		if absf(HX0 + 0.6 + i * 1.2 + 3.2) > 1.1:
 			stone(B, Transform3D(Basis(), Vector3(HX0 + 0.6 + i * 1.2, -0.02, HD + 0.42)), Vector3(1.18, 0.2, 0.7), 0.12, 2)
-	# portail : piliers de granit et barriere blanche
-	for s in [-1.0, 1.0]:
-		var p := Vector3(-3.2 + s * 1.65, 0, z1)
-		for i in 4:
-			stone(B, Transform3D(Basis(Vector3.UP, rr(-0.02, 0.02)), p + Vector3(0, 0.2 + i * 0.42, 0)), Vector3(0.62, 0.41, 0.62), 0.16)
-		stone(B, Transform3D(Basis(), p + Vector3(0, 1.74, 0)), Vector3(0.8, 0.16, 0.8))
-		lathe(B, Transform3D(Basis(), p + Vector3(0, 1.8, 0)), [Vector2(0.2, 0), Vector2(0.12, 0.06), Vector2(0.24, 0.2), Vector2(0.26, 0.32), Vector2(0.2, 0.46), Vector2(0, 0.54)], 12, C_STONE, DRESSED, Vector2(1, 0), true)
-		var hinge := p - Vector3(s * 0.34, 0, 0)
-		var bs := Basis(Vector3.UP, s * 1.25)
-		for i in 7:                   # vantaux ouverts vers la cour
-			var u: float = -s * (0.1 + i * 0.17)
-			box(B, Transform3D(bs, hinge + bs * Vector3(u, 0.62, 0)), Vector3(0.085, 1.0 + 0.12 * sin(i * PI / 6), 0.024), C_WOOD)
-		for yy in [0.35, 0.92]:
-			box(B, Transform3D(bs, hinge + bs * Vector3(-s * 0.61, yy, 0.025)), Vector3(1.16, 0.08, 0.03), C_WOOD)
 	# borne de la Marine : granit et ancre
 	var bp := Vector3(0.4, 0, z1 + 1.0)
 	stone(B, Transform3D(Basis(), bp + Vector3(0, 0.1, 0)), Vector3(0.44, 1.7, 0.34))
@@ -1228,7 +1172,7 @@ func _shed() -> void:
 
 func _garden() -> void:
 	var cols := [Color(0.36, 0.46, 0.78), Color(0.47, 0.42, 0.76), Color(0.74, 0.46, 0.62), Color(0.42, 0.55, 0.82)]
-	for e in [[-11.3, 4.75, 0.75], [-4.9, 4.75, 0.7], [-1.5, 4.75, 0.72], [1.85, 4.75, 0.8], [5.1, 4.7, 0.7], [-13.0, 2.0, 0.8], [-13.0, 0.0, 0.85], [-6.2, 10.1, 0.7], [-0.3, 10.1, 0.72]]:
+	for e in [[-11.3, 4.75, 0.75], [-4.9, 4.75, 0.7], [-1.5, 4.75, 0.72], [1.85, 4.75, 0.8], [5.1, 4.7, 0.7], [-13.0, 2.0, 0.8], [-13.0, 0.0, 0.85]]:
 		_hydrangea(Vector3(e[0], 0, e[1]), e[2], cols[rng.randi() % 4])
 
 func _hydrangea(p: Vector3, r: float, col: Color) -> void:

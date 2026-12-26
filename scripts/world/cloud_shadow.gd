@@ -23,6 +23,9 @@ var _vp: SubViewport
 var _mat: ShaderMaterial
 var _last := Vector3(-1, -1, -1)
 var _published := false
+var _shown := false             # ombres visibles à l'image précédente
+var _frame := 0
+const MAP_EVERY := 3            # carte des ombres redessinée une image sur 3
 var _rng := RandomNumberGenerator.new()
 var _base_jit := 0.0            # décalage de la base des cumulus (km) propre à la session
 var _high := Vector3.ZERO       # opacités courantes (cirrus, altocumulus, voile)
@@ -130,23 +133,30 @@ func _process(dt: float) -> void:
 	var w: Vector3 = sky._last_w
 	var dk := clampf(w.y, 0.0, 1.0)
 	var cv := clampf(w.x, 0.0, 1.0)
-	var hk := Vector3(_high.x * (1.0 - smoothstep(0.2, 0.7, dk)),
-		_high.y * (1.0 - smoothstep(0.4, 0.8, dk)),
-		clampf(_high.z + smoothstep(0.55, 0.95, cv) * 0.6, 0.0, 0.9) * (1.0 - 0.4 * smoothstep(0.5, 0.9, dk)))
+	# peu de nuages demandés : ni voile ni ciel pommelé, juste des cirrus ; à zéro, ciel vide
+	var few := smoothstep(0.25, 0.6, cv)
+	var hk := Vector3(_high.x * (1.0 - smoothstep(0.2, 0.7, dk)) * smoothstep(0.0, 0.4, cv),
+		_high.y * (1.0 - smoothstep(0.4, 0.8, dk)) * few,
+		clampf(_high.z * few + smoothstep(0.55, 0.95, cv) * 0.6, 0.0, 0.9) * (1.0 - 0.4 * smoothstep(0.5, 0.9, dk)))
+	if sky.couche_on and not sky.menu_mood:
+		hk = sky.couche_haut
 	sm.set_shader_parameter("high_k", Vector4(hk.x, hk.y, hk.z, 0.0))
 	# couverture, vent, dérive : recopiés du ciel (posés par SkyEnv.apply_weather / apply_settings)
-	for k in ["cover", "wind_dir", "cloud_speed"]:
+	for k in ["cover", "cloud_type", "wind_dir", "cloud_speed"]:
 		_mat.set_shader_parameter(k, sm.get_shader_parameter(k))
 	var cam := get_viewport().get_camera_3d()
 	var cp := Vector3.ZERO
 	if cam != null:
 		cp = cam.global_position
 	# rectangle calé sur la grille des texels : la carte ne « nage » pas quand la caméra avance
+	# perfs : les nuages dérivent de bien moins d'un texel par image, la carte n'est redessinée
+	# qu'une image sur MAP_EVERY ; son rectangle est publié avec elle, donc rien ne se décale
+	_frame += 1
+	var draw := _frame % MAP_EVERY == 0 or not _published
 	var texel := SPAN / float(SIZE)
 	var x0 := floorf((cp.x - SPAN * 0.5) / texel) * texel
 	var z0 := floorf((cp.z - SPAN * 0.5) / texel) * texel
 	var rect := Vector4(x0, z0, SPAN, SPAN)
-	_mat.set_shader_parameter("map_rect", rect)
 	var sun: DirectionalLight3D = sky.sun
 	var sdir := Vector3(0.4, 0.6, 0.5)
 	if sun != null:
@@ -158,12 +168,16 @@ func _process(dt: float) -> void:
 	var on: bool = Settings.qv("cloud_shadows", true) and Settings.get_q("clouds") \
 		and float(sm.get_shader_parameter("clouds_on")) > 0.5
 	if on and sun != null and sun.visible and sdir.y > 0.05:
-		var e: float = clampf((sun.light_energy / maxf(float(sky.mo.e), 0.05) - 0.95) / 0.6, 0.0, 1.0)
+		var e: float = clampf((sun.light_energy / maxf(float(sky.mo.e), 0.05) - 0.25) / 1.0, 0.0, 1.0)
 		var clear: float = clampf(1.0 - float(sky.dark) * 1.3, 0.0, 1.0)
 		k = 0.62 * (0.4 + 0.6 * e) * (0.35 + 0.65 * clear) * smoothstep(0.05, 0.2, sdir.y)
 	if not _published:
 		_published = true
 		RenderingServer.global_shader_parameter_set("cloud_shadow_map", _vp.get_texture())
-	RenderingServer.global_shader_parameter_set("cloud_shadow_rect", rect)
 	RenderingServer.global_shader_parameter_set("cloud_shadow_k", k)
-	_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if k > 0.001 else SubViewport.UPDATE_DISABLED
+	# au réveil (ombres rallumées) la carte est refaite tout de suite, jamais d'ancienne carte visible
+	if k > 0.001 and (draw or not _shown):
+		_mat.set_shader_parameter("map_rect", rect)
+		RenderingServer.global_shader_parameter_set("cloud_shadow_rect", rect)
+		_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_shown = k > 0.001

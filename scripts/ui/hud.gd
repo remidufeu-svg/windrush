@@ -77,6 +77,10 @@ const FINS_FLY := 0.8
 const FINS_MERGE := 1.15
 const FINS_BLUE := Color(0.3, 0.62, 1.0)
 var _fins_bank := -1.0          # solde autorisé à l'affichage (gain en vol retenu)
+## Perte (chute) : le solde tremble et rougit, « -X » s'en décroche et tombe avec quelques pièces.
+const FINS_LOSS_LIFE := 1.7
+var _fins_loss := 0
+var _fins_loss_t := 9.0
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -132,6 +136,14 @@ func add_fins_gain(n: int) -> void:
 	_fins_gain_t = 0.0
 	queue_redraw()
 
+## Perte de FINS (chute). Deux pertes très proches s'additionnent.
+func add_fins_loss(n: int) -> void:
+	if n <= 0:
+		return
+	_fins_loss = (_fins_loss if _fins_loss_t < 0.5 else 0) + n
+	_fins_loss_t = 0.0
+	queue_redraw()
+
 func notify(text: String, kind: String = "info") -> void:
 	if kind == "boost" or kind == "trick":
 		_pops.push_back({"text": text, "kind": kind, "t": 0.0})
@@ -171,6 +183,11 @@ func notify(text: String, kind: String = "info") -> void:
 	_notifs.push_front({"text": text, "kind": kind, "t": 0.0})
 	while _notifs.size() > NOTIF_MAX:
 		_notifs.pop_back()
+	queue_redraw()
+
+## Écran noir après une chute : la cause ne doit plus être là quand l'image revient.
+func clear_fall() -> void:
+	_fall_msg = {}
 	queue_redraw()
 
 func set_map(tex: Texture2D, rect: Rect2) -> void:
@@ -315,6 +332,9 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if _fins_gain_t < 2.0:
 		_fins_gain_t += delta
+		queue_redraw()
+	if _fins_loss_t < FINS_LOSS_LIFE:
+		_fins_loss_t += delta
 		queue_redraw()
 	_shade_process(delta)
 	_energy_process(delta)
@@ -913,23 +933,22 @@ func _draw_wind(vp: Vector2) -> void:
 	_t(c + Vector2(0, R * 0.62 + _p(6)), "%d nds" % roundi(tw0), 13, WHITE_DIM, 0, 2)
 	_wind_bottom = c.y - R - _p(56)
 
-## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « OCS ».
-func _draw_flag_x(c: Vector2) -> void:
+## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « DÉPART VOLÉ ».
+## Bref (FALSE_START_S) : la consigne et la distance sont portées par le repère de la ligne.
+func _draw_flag_x(c: Vector2, fade: float) -> void:
 	var w := _p(62)
 	var h := _p(42)
 	var wav := sin(_time * 9.0) * _p(2.5)
 	var r := Rect2(c - Vector2(w * 0.5, h * 0.5), Vector2(w, h))
-	var a := 0.75 + 0.25 * sin(_time * 6.0)
-	draw_rect(r.grow(_p(2)), Color(SHADE, 0.6))
+	var a := (0.75 + 0.25 * sin(_time * 6.0)) * fade
+	draw_rect(r.grow(_p(2)), Color(SHADE, 0.6 * fade))
 	var pts := PackedVector2Array([r.position, r.position + Vector2(w, wav), r.end + Vector2(0, wav), r.position + Vector2(0, h)])
 	draw_colored_polygon(pts, Color(1, 1, 1, a))
 	var bw := h * 0.22
 	draw_rect(Rect2(Vector2(c.x - bw * 0.5, r.position.y + wav * 0.5), Vector2(bw, h)), Color(0.08, 0.2, 0.62, a))
 	draw_rect(Rect2(Vector2(r.position.x, c.y - bw * 0.5 + wav * 0.5), Vector2(w, bw)), Color(0.08, 0.2, 0.62, a))
-	_ln(Vector2(r.position.x - _p(4), r.position.y - _p(6)), Vector2(r.position.x - _p(4), r.end.y + _p(16)), WHITE_DIM, 2.0)
-	# départ volé : on doit repasser derrière la ligne avant de pouvoir partir
-	_t(Vector2(c.x, r.end.y + _p(36)), "DÉPART VOLÉ", 30, WHITE, 0, 3, true)
-	_t(Vector2(c.x, r.end.y + _p(60)), "REPASSEZ LA LIGNE", 16, Color(WHITE, 0.6 + 0.4 * absf(sin(_time * 4.0))), 0, 1)
+	_ln(Vector2(r.position.x - _p(4), r.position.y - _p(6)), Vector2(r.position.x - _p(4), r.end.y + _p(16)), Color(WHITE_DIM, WHITE_DIM.a * fade), 2.0)
+	_t(Vector2(c.x, r.end.y + _p(36)), "DÉPART VOLÉ", 30, Color(WHITE, fade), 0, 3, true)
 
 # --- Cercle d'action : ce qu'il faut faire maintenant ---------------------------
 
@@ -953,14 +972,11 @@ func _race_prompt() -> Dictionary:
 		return {}
 	var ph := str(race.get("phase", ""))
 	var ls := float(race.get("line_side", -1.0))
-	if ph == "ocs":
-		return {"id": "ocs", "action": "", "text": "Repassez la ligne : %d m" % ceili(maxf(ls, 0.0)),
-				"fill": clampf(1.0 - ls / 40.0, 0.0, 1.0), "urgent": true}
 	if ph == "prep" and ls > 0.0:
 		var cd := float(race.get("countdown_s", 0.0))
 		return {"id": "over", "action": "", "text": "Au-delà de la ligne : %d m" % ceili(ls),
 				"fill": clampf(1.0 - cd / 45.0, 0.0, 1.0), "urgent": cd < 15.0}
-	if ph == "finished" or ph == "prep":
+	if ph == "finished" or ph == "prep" or ph == "ocs":
 		return {}
 	var pos3 = _d.get("pos", null)
 	if not (pos3 is Vector3):
@@ -981,7 +997,7 @@ func _race_prompt() -> Dictionary:
 func _draw_prompt(vp: Vector2) -> void:
 	var pr = _d.get("prompt", {})
 	var rp := _race_prompt()
-	if not (pr is Dictionary) or pr.is_empty() or str(rp.get("id", "")) in ["ocs", "over", "mark_wrong"]:
+	if not (pr is Dictionary) or pr.is_empty() or str(rp.get("id", "")) in ["over", "mark_wrong"]:
 		pr = rp
 	if not hold_override.is_empty():
 		pr = hold_override
@@ -1308,8 +1324,6 @@ func _draw_race(pos: Vector2, race: Dictionary) -> float:
 	if field > 1 and phase != "prep":
 		var rk := int(race.get("rank", 0))
 		_t(Vector2(x + bw + _p(18), y), ("1er" if rk == 1 else "%de" % rk) + " / %d" % field, 22, WHITE_DIM, -1, 1)
-	if phase == "ocs":
-		_draw_flag_x(Vector2(get_viewport_rect().size.x * 0.5, _p(MARGIN) + _p(96)))
 	var st := ""
 	var scol := WHITE_DIM
 	var legs := int(race.get("legs", 0))
@@ -1320,9 +1334,6 @@ func _draw_race(pos: Vector2, race: Dictionary) -> float:
 			if float(race.get("line_side", -1.0)) > 0.0:
 				st = "au-delà de la ligne"
 				scol = Color(WHITE, 0.55 + 0.45 * absf(sin(_time * 6.0)))
-		"ocs":
-			st = "repassez la ligne"
-			scol = Color(WHITE, 0.55 + 0.45 * absf(sin(_time * 6.0)))
 		"racing":
 			if legs > 0 and leg >= 1:
 				st = "bord %d / %d" % [mini(leg, legs), legs]
@@ -1614,6 +1625,8 @@ func _draw_fps(vp: Vector2) -> void:
 		col = WHITE_DIM
 	if _fins_gain > 0 and _fins_gain_t < FINS_MERGE + 0.1:
 		return   # le « +X » des FINS passe sur cette ligne pendant sa fusion
+	if _fins_loss_t < FINS_LOSS_LIFE:
+		return   # le « -X » d'une chute tombe par ici
 	var x := vp.x - _p(MARGIN)
 	var y := _p(MARGIN) + _p(24) + _p(34)   # sous le solde FINS (remi 12 déc.)
 	var lw := _t(Vector2(x, y), "fps", 11, WHITE_DIM, 1, 2)
@@ -1627,11 +1640,18 @@ func _draw_fins(vp: Vector2) -> void:
 	var y := _p(MARGIN) + _p(24)   # FINS en haut à droite, FPS en dessous (remi 12 déc.)
 	# éclat de la pièce et du total au moment où le « +X » s'y fond
 	var g := clampf(1.0 - absf(_fins_gain_t - FINS_MERGE) / 0.35, 0.0, 1.0) if _fins_gain > 0 else 0.0
+	# perte : secousse amortie et teinte corail du total
+	var lt := _fins_loss_t
+	var hurt := clampf(1.0 - lt / 0.9, 0.0, 1.0)
+	var shake := _p(5.0) * sin(lt * 48.0) * pow(clampf(1.0 - lt / 0.45, 0.0, 1.0), 2.0)
 	var lw := _t(Vector2(x, y), "fins", 11, WHITE_DIM, 1, 2)
-	var nw := _t(Vector2(x - lw - _p(6), y), _thousands(roundi(maxf(_fins_shown, 0.0))), 24, WHITE.lerp(FINS_BLUE, 0.6 * g), 1, 1)
+	var num_col := WHITE.lerp(FINS_BLUE, 0.6 * g).lerp(UITheme.CORAL, 0.85 * hurt)
+	var nw := _t(Vector2(x - lw - _p(6) + shake, y), _thousands(roundi(maxf(_fins_shown, 0.0))), 24, num_col, 1, 1)
 	var r := _p(13.0) * (1.0 + 0.18 * g)
 	var c := Vector2(x - lw - nw - _p(12) - r, y - _p(11))   # remontée de 3 px (remi 12 déc.)
-	fin_coin(self, c, r, g)
+	fin_coin(self, c + Vector2(shake, 0.0), r, g)
+	if lt < FINS_LOSS_LIFE:
+		_draw_fins_loss(c, Vector2(x - lw - _p(6), y), r)
 	if _fins_gain > 0 and _fins_gain_t < FINS_MERGE:
 		# « +X » bleu : entre avec un petit rebond sous le solde, attend, puis monte et rétrécit
 		# jusqu'au chiffre du total où il disparaît
@@ -1647,19 +1667,44 @@ func _draw_fins(vp: Vector2) -> void:
 		_t(Vector2.ZERO, "+" + _thousands(_fins_gain), 20, Color(FINS_BLUE, a), 1, 1, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-## Dessine la pièce FINS (réutilisable ailleurs : menu, futur magasin). flash 0..1 = remplissage.
-static func fin_coin(ci: CanvasItem, c: Vector2, r: float, flash: float = 0.0) -> void:
+## « -X » corail qui se décroche du total (anchor = bas droite du chiffre) et trois petites pièces qui
+## sautent de la pièce du solde (c, rayon r) puis tombent en tournant.
+func _draw_fins_loss(c: Vector2, anchor: Vector2, r: float) -> void:
+	var t := _fins_loss_t
+	for i in 3:
+		var ct := t - 0.07 * float(i)
+		var a := 1.0 - smoothstep(0.75, 1.15, ct)
+		if ct <= 0.0 or a <= 0.0:
+			continue
+		var v := Vector2(_p(-70.0 + 48.0 * float(i)), _p(-95.0 - 22.0 * float(i % 2)))
+		var at := c + v * ct + Vector2(0.0, _p(420.0) * ct * ct * 0.5)
+		# rotation sur la tranche : la pièce s'aplatit puis se rouvre
+		var flip := maxf(absf(cos(ct * (9.0 + 2.0 * float(i)))), 0.12)
+		draw_set_transform(at, 0.25 * v.x / _p(70.0) * ct, Vector2(flip, 1.0))
+		fin_coin(self, Vector2.ZERO, r * 0.62, 0.0, a)
+	# le montant : petit rebond, lisible 0,9 s, puis il tombe et s'efface
+	var k_in := clampf(t / 0.16, 0.0, 1.0)
+	var drop := clampf((t - 1.05) / (FINS_LOSS_LIFE - 1.05), 0.0, 1.0)
+	var sc := 0.6 + 0.4 * k_in + 0.3 * sin(k_in * PI)
+	var pos_t := anchor + Vector2(0.0, lerpf(_p(8.0), _p(30.0), 1.0 - pow(1.0 - k_in, 2.0)) + _p(46.0) * drop * drop)
+	draw_set_transform(pos_t, 0.0, Vector2(sc, sc))
+	_t(Vector2.ZERO, "-" + _thousands(_fins_loss), 22, Color(UITheme.CORAL.lerp(WHITE, 0.12), k_in * (1.0 - drop)), 1, 1, true)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## Dessine la pièce FINS (réutilisable ailleurs : menu, futur magasin). flash 0..1 = remplissage,
+## alpha = opacité.
+static func fin_coin(ci: CanvasItem, c: Vector2, r: float, flash: float = 0.0, alpha: float = 1.0) -> void:
 	var hexa := PackedVector2Array()
 	for i in 6:
 		var ang := PI / 6.0 + TAU * float(i) / 6.0
 		hexa.append(c + Vector2(cos(ang), sin(ang)) * r)
-	var shade := Color(0.0, 0.03, 0.08, 0.55)
+	var shade := Color(0.0, 0.03, 0.08, 0.55 * alpha)
 	var ring := hexa.duplicate()
 	ring.append(hexa[0])
 	var w := maxf(1.5, r * 0.13)
 	ci.draw_polyline(ring, shade, w + maxf(1.5, r * 0.12), true)
-	ci.draw_colored_polygon(hexa, Color(1.0, 0.99, 0.97, 0.1 + 0.55 * flash))
-	ci.draw_polyline(ring, Color(1.0, 0.99, 0.97), w, true)
+	ci.draw_colored_polygon(hexa, Color(1.0, 0.99, 0.97, (0.1 + 0.55 * flash) * alpha))
+	ci.draw_polyline(ring, Color(1.0, 0.99, 0.97, alpha), w, true)
 	# aileron : base plate en bas, bord d'attaque courbe qui file vers la pointe en arrière
 	var fin := PackedVector2Array()
 	var b0 := Vector2(-0.42, 0.42)
@@ -1676,6 +1721,7 @@ static func fin_coin(ci: CanvasItem, c: Vector2, r: float, flash: float = 0.0) -
 		fin.append(c + q * r)
 	fin.append(c + b1 * r)
 	var col := Color(1.0, 0.99, 0.97).lerp(Color(0.0, 0.03, 0.08), 0.85 * flash)
+	col.a = alpha
 	ci.draw_colored_polygon(fin, col)
 
 # --- Notifications (haut, texte seul) -------------------------------------------
@@ -1736,7 +1782,11 @@ func _draw_fall_msg(vp: Vector2) -> void:
 
 func _draw_notifs(vp: Vector2) -> void:
 	var y := _p(MARGIN) + _p(20)
+	var race = _d.get("race", {})
+	var false_start: bool = race is Dictionary and str(race.get("phase", "")) == "ocs"
 	for n in _notifs:
+		if false_start and str(n.text) == "DÉPART VOLÉ":
+			continue   # déjà écrit sous le pavillon
 		var t: float = n.t
 		var kind: String = n.kind
 		var appear := clampf(t / 0.2, 0.0, 1.0)
@@ -1855,6 +1905,7 @@ func _hud_camera() -> Camera3D:
 ## Texte de la prochaine marque : affiché MARK_TEXT_S secondes à chaque changement de marque,
 ## puis seul un petit triangle reste au-dessus de la bouée.
 const MARK_TEXT_S := 4.0
+const FALSE_START_S := 2.5   # pavillon « DÉPART VOLÉ », puis seul le repère de la ligne reste
 var _mark_key := ""
 var _mark_t0 := -100.0
 var _tag_a := 1.0
@@ -1876,6 +1927,9 @@ func _draw_mark_pointer() -> void:
 	_tag_a = 1.0 - clampf((age - MARK_TEXT_S) / 0.6, 0.0, 1.0)
 	if str(race.get("phase", "")) == "ocs":
 		_tag_a = 1.0   # départ anticipé : le message reste tant qu'il n'est pas réglé
+		var fade := 1.0 - clampf((age - FALSE_START_S) / 0.5, 0.0, 1.0)
+		if fade > 0.01:
+			_draw_flag_x(Vector2(size.x * 0.5, _p(MARGIN) + _p(96)), fade)
 	var vp := size
 	if str(race.get("phase", "")) == "finished":
 		_draw_race_end(vp, race)
@@ -1907,7 +1961,8 @@ func _draw_mark_pointer() -> void:
 			var ph := str(race.get("phase", ""))
 			var l2 := "DÉPART · " + dtxt
 			if ph == "ocs":
-				l2 = "REPASSEZ LA LIGNE"
+				# seule consigne du départ volé : distance à remonter jusqu'à la ligne
+				l2 = "REPASSEZ LA LIGNE · %d M" % ceili(maxf(float(race.get("line_side", 0.0)), 0.0))
 			_draw_mark_tag(cam, vp, race.next_xz, l2, 0, true, false)
 
 ## Point écran d'un point du monde ; hors champ ou derrière : null.

@@ -17,7 +17,12 @@ const EMPRISES := {
 	"bourg": Vector3(10.0, 7.2, 10.0), "bourg_etroite": Vector3(6.4, 7.4, 10.4), "blanche": Vector3(11.5, 6.8, 7.3),
 	"corps_en_l": Vector3(13.0, 11.4, 7.4), "armateur": Vector3(13.5, 8.6, 11.8), "gardien_enduit": Vector3(11.0, 6.6, 7.3),
 	"gardien_pierre": Vector3(12.0, 6.2, 6.8), "grange": Vector3(9.0, 6.6, 7.0), "manoir": Vector3(15.0, 9.4, 12.6),
-	"abri": Vector3(4.4, 3.4, 3.9)}
+	"abri": Vector3(4.4, 3.4, 3.9),
+	# batiments_port.gd
+	"criee": Vector3(34.0, 14.0, 6.6), "conserverie": Vector3(26.0, 17.0, 8.0), "hangar": Vector3(18.0, 12.0, 7.4),
+	"immeuble": Vector3(18.0, 9.0, 13.0), "pavillon": Vector3(9.4, 7.8, 8.4), "cafe": Vector3(11.0, 8.0, 9.4),
+	"garages": Vector3(9.6, 5.6, 2.9), "transfo": Vector3(2.6, 2.6, 7.4), "chateau_eau": Vector3(11.0, 11.0, 24.0),
+	"poteau": Vector3(0.4, 0.4, 8.6), "fatras": Vector3(5.6, 2.8, 1.7)}
 ## couleurs de volets (indice)
 const VOLETS := {"bleu": 0, "bleu_clair": 1, "bleu_gris": 2, "vert": 3, "rouge": 4, "blanc": 5, "gris_vert": 6, "ardoise": 7, "sauge": 8, "bois": 9}
 
@@ -48,6 +53,7 @@ class Bati:
 	var xf := Transform3D.IDENTITY
 	var r := RandomNumberGenerator.new()
 	var loin := false
+	var remap := {}      # matière demandée -> matière posée (bâtiments d'après-guerre)
 
 	func quad(a: Vector3, b: Vector3, cc: Vector3, d: Vector3, mat: int, col := Color(0.5, 0.5, 0.5), ao := 1.0, coul := 0.0, uv := []) -> void:
 		# sens trigonométrique vu de l'extérieur ; un triangle si c == d
@@ -60,7 +66,7 @@ class Bati:
 		var t := Vector3.RIGHT if absf(nn.y) > 0.98 else Vector3.UP.cross(nn).normalized()
 		var bb := nn.cross(t)
 		var i0 := v.size()
-		var kc := Color(col.r, col.g, col.b, mat / 15.0)
+		var kc := Color(col.r, col.g, col.b, int(remap.get(mat, mat)) / 15.0)
 		var wn := (xf.basis * nn).normalized()
 		var pts := [a, b, cc, d]
 		for i in 4:
@@ -642,6 +648,8 @@ static func _p(u: float, type := "porte", w := 0.98, h := 2.12) -> Dictionary:
 ## NB : sur la façade avant (-Z), u positif = x négatif (gauche à droite vu du dehors)
 static func _dessiner(b: Bati, nom: String) -> void:
 	match nom:
+		"criee", "conserverie", "hangar", "immeuble", "pavillon", "cafe", "garages", "transfo", "chateau_eau", "poteau", "fatras":
+			load("res://scripts/world/bretagne/batiments_port.gd").dessiner(b, nom)
 		"longere":
 			_corps(b, {"L": 17.0, "D": 6.4, "H": 2.75, "pente": 47.0, "fleche": 0.12,
 				"av": [_f(-6.9, 0.95), _p(-4.6, "arc", 1.06, 2.3), _f(-2.3, 0.95), _f(1.3, 1.0, 0.8, 1.1), _p(3.6), _f(6.4, 0.95)],
@@ -992,7 +1000,8 @@ static func _plante(kind: int, loin := false) -> ArrayMesh:
 	return m
 
 ## massifs et herbes au pied des maisons d'une liste (même format que placer)
-static func jardin(liste: Array, sol := Callable(), graine := 1, densite := 1.0) -> Node3D:
+## fleurs = false : herbes seules, sans hortensias
+static func jardin(liste: Array, sol := Callable(), graine := 1, densite := 1.0, fleurs := true) -> Node3D:
 	var r := RandomNumberGenerator.new()
 	r.seed = graine * 131 + 7
 	var lots := {}
@@ -1005,7 +1014,7 @@ static func jardin(liste: Array, sol := Callable(), graine := 1, densite := 1.0)
 		var fz := -d.y / 2
 		var cell := Vector2i(floori(c.x / CELLULE), floori(c.z / CELLULE))
 		var teinte := r.randf()
-		for x in _massifs(e.nom):
+		for x in (_massifs(e.nom) if fleurs else []):
 			if r.randf() > 0.8 * densite:
 				continue
 			var w := c + bs * Vector3(x, 0, fz - 0.62)
@@ -1137,6 +1146,14 @@ static func hameau_chateau(sol := Callable()) -> Node3D:
 		{"nom": "grange", "pos": Vector2(16.0, -9.0), "rot": PI / 2, "style": style(g, 0.0, "bois", 0.35)}]
 	var r := ensemble(l, [[Vector2(-2.2, -21), Vector2(-14.5, -21)], [Vector2(2.2, -21), Vector2(18.5, -21), Vector2(18.5, -14.5)]], sol, g, 5)
 	var p := puits(g)
+	p.position = _pos(Vector2(5.5, -11.5), sol)
+	r.add_child(p)
+	return r
+
+## manoir seul avec son puits, sans muret ni massif de fleurs (île verte de l'ouest, remi 25 déc.)
+static func manoir_isole(sol := Callable()) -> Node3D:
+	var r := placer([{"nom": "manoir", "pos": Vector2.ZERO, "style": style(0.9, 0.0, "bois", 0.12)}], sol)
+	var p := puits(0.9)
 	p.position = _pos(Vector2(5.5, -11.5), sol)
 	r.add_child(p)
 	return r

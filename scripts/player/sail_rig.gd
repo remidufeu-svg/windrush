@@ -111,7 +111,7 @@ var _mat_sail: ShaderMaterial
 const SH_SAIL := preload("res://shaders/sail.gdshader")
 const SH_SAIL_AI := preload("res://shaders/sail_ai.gdshader")
 const SH_SAIL_BAKE := preload("res://shaders/sail_bake.gdshader")
-## Décor de la voile (SailDesign) : celui du joueur par défaut, suivi en direct quand il change
+## Décor de la voile (SailDesign) : celui du joueur pour ce modèle de voile par défaut, suivi en direct quand il change
 ## dans CUSTOM ; les IA posent le leur avec set_design (follow_player passe à false).
 var design: Dictionary = {}
 var follow_player := true
@@ -269,18 +269,21 @@ func _init() -> void:
 		bl.modulate = Color(0.92, 0.93, 0.95)
 		_turn.add_child(bl)
 		_boom_lbl.append(bl)
-	design = SailDesign.player()
+	design = SailDesign.player(model)
 	_make_materials()
 	_alloc_buffers()
 	_apply_design()
 	_rebuild()
 	_refresh_boom_extras()
 	Custom.bus().changed.connect(_on_custom_changed)
+	Settings.changed.connect(func(key: String) -> void:
+		if key == "boom_model":
+			_on_custom_changed("boom_"))
 
 
 func _on_custom_changed(section: String) -> void:
-	if section == "sail" and follow_player and is_instance_valid(self):
-		set_design(SailDesign.player())
+	if follow_player and is_instance_valid(self) and (section == SailDesign.section(model) or section.begins_with("boom_")):
+		set_design(SailDesign.player(model))
 
 
 ## Change le décor de la voile (couleurs, motif, monofilm, numéro, fourreau, wishbone, mât).
@@ -299,9 +302,9 @@ func use_lite_shader() -> void:
 
 func _apply_design() -> void:
 	if design.is_empty():
-		design = SailDesign.player()
+		design = SailDesign.player(model)
 	accent = SailDesign.color_of(design.get("acc"))
-	SailDesign.apply(_mat_sail, design, size_text)
+	SailDesign.apply(_mat_sail, design, "%.1f" % area_m2)
 	var sl := SailDesign.color_of(design.get("sleeve"))
 	if _mat_sleeve != null:
 		_mat_sleeve.set_shader_parameter("albedo", Color(sl.r, sl.g, sl.b, 1.0))
@@ -311,7 +314,7 @@ func _apply_design() -> void:
 	_paint_spars()
 	_color_battens()
 	if _bake_mat != null:
-		SailDesign.apply(_bake_mat, design, size_text)
+		SailDesign.apply(_bake_mat, design, "%.1f" % area_m2)
 		_bake_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
@@ -366,6 +369,8 @@ func configure(area: float, outhaul_tension: float, sail_model: String = "slalom
 	outhaul = clampf(outhaul_tension, 0.0, 1.0)
 	var was_model := model
 	model = sail_model if SAIL_MODELS.has(sail_model) else "slalom"
+	if model != was_model and follow_player:
+		design = SailDesign.player(model)   # chaque voile du joueur a son décor
 	_rafale = model == "rafale"
 	_foil = model == "foil"
 	_wave = model == "wave"
@@ -483,7 +488,7 @@ func hand_targets(side: float) -> Dictionary:
 ## Tronçon du vrai tube de wishbone autour du point p (global) : n points globaux, de la tête
 ## vers l'arrière, sur +/- half mètres. Les mains s'enroulent sur ce tracé (remi 22 déc. : la
 ## main avant, posée sur l'arrondi, suivait une droite tangente et restait ouverte / tordue).
-func tube_near(p: Vector3, half := 0.10, n := 9) -> PackedVector3Array:
+func tube_near(p: Vector3, half := 0.22, n := 19) -> PackedVector3Array:
 	var best := INF
 	var bs := 0.0
 	var bsg := 1.0
@@ -632,6 +637,12 @@ func _clew_attach() -> Vector3:
 	return _clew_point() + Vector3(0.0, -0.02 * _k, -_notch_k * _boom_len)
 
 
+## Les petites voiles ont un fourreau bien plus fin que l'échelle seule (remi 25 déc.) :
+## moitié moins large à 4,5 m² et en dessous, pleine largeur à partir de 7,3 m².
+func _sleeve_k() -> float:
+	return remap(clampf(area_m2, 4.5, 7.3), 4.5, 7.3, 0.5, 1.0)
+
+
 ## Corde du fourreau (large à 4 cambers sur la voile course).
 ## Fourreau large (cambers), qui s'élargit encore dans le haut comme sur les voiles de slalom
 ## et de course actuelles, puis se referme sous la têtière.
@@ -650,7 +661,7 @@ func _sleeve_chord(s: float) -> float:
 		f = lerpf(0.55, 1.0, smoothstep(0.0, 1.0, s / sb))
 	else:
 		f = lerpf(1.0, 0.32, pow((s - sb) / (1.0 - sb), 0.85))
-	return peak * f * (1.0 - 0.3 * smoothstep(0.95, 1.0, s)) * _k
+	return maxf(peak * f * (1.0 - 0.3 * smoothstep(0.95, 1.0, s)) * _k * _sleeve_k(), 0.045)
 
 
 func _sleeve_half(y: float, s: float) -> float:
@@ -658,7 +669,9 @@ func _sleeve_half(y: float, s: float) -> float:
 		return mast_r(y) + 0.005   # fourreau très fin des voiles de vague
 	var sb := clampf((BOOM_H - TACK_Y) / (_head_y - TACK_Y), 0.05, 0.6)
 	var bulge := exp(-pow((s - sb) / 0.22, 2.0))
-	return mast_r(y) + lerpf(0.022, 0.014, s) + 0.026 * bulge
+	# épaisseur gardée tout en bas : la rallonge et son taquet ne percent pas le tissu
+	var k := lerpf(1.0, _sleeve_k(), smoothstep(0.03, 0.12, s))
+	return mast_r(y) + (lerpf(0.022, 0.014, s) + 0.026 * bulge) * k
 
 
 ## Petite découpe en creux dans la bordure, aux 2/3 depuis le pied de mât (bas de voile seulement).
@@ -1444,7 +1457,7 @@ func sail_texture() -> Texture2D:
 		cr.material = _bake_mat
 		_bake_vp.add_child(cr)
 		add_child(_bake_vp)
-		SailDesign.apply(_bake_mat, design, size_text)
+		SailDesign.apply(_bake_mat, design, "%.1f" % area_m2)
 	return _bake_vp.get_texture()
 
 
@@ -1579,7 +1592,7 @@ func _place_brand(belly: float) -> void:
 		lb.text = "SHOT WAVE" if _wave else "SHOTSAIL"
 		lb.modulate = Color(0.93, 0.94, 0.97) if _wave else Color(1, 1, 1)
 		lb.font_size = 64
-		lb.pixel_size = 0.0026 * _k
+		lb.pixel_size = 0.0026 * _k * _sleeve_k()   # le mot tient dans la largeur du fourreau
 		if _wave:
 			# lettrage moderne : penché, lettres espacées, plus petit (fourreau fin)
 			if _wave_font == null and lb.font != null:
@@ -1737,7 +1750,30 @@ func _luff_point(v: float, belly: float) -> Vector3:
 # Pièces fixes : rallonge, mât, wishbone
 # ---------------------------------------------------------------------------
 
+## Tableaux du mât et du wishbone déjà calculés, par forme de gréement (~30 ms chacun) : partagés entre
+## les voiles, chacune garde ses matériaux. Vidé quand il grossit (curseurs de réglage).
+const SPARS_KEEP := 40
+static var _spars_made := {}
+
 func _build_spars() -> ArrayMesh:
+	var key := [model, boom_model, area_m2, _k, BOOM_H, _mast_base_y, _mast_top_y, _boom_len, _clew_gap, _notch_k, _wave, _head_y, outhaul]
+	if not _spars_made.has(key):
+		if _spars_made.size() >= SPARS_KEEP:
+			_spars_made.clear()
+		_spars_made[key] = [_spars_arrays(), BoomBuild.make(self)]
+	var made: Array = _spars_made[key]
+	var sm := ArrayMesh.new()
+	sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, made[0])
+	# carbone tissé verni sur mât, rallonge et bras de wishbone ; le reste garde sa couleur
+	_mat_spars = G.carbon_material(6.8, false)
+	sm.surface_set_material(0, _mat_spars)
+	# wishbone : boom_build.gd (surface à part)
+	_mat_boom = BoomBuild.add_surface(sm, made[1])
+	_paint_spars()
+	return sm
+
+
+func _spars_arrays() -> Array:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var carbon := Color(0.04, 0.04, 0.045, 0.0)   # alpha 0 : zone carbone tissé (shader)
@@ -1769,16 +1805,9 @@ func _build_spars() -> ArrayMesh:
 	var mast_c := Color(carbon.r, carbon.g, carbon.b, 0.15)
 	G.sweep(st, path, radii, ref_x, 10, id, func(_i: int, _a: float) -> Color: return mast_c, true)
 
-	# wishbone : boom_build.gd (surface à part, voir plus bas)
 	st.generate_normals()
 	st.index()
-	# carbone tissé verni sur mât, rallonge et bras de wishbone ; le reste garde sa couleur
-	_mat_spars = G.carbon_material(6.8, false)
-	st.set_material(_mat_spars)
-	var sm := st.commit()
-	_mat_boom = BoomBuild.add_surface(sm, self)
-	_paint_spars()
-	return sm
+	return st.commit_to_arrays()
 
 
 # ---------------------------------------------------------------------------

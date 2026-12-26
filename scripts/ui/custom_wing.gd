@@ -206,7 +206,7 @@ class _WingPreview extends SubViewportContainer:
 			var mi := n as MeshInstance3D
 			if str(mi.name) == "Canopy":
 				for i in mi.mesh.get_surface_count():
-					var m := mi.mesh.surface_get_material(i) as ShaderMaterial
+					var m := mi.get_active_material(i) as ShaderMaterial
 					if m != null:
 						m.set_shader_parameter("col_base", pal.toile)
 						_pal_params(m, pal)

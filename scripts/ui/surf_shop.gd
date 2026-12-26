@@ -11,11 +11,13 @@ signal back
 const Shop := preload("res://scripts/core/shop.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
+const DarkCard := preload("res://scripts/ui/dark_card.gd")
 const HomeScreen := preload("res://scripts/ui/home_screen.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
 const ShopArt := preload("res://scripts/ui/shop_art.gd")
 const ShopModels := preload("res://scripts/ui/shop_models.gd")
+const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 
 const IMG_DIR := "res://assets/ui/shop/"
 ## Image détourée d'un objet (les modèles sans rendu propre empruntent celui d'un autre).
@@ -26,9 +28,11 @@ const IMAGES := {
 		"wboard_skywing": "board_skywing_105", "foil_babou": "foil_1750", "foil_speed": "foil_1250",
 		"wfoil_skywing": "wfoil_1900", "wfoil_speed": "wfoil_1100", "wing_shotsail": "wing_5", "wing_pro": "wing_7",
 		"acc_helmet": "acc_helmet", "acc_vest": "acc_vest", "acc_cap": "acc_cap", "acc_glasses": "acc_glasses",
+		"boom_alu": "boom_alu", "boom_carbon": "boom_carbon", "boom_pro": "boom_pro",
+		"fin_babou": "fin_babou", "fin_brise": "fin_brise", "fin_large": "fin_large",
 }
 ## Onglets de catégories : clé, texte. Les catégories sans objet affichent BIENTÔT.
-const TABS := [["all", "Tout"], ["board", "Planches"], ["sail", "Voiles"], ["foil", "Foils"], ["wing", "Wings"],
+const TABS := [["all", "Tout"], ["board", "Planches"], ["fin", "Ailerons"], ["sail", "Voiles"], ["boom", "Wishbones"], ["foil", "Foils"], ["wing", "Wings"],
 	["acc", "Accessoires"], ["sticker", "Stickers"]]
 
 # Mise en page en pixels de conception (1920 x 1080), mise à l'échelle au dessin.
@@ -76,7 +80,7 @@ var _empty_cat := false
 var _tex: Dictionary = {}
 var _fins: Control
 var _pop: Control
-var _back_hot := false
+var _back: Button
 var _idle_t := 0.0
 var _warm_n := 0
 var _warm_done := false
@@ -97,6 +101,10 @@ func build(s: float) -> void:
 	_fins.offset_top = _p(50)
 	_fins.offset_bottom = _p(50) + _p(70)
 	add_child(_fins)
+	_back = BackArrow.new()
+	_back.focus_mode = Control.FOCUS_NONE   # clavier et manette : la page gère son propre focus, Échap pour sortir
+	_back.pressed.connect(func() -> void: back.emit())
+	add_child(_back)
 	_pop = ShopPopup.new()
 	_pop.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_pop.visible = false
@@ -176,19 +184,19 @@ func _featured() -> Array:
 	var big: Array = []
 	var small: Array = []
 	for id in out:
-		if str(Shop.item(id).cat) in ["acc", "sticker"]:
+		if str(Shop.item(id).cat) in ["acc", "sticker", "boom", "fin"]:
 			small.append(id)
 		else:
 			big.append(id)
 	return big + small
 
 
-## Matériel phare (planche, voile, foil, wing) avant les accessoires et stickers, ordre du jour conservé.
+## Matériel phare (planche, voile, foil, wing) avant les wishbones, ailerons, accessoires et stickers, ordre du jour conservé.
 func _flagship_first(ids: Array) -> Array:
 	var big: Array = []
 	var small: Array = []
 	for id in ids:
-		if str(Shop.item(id).cat) in ["acc", "sticker"]:
+		if str(Shop.item(id).cat) in ["acc", "sticker", "boom", "fin"]:
 			small.append(id)
 		else:
 			big.append(id)
@@ -331,10 +339,6 @@ func _process(dt: float) -> void:
 func _gui_input(e: InputEvent) -> void:
 	_idle_t = 0.0
 	if e is InputEventMouseMotion:
-		var hb := _pr(BACK_R).has_point((e as InputEventMouseMotion).position)
-		if hb != _back_hot:
-			_back_hot = hb
-			queue_redraw()
 		var h := _card_at((e as InputEventMouseMotion).position)
 		if h != _hover:
 			_hover = h
@@ -350,10 +354,6 @@ func _gui_input(e: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_XBUTTON1 or mb.button_index == MOUSE_BUTTON_RIGHT:
 			back.emit()
 		elif mb.button_index == MOUSE_BUTTON_LEFT:
-			if _pr(BACK_R).has_point(mb.position):
-				UI_SFX.play("back")
-				back.emit()
-				return
 			var tab := _tab_at(mb.position)
 			if tab >= 0:
 				UI_SFX.play("click")
@@ -486,7 +486,7 @@ func _txt(f: Font, pos: Vector2, s: String, size: float, color: Color, align: in
 
 ## Objets rendus en image large (pas des planches ni des voiles verticales).
 func _flat(id: String) -> bool:
-	return id.begins_with("foil_") or id.begins_with("wfoil_") or id.begins_with("wing_") or id.begins_with("acc_")
+	return id.begins_with("boom_") or id.begins_with("fin_") or id.begins_with("foil_") or id.begins_with("wfoil_") or id.begins_with("wing_") or id.begins_with("acc_")
 
 
 func _tex_of(id: String, locked: bool) -> Texture2D:
@@ -547,6 +547,7 @@ func _draw() -> void:
 	_sc = size.y / DH * K
 	_off = Vector2((size.x - DW * _sc) * 0.5, size.y * (1.0 - K) * 0.5)
 	_place_fins()
+	_place_back()
 	# contenu défilant
 	_yo = _scroll
 	for i in _cards.size():
@@ -580,12 +581,6 @@ func _draw() -> void:
 			PackedColorArray([ca, ca, cb, cb]))
 	UITheme.text(self, UITheme.font_title(1), _pt(Vector2(TITLE_X, 108.0)), "SURF SHOP", int(84.0 * _sc), Color.WHITE)
 	ShopStyle.draw_slant(self, _pr(Rect2(TITLE_X + 4.0, 124.0, 150.0, 8.0)), Color.WHITE)
-	# flèche retour : tige et pointe épaisses, légèrement penchées comme le reste de l'interface
-	var ac := BACK_R.get_center() + Vector2(2.0, 0.0)
-	var acol := Color.WHITE if _back_hot else Color(1, 1, 1, 0.78)
-	var aw := maxf(6.0, 11.0 * _sc)
-	draw_polyline(PackedVector2Array([_pt(ac + Vector2(-2.0, -26.0)), _pt(ac + Vector2(-30.0, 0.0)), _pt(ac + Vector2(-2.0, 26.0))]), acol, aw, true)
-	draw_line(_pt(ac + Vector2(-28.0, 0.0)), _pt(ac + Vector2(32.0, 0.0)), acol, aw, true)
 	# barre de défilement
 	if _max_scroll > 1.0:
 		var tr_y := 230.0
@@ -609,7 +604,10 @@ func _draw_tab(i: int) -> void:
 	var t: Dictionary = _tabs[i]
 	var on := str(t.key) == _cat
 	var r := _pr(t.r)
-	ShopStyle.draw_slant(self, r, Color.WHITE if on else ShopStyle.PANEL_DARK)
+	if on:
+		ShopStyle.draw_slant(self, r, Color.WHITE)
+	else:
+		DarkCard.paint(self, ShopStyle.para(r, r.size.y * ShopStyle.SKEW), 0.0, 1.5)   # fond photo : plus dense
 	var col := Color(0.04, 0.07, 0.12) if on else Color.WHITE
 	UITheme.text_mid(self, UITheme.font_num(), r.get_center(), str(t.label), maxi(int(23.0 * _sc), 6), col, 0)
 
@@ -669,8 +667,15 @@ func _draw_card(i: int) -> void:
 		var fs := minf(fmaxw / ftw, fmaxh / fth)
 		var fcx := r.position.x + r.size.x * ((0.72 if bool(c.first) else 0.58) if feat else 0.56)
 		var fcy := r.position.y + (r.size.y * 0.46 if feat else art * 0.5 + 4.0)
+		var frot := -6.0
+		if id.begins_with("boom_"):   # long : penché vers le bas à droite, sous le picto du sport
+			fs *= 0.9
+			fcx = r.position.x + r.size.x * (0.7 if (feat and bool(c.first)) else 0.5)
+			frot = 9.0
+		elif id.begins_with("fin_") and feat and not bool(c.first):
+			fcx = r.position.x + r.size.x * 0.66   # à droite de l'étiquette de famille
 		var fbase := Transform2D(0.0, Vector2(_sc, _sc), 0.0, _off + Vector2(0.0, -_yo * _sc))
-		draw_set_transform_matrix(fbase * Transform2D(deg_to_rad(-6.0), Vector2(fcx, fcy)))
+		draw_set_transform_matrix(fbase * Transform2D(deg_to_rad(frot), Vector2(fcx, fcy)))
 		draw_texture_rect(tex, Rect2(-ftw * fs * 0.5, -fth * fs * 0.5, ftw * fs, fth * fs), false)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
 	elif tex != null:
@@ -755,7 +760,7 @@ func _draw_card(i: int) -> void:
 	match st:
 		"owned":
 			if Shop.equipped(id):
-				_txt(nf, Vector2(rx, ym), "ÉQUIPÉE", 26.0, ShopStyle.OWNED_GREEN, 1)
+				_txt(nf, Vector2(rx, ym), Shop.equipped_text(id), 26.0, ShopStyle.OWNED_GREEN, 1)
 			else:
 				_txt(nf, Vector2(rx, ym), "ÉQUIPER", 26.0, Color.WHITE, 1)
 		"need_level":
@@ -773,6 +778,14 @@ func _draw_card(i: int) -> void:
 
 
 ## Bloc FINS et niveau : calé sur le bord droit du contenu et sur la ligne du titre.
+func _place_back() -> void:
+	var s := _sc / K
+	if not is_equal_approx(_back.sc, s):
+		_back.sc = s
+	_back.size = BackArrow.BOX * s
+	_back.position = _pr(BACK_R).get_center() - _back.size * 0.5
+
+
 func _place_fins() -> void:
 	if _fins == null:
 		return

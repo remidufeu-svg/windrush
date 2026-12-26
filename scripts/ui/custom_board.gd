@@ -277,7 +277,9 @@ func _small(parent: Control, text: String, cb: Callable) -> Button:
 # =====================================================================================
 ## Aperçu : la planche debout (nez en haut) dans son propre monde, qui pivote doucement autour
 ## du pont (ou de la carène) ; glisser pour la faire tourner. Reconstruite quand Custom change.
+## Sert aussi aux planches de slalom et freeride (custom_deck.gd), dont les couleurs suivent seules.
 class _BoardPreview extends SubViewportContainer:
+	var model := "wave"
 	var _vp: SubViewport
 	var _pivot: Node3D
 	var _board: Node3D
@@ -330,7 +332,7 @@ class _BoardPreview extends SubViewportContainer:
 		_layout()
 		get_viewport().size_changed.connect(_layout)
 		Custom.bus().changed.connect(func(sec: String) -> void:
-			if sec == "board":
+			if sec == "board" and model == "wave":
 				_dirty = true)
 		rebuild()
 
@@ -347,10 +349,10 @@ class _BoardPreview extends SubViewportContainer:
 		_dirty = false
 		if _board != null:
 			_board.queue_free()
-		var vol := Gear.default_volume("wave")
-		if str(Settings.board_model) == "wave" and float(Settings.board_l) > 0.0:
-			vol = Gear.snap_volume("wave", float(Settings.board_l))
-		_board = Gear.build_board(Color(1.0, 0.42, 0.18), float(Settings.fin_cm), "wave", vol)
+		var vol := Gear.default_volume(model)
+		if str(Settings.board_model) == model and float(Settings.board_l) > 0.0:
+			vol = Gear.snap_volume(model, float(Settings.board_l))
+		_board = Gear.build_board(Color(1.0, 0.42, 0.18), float(Settings.fin_cm), model, vol)
 		# la forme active sert à placer les planchistes : on remet celle du joueur
 		Gear.use_shape(str(Settings.board_model), float(Settings.board_l))
 		# debout, nez en haut, pont vers la caméra, centrée sur sa longueur

@@ -8,6 +8,7 @@ extends Control
 signal closed
 
 const WingRig := preload("res://scripts/player/wing_rig.gd")
+const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const CUSTOM_FILE := "user://studio_photo.cfg"
 
 # --- Catalogue -------------------------------------------------------------------------------
@@ -15,6 +16,7 @@ const BOARDS := [["none", "AUCUNE"], ["slalom", "SLALOM"], ["bernard", "BERNARD"
 		["wave", "WAVE"], ["foil", "FOIL"], ["wingfoil", "SKYWING"]]
 const SAILS := [["none", "AUCUNE"], ["slalom", "FREERIDE"], ["race", "RACE"], ["rafale", "SLALOM CAM"],
 		["foil", "FOIL RACE"], ["wave", "WAVE"], ["wing", "WING"]]
+const SailSizes := preload("res://scripts/core/sail_sizes.gd")
 const SAIL_SIZES := [3.3, 4.0, 4.7, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8, 8.4]
 const WING_SIZES := [3.0, 4.0, 5.0, 6.0, 7.0]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -491,7 +493,14 @@ func _build_panel() -> void:
 	title.text = "STUDIO PHOTO"
 	title.add_theme_font_override("font", UITheme.font_title())
 	title.add_theme_font_size_override("font_size", int(_p(40)))
-	outer.add_child(title)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", roundi(_p(BackArrow.GAP)))
+	outer.add_child(head)
+	var back := BackArrow.new()
+	back.sc = _s
+	back.pressed.connect(close)
+	head.add_child(back)
+	head.add_child(title)
 	var sc := ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -515,8 +524,8 @@ func _build_panel() -> void:
 		st.sail = v
 		if v == "wing" and not WING_SIZES.has(float(st.sail_m2)):
 			st.sail_m2 = 5.0
-		elif v != "wing" and not SAIL_SIZES.has(float(st.sail_m2)):
-			st.sail_m2 = 7.8
+		elif v != "wing":
+			st.sail_m2 = SailSizes.nearest(v, float(st.sail_m2), SAIL_SIZES)
 		_refresh_sizes()
 		_rebuild_gear()
 		_fit_pending = true)
@@ -571,12 +580,6 @@ func _build_panel() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(10)))
 	outer.add_child(row)
-	var back := Button.new()
-	back.text = "RETOUR"
-	back.theme_type_variation = "BigButton"
-	back.custom_minimum_size = Vector2(_p(150), _p(52))
-	back.pressed.connect(close)
-	row.add_child(back)
 	var fit := Button.new()
 	fit.text = "CADRER"
 	fit.theme_type_variation = "BigButton"
@@ -698,7 +701,7 @@ func _refresh_sizes() -> void:
 					_fit_pending = true)
 	var sm := str(st.sail)
 	if sm != "none":
-		for a in (WING_SIZES if sm == "wing" else SAIL_SIZES):
+		for a in (WING_SIZES if sm == "wing" else SAIL_SIZES.filter(func(x: float) -> bool: return SailSizes.fits(sm, x))):
 			_size_btn(_sail_box, "%s m²" % UITheme.fr(float(a)), absf(float(a) - float(st.sail_m2)) < 0.05, func() -> void:
 				st.sail_m2 = float(a)
 				_rebuild_gear()

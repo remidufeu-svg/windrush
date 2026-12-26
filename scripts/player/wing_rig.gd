@@ -143,9 +143,9 @@ func _build(palette: Dictionary) -> Node3D:
 	root.set_meta("wing_rig", self)
 	var cmask := _mask("canopy_mask.png")
 	var canopy_mats := [_mat(cmask, pal.toile, pal, true, false), _mat(cmask, pal.toile, pal, true, true)]
-	root.add_child(_canopy_mesh(cmask.get_image(), canopy_mats))
-	root.add_child(_le_mesh(_mat(_mask("le_mask.png"), pal.boudins, pal, false, false)))
-	root.add_child(_strut_mesh(_mat(_mask("strut_mask.png"), pal.boudins, pal, false, false)))
+	root.add_child(_canopy_mesh(cmask, canopy_mats))
+	root.add_child(_part("LeadingEdge", "LeadingEdge", _mat(_mask("le_mask.png"), pal.boudins, pal, false, false), _le_mesh))
+	root.add_child(_part("Strut", "Strut", _mat(_mask("strut_mask.png"), pal.boudins, pal, false, false), _strut_mesh))
 	root.add_child(_hardware(pal))
 	return root
 
@@ -163,9 +163,48 @@ func _mat(mask: Texture2D, base: Color, pal: Dictionary, canopy: bool, window: b
 	m.set_shader_parameter("is_canopy", canopy)
 	return m
 
+## Maillages déjà calculés, par taille et par pièce (0,5 s par wing) : toutes les wings d'une même taille
+## les partagent, seuls les matériaux (couleurs) sont propres à chacune.
+static var _meshes := {}
+
+func _shared(part: String, make: Callable) -> Variant:
+	var key := "%.4f|%s" % [k, part]
+	if not _meshes.has(key):
+		_meshes[key] = make.call()
+	return _meshes[key]
+
+
+## Toile : la fenêtre transparente est une 2e surface. Le maillage porte les matériaux : il est propre à
+## chaque wing, ses tableaux sont partagés.
+func _canopy_mesh(mask: Texture2D, mats: Array) -> MeshInstance3D:
+	var parts: Array = _shared("Canopy", func() -> Array: return _canopy_arrays(mask.get_image()))
+	var mesh := ArrayMesh.new()
+	for n in 2:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, parts[n])
+		mesh.surface_set_material(n, mats[n])
+	var mi := MeshInstance3D.new()
+	mi.name = "Canopy"
+	mi.mesh = mesh
+	return mi
+
+
+## Normales et tangentes calculées par le moteur à partir de tableaux indexés.
+static func _finish(verts: PackedVector3Array, uvs: PackedVector2Array, idx: PackedInt32Array) -> SurfaceTool:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_INDEX] = idx
+	var st := SurfaceTool.new()
+	st.create_from_arrays(arr)
+	st.generate_normals()
+	st.generate_tangents()
+	return st
+
+
 ## Toile : grille (t, u) ; les quads dont le centre tombe dans une fenêtre vont dans une 2e surface
 ## transparente. Petits plis : frisottis de chute près du bord de fuite et rides de tension en diagonale.
-func _canopy_mesh(mask_img: Image, mats: Array) -> MeshInstance3D:
+func _canopy_arrays(mask_img: Image) -> Array:
 	var nt := 200
 	var nu := 56
 	var pts := PackedVector3Array()
@@ -174,20 +213,18 @@ func _canopy_mesh(mask_img: Image, mats: Array) -> MeshInstance3D:
 	uvs.resize(pts.size())
 	for i in nt + 1:
 		var t := -1.0 + 2.0 * i / nt
+		var at := absf(t)
 		for j in nu + 1:
 			var u := float(j) / nu
 			var q := canopy_unit(t, u)
-			var at := absf(t)
+			uvs[i * (nu + 1) + j] = Vector2((q.x - CX0) / (CX1 - CX0), (q.z - CZ0) / (CZ1 - CZ0))
 			# plis : chute qui frisotte + rides diagonales depuis les attaches du BA
 			var leech := smoothstep(0.82, 1.0, u) * 0.0045 * sin(t * 90.0 + u * 7.0)
 			var diag := 0.0025 * sin(at * 38.0 - u * 21.0) * smoothstep(0.1, 0.35, u) * (1.0 - smoothstep(0.6, 0.9, u)) * smoothstep(0.08, 0.2, at)
 			q.y += leech + diag
 			pts[i * (nu + 1) + j] = _sc(q)
-			var qq := canopy_unit(t, u)
-			uvs[i * (nu + 1) + j] = Vector2((qq.x - CX0) / (CX1 - CX0), (qq.z - CZ0) / (CZ1 - CZ0))
-	var st := [SurfaceTool.new(), SurfaceTool.new()]
-	for s in st:
-		s.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cloth := PackedInt32Array()
+	var window := PackedInt32Array()
 	var mw := mask_img.get_width()
 	var mh := mask_img.get_height()
 	for i in nt:
@@ -196,60 +233,44 @@ func _canopy_mesh(mask_img: Image, mats: Array) -> MeshInstance3D:
 			var b := a + nu + 1
 			var cuv := (uvs[a] + uvs[b + 1]) * 0.5
 			var px := mask_img.get_pixel(clampi(int(cuv.x * mw), 0, mw - 1), clampi(int(cuv.y * mh), 0, mh - 1))
-			var s: SurfaceTool = st[1] if px.a < 0.5 else st[0]
-			for idx in [a, b, b + 1, a, b + 1, a + 1]:
-				s.set_uv(uvs[idx])
-				s.add_vertex(pts[idx])
-	var mesh := ArrayMesh.new()
-	for n in 2:
-		var s: SurfaceTool = st[n]
-		s.index()
-		s.generate_normals()
-		s.generate_tangents()
-		s.commit(mesh)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, mats[n])
-	var mi := MeshInstance3D.new()
-	mi.name = "Canopy"
-	mi.mesh = mesh
-	return mi
+			if px.a < 0.5:
+				window.append_array([a, b, b + 1, a, b + 1, a + 1])
+			else:
+				cloth.append_array([a, b, b + 1, a, b + 1, a + 1])
+	return [_finish(pts, uvs, cloth).commit_to_arrays(), _finish(pts, uvs, window).commit_to_arrays()]
 
 ## Tube générique : anneaux le long d'un chemin, repère N1 = haut orthogonalisé, N2 = T x N1
 ## (même convention que livery.py : angle 0 = dessus, 90° = arrière/côté).
-func _tube(path: PackedVector3Array, radii: PackedFloat32Array, us: PackedFloat32Array, na: int,
-		mat: Material, name: String, wrinkle := 0.0) -> MeshInstance3D:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+func _tube(path: PackedVector3Array, radii: PackedFloat32Array, us: PackedFloat32Array, na: int, wrinkle := 0.0) -> ArrayMesh:
 	var n := path.size()
-	var rings: Array = []
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
 	for i in n:
 		var tg := (path[mini(i + 1, n - 1)] - path[maxi(i - 1, 0)]).normalized()
 		var n1 := (Vector3.UP - tg * tg.dot(Vector3.UP)).normalized()
 		var n2 := tg.cross(n1)
-		var ring := PackedVector3Array()
 		for j in na + 1:
 			var a := TAU * j / na
 			var r := radii[i] * (1.0 + wrinkle * sin(float(i) * 2.1) * (0.6 + 0.4 * sin(a * 3.0 + i)))
-			ring.append(path[i] + (n1 * cos(a) + n2 * sin(a)) * r)
-		rings.append(ring)
+			verts.append(path[i] + (n1 * cos(a) + n2 * sin(a)) * r)
+			uvs.append(Vector2(us[i], float(j) / na))
+	var idx := PackedInt32Array()
 	for i in n - 1:
 		for j in na:
-			var v0 := float(j) / na
-			var v1 := float(j + 1) / na
-			var quad := [[rings[i][j], Vector2(us[i], v0)], [rings[i + 1][j], Vector2(us[i + 1], v0)],
-					[rings[i + 1][j + 1], Vector2(us[i + 1], v1)], [rings[i][j + 1], Vector2(us[i], v1)]]
-			for idx in [0, 2, 1, 0, 3, 2]:
-				st.set_uv(quad[idx][1])
-				st.add_vertex(quad[idx][0])
-	st.index()
-	st.generate_normals()
-	st.generate_tangents()
+			var p0 := i * (na + 1) + j
+			var p1 := p0 + na + 1
+			idx.append_array([p0, p1 + 1, p1, p0, p0 + 1, p1 + 1])
+	return _finish(verts, uvs, idx).commit()
+
+## Pièce de couleur unie : maillage partagé entre les wings d'une même taille.
+func _part(name: String, key: String, mat: Material, make: Callable) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.name = name
-	mi.mesh = st.commit()
+	mi.mesh = _shared(key, make)
 	mi.material_override = mat
 	return mi
 
-func _le_mesh(mat: Material) -> MeshInstance3D:
+func _le_mesh() -> ArrayMesh:
 	var path := PackedVector3Array()
 	var rad := PackedFloat32Array()
 	var us := PackedFloat32Array()
@@ -274,9 +295,9 @@ func _le_mesh(mat: Material) -> MeshInstance3D:
 		path.append(_sc(c1 + t1 * le_d(1.0) * 0.5 * sin(a) * 0.9))
 		rad.append(le_d(1.0) * 0.5 * kd * maxf(cos(a), 0.05))
 		us.append(1.0)
-	return _tube(path, rad, us, 48, mat, "LeadingEdge")
+	return _tube(path, rad, us, 48)
 
-func _strut_mesh(mat: Material) -> MeshInstance3D:
+func _strut_mesh() -> ArrayMesh:
 	var path := PackedVector3Array()
 	var rad := PackedFloat32Array()
 	var us := PackedFloat32Array()
@@ -292,7 +313,7 @@ func _strut_mesh(mat: Material) -> MeshInstance3D:
 		path.append(_sc(c + Vector3(0, 0, 1) * strut_d(1.0) * 0.5 * sin(a)))
 		rad.append(strut_d(1.0) * 0.5 * kd * maxf(cos(a), 0.05))
 		us.append(1.0)
-	return _tube(path, rad, us, 40, mat, "Strut")
+	return _tube(path, rad, us, 40)
 
 func _hardware(pal: Dictionary) -> Node3D:
 	var hw := Node3D.new()
@@ -320,7 +341,7 @@ func _hardware(pal: Dictionary) -> Node3D:
 			path.append(_sc(Vector3(0, y, z)))
 			rad.append(H_R * k * lerpf(0.55, 1.0, e))
 			us.append(f)
-		hw.add_child(_tube(path, rad, us, 18, neo, "Handle", 0.07))
+		hw.add_child(_part("Handle", "Handle%.2f" % h[0], neo, _tube.bind(path, rad, us, 18, 0.07)))
 	# poignée de nose (sangle en U devant le BA)
 	var r0 := le_d(0.0) * 0.5
 	var pn := PackedVector3Array()
@@ -332,7 +353,7 @@ func _hardware(pal: Dictionary) -> Node3D:
 		pn.append(_sc(Vector3(x, -0.03 - 0.03 * e, -r0 * 0.8 - 0.08 * e)))
 		rn.append(0.014 * k)
 		un.append(i / 24.0)
-	hw.add_child(_tube(pn, rn, un, 12, strap, "NoseHandle"))
+	hw.add_child(_part("NoseHandle", "NoseHandle", strap, _tube.bind(pn, rn, un, 12)))
 	# valve one-pump sur le dessus du BA + anneau de leash sous la racine du strut
 	var valve := MeshInstance3D.new()
 	var cy := CylinderMesh.new()

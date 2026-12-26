@@ -58,10 +58,12 @@ var _hooked := false
 var _crouch := 0.0
 var _back := 0.0  # saut : buste penché vers l'arrière de la planche (0..1)
 var _tuck_d := 0.0  # saut : genoux groupés, la planche remonte de cette hauteur sous le bassin
+var _deck := Transform3D.IDENTITY   # planche déplacée / inclinée sous les pieds (repère rider)
 var _absorb := 0.0  # tangage de la planche (rad) que la jambe arrière amortit
 var _ha := Vector3.ZERO
 var _hb := Vector3.ZERO
 var _fall_kind := ""
+var fall_limbs := {}         # chute : bassin, buste, mains et pieds donnés par la physique (fall_body.gd)
 var _fall_t := 0.0
 # Mèches de cheveux animées (ressort piloté par le vent apparent).
 const HAIR_N := 92
@@ -327,6 +329,7 @@ func update_pose(p: Dictionary) -> void:
 	_back = clampf(float(p.get("back_lean", 0.0)), 0.0, 1.0)
 	_absorb = clampf(float(p.get("absorb", 0.0)), -0.1, 0.1)
 	_tuck_d = clampf(float(p.get("tuck", 0.0)), 0.0, 0.5)
+	_deck = p.get("deck", Transform3D.IDENTITY)
 	var h: Array = p.get("harness", EMPTY)
 	if h.size() >= 2:
 		_ha = h[0]
@@ -340,6 +343,11 @@ func set_fall(kind: String, t: float) -> void:
 	_fall_t = clampf(t, 0.0, 1.0)
 	if changed:
 		_solve()
+
+
+## Bassin et axe du buste affichés en ce moment (repère du rider) : point de départ d'une chute.
+func fall_body() -> Array:
+	return [_body.transform * _pelvis_mi.position, (_body.transform.basis * _torso_mi.basis.y).normalized()]
 
 
 func head_global() -> Vector3:
@@ -370,10 +378,17 @@ func _solve() -> void:
 	var fdir_b := Vector3(-s * 0.97, 0.0, -0.25).normalized()
 	var body_xf := Transform3D.IDENTITY
 
+	# planche inclinée sous le rider (wingfoil, F4 > PLANCHE) : les pieds suivent le pont
+	var dup := up
+	if kind == "":
+		dup = _deck.basis.y
+		fdir_f = _deck.basis * fdir_f
+		fdir_b = _deck.basis * fdir_b
+
 	# Pose normale. P = sortie au rappel (0 droit au-dessus de la planche, 1 planing au harnais).
 	var P := _hip_out
-	var af0 := ff + up * FOOT_H - fdir_f * FOOT_FWD
-	var ab0 := bf + up * FOOT_H - fdir_b * FOOT_FWD
+	var af0 := ff + dup * FOOT_H - fdir_f * FOOT_FWD
+	var ab0 := bf + dup * FOOT_H - fdir_b * FOOT_FWD
 	var latn := af0 - ab0
 	latn.y = 0.0
 	latn = latn.normalized() if latn.length_squared() > 1e-6 else Vector3(0.0, 0.0, -1.0)
@@ -440,18 +455,18 @@ func _solve() -> void:
 			ff = dangle.lerp(ff, kf)
 			flat_f = kf
 			fdir_f = Vector3(-s * 0.3, -0.6, -0.7).normalized().lerp(fdir_f, kf).normalized()
-		"catapult":
-			var e := t
-			var m := Vector3(-s * 0.75, 0.0, -0.66).normalized()
-			var pivot := (fh + bh) * 0.5
-			var ang := 3.9 * smoothstep(0.0, 0.85, e)
-			var rb := Basis(m.cross(up).normalized(), ang)
-			var drop := m * (0.9 * e) + Vector3(0.0, -1.75 * e * e, 0.0)
-			body_xf = Transform3D(rb, pivot + drop - rb * pivot)
-			var rel := smoothstep(0.55, 0.8, e)
-			var sc0 := pelvis + tup * TORSO
-			fh = fh.lerp(sc0 + m * 0.35 + up * 0.45 + Vector3(0.0, 0.0, -0.15), rel)
-			bh = bh.lerp(sc0 + m * 0.35 + up * 0.45 + Vector3(0.0, 0.0, 0.15), rel)
+		"crash":
+			# corps libre (fall_body.gd) : la physique donne le bassin, le buste, les mains et les pieds
+			flat_f = 0.0
+			flat_b = 0.0
+			if not fall_limbs.is_empty():
+				var l: Array = fall_limbs["l"]
+				pelvis = fall_limbs["pelvis"]
+				tup = fall_limbs["up"]
+				fh = l[0]
+				bh = l[1]
+				ff = l[2]
+				bf = l[3]
 		"back":
 			var e := t
 			var wdir := Vector3(s, 0.0, 0.2).normalized()
@@ -469,8 +484,8 @@ func _solve() -> void:
 	_body.transform = body_xf
 
 	# Chevilles cibles.
-	var af := ff + up * (FOOT_H * flat_f) - fdir_f * FOOT_FWD
-	var ab := bf + up * (FOOT_H * flat_b) - fdir_b * FOOT_FWD
+	var af := ff + dup * (FOOT_H * flat_f) - fdir_f * FOOT_FWD
+	var ab := bf + dup * (FOOT_H * flat_b) - fdir_b * FOOT_FWD
 	var lat_p := af - ab
 	lat_p.y = 0.0
 	if lat_p.length_squared() < 1e-6:
@@ -610,7 +625,7 @@ func _leg(i: int, hip: Vector3, ankle_t: Vector3, fdir: Vector3, flat: float, po
 	_place(_thigh[i], hip, knee, pole)
 	_place(_shin[i], knee, ankle, pole)
 	var shin_up := (knee - ankle).normalized()
-	var fy := shin_up.lerp(Vector3.UP, flat).normalized()
+	var fy := shin_up.lerp(_deck.basis.y if _fall_kind == "" else Vector3.UP, flat).normalized()
 	_place_dir(_foot[i], ankle, fy, fdir)
 
 

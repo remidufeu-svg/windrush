@@ -2,13 +2,14 @@ extends Control
 ## Page « DÉFIS ET RECORDS » du menu (accueil) : défis du jour, records et statistiques.
 ## Données : scripts/game/progress.gd (statique, user://progress.cfg) + records des modes.
 ## Même langage que les autres pages : pas de panneau, angles droits, tout en blanc,
-## Barlow Condensed (thème du menu), un seul bouton bleu (Retour reste gris ici).
+## Barlow Condensed (thème du menu), retour par la flèche commune (back_arrow.gd).
 ## Construit par menu.gd (preload, pas de class_name) ; refresh() à chaque ouverture.
 
 const Progress = preload("res://scripts/game/progress.gd")
 const Wallet = preload("res://scripts/core/wallet.gd")
 const BadgesView = preload("res://scripts/ui/badges_view.gd")
 const Achievements = preload("res://scripts/game/achievements.gd")
+const BackArrow = preload("res://scripts/ui/back_arrow.gd")
 
 signal back
 
@@ -39,17 +40,19 @@ func build(scl: float) -> void:
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	add_child(v)
-	# en-tête : titre à gauche, compte à rebours à droite
-	var head := HBoxContainer.new()
-	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var tl := VBoxContainer.new()
-	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var tag := _label("WINDRUSH", "AccentLabel")
-	tag.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
-	tl.add_child(tag)
-	tl.add_child(_label("DÉFIS", "HeaderLabel"))
-	head.add_child(tl)
+	# en-tête fixe en haut : flèche retour et titre à gauche, compte à rebours à droite
+	var ttl := _label("DÉFIS", "HeaderLabel")
+	BackArrow.place_title(ttl, s)
+	add_child(ttl)
+	BackArrow.attach(self, s, func() -> void: back.emit())
 	var tr := VBoxContainer.new()
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr.anchor_left = 1.0
+	tr.anchor_right = 1.0
+	tr.offset_left = -_p(110)
+	tr.offset_right = -_p(110)
+	tr.offset_top = _p(50)
+	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var cap := _label("NOUVEAUX DÉFIS DANS", "AccentLabel")
 	cap.add_theme_color_override("font_color", Color(1, 1, 1, 0.7))
 	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -57,8 +60,7 @@ func build(scl: float) -> void:
 	_timer_lbl = _label("", "HeaderLabel")
 	_timer_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	tr.add_child(_timer_lbl)
-	head.add_child(tr)
-	v.add_child(head)
+	add_child(tr)
 	# onglets
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", roundi(_p(34)))
@@ -77,9 +79,6 @@ func build(scl: float) -> void:
 	v.add_child(_content)
 	var acts := HBoxContainer.new()
 	acts.add_theme_constant_override("separation", roundi(_p(10)))
-	var rb := _button("Retour")
-	rb.pressed.connect(func() -> void: back.emit())
-	acts.add_child(rb)
 	_ghost_btn = _button("")
 	_ghost_btn.pressed.connect(func() -> void:
 		Progress.set_ghost_on(not Progress.ghost_on)

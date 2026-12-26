@@ -31,19 +31,28 @@ uniform vec4 gp_a[8];
 uniform vec4 gp_b[8];
 uniform sampler2D micro_a : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D micro_b : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+// dauphins (Ocean.add_ring_splash) : impacts x, z, instant, force ; boîte = centre x, z, rayon, nombre (0 = aucun calcul)
+uniform vec4 ring_sp[8];
+uniform vec4 ring_box = vec4(0.0);
 uniform sampler2D foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D lace_tex : filter_linear_mipmap_anisotropic, repeat_enable;     // réseau de bulles
 uniform sampler2D smooth_tex : filter_linear_mipmap, repeat_enable;   // bruit doux
 uniform sampler2D bub_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;   // écume : bulles (couleur seulement)
 uniform vec4 splashes[2];   // chutes du rider : x, z, instant, force
-uniform vec4 wake_pts[24];  // sillage : x, z, âge (s), force ; le plus récent en premier
+uniform vec4 wake_pts[24];  // sillage : x, z (monde), âge (s), force ; le plus récent en premier
+uniform float wake_s[24];   // distance parcourue à chaque point (m) : le motif d'écume y est accroché
 uniform int wake_n = 0;
 uniform float wake_r0 = 0.0;   // rayon du disque de départ du sillage (80 % de la largeur de la planche / 2)
-// traînées des planchistes IA : 5 x 10 points (x, z, âge s, force), boîte (cx, cz, rayon, nb points)
-uniform vec4 ai_tr[120];      // 12 IA x 10 points
+// traînées des autres planchistes (rider_trails.gd) : 12 x 20 points (x, z monde, âge s, force), distance
+// parcourue, boîte (cx, cz, rayon, nb points)
+const int AI_PTS = 20;
+uniform vec4 ai_tr[240];
+uniform float ai_tr_s[240];
 uniform vec4 ai_tr_box[12];
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
-uniform sampler2D depth_buf : hint_depth_texture, filter_linear;
+// filter_nearest : en linéaire, le bord d'une silhouette (rider, voile, planche) se mélange au ciel et
+// donne une profondeur qui n'existe pas, donc des points parasites autour du personnage (voir depth_far)
+uniform sampler2D depth_buf : hint_depth_texture, repeat_disable, filter_nearest;
 
 uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float wind_ms = 9.0;
@@ -141,11 +150,21 @@ vec2 rain_ripples(vec2 p, float t, float amount) {
 	return acc;
 }
 
+// Profondeur écran la plus lointaine parmi le pixel et ses 4 voisins (0 = ciel, 1 = objectif) : sur le
+// contour d'un objet, on garde le fond et jamais l'objet.
+float depth_far(vec2 uv) {
+	vec2 px = 1.0 / vec2(textureSize(depth_buf, 0));
+	float d = textureLod(depth_buf, uv, 0.0).r;
+	d = min(d, min(textureLod(depth_buf, uv + vec2(px.x, 0.0), 0.0).r, textureLod(depth_buf, uv - vec2(px.x, 0.0), 0.0).r));
+	return min(d, min(textureLod(depth_buf, uv + vec2(0.0, px.y), 0.0).r, textureLod(depth_buf, uv - vec2(0.0, px.y), 0.0).r));
+}
+
 varying vec2 base_xz;
 varying float v_depth;
 varying float v_crest;
 varying float v_height;
 varying float v_dist;
+varying vec2 v_world;   // position monde (x, z) de l'eau, houle comprise : les sillages y sont dessinés
 
 float water_depth(vec2 p) {
 	vec2 uv = (p - depth_rect.xy) / depth_rect.zw;
@@ -216,6 +235,20 @@ float sz_damp(float kind, float m) {
 	return kind < 0.5 ? 1.0 - 0.85 * m : (kind < 1.5 ? 1.0 - 0.45 * m : 1.0);
 }
 
+// Bretagne : bassins des ports derrière leurs digues (identique à WaveField.port_k / _port_damp)
+uniform vec4 port_a = vec4(0.0);    // centre x, z, demi-largeurs ; z <= 0 : pas de port
+uniform vec4 port_b = vec4(0.0);
+uniform vec3 port_p = vec3(40.0, 0.0, 0.0);   // fondu (m), part arrêtée de la houle, du clapot
+float port_box(vec2 p, vec4 r) {
+	return 1.0 - smoothstep(0.0, port_p.x, length(max(abs(p - r.xy) - r.zw, vec2(0.0))));
+}
+float port_k(vec2 p) {
+	return port_a.z <= 0.0 ? 0.0 : max(port_box(p, port_a), port_box(p, port_b));
+}
+float port_damp(float kind, float k) {
+	return 1.0 - (kind > 0.5 && kind < 1.5 ? port_p.z : port_p.y) * k;
+}
+
 float kind_mask(float kind, float depth, float band) {
 	if (kind < 0.5) return giga > 0.0 ? smoothstep(5.0, 27.0, depth) * 0.97 + 0.03 : clamp(depth / 10.0, 0.18, 1.0);
 	if (kind < 1.5) return clamp(depth / 6.0, 0.25, 1.0);
@@ -269,6 +302,20 @@ float sd_tri(vec2 p, vec2 a, vec2 b, vec2 c) {
 	return -sqrt(d.x) * sign(d.y);
 }
 // ombre douce de la voile, de la planche et du corps sur l'eau (0..1)
+// base sous-marine : jour qui reste sur la mer au fond des alvéoles (1 dehors), comme penombre() de bake_base.py
+uniform vec4 abri_a = vec4(0.0, 0.0, 1.0, 0.0);   // centre x, z, cos et sin du cap
+uniform vec2 abri_b = vec2(0.0);                  // demi-largeur, demi-longueur ; 0 = pas d'abri
+uniform vec3 abri_c = vec3(0.0);                  // trou du toit : x, z locaux, rayon
+float abri(vec2 p) {
+	vec2 q = p - abri_a.xy;
+	q = vec2(q.x * abri_a.z + q.y * abri_a.w, q.y * abri_a.z - q.x * abri_a.w);
+	if (abs(q.x) >= abri_b.x || abs(q.y) >= abri_b.y) {
+		return 1.0;
+	}
+	float k = 0.05 + 0.95 * exp(-max(abri_b.y - abs(q.y) - 1.0, 0.0) / 8.0);
+	float trou = abs(q.x - abri_c.x) < 8.6 ? 0.75 * exp(-max(distance(q, abri_c.xy) - abri_c.z, 0.0) / 6.0) : 0.0;
+	return max(k, trou);
+}
 float rider_shadow(vec2 p) {
 	if (sh_on <= 0.0 || length(p - sh_board.xy) > 14.0) return 0.0;
 	float st = 1.0 - smoothstep(-0.7, 1.3, sd_tri(p, sh_tri[0], sh_tri[1], sh_tri[2]));
@@ -308,6 +355,51 @@ float boat_shadow(vec2 p) {
 		}
 	}
 	return s * clamp(sun_dir.y * 4.0, 0.0, 1.0);
+}
+
+// Ferries (ferry_fleet.gd) : deux vagues en V depuis l'étrave et eau blanche des hélices. Mêmes formules que
+// FerryFleet.bump(). Renvoie (relief, écume).
+uniform vec4 ferry_pts[32];   // 2 ferries x 16 points : x, z, âge (s), force ; l'étrave en premier
+uniform vec4 ferry_box[2];    // x min, z min, x max, z max
+uniform ivec2 ferry_n = ivec2(0);
+vec2 ferry_wake(vec2 p) {
+	vec2 res = vec2(0.0);
+	for (int f = 0; f < 2; f++) {
+		int n = f == 0 ? ferry_n.x : ferry_n.y;
+		vec4 bx = ferry_box[f];
+		if (n < 2 || p.x < bx.x || p.y < bx.y || p.x > bx.z || p.y > bx.w) continue;
+		float bd = 1e9;
+		float age = 0.0;
+		float k = 0.0;
+		for (int j = 0; j < 15; j++) {
+			if (j + 1 >= n) break;
+			vec4 a = ferry_pts[f * 16 + j];
+			vec4 b = ferry_pts[f * 16 + j + 1];
+			vec2 s = b.xy - a.xy;
+			float t = clamp(dot(p - a.xy, s) / max(dot(s, s), 0.01), 0.0, 1.0);
+			vec2 dv = p - a.xy - s * t;
+			float d = dot(dv, dv);
+			if (d < bd) {
+				bd = d;
+				age = mix(a.z, b.z, t);
+				k = mix(a.w, b.w, t);
+			}
+		}
+		float dist = sqrt(bd);
+		float off = 5.4 * (1.0 - exp(-age * 1.5)) + 2.1 * age;
+		float u = (dist - off) / (1.2 + 0.13 * age);
+		float tail = 1.0 - smoothstep(0.7, 1.0, age / 23.0);
+		float up = k * smoothstep(0.1, 1.4, age) * tail;
+		res.x += 0.85 * up * exp(-age / 9.0) * exp(-0.5 * u * u);
+		// écume : crête des deux vagues, puis remous des hélices derrière le tableau
+		float ua = (dist - off) / (0.9 + 0.09 * age);
+		float arm = exp(-ua * ua) * exp(-age / 7.0) * 1.35;
+		float wc = 3.0 + 0.22 * age;
+		float churn = exp(-dist * dist / (wc * wc)) * smoothstep(3.5, 5.0, age) * exp(-(age - 5.0) / 11.0);
+		float veil = (1.0 - smoothstep(off * 0.6, off, dist)) * 0.16 * smoothstep(1.0, 5.0, age);
+		res.y = max(res.y, max(max(arm, churn), veil) * up);
+	}
+	return res;
 }
 
 // Sillage au planing (d'après photos) : l'eau blanche naît sous les pieds, côté rail sous le
@@ -356,10 +448,8 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	vec2 side_v = vec2(-bdir.y, bdir.x);
 	float sd = dot(p - bq, side_v);
 	float lee = dot(side_v, wind_dir) * sign(sd) > 0.0 ? 1.0 : 0.55;
-	// bruits le long de la trace : bords déchiquetés, trous, filets qui partent de travers
-	// 19 déc. (v3, remi : bandes droites à bords carrés, écume en cellules) : n2 en bruit doux (plus de
-	// dentelle à grosses cellules), et bords de la trace qui ondulent
-	float n2 = texture(smooth_tex, p * 0.7 + vec2(along * 0.04, 0.17)).r * 0.6 + texture(smooth_tex, p * 2.1 + 0.53).r * 0.4;
+	// n2 : remous accrochés à l'eau ; n3 : ondulation lente des bords le long de la trace
+	float n2 = texture(smooth_tex, p * 0.7 + 0.17).r * 0.6 + texture(smooth_tex, p * 2.1 + 0.53).r * 0.4;
 	float n3 = texture(smooth_tex, vec2(along * 0.035 + 0.6, 0.21)).r;
 	float ad = best;
 	// écartement lent et irrégulier (pas un V tiré à la règle)
@@ -375,10 +465,10 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	// 14 déc. (remi) : le sillage part d'un DISQUE (80 % de la largeur de la planche), pas d'un point
 	off += r0 * 0.7;
 	off = mix(off, 0.02 + 0.03 * bage, fk);   // foil : trace fine qui ne s'ouvre presque pas
-	float wdt = 0.04 + 0.07 * near + bage * 0.14;
+	float wdt = 0.07 + 0.08 * near + bage * 0.17;
 	float x = (ad - off) / wdt;
 	float ridge = exp(-x * x);
-	float hfade = exp(-bage / 3.2);
+	float hfade = exp(-bage / 1.8);
 	float trough = exp(-pow(ad / max(off * 0.65, 0.05), 2.0)) * exp(-bage / 2.0);
 	// turbulence dans l'axe : l'eau brassée bouillonne dans le creux
 	float boil = (n2 - 0.5) * exp(-pow(ad / max(off * 0.7, 0.05), 2.0)) * exp(-bage / 1.6);
@@ -387,51 +477,41 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) - 0.11 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage) * smoothstep(1.2, 2.4, dh);
 	// rides en V (19 déc.) : petites crêtes régulières qui s'étalent de part et d'autre de la trace
 	// et s'éteignent vite, comme derrière une coque ; plus nettes avec la vitesse
-	float rwave = sin((ad - off) * 34.0 - bage * 14.0 + dh * 3.0);
-	h += bstr * 0.006 * rwave * exp(-pow(abs(ad - off) / (0.28 + 0.22 * bage), 2.0)) * exp(-bage / 2.2) * smoothstep(0.35, 1.1, dh) * (0.6 + 0.4 * n3);
+	float rwave = sin((ad - off) * 17.0 - bage * 9.0);
+	h += bstr * 0.007 * rwave * exp(-pow(abs(ad - off) / (0.28 + 0.22 * bage), 2.0)) * exp(-bage / 2.2) * smoothstep(0.35, 1.1, dh) * (0.6 + 0.4 * n3);
 	h *= (1.0 - fk) * env;   // le foil ne déforme pas l'eau
 	if (!full) return vec2(h, 0.0);
-	float n1 = texture(smooth_tex, vec2(along * 0.11, sd * 0.09) + vec2(0.37, time_s * 0.01)).r;
-	// écume : étroite, cassée par le bruit, dissipée en ~2 s
-	float wf = (0.04 + 0.06 * near + bage * 0.16 + n1 * 0.26 * min(bage, 1.5)) * (1.0 + 0.7 * plan);
-	wf = mix(wf, 0.03 + 0.025 * bage, fk);
-	float ad_j = ad + (n2 - 0.5) * (0.12 + 0.3 * min(bage, 1.5)) * (1.0 + 2.0 * plan) * (1.0 - 0.85 * fk) + (n1 - 0.5) * 0.1 * (1.0 + 1.5 * plan) * (1.0 - 0.85 * fk);
-	float band = exp(-pow((ad_j - off) / wf, 2.0));
-	float broken = smoothstep(0.08 + bage * 0.1 + 0.2 * plan, 0.8 + bage * 0.08, n2 * 0.22 + n1 * 0.95);
-	float ffade = exp(-bage * dk / 2.3);
-	float foam = bstr * lee * band * mix(1.0, broken, smoothstep(0.0, 0.5, bage)) * ffade * 2.6;
-	// bouffées irrégulières le long de la trace : gerbes plus ou moins fortes, jamais une bande régulière
-	float burst = texture(smooth_tex, vec2(along * 0.45, 0.13 + sign(sd) * 0.3)).r;
-	foam *= mix(0.6 - 0.35 * plan, 1.4 + 0.6 * plan, smoothstep(0.25, 0.75, burst));
-	// gerbe à la poupe : eau blanche brassée, large et éclatée, très courte
-	float churn = exp(-pow(ad / ((0.03 + 0.08 * near + bage * 0.35 + r0) * (0.6 + 0.8 * n1)), 2.0)) * exp(-bage * dk / 1.2) * (1.0 - fk);
-	// eau brassée qui bouillonne : bulles qui tournent dans la gerbe de poupe, plus large avec le dérapage
-	float nb = texture(smooth_tex, p * 0.9 + vec2(-time_s * 0.3, time_s * 0.12)).r;
-	churn *= 0.7 + 0.6 * nb;
-	foam = max(foam, bstr * churn * (0.35 + 0.9 * n2) * 1.6);
-	// mousse éparse qui reste un peu plus longtemps autour de la trace
-	float resid = smoothstep(0.25, 0.8, n2 * 0.4 + n1 * 0.7) * exp(-pow(abs(ad - off) / (wf * 3.4), 2.0)) * exp(-bage * dk / 5.0) * 0.95 * (1.0 - fk);
-	foam = max(foam, bstr * resid * lee);
-	// plein planing : paquets d'écume irréguliers jetés autour de la trace (fouillis)
-	if (plan > 0.02) {
-		float n4 = texture(smooth_tex, p * 3.3 + vec2(time_s * 0.11, -time_s * 0.27)).r;
-		float blobs = smoothstep(0.5, 0.72, n4 * 0.6 + n1 * 0.55) * exp(-pow(ad / (0.45 + 0.4 * bage + 0.6 * r0), 2.0)) * exp(-bage * dk / 1.6) * plan;
-		foam = max(foam, bstr * blobs * 1.1);
-	}
-	// plus d'aplats : la mousse est faite de bulles (dentelle fine qui défile), dense au cœur,
-	// déchiquetée sur les bords, avec des trous où l'on revoit l'eau
-	// 19 déc. (v2, retour de remi : cellules/plaques nettes) : bruit DOUX seulement, bords fondus
-	float bq1 = texture(smooth_tex, p * 0.8 + vec2(time_s * 0.05, -time_s * 0.04)).r;
-	float bq2 = texture(smooth_tex, p * 2.3 + 0.41).r;
-	float bub2 = bq1 * 0.6 + bq2 * 0.4;
-	float fc = clamp(foam, 0.0, 1.4);
-	foam = (1.0 - exp(-fc * 1.6)) * mix(0.7, 1.0, bub2);
+	// Écume : on ne renvoie qu'une DENSITÉ douce (0..1) ; la dentelle est découpée dans fragment() avec la
+	// même texture que l'écume de la mer (pleine quand c'est dense, trouée puis effilochée en vieillissant).
+	// Tous les motifs sont accrochés à l'eau (p, along) : la traînée se dissout sur place, sans sauter.
+	// filets étirés dans le sens de la route, bords rongés par les remous
+	float fil = texture(smooth_tex, vec2(along * 0.06, sd * 0.55 + sign(sd) * 0.23)).r;
+	float big = texture(smooth_tex, p * 0.21 + 0.37).r;
+	float wob = ((n2 - 0.5) * 0.5 + (big - 0.5) * 0.7) * min(0.25 + bage, 1.6) * (1.0 - 0.9 * fk);
+	float wf = mix((0.09 + 0.07 * near + bage * 0.2) * (1.0 + 0.4 * plan), 0.03 + 0.025 * bage, fk);
+	// deux cordons, plus fournis sous le vent ; ils s'étalent plus vers l'intérieur que vers l'extérieur
+	float xb = (ad + wob * 0.55 - off) / wf;
+	xb *= xb < 0.0 ? 0.62 : 1.0;
+	float band = exp(-xb * xb) * mix(0.75, 1.0, lee) * exp(-bage * dk * 0.5);
+	// eau brassée entre les deux cordons : blanche et pleine à la poupe, vite dissoute
+	float wc = off + wf * 0.8 + 0.05;
+	float xc = (ad + wob * 0.4) / wc;
+	float churn = exp(-xc * xc * xc * xc) * exp(-bage * dk * 1.05) * (1.0 - fk);
+	// voile de mousse résiduelle, large et clairsemé
+	float xr = ad / (off + wf * 2.2);
+	float resid = exp(-xr * xr * xr * xr) * exp(-bage * dk * 0.3) * 0.3 * (1.0 - fk);
+	float dens = max(max(band * 1.05, churn * 1.1), resid);
+	// densité modulée : filets et grandes taches, de plus en plus marqués avec l'âge
+	float brk = mix(0.12, 0.75, smoothstep(0.0, 1.3, bage));
+	dens *= 1.0 + brk * ((fil - 0.5) * 2.0 + (big - 0.5) * 1.6 + (n2 - 0.5) * 0.7);
+	// un peu plus d'eau blanche en suspension quand la planche est lancée
+	float foam = clamp(min(bstr, 1.2) * dens * mix(0.92, 1.1, plan), 0.0, 1.0);
 	foam *= env * mix(1.0, 0.7, fk);
 	return vec2(h, foam);
 }
 
-// Sillages des IA : même forme, même relief, même écume que le joueur (wake_shape), sur 10
-// points par IA (tête + 9, un tous les 5 m) ; boîte englobante testée d'abord.
+// Sillages des IA : même forme, même relief, même écume que le joueur (wake_shape), sur 20
+// points par IA (tête + 19, un tous les 2,5 m) ; boîte englobante testée d'abord.
 // segment le plus proche pour l'IA k : indice dans ai_tr, ou -1
 int ai_seg(vec2 p, int k) {
 	vec4 bx = ai_tr_box[k];
@@ -439,12 +519,12 @@ int ai_seg(vec2 p, int k) {
 	vec2 dq0 = p - bx.xy;
 	if (dot(dq0, dq0) > bx.z * bx.z) return -1;
 	int n = int(bx.w);
-	int o = k * 10;
+	int o = k * AI_PTS;
 	vec2 hd = ai_tr[o].xy - ai_tr[o + min(2, n - 1)].xy;
 	if (dot(hd, hd) > 0.01 && dot(p - ai_tr[o].xy, normalize(hd)) > 0.0 && length(p - ai_tr[o].xy) > 0.35) return -1;
 	float best = 1e9;
 	int bi = -1;
-	for (int i = 0; i < 9; i++) {
+	for (int i = 0; i < AI_PTS - 1; i++) {
 		if (i + 1 >= n) break;
 		vec2 a = ai_tr[o + i].xy;
 		vec2 ab = ai_tr[o + i + 1].xy - a;
@@ -470,7 +550,8 @@ vec2 ai_eval(vec2 p, int gi, bool full) {
 	float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
 	vec2 bq = a.xy + ab * t;
 	return wake_shape(p, length(p - bq), mix(a.z, b.z, t), mix(abs(a.w), abs(b.w), t),
-		(float(gi % 10) + t) * 5.0, bq, ab / sqrt(l2), length(bq - ai_tr[gi - gi % 10].xy), full, 0.0, 0.0);
+		mix(ai_tr_s[gi], ai_tr_s[gi + 1], t), bq, ab / sqrt(l2), length(bq - ai_tr[gi - gi % AI_PTS].xy), full, 0.0, 0.0)
+		* (1.0 - smoothstep(37.0, 45.0, ai_tr_s[gi - gi % AI_PTS] - mix(ai_tr_s[gi], ai_tr_s[gi + 1], t)));
 }
 
 // sillage au point p, mesuré sur le segment si ; full = false : hauteur seule (pour la pente)
@@ -491,9 +572,11 @@ vec2 wake_eval(vec2 p, int si, bool full) {
 	float kb = wb >= 10.0 ? 1.0 : 0.0;
 	float bstr = mix(wa - 10.0 * ka, wb - 10.0 * kb, t);
 	float fk = mix(ka, kb, t);
-	float along = (float(si) + t) * 1.8;
+	float along = mix(wake_s[si], wake_s[si + 1], t);
 	vec2 bdir = ab / sqrt(l2);
-	return wake_shape(p, best, bage, bstr, along, bq, bdir, length(bq - wake_pts[0].xy), full, wake_r0, fk);
+	// fondu avant le dernier point : la fin de trace ne saute pas quand un point est retiré
+	return wake_shape(p, best, bage, bstr, along, bq, bdir, length(bq - wake_pts[0].xy), full, wake_r0, fk)
+		* (1.0 - smoothstep(30.0, 37.0, wake_s[0] - along));
 }
 
 
@@ -570,6 +653,54 @@ float grp(vec2 p, vec4 a, vec4 b, vec3 zn) {
 	return g * (1.0 + 0.6 * gust_amount * (2.0 * zn.z - 1.0));
 }
 
+// Impact d'un dauphin : cratère qui rebondit au centre, bourrelet de la couronne, puis train de vagues
+// rondes qui s'ouvre et s'éteint en ~6 s. Affichage seulement : la physique ne le voit pas, il
+// s'efface donc sous la planche du joueur (jamais noyée).
+float ring_h(vec2 p) {
+	float h = 0.0;
+	int n = int(ring_box.w);
+	for (int i = 0; i < 8; i++) {
+		if (i >= n) break;
+		vec4 s = ring_sp[i];
+		float age = time_s - s.z;
+		if (s.w <= 0.0 || age <= 0.0 || age > 6.5) continue;
+		float r = length(p - s.xy);
+		float front = 0.5 + 2.7 * age;
+		if (r > front + 3.0) continue;
+		float a = s.w * smoothstep(0.0, 0.14, age) * (1.0 - smoothstep(4.0, 6.5, age));
+		// train de vagues : une crête en tête, deux ou trois derrière, de plus en plus basses
+		float x = r - front;
+		float w = 1.1 + 0.55 * age;
+		float env = x > 0.0 ? exp(-x * x / 0.9) : exp(-x * x / (w * w * 2.0));
+		h += a * 0.55 * cos(x * 2.9) * env * exp(-age * 0.38) / sqrt(1.0 + 0.22 * r);
+		// centre : creux de l'impact, puis l'eau remonte et retombe
+		h -= a * 0.62 * cos(age * 4.6) * exp(-age * 1.5) * exp(-r * r / 1.1);
+	}
+	return h * smoothstep(1.3, 3.6, length(p - board_fx.xy));
+}
+// écume du même impact : tache bouillonnante qui s'ouvre, liseré blanc sur la première crête
+float ring_foam(vec2 p, float blob) {
+	float c = 0.0;
+	int n = int(ring_box.w);
+	for (int i = 0; i < 8; i++) {
+		if (i >= n) break;
+		vec4 s = ring_sp[i];
+		float age = time_s - s.z;
+		if (s.w <= 0.0 || age <= 0.0 || age > 9.0) continue;
+		float r = length(p - s.xy);
+		if (r > 12.0) continue;
+		float rad = mix(1.2, 3.4, s.w) * (0.35 + 0.65 * (1.0 - exp(-age * 2.4))) + age * 0.28;
+		float disk = 1.0 - smoothstep(0.45, 1.1, r / rad + (blob - 0.5) * 0.75);
+		c = max(c, disk * exp(-age * 0.36) * (0.5 + 0.5 * s.w) * (1.0 - smoothstep(6.0, 9.0, age)));
+		float x = r - (0.5 + 2.7 * age);
+		c = max(c, exp(-x * x * 5.0) * s.w * exp(-age * 1.1) * smoothstep(0.25, 0.7, blob));
+	}
+	return c;
+}
+bool ring_near(vec2 p) {
+	return ring_box.w > 0.5 && length(p - ring_box.xy) < ring_box.z;
+}
+
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 p = w.xz;
@@ -582,6 +713,7 @@ void vertex() {
 	float amp_sum = 0.0;
 	vec3 zn = zone(p);
 	float zm = sz_mask(p, depth, lg.x);
+	float pk = port_k(p);
 	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
 		vec4 b = wave_b[i];
@@ -592,7 +724,7 @@ void vertex() {
 		// les gardent plus loin
 		float fade = clamp((a.z / max(mesh_s0, dist * mesh_k) - 2.5) / 1.5, 0.0, 1.0);
 		if (fade <= 0.0) continue;
-		float A = a.w * kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm) * grp(p, a, b, zn) * deep_k(a, b, depth);
+		float A = a.w * kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm) * port_damp(b.z, pk) * grp(p, a, b, zn) * deep_k(a, b, depth);
 		if (b.z > 0.5 && b.z < 1.5) A = sat_amp(A, k);
 		vec2 se = shore_env(a, b, p, co, time_s);
 		// vagues de bord : hauteur limitée par le fond ; sr > ~0,9 = elle casse ici
@@ -653,16 +785,25 @@ void vertex() {
 	float bk = bottom_k(amp_sum, depth);
 	disp *= bk;
 	crest *= bk;
-	disp.y += wake_eval(p, wake_seg(p), false).x;
-	for (int k = 0; k < 12; k++) {
-		disp.y += ai_eval(p, ai_seg(p, k), false).x;
+	v_world = p + disp.xz;
+	disp.y += wake_eval(v_world, wake_seg(v_world), false).x;
+	// relief de 13 cm au plus : inutile au-delà de 200 m
+	if (dist < 200.0) {
+		for (int k = 0; k < 12; k++) {
+			disp.y += ai_eval(v_world, ai_seg(v_world, k), false).x;
+		}
 	}
+	// le maillage s'élargit avec la distance : au-delà, seules les normales du pixel gardent les ronds
+	if (ring_near(p)) disp.y += ring_h(p) * clamp((2.17 / max(mesh_s0, dist * mesh_k) - 2.0) / 1.5, 0.0, 1.0);
 	VERTEX += disp;
 	base_xz = p;
 	v_depth = depth;
 	v_crest = crest;
 	v_height = disp.y;
 	v_dist = dist;
+	float fh = ferry_wake(p).x;
+	VERTEX.y += fh;
+	v_height += fh;
 }
 
 void fragment() {
@@ -713,13 +854,14 @@ void fragment() {
 	float cap_len = mix(8.0, 4.5, hw);   // plus courtes vagues qui portent des moutons
 	vec3 zn = zone(p);
 	float zm = sz_mask(p, depth, lg.x);
+	float pk = port_k(p);
 	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
 		vec4 b = wave_b[i];
 		if (a.w <= 0.0) continue;
 		float k = 6.2831853 / a.z;
 		float fade = clamp(2.0 - v_dist / (a.z * 14.0), 0.0, 1.0);
-		float km = kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm);
+		float km = kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm) * port_damp(b.z, pk);
 		// perfs : vague sans effet sur ce pixel (vague de bord hors de sa zone, ou clapot court
 		// effacé au loin qui ne porte pas de moutons) : on saute ses bruits et ses textures
 		if (b.z > 1.5 && km <= 0.0) continue;
@@ -899,13 +1041,20 @@ void fragment() {
 	wc_core = min(1.0, wc_core * (0.78 + 0.45 * storm));
 	// sillage : relief et écume (pente par différences finies, seulement près de la planche)
 	vec2 wk = vec2(0.0);
-	if (wake_n >= 2 && length(p - wake_pts[0].xy) < 60.0) {
-		int ws = wake_seg(p);
+	vec2 pw = v_world;
+	if (wake_n >= 2 && length(pw - wake_pts[0].xy) < 60.0) {
+		int ws = wake_seg(pw);
 		if (ws >= 0) {
-			wk = wake_eval(p, ws, true);
+			wk = wake_eval(pw, ws, true);
 			float e = 0.12;
-			grad += vec2(wake_eval(p + vec2(e, 0.0), ws, false).x - wk.x, wake_eval(p + vec2(0.0, e), ws, false).x - wk.x) / e;
+			grad += vec2(wake_eval(pw + vec2(e, 0.0), ws, false).x - wk.x, wake_eval(pw + vec2(0.0, e), ws, false).x - wk.x) / e;
 		}
+	}
+	// ronds dans l'eau des dauphins (pente seulement jusqu'où un pixel sait la montrer)
+	if (ring_near(p)) {
+		float e = 0.12;
+		float h0 = ring_h(p);
+		grad += vec2(ring_h(p + vec2(e, 0.0)) - h0, ring_h(p + vec2(0.0, e)) - h0) / e * (1.0 - smoothstep(60.0, 130.0, v_dist));
 	}
 	// sillages des IA : même relief et même écume que le joueur
 	// 12 déc. (remi : seules 2-3 IA avaient une traînée) : l'écume du sillage fait 5 à 50 cm de
@@ -913,30 +1062,40 @@ void fragment() {
 	// élargie à la taille d'un pixel, qui s'efface avec l'âge du point.
 	float ai_pfw = length(fwidth(p));
 	float ai_far = 0.0;
-	float ai_fk = smoothstep(30.0, 90.0, v_dist);
+	float ai_fk = smoothstep(22.0, 75.0, v_dist);
+	// au loin les bourrelets sont plus fins qu'un pixel : leur ombre ferait des traits sombres
+	float ai_nk = 1.0 - smoothstep(25.0, 90.0, v_dist);
 	for (int k = 0; k < 12; k++) {
-		int gs = ai_seg(p, k);
+		int gs = ai_seg(pw, k);
 		if (gs < 0) continue;
-		vec2 aw = ai_eval(p, gs, true);
+		vec2 aw = ai_eval(pw, gs, true);
 		float e = 0.12;
-		grad += vec2(ai_eval(p + vec2(e, 0.0), gs, false).x - aw.x, ai_eval(p + vec2(0.0, e), gs, false).x - aw.x) / e;
+		if (ai_nk > 0.0) grad += ai_nk * vec2(ai_eval(pw + vec2(e, 0.0), gs, false).x - aw.x, ai_eval(pw + vec2(0.0, e), gs, false).x - aw.x) / e;
 		wk = vec2(wk.x + aw.x, max(wk.y, aw.y));
 		if (ai_fk > 0.0) {
 			vec4 ta = ai_tr[gs];
 			vec4 tb = ai_tr[gs + 1];
 			vec2 tab = tb.xy - ta.xy;
-			float tt = clamp(dot(p - ta.xy, tab) / max(dot(tab, tab), 1e-4), 0.0, 1.0);
+			float tt = clamp(dot(pw - ta.xy, tab) / max(dot(tab, tab), 1e-4), 0.0, 1.0);
 			float tage = mix(ta.z, tb.z, tt);
-			float tw0 = 0.5 + tage * 0.14;
+			float tw0 = 0.45 + tage * 0.2;
 			float tfw = max(tw0, ai_pfw * 1.3);
-			float tx = length(p - ta.xy - tab * tt) / tfw;
-			ai_far = max(ai_far, mix(abs(ta.w), abs(tb.w), tt) * exp(-tx * tx) * exp(-tage / 3.6) * clamp(1.5 * tw0 / tfw, 0.4, 1.0));
+			float tx = length(pw - ta.xy - tab * tt) / tfw;
+			ai_far = max(ai_far, mix(abs(ta.w), abs(tb.w), tt) * exp(-tx * tx) * exp(-tage / 2.6)
+				* (1.0 - smoothstep(5.0, 8.5, tage)) * (1.0 - smoothstep(30.0, 45.0, ai_tr_s[gs - gs % AI_PTS] - mix(ai_tr_s[gs], ai_tr_s[gs + 1], tt)))
+				* (0.55 + 0.9 * texture(smooth_tex, pw * 0.09).r) * clamp(1.5 * tw0 / tfw, 0.4, 1.0));
 		}
 	}
 	ai_far *= ai_fk;
 	wk.y = max(wk.y, ai_far);
+	// vagues d'étrave des ferries
+	vec2 fwk = ferry_wake(p);
+	if (fwk.x > 0.001) {
+		float e = 0.25;
+		grad += vec2(ferry_wake(p + vec2(e, 0.0)).x - fwk.x, ferry_wake(p + vec2(0.0, e)).x - fwk.x) / e;
+	}
 	// petits remous autour de la planche : l'eau bouge un peu sous et autour du rider
-	vec2 bdl = p - board_fx.xy;
+	vec2 bdl = pw - board_fx.xy;
 	float br2 = dot(bdl, bdl);
 	if (br2 < 30.0) {
 		float rr = exp(-br2 / 5.0) * (0.35 + 0.65 * clamp(board_spd / 7.0, 0.0, 1.0));
@@ -1043,7 +1202,7 @@ void fragment() {
 	}
 
 	// épaisseur d'eau vue à travers (profondeur écran)
-	float scene_d = texture(depth_buf, SCREEN_UV).r;
+	float scene_d = depth_far(SCREEN_UV);
 	vec4 sv = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_d, 1.0);
 	sv.xyz /= sv.w;
 	float thick = clamp(-sv.z - (-VERTEX.z), 0.0, 200.0);
@@ -1272,6 +1431,7 @@ void fragment() {
 			float disk = 1.0 - smoothstep(0.55, 1.05, r + (blob - 0.5) * 0.5);
 			splash_cov = max(splash_cov, disk * exp(-age * 0.55) * (0.55 + 0.45 * sp4.w));
 		}
+		if (ring_near(p)) splash_cov = max(splash_cov, ring_foam(p, blob));
 		foam_cov = max(max(max(wc_cov, surf_cov * shore_on), max(edge, shoal)), max(max(max(giga_cov, reef_cov), rock_cov), splash_cov));
 		foam_cov = clamp(foam_cov + streak * 0.85 * (1.0 - foam_cov), 0.0, 1.0);
 		// tempête : mer blanchie partout, nappes et traînées d'écume de tailles variées
@@ -1294,11 +1454,18 @@ void fragment() {
 		// seuil franc sur la dentelle : taches d'eau blanche nettes et trouées, pas une bande laiteuse
 		// 23 déc. (réf. photo aérienne de remi) : par vent fort le sillage est plus dense et plus large (+35 % à 35 nds)
 		float wl = clamp(wk.y * (1.0 + 0.35 * wd_k), 0.0, 1.0);
-		float wt = wl * (0.62 + 0.55 * (blob - 0.35));
-		// 17 déc. : seuil large + bulles fines (plus de plaques à bords nets façon glace)
-		float wfine = (1.0 - smoothstep(0.0, 0.32, texture(lace_tex, p * 2.1 + 0.29).r)) * 0.6
-				+ (1.0 - smoothstep(0.0, 0.32, texture(lace_tex, p * 5.3 + 0.61).r)) * 0.4;
-		foam = max(foam, smoothstep(0.12 - 0.05 * wd_k, 0.7, wt + 0.35 * wl * wfine - 0.12 * (1.0 - wfine)) * 0.95 + wl * 0.08);
+		if (wl > 0.004) {
+			// dentelle à deux échelles : parois de bulles claires, trous qui s'ouvrent quand la densité baisse
+			// (celle de la mer, `web`), brouillée par un bruit doux pour ne jamais lire un pavage de cellules
+			float wl1 = 1.0 - smoothstep(0.0, 0.55, texture(lace_tex, p * 1.25 + (blob - 0.5) * 0.35 + 0.61).r);
+			float wl2 = texture(smooth_tex, p * 1.7 + 0.13).r * 0.55 + texture(smooth_tex, p * 4.3 + 0.71).r * 0.45;
+			float wlace = mix(web * 0.42 + wl1 * 0.2 + wl2 * 0.62, 0.64, smoothstep(20.0, 60.0, v_dist));
+			float wth = 1.0 - wl;
+			float wfoam = smoothstep(wth - 0.2, wth + 0.32, wlace + 0.06) * smoothstep(0.02, 0.3, wl);
+			// léger relief dans le blanc plein, voile laiteux dessous
+			wfoam *= mix(0.72, 1.0, wl) * (0.86 + 0.14 * wl2);
+			foam = max(foam, max(wfoam * 0.97, wl * wl * 0.45));
+		}
 		// micro-mousse : petites bulles blanches éparses autour de la planche et du rider,
 		// plus nombreuses à l'arrière et avec la vitesse
 		if (br2 < 49.0) {
@@ -1324,6 +1491,8 @@ void fragment() {
 		}
 		// au loin le détail se perd : densité moyenne, encore modulée par les grandes taches
 		foam = mix(foam, foam_cov * (0.22 + 0.4 * blob), smoothstep(220.0, 1100.0, v_dist));
+		// ferries : eau blanche trouée par la dentelle, visible de loin
+		foam = max(foam, smoothstep(0.1, 0.7, fwk.y * (0.55 + 0.9 * (blob - 0.25)) + fwk.y * 0.35 * lace) * 0.92);
 		// traînées des IA : restent blanches de loin (la moyenne ci-dessus les rendait grises)
 		foam = max(foam, clamp(ai_far, 0.0, 1.0) * 0.85);
 		// barre du récif (Hookoka) : blanc franc même de loin, la dentelle seule y paraît grise
@@ -1352,7 +1521,9 @@ void fragment() {
 	vec3 ssr_col = vec3(0.0);
 	float ssr_hit = 0.0;
 	// perf : reflets nets seulement à moins de 300 m, 16 pas de marche au lieu de 24
-	if (ssr_on > 0.5 && refr_on > 0.5 && v_dist < ssr_dist) {
+	// vent établi (calm = 0, dès ~20 nds) : la surface hachée ne renvoie plus d'image nette, chaque
+	// facette ne ramenait qu'un pixel isolé du rider -> nuage de points clairs autour de lui
+	if (ssr_on > 0.5 && refr_on > 0.5 && v_dist < ssr_dist && calm > 0.0) {
 		vec3 vv = normalize(VERTEX);
 		vec3 rv = reflect(vv, NORMAL);
 		{
@@ -1370,8 +1541,11 @@ void fragment() {
 				float scene_z = sv2.z / sv2.w;
 				float dz = scene_z - rp.z;   // > 0 : le rayon est passé derrière un objet
 				if (dz > 0.0 && dz < stp * 2.5 + 0.3 && sd < 0.9999 && sd > 0.0001) {
+					// contour d'un objet (saut de profondeur) : le reflet y ramènerait un pixel isolé, pas une image
+					vec4 svf = INV_PROJECTION_MATRIX * vec4(ruv * 2.0 - 1.0, max(depth_far(ruv), 1e-6), 1.0);
+					if (scene_z - svf.z / svf.w > 0.3 - scene_z * 0.05) break;
 					vec2 edge2 = smoothstep(vec2(0.0), vec2(0.08), ruv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - ruv);
-					ssr_col = textureLod(screen_tex, ruv, 0.0).rgb;
+					ssr_col = min(textureLod(screen_tex, ruv, 0.0).rgb, vec3(1.0));   // un reflet ne dépasse pas le blanc
 					ssr_hit = edge2.x * edge2.y * (1.0 - float(k) / 16.0);
 					break;
 				}
@@ -1379,7 +1553,7 @@ void fragment() {
 		}
 	}
 	float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(-normalize(VERTEX), NORMAL), 0.0, 1.0), 5.0);
-	ssr_hit *= mix(0.35, 1.0, calm) * (1.0 - foam) * (1.0 - smoothstep(ssr_dist * 0.75, ssr_dist, v_dist));
+	ssr_hit *= mix(0.35, 1.0, calm) * smoothstep(0.0, 0.2, calm) * (1.0 - foam) * (1.0 - smoothstep(ssr_dist * 0.75, ssr_dist, v_dist));
 	emit += ssr_col * fres * ssr_hit * 0.9;
 
 	// Reflet de la voile et du rider : le rayon réfléchi par la surface touche-t-il le
@@ -1595,4 +1769,10 @@ void fragment() {
 	SPECULAR *= 1.0 - 0.4 * gp * (1.0 - foam);
 	ROUGHNESS = mix(ROUGHNESS, 0.9, rl_mask);
 	METALLIC = 0.0;
+	float jour = abri(p);
+	if (jour < 1.0) {
+		ALBEDO *= jour;
+		EMISSION *= mix(jour, 1.0, ssr_hit);
+		SPECULAR *= jour;
+	}
 }

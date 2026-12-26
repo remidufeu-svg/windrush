@@ -27,6 +27,7 @@ const FIELD_W := 72           # champ de vent sur toute la carte (cases d'enviro
 const FIELD_H := 55
 const FIELD_UP := 4           # suréchantillonnage bicubique de la texture du champ
 const RESAMPLE_S := 0.5
+const RESAMPLE_BUDGET_US := 3000   # calcul du champ étalé sur plusieurs images : temps maxi par image
 const N_PARTICLES := 380
 const TRAIL := 9
 const OPEN_S := ScreenTransition.OPEN_S
@@ -76,6 +77,17 @@ var _zone_tex: ImageTexture = null
 var _field_tex: ImageTexture = null
 var _field_key := ""
 var _resample_t := 0.0
+# calcul du champ en cours (étalé, voir _resample) : le champ affiché n'est remplacé qu'à la fin
+var _rs_i := -1                # prochaine case à calculer, -1 = rien en cours
+var _rs_dir := Vector2(0, -1)
+var _rs_ms := 0.0
+var _rs_gp := 0.0
+var _rs_key := ""              # direction du calcul en cours (abri et venturi)
+var _rs_geo := false           # abri et venturi à recalculer aussi
+var _rs_sig: Array = []        # conditions du calcul en cours
+var _rs_done_sig: Array = []   # conditions du champ affiché : rien à refaire tant qu'elles ne changent pas
+var _rs_fv: PackedVector2Array = PackedVector2Array()
+var _rs_zone: PackedByteArray = PackedByteArray()
 var _parts: Array = []         # {p: Vector2 monde, age, life, trail: PackedVector2Array}
 var _rng := RandomNumberGenerator.new()
 
@@ -85,6 +97,7 @@ var _cam_z := 0.5              # pixels par mètre
 var _tc := Vector2.ZERO
 var _tz := 0.5
 var _dragging := false
+var _ping_t := 0.0              # depuis l'ouverture ou le recentrage : ondes autour du joueur
 var _press_pos := Vector2.INF   # appui souris sur la carte (clic sans glisser = téléportation)
 var _tp_marks: Array = []       # {p: Vector2 monde, t: float, ok: bool} retours visuels de téléportation
 var _last_click_ms := 0
@@ -201,6 +214,7 @@ func open() -> void:
 	_grab_world()
 	if not visible or _t <= 0.01:
 		_t = 0.0
+		_ping_t = 0.0
 		_reset_view()
 	_closing = false
 	visible = true
@@ -217,6 +231,19 @@ func set_map(tex: Texture2D, rect: Rect2) -> void:
 	_map_rect = rect
 	_tc = rect.get_center()
 	_cam_c = _tc
+	_preload_chart()
+
+## Fond de carte et pictos chargés pendant l'écran de chargement (le fond dans un fil), pas à la
+## première ouverture de la carte (~0,1 s de freeze).
+func _preload_chart() -> void:
+	if not Terrain.is_porz():
+		return
+	if _porz_tex == null and _porz_req == "" and ResourceLoader.exists(PORZ_MAP):
+		if ResourceLoader.load_threaded_request(PORZ_MAP) == OK:
+			_porz_req = PORZ_MAP
+	for b: Vector4 in Terrain.beacons():
+		_porz_icon(int(b.z))
+	_logo()
 
 func set_wind_sampler(c: Callable) -> void:
 	_sampler = c
@@ -373,7 +400,7 @@ func _apply(i: int) -> void:
 	_applied_sig = "%.1f|%.0f|%.0f|%.2f" % [wind, dir, gust_pct, sw]
 	_pin = -1
 	_field_key = ""
-	_resample()
+	_resample(true)
 
 # --- Champ de vent ----------------------------------------------------------------
 
@@ -382,11 +409,12 @@ func _cell_world(i: int, j: int) -> Vector2:
 
 ## Champ sur toute la carte : risées du jeu (Wind.gust01) et dévente sous les reliefs, abri
 ## mis en cache tant que la direction du vent ne change pas.
-func _resample() -> void:
+## 25 déc. (remi : petit freeze à chaque ouverture) : les 3960 cases d'un coup prenaient 25 à 60 ms,
+## à l'ouverture puis toutes les 0,5 s. Le calcul est étalé (_resample_step, à chaque image) et ne
+## repart que si le vent a bougé (en pause il est figé). now = true : tout de suite, d'un seul coup.
+func _resample(now := false) -> void:
 	if _map_rect.size.x <= 1.0:
 		return
-	var n := FIELD_W * FIELD_H
-	_fv.resize(n)
 	var st := UITheme.settings()
 	var to_dir := Vector2(0, -1)
 	var ms := float(UITheme.sget("wind_kts", 18.0)) * KTS
@@ -394,28 +422,57 @@ func _resample() -> void:
 		to_dir = st.call("wind_to_dir")
 		ms = float(st.call("wind_ms"))
 	var gp := float(UITheme.sget("gust_pct", 25.0)) / 100.0
-	if _wind_obj != null:
-		var key := "%.3f|%.3f" % [to_dir.x, to_dir.y]
-		if key != _shelter_key or _shelter.size() != n or _venturi.size() != n:
-			_shelter.resize(n)
-			_venturi.resize(n)
-			var has_v := _wind_obj.has_method("venturi")
-			for j in FIELD_H:
-				for i in FIELD_W:
-					var c := _cell_world(i, j)
-					_shelter[j * FIELD_W + i] = float(_wind_obj.call("shelter", c.x, c.y, to_dir))
-					_venturi[j * FIELD_W + i] = float(_wind_obj.call("venturi", c.x, c.y, to_dir)) if has_v else 1.0
-			_shelter_key = key
-		_zone.resize(n)
-		for j in FIELD_H:
-			for i in FIELD_W:
-				var c := _cell_world(i, j)
-				var idx := j * FIELD_W + i
-				var g := float(_wind_obj.call("gust01", c.x, c.y))
-				var d := to_dir.rotated((g - 0.5) * 0.22)
-				# même amplitude que le jeu (Wind.gust_factor : risées adoucies)
-				var gk := float(_wind_obj.call("gust_factor", c.x, c.y)) if _wind_obj.has_method("gust_factor") else 1.0 + gp * (g * 2.0 - 1.0)
-				_fv[idx] = d * ms * gk * _shelter[idx] * _venturi[idx]
+	var sig := [to_dir, ms, gp, _wind_obj.get("t") if _wind_obj != null else _time]
+	if _rs_i >= 0:
+		# déjà en cours : on laisse finir, sauf si le vent réglé a changé entre-temps
+		if not now and sig.slice(0, 3) == _rs_sig.slice(0, 3):
+			return
+	elif sig == _rs_done_sig:
+		return
+	var n := FIELD_W * FIELD_H
+	_rs_sig = sig
+	_rs_dir = to_dir
+	_rs_ms = ms
+	_rs_gp = gp
+	_rs_i = 0
+	_rs_fv.resize(n)
+	_rs_zone.resize(n)
+	_rs_key = "%.3f|%.3f" % [to_dir.x, to_dir.y]
+	_rs_geo = _wind_obj != null and (_rs_key != _shelter_key or _shelter.size() != n or _venturi.size() != n)
+	if _rs_geo:
+		_shelter_key = ""
+		_shelter.resize(n)
+		_venturi.resize(n)
+	if now:
+		_resample_step(-1)
+
+## Avance le calcul du champ pendant budget_us microsecondes au plus (-1 : jusqu'au bout).
+func _resample_step(budget_us: int) -> void:
+	if _rs_i < 0:
+		return
+	var t0 := Time.get_ticks_usec()
+	var n := FIELD_W * FIELD_H
+	var has_v := _wind_obj != null and _wind_obj.has_method("venturi")
+	var has_g := _wind_obj != null and _wind_obj.has_method("gust_factor")
+	var zones := not Terrain.is_porz()   # Port Gwen et Bretagne : zones non dessinées
+	while _rs_i < n:
+		var idx := _rs_i
+		_rs_i += 1
+		@warning_ignore("integer_division")
+		var c := _cell_world(idx % FIELD_W, idx / FIELD_W)
+		if _wind_obj == null:
+			var v = _sampler.call(c.x, c.y) if _sampler.is_valid() else null
+			_rs_fv[idx] = v if v is Vector2 else _rs_dir * _rs_ms
+		else:
+			if _rs_geo:
+				_shelter[idx] = float(_wind_obj.call("shelter", c.x, c.y, _rs_dir))
+				_venturi[idx] = float(_wind_obj.call("venturi", c.x, c.y, _rs_dir)) if has_v else 1.0
+			var g := float(_wind_obj.call("gust01", c.x, c.y))
+			var d := _rs_dir.rotated((g - 0.5) * 0.22)
+			# même amplitude que le jeu (Wind.gust_factor : risées adoucies)
+			var gk := float(_wind_obj.call("gust_factor", c.x, c.y)) if has_g else 1.0 + _rs_gp * (g * 2.0 - 1.0)
+			_rs_fv[idx] = d * _rs_ms * gk * _shelter[idx] * _venturi[idx]
+			if zones:
 				var zn := 0
 				if _shelter[idx] < 0.975:
 					zn = 3
@@ -425,14 +482,18 @@ func _resample() -> void:
 					zn = 1
 				elif g < 0.3:
 					zn = 2
-				_zone[idx] = 0 if _land_at(c) else zn
+				_rs_zone[idx] = 0 if _land_at(c) else zn
+		if budget_us >= 0 and (idx & 15) == 15 and Time.get_ticks_usec() - t0 >= budget_us:
+			return
+	# terminé : le nouveau champ remplace l'ancien d'un coup
+	_rs_i = -1
+	_rs_done_sig = _rs_sig
+	if _wind_obj != null:
+		_shelter_key = _rs_key
+	_fv = _rs_fv.duplicate()
+	if _wind_obj != null and zones:
+		_zone = _rs_zone.duplicate()
 		_zone_tex = null
-	else:
-		for j in FIELD_H:
-			for i in FIELD_W:
-				var c := _cell_world(i, j)
-				var v = _sampler.call(c.x, c.y) if _sampler.is_valid() else null
-				_fv[j * FIELD_W + i] = v if v is Vector2 else to_dir * ms
 	_field_key = ""
 
 func _wind_at(wp: Vector2) -> Vector2:
@@ -519,19 +580,24 @@ func _soft_box(ci: CanvasItem, r: Rect2, a: float) -> void:
 
 # --- Caméra -------------------------------------------------------------------
 
+## Dézoom maximal (remi 25 déc.) : l'écran montre au plus cette part de la carte, jamais toute la
+## baie d'un coup, pour garder la sensation de taille. En part de carte, pas en mètres : suit l'échelle du monde.
+const VIEW_MAX := 0.5
+const OPEN_ZOOM := 1.25        # ouverture un peu plus près que le dézoom maximal, centrée sur le joueur
+
 func _zoom_min() -> float:
 	if _mq_on():
 		return maxf(size.x / (MQ_W * MQ_VIEW_MAX), size.y / (MQ_H * MQ_VIEW_MAX))
 	if _map_rect.size.x <= 1.0:
 		return 0.2
-	return maxf(size.x / _map_rect.size.x, size.y / _map_rect.size.y)
+	return maxf(size.x / _map_rect.size.x, size.y / _map_rect.size.y) / VIEW_MAX
 
 func _zoom_max() -> float:
 	if _mq_on():
 		return maxf(_zoom_min() * 1.05, 1.5 * maxf(_s, 0.75))
 	return 3.2 * maxf(_s, 0.5)
 
-## Vue par défaut : la baie entière, centrée entre la zone de navigation et le planchiste.
+## Vue par défaut : centrée sur le planchiste (la carte ne montre plus toute la baie).
 func _reset_view() -> void:
 	_s = UITheme.ui_scale(self)
 	if _mq_on():
@@ -546,16 +612,17 @@ func _reset_view() -> void:
 		_cam_c = _tc
 		_cam_z = _tz
 		return
-	_tz = clampf(size.x / (3300.0 if _chart_on() else 2700.0), _zoom_min(), _zoom_max())
+	_tz = clampf(_zoom_min() * OPEN_ZOOM, _zoom_min(), _zoom_max())
 	var c := Vector2(0.0, -1000.0 if _chart_on() else -560.0)
 	var pp := _player_pos()
 	if pp != Vector2.INF:
-		c = c.lerp(pp, 0.2 if _chart_on() else 0.5)
+		c = pp
 	_tc = _clamp_center(c, _tz)
 	_cam_c = _tc
 	_cam_z = _tz
 
 func _recenter() -> void:
+	_ping_t = 0.0
 	var pp := _player_pos()
 	if _mq_on():
 		_tz = clampf(maxf(_tz, _zoom_min() * 1.4), _zoom_min(), _zoom_max())
@@ -576,6 +643,9 @@ func _clamp_center(c: Vector2, z: float) -> Vector2:
 	var half := size / (2.0 * z)
 	var lo := _map_rect.position + half
 	var hi := _map_rect.end - half
+	if _chart_on():
+		# marge en bas : la mer intérieure et le port peuvent remonter au-dessus des prévisions
+		hi.y += (_prophet_h() + 40.0 * _s) / z
 	return Vector2(clampf(c.x, lo.x, maxf(lo.x, hi.x)), clampf(c.y, lo.y, maxf(lo.y, hi.y)))
 
 func _zoom_at(p: Vector2, factor: float) -> void:
@@ -615,6 +685,7 @@ func _process(delta: float) -> void:
 		return
 	var dt := minf(delta, 0.05)
 	_time += dt
+	_ping_t += dt
 	for m in _tp_marks:
 		m.t += dt
 	_s = UITheme.ui_scale(self)
@@ -643,6 +714,7 @@ func _process(delta: float) -> void:
 		if _now_index() != _now_i or (_settings_sig() != _signature and _settings_sig() != _applied_sig):
 			_generate()
 		_resample()
+	_resample_step(RESAMPLE_BUDGET_US)
 	_update_shaders()
 	_redraw()
 
@@ -781,7 +853,13 @@ func _paint_land(ci: CanvasItem) -> void:
 		# Port Gwen (remi 14 déc.) : vraie vue du ciel en fond de carte
 		var a := _to_px(PORZ_RECT.position)
 		ci.draw_texture_rect(_porz_tex, Rect2(a, PORZ_RECT.size * _view_z()), false)
-		if _chart_on() and _view_z() > CHUNK_Z_MIN:
+		# sous le bord sud, la terre continue : dernière ligne de l'image étirée
+		var by := a.y + PORZ_RECT.size.y * _view_z()
+		if _chart_on() and by < size.y:
+			var ts := _porz_tex.get_size()
+			ci.draw_texture_rect_region(_porz_tex, Rect2(a.x, by - 1.0, PORZ_RECT.size.x * _view_z(), size.y - by + 2.0),
+				Rect2(0.0, ts.y - 1.0, ts.x, 1.0))
+		if _chart_on() and _cam_z > CHUNK_Z_MIN:
 			_paint_chunks(ci)
 		return
 	if _depth_tex != null:
@@ -801,8 +879,8 @@ func _paint_top(ci: CanvasItem) -> void:
 		_paint_marks(ci)
 	_paint_places(ci)
 	_paint_course(ci)
-	_paint_player(ci)
 	_paint_net_players(ci)
+	_paint_player(ci)
 	_paint_tp_marks(ci)
 
 ## Zones de vent (remi 13 déc.) : risée, molle, dévent (abri d'un relief au vent), venturi
@@ -907,7 +985,8 @@ func _paint_marks(ci: CanvasItem) -> void:
 static var CHUNK_DIR: String:
 	get: return "res://assets/ui/bretagne_marine_chunks/c_%d_%d.jpg" if Terrain.is_bretagne() else "res://assets/ui/porz_marine_chunks/c_%d_%d.jpg"
 const CHUNK_M := 512.0
-const CHUNK_Z_MIN := 0.8
+const CHUNK_Z_MIN := 1.1       # en dessous, la vue d'ensemble (1 px/m) est assez fine
+const CHUNK_REQ_MAX := 2       # carrés demandés par image au plus : pas d'à-coup à l'ouverture
 var _chunk_tex: Dictionary = {}
 var _chunk_req: Dictionary = {}
 
@@ -921,6 +1000,7 @@ func _paint_chunks(ci: CanvasItem) -> void:
 	var j1 := clampi(floori((vb.end.y - PORZ_RECT.position.y) / CHUNK_M), 0, ny - 1)
 	var z := _view_z()
 	var seen := {}
+	var asked := 0
 	for j in range(j0, j1 + 1):
 		for i in range(i0, i1 + 1):
 			var key := j * 100 + i
@@ -929,7 +1009,8 @@ func _paint_chunks(ci: CanvasItem) -> void:
 			if tex == null:
 				var path := CHUNK_DIR % [i, j]
 				if not _chunk_req.has(key):
-					if ResourceLoader.exists(path):
+					if asked < CHUNK_REQ_MAX and ResourceLoader.exists(path):
+						asked += 1
 						ResourceLoader.load_threaded_request(path)
 						_chunk_req[key] = path
 				elif ResourceLoader.load_threaded_get_status(_chunk_req[key]) == ResourceLoader.THREAD_LOAD_LOADED:
@@ -1077,26 +1158,127 @@ func _course_line(path: Array) -> PackedVector2Array:
 		out.append_array(arcs[i + 1])
 	return out
 
+## Le joueur (remi 25 déc. : « je sais jamais où je suis ») : grande flèche orange cerclée de blanc sur
+## un disque sombre, cône de cap, ondes à l'ouverture et au recentrage, étiquette avec le lieu proche.
+const PING_S := 1.3
+const PING_N := 3
+const NEAR_M := 700.0           # au-delà, aucun lieu n'est cité
+const NEAR_HERE_M := 120.0      # en dessous, le nom seul, sans distance
+
 func _paint_player(ci: CanvasItem) -> void:
 	var p := _player()
 	if p == null or not p.visible:
 		return
-	var pp := _to_px(Vector2(p.global_position.x, p.global_position.z))
+	var wp := _player_pos()
+	var pp := _to_px(wp)
 	var yaw := float(p.get("yaw")) if p.get("yaw") != null else p.rotation.y
-	var fwd := Vector2(-sin(yaw), -cos(yaw))
-	fwd = _mq_dir(Vector2(p.global_position.x, p.global_position.z), fwd)
-	var nrm := Vector2(-fwd.y, fwd.x)
-	var sz := 13.0 * _s
-	var tri := PackedVector2Array([pp + fwd * sz, pp - fwd * sz * 0.7 + nrm * sz * 0.68, pp - fwd * sz * 0.3, pp - fwd * sz * 0.7 - nrm * sz * 0.68])
-	var sh := PackedVector2Array()
-	for q in tri:
-		sh.append(q + Vector2(1.0, 2.0) * _s)
-	ci.draw_colored_polygon(sh, Color(0, 0.02, 0.08, 0.5))
-	ci.draw_colored_polygon(tri, Color.WHITE)
-	var inner := PackedVector2Array()
-	for q in tri:
-		inner.append(pp + (q - pp) * 0.55)
-	ci.draw_colored_polygon(inner, ACCENT)
+	var fwd := _mq_dir(wp, Vector2(-sin(yaw), -cos(yaw)))
+	var nrm := fwd.orthogonal()
+	var sz := 21.0 * _s
+	# cône de cap, fondu vers le large
+	var cone := PackedVector2Array([pp])
+	var cols := PackedColorArray([Color(ACCENT, 0.55)])
+	for i in 9:
+		cone.append(pp + fwd.rotated(lerpf(-0.42, 0.42, i / 8.0)) * 105.0 * _s)
+		cols.append(Color(ACCENT, 0.0))
+	ci.draw_polygon(cone, cols)
+	# ondes : trois grandes à l'ouverture, puis un souffle discret
+	for i in PING_N:
+		var u := (_ping_t - 0.25 - 0.45 * i) / PING_S
+		if u > 0.0 and u < 1.0:
+			ci.draw_arc(pp, lerpf(30.0, 170.0, _ease(u)) * _s, 0.0, TAU, 72, Color(ACCENT, 0.95 * (1.0 - u)), 4.0 * _s, true)
+	var br := fposmod(_time, 2.4) / 2.4
+	ci.draw_arc(pp, lerpf(30.0, 48.0, br) * _s, 0.0, TAU, 48, Color(1, 1, 1, 0.5 * (1.0 - br)), 2.0 * _s, true)
+	ci.draw_circle(pp, 30.0 * _s, Color(NIGHT, 0.75), true, -1.0, true)
+	ci.draw_arc(pp, 30.0 * _s, 0.0, TAU, 48, Color.WHITE, 2.5 * _s, true)
+	var o := pp - fwd * sz * 0.12
+	ci.draw_colored_polygon(PackedVector2Array([o + fwd * sz, o - fwd * sz * 0.75 + nrm * sz * 0.72, o - fwd * sz * 0.35, o - fwd * sz * 0.75 - nrm * sz * 0.72]), ACCENT)
+	# étiquette du côté opposé au cap, pour ne pas couvrir la route (et jamais sous les prévisions)
+	var up := fwd.y > 0.0 or _wp_r.has_point(pp + Vector2(0.0, 74.0 * _s))
+	_player_tag(ci, pp + Vector2(0.0, (-58.0 if up else 58.0) * _s), wp)
+
+## Étiquette « TOI », et dessous le lieu le plus proche ; q = centre.
+func _player_tag(ci: CanvasItem, q: Vector2, wp: Vector2) -> void:
+	var you := str(TranslationServer.translate("TOI"))
+	var near := _near_place(wp)
+	var fb := UITheme.font_bold()
+	var fn := UITheme.font()
+	var w1 := fb.get_string_size(you, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(20)).x
+	var w2 := fn.get_string_size(near, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(16)).x
+	var gap := 9.0 * _s if near != "" else 0.0
+	var box := Rect2(q - Vector2((w1 + gap + w2) * 0.5 + 11.0 * _s, 16.0 * _s), Vector2(w1 + gap + w2 + 22.0 * _s, 32.0 * _s))
+	ci.draw_rect(box, Color(NIGHT, 0.85))
+	UITheme.text_mid(ci, fb, Vector2(box.position.x + 11.0 * _s, q.y), you, _fs(20), ACCENT)
+	if near != "":
+		UITheme.text_mid(ci, fn, Vector2(box.position.x + 11.0 * _s + w1 + gap, q.y), near, _fs(16), Color.WHITE)
+
+## Lieu ou spot nommé le plus proche, avec sa distance s'il n'est pas tout près ; "" si rien à moins de NEAR_M.
+func _near_place(wp: Vector2) -> String:
+	var best := NEAR_M
+	var out := ""
+	var spots: Array = Terrain.places()
+	if Terrain.is_bretagne():
+		for sp in preload("res://scripts/ai/ai_spots.gd").SPOTS:
+			spots.append([sp.nom, sp.c])
+	for pl in spots:
+		if str(pl[0]) in ["", "au large"]:
+			continue
+		var d := wp.distance_to(pl[1])
+		if d < best:
+			best = d
+			out = str(pl[0])
+	if out == "":
+		return ""
+	out = str(TranslationServer.translate(out.to_upper()))
+	return out if best < NEAR_HERE_M else "%s · %d m" % [out, roundi(best / 10.0) * 10]
+
+## Joueur hors de la vue ou caché par les prévisions : pastille au bord, flèche vers lui et distance.
+func _paint_player_edge(ci: CanvasItem, a: float) -> void:
+	var p := _player()
+	if p == null or not p.visible:
+		return
+	var wp := _player_pos()
+	var pp := _to_px(wp)
+	var inner := Rect2(Vector2.ZERO, size).grow(-20.0 * _s)
+	if inner.has_point(pp) and not _wp_r.has_point(pp):
+		return
+	# dernier point visible en allant du centre vers lui, à l'écart des bords et des panneaux
+	var safe := Rect2(Vector2(60.0, 175.0) * _s, size - Vector2(120.0, 235.0) * _s)
+	var panel := _wp_r.grow(45.0 * _s)
+	var c := size * 0.5
+	var q := c
+	for i in range(1, 201):
+		var t := c.lerp(pp, i / 200.0)
+		if not safe.has_point(t) or panel.has_point(t):
+			break
+		q = t
+	var d := (pp - q).normalized()
+	var n := d.orthogonal()
+	var rr := 26.0 * _s
+	ci.draw_circle(q, rr, Color(NIGHT, 0.88 * a), true, -1.0, true)
+	ci.draw_arc(q, rr, 0.0, TAU, 48, Color(1, 1, 1, a), 2.5 * _s, true)
+	var sz := 15.0 * _s
+	ci.draw_colored_polygon(PackedVector2Array([q + d * sz, q - d * sz * 0.7 + n * sz * 0.8, q - d * sz * 0.7 - n * sz * 0.8]), Color(ACCENT, a))
+	var m := _to_world(q).distance_to(wp)
+	var txt := "%s  %d m" % [TranslationServer.translate("TOI"), roundi(m / 10.0) * 10]
+	var w := UITheme.font_bold().get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(18)).x
+	var tc := Vector2(clampf(q.x, w * 0.5 + 24.0 * _s, size.x - w * 0.5 - 24.0 * _s), q.y - 42.0 * _s)
+	ci.draw_rect(Rect2(tc - Vector2(w * 0.5 + 9.0 * _s, 14.0 * _s), Vector2(w + 18.0 * _s, 28.0 * _s)), Color(NIGHT, 0.85 * a))
+	UITheme.text_mid(ci, UITheme.font_bold(), tc, txt, _fs(18), Color(1, 1, 1, a), 0)
+
+## Bas droite : rappel de la touche qui ramène la carte sur le joueur (voir _input).
+func _paint_hint(ci: CanvasItem, a: float) -> void:
+	if _player() == null:
+		return
+	var key := "C" if Input.get_connected_joypads().is_empty() else "C / Y"
+	var txt := str(TranslationServer.translate("Revenir sur toi"))
+	var y := size.y - 56.0 * _s
+	var x := size.x - 40.0 * _s
+	UITheme.text_mid(ci, UITheme.font(), Vector2(x, y), txt, _fs(18), Color(1, 1, 1, a), 1)
+	x -= UITheme.font().get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(18)).x + 12.0 * _s
+	var kw := UITheme.font_bold().get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(18)).x + 18.0 * _s
+	ci.draw_rect(Rect2(x - kw, y - 15.0 * _s, kw, 30.0 * _s), Color(1, 1, 1, a), false, maxf(1.0, 1.5 * _s))
+	UITheme.text_mid(ci, UITheme.font_bold(), Vector2(x - kw * 0.5, y), key, _fs(18), Color(1, 1, 1, a), 0)
 
 ## Jeu en réseau : les autres planchistes sur la carte, avec leur pseudo (net_game.map_marks).
 const NET_COLS := [Color(1.0, 0.78, 0.25), Color(0.4, 0.9, 0.55), Color(1.0, 0.5, 0.45), Color(0.65, 0.55, 1.0),
@@ -1141,6 +1323,8 @@ func _paint_ui(ci: CanvasItem) -> void:
 	_paint_title(ci, Vector2(m, m), _slide(0.25))
 	_paint_legend(ci, _slide(0.35))
 	_paint_prophet(ci, _slide(0.3))
+	_paint_player_edge(ci, _slide(0.35))
+	_paint_hint(ci, _slide(0.35))
 
 ## Dégradé noir sur toute la largeur du haut de l'écran (comme l'écran Matériel) : titre, mode et
 ## légende posés dessus, sans boîte.
@@ -1215,19 +1399,27 @@ func _paint_legend(ci: CanvasItem, e: float) -> void:
 	UITheme.arrow(ci, np, Vector2(0, -1), 22.0 * _s, 6.0 * _s, col)
 	_wtext(ci, UITheme.font_bold(), np + Vector2(14.0 * _s, 6.0 * _s), "N", _fs(16), a)
 
+const PROPHET_TITLE_H := 46.0
+const PROPHET_HEAD_H := 30.0
+const PROPHET_ROW_H := 36.0
+const PROPHET_PAD := 18.0
+const PROPHET_FOOT_H := 4.0
+
+func _prophet_h() -> float:
+	return (PROPHET_TITLE_H + PROPHET_HEAD_H + PROPHET_ROW_H * ROWS.size() + PROPHET_FOOT_H + PROPHET_PAD) * _s
+
 ## Bas gauche : prévisions WindProphet.
 func _paint_prophet(ci: CanvasItem, e: float) -> void:
 	if _rows.is_empty():
 		return
 	var m := 40.0 * _s
-	var pad := 18.0 * _s
+	var pad := PROPHET_PAD * _s
 	var w := minf(size.x * 0.5, 820.0 * _s)
 	_label_w = 118.0 * _s
-	_head_h = 30.0 * _s
-	_row_h = 36.0 * _s
-	var title_h := 46.0 * _s
-	var foot_h := 4.0 * _s
-	var h := title_h + _head_h + _row_h * ROWS.size() + foot_h + pad
+	_head_h = PROPHET_HEAD_H * _s
+	_row_h = PROPHET_ROW_H * _s
+	var title_h := PROPHET_TITLE_H * _s
+	var h := _prophet_h()
 	_wp_r = Rect2(Vector2(m, size.y - m - h + 80.0 * _s * (1.0 - e)), Vector2(w, h))
 	var a := e
 	_soft_box(ci, _wp_r, a)
@@ -1568,9 +1760,13 @@ static var PORZ_MAP: String:
 	get: return "res://assets/ui/bretagne_marine.jpg" if Terrain.is_bretagne() else "res://assets/ui/porz_marine.jpg"
 const PORZ_ICONS := "res://assets/ui/porz_icons/b%d.png"
 var _porz_tex: Texture2D = null
+var _porz_req := ""            # chargement du fond en cours dans un fil (_preload_chart)
 var _porz_icons: Dictionary = {}
 
 func _porz_map() -> Texture2D:
+	if _porz_tex == null and _porz_req != "":
+		_porz_tex = ResourceLoader.load_threaded_get(_porz_req) as Texture2D
+		_porz_req = ""
 	if _porz_tex == null and ResourceLoader.exists(PORZ_MAP):
 		_porz_tex = load(PORZ_MAP)
 	return _porz_tex
@@ -1649,7 +1845,7 @@ func _paint_wind_farm(ci: CanvasItem, z: float) -> void:
 		var c := _to_px(wp)
 		if not Rect2(Vector2(-60, -80), size + Vector2(120, 140)).has_point(c):
 			continue
-		var k := ik * 2.3 * _s * _mq_lk(wp)
+		var k := ik * 1.05 * _s * _mq_lk(wp)   # petites (remi 25 déc.) : le nom du parc tient entre les deux rangs
 		var hub := c + Vector2(0.0, -24.0) * k
 		ci.draw_circle(c + Vector2(0.0, 1.0) * k, 5.0 * k, Color(1.0, 1.0, 1.0, 0.22), true, -1.0, true)
 		ci.draw_circle(c, 3.2 * k, Color(0.0, 0.03, 0.08, 0.55), true, -1.0, true)
@@ -1667,6 +1863,11 @@ func _paint_wind_farm(ci: CanvasItem, z: float) -> void:
 			ci.draw_polyline(blade, dark, maxf(1.0, 1.0 * k), true)
 		ci.draw_circle(hub, 2.6 * k, dark, true, -1.0, true)
 		ci.draw_circle(hub, 1.5 * k, Color(1.0, 1.0, 1.0), true, -1.0, true)
+
+## La zone TIDE BULL n'est dessinée que pendant le TIDE BULL CHALLENGE (remi 25 déc.).
+func _tide_on() -> bool:
+	var d = _main.get("disc") if _main != null else null
+	return d is Disciplines and d.is_active() and d.id == "tidebull"
 
 ## Zone TIDE BULL (23 déc.) : anneau de tirets jaune et rouge, bouées géantes en carrés blancs, nom au centre.
 func _paint_tide_zone(ci: CanvasItem, z: float) -> void:
@@ -1694,30 +1895,57 @@ func _paint_tide_zone(ci: CanvasItem, z: float) -> void:
 
 ## Bouées (pictos de carte marine penchés, ancrés sur leur position), bouée météo, bouées de
 ## baignade, phares et sémaphores, sauts numérotés avec leur nom.
-## Bretagne : balises, éoliennes, bouées TIDE BULL, spots, phares et sémaphore.
+## Bretagne : contour, bouées géantes et nom de la zone TIDE BULL.
+func _paint_tide_bretagne(ci: CanvasItem, z: float) -> void:
+	var TP := preload("res://scripts/world/bretagne/tide_bull_parcours.gd")
+	var line := PackedVector2Array()
+	for i in 5:
+		line.append(_to_px(TP.ZONE[i % 4] + TP.origin))
+	ci.draw_polyline(line, Color(0.62, 0.53, 0.35), maxf(1.0, 1.2 * _s), true)
+	var k := clampf(0.7 + z, 0.8, 1.6) * _s
+	for sp in preload("res://scripts/world/tide_buoy.gd").spots_override:
+		ci.draw_rect(Rect2(_to_px(Vector2(sp.x, sp.y)) - Vector2(3, 3) * k, Vector2(6, 6) * k), Color(1, 1, 1))
+	_caps_text(ci, _to_px(TP.zone_center()), "TIDE BULL", 15.0, Color(0.80, 0.72, 0.50), 0)
+
+## Bretagne : balises, éoliennes, zone TIDE BULL (pendant son défi), spots, phares et sémaphore.
 func _paint_marks_bretagne(ci: CanvasItem) -> void:
 	var z := _view_z()
 	var isz := clampf(0.6 + z * 0.9, 0.55, 1.25) * 64.0 * _s * 0.62
 	for b: Vector4 in Terrain.beacons():
-		var tx := _porz_icon(int(b.z))
+		# b8 est le point des bouées de baignade de Porz : la marque spéciale a son picto (b9)
+		var tx := _porz_icon(9 if int(b.z) == 8 else int(b.z))
 		if tx != null:
 			ci.draw_texture_rect(tx, Rect2(_to_px(Vector2(b.x, b.y)) - Vector2(32.0, 54.0) / 64.0 * isz, Vector2(isz, isz)), false, Color(0.78, 0.82, 0.88))
 	_paint_wind_farm(ci, z)
-	var k := clampf(0.7 + z, 0.8, 1.6) * _s
-	for sp in preload("res://scripts/world/tide_buoy.gd").spots_override:
-		ci.draw_rect(Rect2(_to_px(Vector2(sp.x, sp.y)) - Vector2(3, 3) * k, Vector2(6, 6) * k), Color(1, 1, 1))
-	_caps_text(ci, _to_px(Vector2(816.0, -562.0)), "TIDE BULL", 15.0, Color(0.80, 0.72, 0.50), 0)
+	if _tide_on():
+		_paint_tide_bretagne(ci, z)
 	for sp in preload("res://scripts/ai/ai_spots.gd").SPOTS:
 		if sp.nom != "":
 			_caps_text(ci, _to_px(sp.c), str(sp.nom).to_upper(), 15.0, Color(0.62, 0.80, 0.95), 0)
-	k = 1.4 * _s
+	var k := 1.4 * _s
 	for r in Terrain.PG_BRETAGNE.REPERES:
 		var c := _to_px_h(r[1])
 		ci.draw_colored_polygon(PackedVector2Array([c, c + Vector2(10, -22) * k, c + Vector2(3, -26) * k, c + Vector2(-2, -20) * k]), Color(0.80, 0.55, 0.50))
 		ci.draw_circle(c, 4.0 * k, Color(0.05, 0.05, 0.06), true, -1.0, true)
+	_paint_ruines_bretagne(ci)
 	var s := _to_px_h(Terrain.PG_BRETAGNE.SEMAPHORE)
 	ci.draw_rect(Rect2(s - Vector2(4, 4) * k, Vector2(8, 8) * k), Color(0.05, 0.05, 0.06))
 	ci.draw_rect(Rect2(s - Vector2(2.6, 2.6) * k, Vector2(5.2, 5.2) * k), Color(1, 1, 1))
+
+## Base sous-marine (ses murs, à l'échelle) et coques du cimetière de bateaux.
+func _paint_ruines_bretagne(ci: CanvasItem) -> void:
+	var bs := Terrain.PG_BRETAGNE.BaseSousMarine
+	var w := bs.demi_large()
+	var coin := PackedVector2Array()
+	for q: Vector2 in [Vector2(-w, -bs.DEMI_L), Vector2(w, -bs.DEMI_L), Vector2(w, bs.DEMI_L), Vector2(-w, bs.DEMI_L)]:
+		coin.append(_to_px(bs.vers_monde(q)))
+	ci.draw_colored_polygon(coin, Color(0.20, 0.21, 0.24))
+	for o: Array in bs.obstacles():
+		ci.draw_line(_to_px(o[0]), _to_px(o[1]), Color(0.84, 0.89, 0.91), maxf(1.2, 1.4 * _s), true)
+	for e: Array in Terrain.PG_BRETAGNE.EpavesBois.EPAVES:
+		var c: Vector2 = Terrain.PG_BRETAGNE.EpavesBois.CENTRE + (e[1] as Vector2)
+		var d := Vector2(0.0, -9.0).rotated(deg_to_rad(e[2]))
+		ci.draw_line(_to_px(c - d), _to_px(c + d), Color(0.80, 0.72, 0.60), maxf(1.5, 2.2 * _s), true)
 
 func _paint_marks_porz(ci: CanvasItem) -> void:
 	if Terrain.is_bretagne():
@@ -1744,7 +1972,8 @@ func _paint_marks_porz(ci: CanvasItem) -> void:
 		for sw in obj.get("swim", []):
 			put.call(Vector2(sw[0], sw[1]), 8)
 	_paint_wind_farm(ci, z)
-	_paint_tide_zone(ci, z)
+	if _tide_on():
+		_paint_tide_zone(ci, z)
 	# feux : phares (goutte magenta), sémaphores (carré blanc à mât)
 	var lights: Array = [Vector2(obj["lighthouse"][0], obj["lighthouse"][1]), Vector2(516.0, 400.0)]
 	for lp in lights:

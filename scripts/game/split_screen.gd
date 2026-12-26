@@ -62,7 +62,7 @@ var r2 := {}
 
 func setup(p_main: Node) -> void:
 	main = p_main
-	for k in ["cam_center", "wake_pts", "wake_n", "board_fx", "board_spd", "sh_on", "sh_tri", "sh_board", "sh_body",
+	for k in ["cam_center", "wake_pts", "wake_s", "wake_n", "board_fx", "board_spd", "sh_on", "sh_tri", "sh_board", "sh_body",
 			"rf_on", "rf_tri", "rf_tex", "rf_feet", "rf_head", "rf_lit"]:
 		_skip[k] = true
 	Input.joy_connection_changed.connect(func(_d: int, _c: bool) -> void:
@@ -325,12 +325,14 @@ func _process(delta: float) -> void:
 			if _p1_dead_t > 1.6:
 				_p1_dead_t = -1.0
 				main.player.recover()
+				_clear_fall(0)
 				main.camera.reset()
 		if _p2_dead_t >= 0.0:
 			_p2_dead_t += dt
 			if _p2_dead_t > 1.6:
 				_p2_dead_t = -1.0
 				p2.recover()
+				_clear_fall(1)
 				rig2.reset()
 		_hold_restart(delta)
 		if in1.tapped("vue"):
@@ -408,9 +410,14 @@ func notify(who: int, text: String, kind: String) -> void:
 	while m.size() > 2:
 		m.pop_front()
 
+## La cause de la chute disparaît pendant le noir.
+func _clear_fall(who: int) -> void:
+	_msgs[who] = (_msgs[who] as Array).filter(func(e: Array) -> bool: return e[1] != "bad")
+
 func _p2_sound(snd: String) -> void:
-	if main.sfx:
-		main.sfx.play(snd, -4.0)
+	var heard: String = p2.rock_sound(snd)
+	if main.sfx and heard != "":
+		main.sfx.play(heard, -4.0)
 	if snd == "land":
 		rig2.impulse(0.7)
 	elif snd == "catapult" or snd == "splash_big":
@@ -422,7 +429,7 @@ func p1_died(reason: String) -> void:
 		return
 	notify(0, reason, "bad")
 	if main.sfx:
-		main.sfx.play("splash_big")
+		main.sfx.play("rock_hit" if Windsurfer.is_rock(reason) else "splash_big")
 	main.camera.impulse(1.2)
 	_p1_dead_t = 0.0
 
@@ -455,6 +462,7 @@ func fall_fade(change: Callable) -> bool:
 	tw.tween_method(func(v: float) -> void: _hud.fade[who] = v, 0.0, 1.0, 0.28)
 	tw.tween_callback(func() -> void:
 		change.call()
+		_clear_fall(who)
 		(rig2 if who == 1 else main.camera).reset())
 	tw.tween_interval(0.3)
 	tw.tween_method(func(v: float) -> void: _hud.fade[who] = v, 1.0, 0.0, 0.5)

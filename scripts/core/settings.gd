@@ -6,18 +6,21 @@ signal changed(key: String)
 
 const KTS := 0.514444
 const Keybinds := preload("res://scripts/core/keybinds.gd")
+const SailSizes := preload("res://scripts/core/sail_sizes.gd")
 const CFG_PATH := "user://reglages.cfg"
 ## Version des réglages graphiques : quand elle monte, les clés de PERF_KEYS reprennent
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2"]
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "nuages", "couche", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2",
+	"jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit", "boom_model", "parts_v"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
 
 ## Matériel
 var sail_m2 := 7.8
+var _sail_mem := {}           # dernière taille choisie par modèle de voile (le temps de la partie)
 ## Bordure : 0 = molle (voile creuse, puissante), 1 = dure (voile plate, rapide, contrôlable).
 var outhaul := 0.5
 var fin_cm := 44.0
@@ -35,10 +38,20 @@ var wing_m2 := 0.0           # surface de la wing (m²)
 var wing_board_l := 0.0      # volume de la planche (L)
 var wing_foil_cm2 := 0.0     # aile avant du foil (cm²)
 var sail_model := "slalom"
+## Wishbone équipé (objet de la SURF SHOP) : "alu", "carbon" ou "pro" (SailDesign.BOOM_IDS).
+var boom_model := "alu"
+## 1 = passage aux wishbones et ailerons vendus à part déjà fait (Shop.split_parts).
+var parts_v := 0
 var rider_kg := 75.0          # poids du planchiste (kg) : saisi au premier lancement, puis Réglages > Jeu
 var rider_kg_set := false     # poids déjà saisi (sinon la page POIDS s'ouvre avant les modes)
 ## Hauteur du wishbone : 0 = bas (contrôle, poids sur la planche), 1 = haut (puissance, déjauge tôt).
 var boom_h := 0.5
+## Jibe (0 à 1, 0,5 = jibe d'origine ; effets dans scripts/player/jibe_tune.gd).
+var jibe_edge := 0.5          # angle de la planche : 0 = à plat, 1 = sur la tranche
+var jibe_open := 0.5          # ouverture de la voile : 0 = fermée, 1 = ouverte
+var jibe_rig := 0.5           # position de la voile : 0 = redressée, 1 = couchée dans le virage
+var jibe_flip := 0.5          # passage de la voile : 0 = lent, 1 = rapide
+var jibe_exit := 0.5          # cap de sortie : 0 = vers le vent, 1 = vent arrière
 ## Son : musique des menus et sons du jeu (ambiance, effets, interface), coupables dans Réglages.
 var music_on := true
 var sound_on := true
@@ -73,6 +86,10 @@ var meteo_custom := false   # vrai dès que le joueur a choisi sa météo dans R
 var meteo_auto := true
 ## Ciel : 0 selon le vent, 1 beau temps, 2 temps moyen, 3 mauvais temps (nuages, lumière, pluie).
 var ciel := 0
+## Quantité de nuages choisie (0 à 100 %) ; -1 = celle du ciel choisi (changer de ciel y revient).
+var nuages := -1.0
+## Couche de nuages (Weather.COUCHES) : 0 = celle du ciel choisi (changer de ciel y revient).
+var couche := 0
 var moment := 0   # moment de la journée : SkyEnv.MOMENTS (0 après-midi, 1 lever, 2 matin, 3 midi, 4 coucher, 5 heure bleue)
 
 ## Qualité / debug : chaque clé se coupe à la volée.
@@ -92,6 +109,7 @@ var q := {
 	"rig_reflect": true,        # reflet de la voile et du rider dans l'eau
 	"fog": true,
 	"volumetric_fog": false,
+	"volfog_dist": 220.0,       # distance couverte par le brouillard volumétrique (m), 20 à 220
 	"shadows": true,
 	"ssao": false,
 	"glow": true,
@@ -184,6 +202,15 @@ func qv(key: String, default = null):
 		return FX_OFF[key]
 	return q.get(key, default)
 
+## Molette : elle fait défiler la page et ne change jamais la valeur du curseur survolé (remi 25 déc.).
+## Branché ici une seule fois pour tous les curseurs du jeu, y compris ceux créés plus tard.
+func _enter_tree() -> void:
+	get_tree().node_added.connect(_slider_no_wheel)
+
+func _slider_no_wheel(n: Node) -> void:
+	if n is Slider:
+		(n as Slider).scrollable = false
+
 func _ready() -> void:
 	q_defaults = q.duplicate()
 	load_cfg()
@@ -220,10 +247,20 @@ func wind_from_dir() -> Vector2:
 	return -wind_to_dir()
 
 func set_value(key: String, v) -> void:
+	# la taille reste dans la gamme du modèle de voile ; en changeant de modèle, on retrouve sa dernière taille
+	if key == "sail_m2":
+		v = SailSizes.clamp_to(sail_model, float(v))
+	elif key == "sail_model" and str(v) != sail_model:
+		_sail_mem[sail_model] = sail_m2
+		sail_m2 = SailSizes.clamp_to(str(v), float(_sail_mem.get(str(v), sail_m2)))
 	if q.has(key):
 		q[key] = v
 	else:
 		set(key, v)
+	if key == "ciel":
+		couche = 0
+	if key == "ciel" or key == "couche":
+		nuages = -1.0
 	if key == "controls":
 		_setup_inputs()
 		Keybinds.load_and_apply()
@@ -303,10 +340,22 @@ func apply_audio() -> void:
 	var mu := AudioServer.get_bus_index("Musique")
 	if mu != -1:
 		AudioServer.set_bus_volume_db(mu, -2.0 + linear_to_db(maxf(vol_music, 0.0001)))
-	for b in ["Effets", "Vent", "Interface"]:
+	for b in ["Effets", "Interface"]:
 		var i := AudioServer.get_bus_index(b)
 		if i != -1:
 			AudioServer.set_bus_volume_db(i, linear_to_db(maxf(vol_sfx, 0.0001)))
+	# mer et vent (le bus Vent passe par Ambiance) : sfx.gd repose le volume de ce bus à chaque image, le curseur agit
+	# donc par un gain à part
+	var am := AudioServer.get_bus_index("Ambiance")
+	if am != -1:
+		var amp: AudioEffectAmplify = null
+		for k in AudioServer.get_bus_effect_count(am):
+			if AudioServer.get_bus_effect(am, k) is AudioEffectAmplify:
+				amp = AudioServer.get_bus_effect(am, k)
+		if amp == null:
+			amp = AudioEffectAmplify.new()
+			AudioServer.add_bus_effect(am, amp)
+		amp.volume_db = linear_to_db(maxf(vol_sfx, 0.0001))
 
 ## Debug : coupe tout ce qui coûte (vsync aussi, pour voir les vrais fps).
 func cut_all() -> void:
@@ -353,6 +402,7 @@ func load_cfg() -> void:
 	for k in GAME_KEYS:
 		if c.has_section_key("jeu", k):
 			set(k, c.get_value("jeu", k))
+	sail_m2 = SailSizes.clamp_to(sail_model, sail_m2)   # ancienne taille sortie de la gamme du modèle
 	var old_q: bool = int(c.get_value("meta", "q_version", 1)) < Q_VERSION
 	for k in q.keys():
 		if old_q and k in PERF_KEYS:

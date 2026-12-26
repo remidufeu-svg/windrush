@@ -3,15 +3,16 @@ extends Node3D
 ## sautent autour de lui puis repartent (24 à 36 s). Rare, au large seulement (eau profonde).
 ##
 ## Coût : rien n'existe hors événement. Au lancement, le modèle (assets/fx/dolphin/LPP.fbx) est
-## chargé et nettoyé dans un thread ; à la fin tout est libéré (dauphins, émetteurs, rubans, modèle).
+## chargé et nettoyé dans un thread ; à la fin tout est libéré (dauphins, émetteurs, modèle).
 ##   - nage en surface : le centre du corps ondule autour de la mer (dos qui sort, souffle), tangage
 ##     donné par la vitesse verticale, animation du squelette (queue) à la vitesse de nage ;
-##   - saut : arc balistique (g = 9,8), le corps suit la trajectoire, vrille 0 à 2 tours autour de
-##     son axe, salto rare ; gerbe + gerbe de sortie, gerbe à l'entrée, bruit d'eau, plongée ;
-##   - trajectoires : chacun suit une ancre propre autour du joueur (côté, avance, ondulation lente),
-##     nage à 4-8 m du joueur (devant/derrière), garde KEEP_OUT (4 m) aux planchistes (joueur et IA)
-##     et aux autres dauphins, ne saute jamais si l'arc passe à moins de JUMP_CLEAR (6,5 m) ;
-##   - sillage : ruban d'écume posé sur l'eau derrière chaque dauphin qui affleure ;
+##   - saut : arc balistique (g = 9,8) à la vitesse du planchiste, le corps suit la trajectoire, vrille
+##     0 à 2 tours autour de son axe, salto rare ; à l'entrée : couronne d'eau, colonne qui rejaillit,
+##     cratère et ronds dans la mer (Ocean.add_ring_splash), bruit d'eau, plongée ;
+##   - trajectoires (25 déc., remi : beaucoup plus près) : chacun a sa place dans le repère du
+##     planchiste (SLOTS : deux flancs, l'étrave, le petit en retrait), à 3-4 m sur les côtés et 5-6 m
+##     devant ; à l'arrêt ils tournent autour de lui. Garde KEEP_OUT aux planchistes, ne saute
+##     jamais si l'arc passe à moins de JUMP_CLEAR ;
 ##   - LOD : yeux < 30 m, ombre < 55 m, animation 1 image sur 3 au-delà de 60 m, masqué > 170 m.
 ## Récompense : jusqu'à 250 FINS par événement, 750 par lancement du jeu (aucun exploit possible :
 ## délai de 8 min entre deux événements automatiques, cumul plafonné).
@@ -34,22 +35,29 @@ const COOLDOWN := 480.0         # 8 min entre deux événements automatiques
 const ROLL_EVERY := 20.0        # un tirage toutes les 20 s...
 const ROLL_P := 0.05            # ...à 5 % : en moyenne un événement toutes les 7 minutes
 # --- Distances aux planchistes (m) : TOUT SE RÈGLE ICI ---
-const KEEP_OUT := 4.0           # distance minimale aux planchistes (voile et sillage compris)
-const KEEP_OUT_SOFT := 3.0      # zone de répulsion douce au-delà de KEEP_OUT
-const JUMP_CLEAR := 6.5         # un arc de saut reste à plus de 6,5 m de tout planchiste
-const TURN_RATE := 2.0          # vitesse de virage des dauphins (rad/s), nécessaire pour rester à 4-8 m
-const SWIM_SIDE_MID := 6.0      # nage : distance latérale centrale au joueur (m)
-const SWIM_SIDE_VAR := 2.0      # ... +/- cette variation lente (donc 4 à 8 m)
-const SWIM_FWD_VAR := 12.0      # nage : décalage avant/arrière +/- (devant et derrière)
-const SWIM_MIN_DIST := 5.0      # la cible de nage reste à au moins 5 m du joueur
-const SPEED_MAX := 16.0         # vitesse de nage max (m/s) pour suivre le joueur
+const KEEP_OUT := 2.6           # distance minimale aux planchistes (planche et voile comprises)
+const KEEP_OUT_SOFT := 0.7      # zone de répulsion douce au-delà de KEEP_OUT
+const JUMP_CLEAR := 2.7         # un arc de saut reste à plus de 2,7 m de tout planchiste
+const TURN_RATE := 2.6          # vitesse de virage des dauphins (rad/s)
+# Places autour du planchiste : (m sur le côté, m devant). Toujours devant le mât : visibles en
+# poursuite, en vue rapprochée et en POV.
+const SLOTS := {"flanc_d": Vector2(3.0, 3.0), "flanc_g": Vector2(-3.0, 3.6), "etrave": Vector2(1.5, 6.0), "petit": Vector2(-3.6, 1.8)}
+const TEAMS := {2: ["flanc_d", "etrave"], 3: ["flanc_d", "etrave", "petit"], 4: ["flanc_d", "flanc_g", "etrave", "petit"]}
+const SWAY_SIDE := 0.35         # balancement lent autour de la place (m)
+const SWAY_FWD := 0.8
+const ORBIT_R := 4.2            # planchiste presque à l'arrêt : ils tournent autour de lui à cette distance
+const CATCH_UP := 7.0           # m/s de plus que le planchiste, au maximum, pour reprendre sa place
+const SPEED_MAX := 26.0         # vitesse de nage max (m/s) pour suivre le joueur
 const PRESENCE_DIST := 25.0     # à moins de 25 m = présence comptée pour les FINS
 const JUMP_SEEN_DIST := 25.0    # un saut compte pour les FINS à moins de 25 m
 const FINS_BASE := 60
 const FINS_PER_JUMP := 25
 const FINS_MAX := 250
 const SESSION_CAP := 750
-const POOL := 6
+# Les gerbes suivent « effets photoréalistes » (Settings.fx), pas la clé « spray » : celle-ci coupe les
+# gerbes de la planche, elle est éteinte par défaut et rendait les dauphins sans aucune éclaboussure.
+const POOL := 10                # groupes de particules : 2 par réception (couronne, colonne), 1 par sortie
+enum { K_EXIT, K_CROWN, K_COLUMN }
 
 enum St { SWIM, AIR }
 
@@ -59,7 +67,6 @@ class Dol:
 	var ap: AnimationPlayer
 	var body: MeshInstance3D
 	var eyes: Array = []
-	var rib: MeshInstance3D
 	var pos := Vector3.ZERO
 	var hdg := 0.0                # cap : avant = (sin h, cos h)
 	var spd := 7.0
@@ -77,16 +84,12 @@ class Dol:
 	var exited := false
 	var wy := 0.0
 	var phase := 0.0
-	var side := 1.0
+	var slot := Vector2(3.0, 3.0)
 	var ph_a := 0.0
 	var ph_b := 0.0
 	var scl := 0.9
 	var pitch := 0.0
 	var anim_acc := 0.0
-	var wk := PackedVector3Array()   # x, z, hauteur de l'eau (le plus récent en premier)
-	var wk_str := PackedFloat32Array()
-	var wk_t := 0.0
-	var rib_t := 0.0
 	var lod := 0
 	var jumps := 0
 	var calf := false
@@ -109,12 +112,13 @@ var _pending := false
 var _pending_manual := false
 var _pool: Array = []
 var _pi := 0
-var _rib_mat: StandardMaterial3D
 var _arm := 0.0
 var _cool := 0.0
 var _roll := ROLL_EVERY
 var _was_free := false
 var _frame := 0
+var _course := Vector2(0.0, -1.0)   # route du planchiste, lissée (un 360 ne fait pas tourner les dauphins)
+var _late: Array = []            # colonnes d'eau à venir : [délai, position, cap, force]
 var _rng := RandomNumberGenerator.new()
 static var _session_fins := 0
 
@@ -254,15 +258,14 @@ func _begin(manual: bool) -> void:
 	var pl = main.player
 	var P := Vector2(pl.pos.x, pl.pos.z)
 	var f := Vector2(-sin(pl.yaw), -cos(pl.yaw))
-	var rt := Vector2(-f.y, f.x)
 	_manual = manual
 	_min_depth = MIN_DEPTH_DEBUG if manual else MIN_DEPTH_AUTO
-	# point d'arrivée : 55 à 75 m devant ou sur le côté, eau profonde tout autour
+	# point d'arrivée (sous l'eau, invisible) : 30 à 45 m devant ou sur le côté, eau profonde tout autour
 	var c := Vector2.ZERO
 	var ok := false
 	for k in 14:
 		var ang := _rng.randf_range(-1.3, 1.3)
-		var dist := _rng.randf_range(55.0, 78.0)
+		var dist := _rng.randf_range(30.0, 45.0)
 		var dir := f.rotated(ang)
 		c = P + dir * dist
 		if _deep(c, _min_depth) and _deep(P + dir * dist * 0.5, _min_depth):
@@ -279,12 +282,14 @@ func _begin(manual: bool) -> void:
 	_jump_seen = 0
 	_leaving = false
 	var t: float = main.time_s
+	_course = f
+	var mirror := 1.0 if _rng.randf() < 0.5 else -1.0
 	for i in n:
 		var d := Dol.new()
 		d.id = i
 		d.calf = n >= 3 and i == n - 1
 		d.scl = 0.55 if d.calf else _rng.randf_range(0.8, 0.95)
-		d.side = 1.0 if i % 2 == 0 else -1.0
+		d.slot = SLOTS[TEAMS[n][i]] * Vector2(mirror, 1.0)
 		d.ph_a = _rng.randf() * TAU
 		d.ph_b = _rng.randf() * TAU
 		d.phase = _rng.randf() * TAU
@@ -327,26 +332,7 @@ func _spawn_node(d: Dol) -> void:
 			d.body = m
 		else:
 			d.eyes.append(m)
-	if Settings.qv("spray", true):
-		d.rib = MeshInstance3D.new()
-		d.rib.top_level = true
-		d.rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		d.rib.mesh = ImmediateMesh.new()
-		d.rib.material_override = _ribbon_material()
-		d.rib.extra_cull_margin = 40.0
-		add_child(d.rib)
 	_apply(d, 0.0)
-
-func _ribbon_material() -> StandardMaterial3D:
-	if _rib_mat == null:
-		_rib_mat = StandardMaterial3D.new()
-		_rib_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_rib_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_rib_mat.vertex_color_use_as_albedo = true
-		_rib_mat.albedo_color = Color(0.93, 0.97, 0.98)
-		_rib_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_rib_mat.render_priority = -1
-	return _rib_mat
 
 func _make_group() -> Array:
 	SprayFxScript._ensure_materials()
@@ -355,8 +341,8 @@ func _make_group() -> Array:
 	for k in 3:
 		var kind: int = [SprayFxScript.K_SHEET, SprayFxScript.K_DROP, SprayFxScript.K_MIST][k]
 		var p := GPUParticles3D.new()
-		p.amount = [26, 40, 8][k]
-		p.lifetime = [1.35, 1.25, 2.4][k]
+		p.amount = [70, 130, 6][k]
+		p.lifetime = [1.35, 1.4, 1.5][k]
 		p.one_shot = true
 		p.explosiveness = [0.8, 0.9, 0.7][k]
 		p.randomness = 0.6
@@ -365,11 +351,13 @@ func _make_group() -> Array:
 		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		p.visibility_aabb = AABB(Vector3(-16, -4, -16), Vector3(32, 24, 32))
 		var q := QuadMesh.new()
-		q.size = Vector2([0.55, 0.12, 1.5][k], [0.55, 0.12, 1.5][k])
+		q.size = Vector2.ONE * [0.8, 0.12, 1.0][k]
 		q.material = [SprayFxScript._mat_sheet, SprayFxScript._mat_drop, SprayFxScript._mat_mist][k]
 		p.draw_pass_1 = q
 		var pm := ParticleProcessMaterial.new()
-		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+		pm.emission_ring_axis = Vector3.UP
+		pm.emission_ring_height = 0.2
 		pm.angle_min = 0.0
 		pm.angle_max = 360.0
 		match kind:
@@ -381,7 +369,7 @@ func _make_group() -> Array:
 				pm.scale_min = 0.6
 				pm.scale_max = 1.3
 				pm.scale_curve = SprayFxScript._curve_tex([Vector2(0, 0.35), Vector2(0.4, 1.4), Vector2(1, 2.4)])
-				pm.color_ramp = SprayFxScript._ramp(0.5)
+				pm.color_ramp = SprayFxScript._ramp(0.2)
 			SprayFxScript.K_DROP:
 				pm.gravity = Vector3(0, -9.8, 0)
 				pm.particle_flag_align_y = true
@@ -412,20 +400,18 @@ func _end(reward: bool) -> void:
 	for d: Dol in dolphins:
 		if is_instance_valid(d.root):
 			d.root.queue_free()
-		if d.rib != null and is_instance_valid(d.rib):
-			d.rib.queue_free()
 	dolphins.clear()
 	for g: Array in _pool:
 		for e in g:
 			if is_instance_valid(e):
 				e.queue_free()
 	_pool.clear()
+	_late.clear()
 	_pi = 0
 	if _tpl != null and is_instance_valid(_tpl):
 		_tpl.free()
 	_tpl = null
 	_mat = null
-	_rib_mat = null
 	_cool = COOLDOWN
 	_roll = ROLL_EVERY
 
@@ -479,12 +465,18 @@ func _run(dt: float) -> void:
 	if _tt > _dur + 6.0 or nearest > 170.0 or dolphins.is_empty():
 		_end(_tt > 14.0)
 		return
-	var f := Vector2(-sin(pl.yaw), -cos(pl.yaw))
+	var route := Pv.normalized() if Pv.length() > 3.0 else Vector2(-sin(pl.yaw), -cos(pl.yaw))
+	_course = _course.rotated(clampf(_course.angle_to(route), -1.6 * dt, 1.6 * dt))
+	var f := _course
 	var rt := Vector2(-f.y, f.x)
+	for i in range(_late.size() - 1, -1, -1):
+		_late[i][0] -= dt
+		if _late[i][0] <= 0.0:
+			var l: Array = _late.pop_at(i)
+			_burst(l[1], l[2], l[3], K_COLUMN)
 	for d: Dol in dolphins:
 		_step(d, dt, t, P, Pv, f, rt, riders)
 	_lod(cam)
-	_trails(dt)
 
 func _step(d: Dol, dt: float, t: float, P: Vector2, Pv: Vector2, f: Vector2, rt: Vector2, riders: Array) -> void:
 	var p2 := Vector2(d.pos.x, d.pos.z)
@@ -493,54 +485,39 @@ func _step(d: Dol, dt: float, t: float, P: Vector2, Pv: Vector2, f: Vector2, rt:
 		d.wy = _water(p2.x, p2.y, t)
 	var fwd := Vector2(sin(d.hdg), cos(d.hdg))
 	if d.st == St.SWIM:
-		# --- cap : ancre autour du joueur, évitement, profondeur
-		var steer := Vector2.ZERO
-		var dist := 0.0
+		# --- vitesse voulue : celle du planchiste + de quoi rejoindre sa place, évitement, profondeur
+		var want_v := Vector2.ZERO
 		if _leaving:
-			steer = (p2 - P).normalized()
-			dist = 60.0
+			want_v = (p2 - P).normalized() * 8.0 + Pv * 0.6
 		else:
-			var lat := d.side * (SWIM_SIDE_MID + SWIM_SIDE_VAR * sin(_tt * 0.31 + d.ph_a))
-			var fw := SWIM_FWD_VAR * sin(_tt * 0.21 + d.ph_b)
-			var tgt := P + Pv * 0.8 + f * fw + rt * lat
-			if tgt.distance_to(P) < SWIM_MIN_DIST:
-				tgt = P + (tgt - P).normalized() * SWIM_MIN_DIST
-			var to := tgt - p2
-			dist = to.length()
-			steer = to / maxf(dist, 1.0)
+			var along := f * (d.slot.y + SWAY_FWD * sin(_tt * 0.43 + d.ph_b)) + rt * (d.slot.x + SWAY_SIDE * sin(_tt * 0.61 + d.ph_a))
+			var orb := Vector2.RIGHT.rotated(_tt * 0.8 + float(d.id) * TAU / float(dolphins.size())) * ORBIT_R
+			var go := smoothstep(2.5, 5.0, Pv.length())
+			want_v = Pv + ((P + orb.lerp(along, go) - p2) * 1.3).limit_length(CATCH_UP)
+			want_v += orb.orthogonal() * -0.8 * (1.0 - go)
 		for r in riders:
-			var q: Vector2 = r[0]
-			var v := p2 - q
+			var v: Vector2 = p2 - (r[0] as Vector2)
 			var l := v.length()
 			if l < KEEP_OUT + KEEP_OUT_SOFT:
-				steer += v / maxf(l, 0.1) * (KEEP_OUT + KEEP_OUT_SOFT - l) / KEEP_OUT_SOFT * 3.0
+				want_v += v / maxf(l, 0.1) * (KEEP_OUT + KEEP_OUT_SOFT - l) / KEEP_OUT_SOFT * 4.0
 		for o: Dol in dolphins:
 			if o != d:
 				var v2 := p2 - Vector2(o.pos.x, o.pos.z)
 				var l2 := v2.length()
-				if l2 < 6.0:
-					steer += v2 / maxf(l2, 0.1) * (6.0 - l2) / 6.0
+				if l2 < 2.6:
+					want_v += v2 / maxf(l2, 0.1) * (2.6 - l2) * 1.5
 		# fond : on s'écarte des petits fonds
 		var ahead := p2 + fwd * 22.0
 		if main.terrain.depth_at(ahead.x, ahead.y) < _min_depth * 0.5:
-			steer += (P - p2).normalized() * 1.5 + rt * d.side * 0.4
-		if steer.length() > 0.01:
-			var want := atan2(steer.x, steer.y)
-			var dh := wrapf(want - d.hdg, -PI, PI)
-			d.hdg += clampf(dh, -TURN_RATE * dt, TURN_RATE * dt)
-		var spd_t := clampf(Pv.length() * 0.95 + dist * 0.45, 5.0, SPEED_MAX)
-		if _leaving:
-			spd_t = 10.5
-		d.spd += (spd_t - d.spd) * minf(1.0, dt * 1.4)
+			want_v += (P - p2).normalized() * 4.0
+		var dh := 0.0
+		if want_v.length() > 0.3:
+			dh = wrapf(atan2(want_v.x, want_v.y) - d.hdg, -PI, PI)
+			d.hdg += clampf(dh * 5.0, -TURN_RATE, TURN_RATE) * dt
+		var spd_t := clampf(want_v.length() * maxf(cos(dh), 0.35), 2.5, SPEED_MAX)
+		d.spd += (spd_t - d.spd) * minf(1.0, dt * 3.0)
 		fwd = Vector2(sin(d.hdg), cos(d.hdg))
-		p2 += fwd * d.spd * dt
-		# garde-fou : jamais plus près que KEEP_OUT d'un planchiste (repoussé si besoin)
-		for r in riders:
-			var rq: Vector2 = r[0]
-			var vv := p2 - rq
-			var ll := vv.length()
-			if ll < KEEP_OUT:
-				p2 = rq + (vv / maxf(ll, 0.05) if ll > 0.05 else Vector2.RIGHT) * KEEP_OUT
+		p2 = _guard(p2 + fwd * d.spd * dt, riders)
 		# --- verticale : ondulation de nage, plongée après un saut
 		d.phase += (1.9 + d.spd * 0.13) * dt
 		var target := -0.5 + 0.42 * sin(d.phase)
@@ -565,7 +542,7 @@ func _step(d: Dol, dt: float, t: float, P: Vector2, Pv: Vector2, f: Vector2, rt:
 		d.air_t += dt
 		d.vy -= G * dt
 		fwd = Vector2(sin(d.hdg), cos(d.hdg))
-		p2 += fwd * d.spd * dt
+		p2 = _guard(p2 + fwd * d.spd * dt, riders)
 		var y := d.pos.y + d.vy * dt
 		d.pos = Vector3(p2.x, y, p2.y)
 		if not d.exited and y >= d.wy - 0.1 and d.vy > 0.0:
@@ -576,21 +553,19 @@ func _step(d: Dol, dt: float, t: float, P: Vector2, Pv: Vector2, f: Vector2, rt:
 	d.off = d.pos.y - d.wy if d.st == St.AIR else d.off
 	# --- pose
 	_apply(d, dt)
-	# --- ruban de sillage
-	d.wk_t -= dt
-	if d.wk_t <= 0.0:
-		d.wk_t = 0.16
-		d.wk.insert(0, Vector3(d.pos.x, d.pos.z, d.wy))
-		var s := clampf(1.0 + d.off * 1.15, 0.0, 1.0) * clampf((d.spd - 3.0) / 5.0, 0.0, 1.0)
-		if d.st == St.AIR:
-			s = 0.0
-		d.wk_str.insert(0, s)
-		while d.wk.size() > 10:
-			d.wk.resize(10)
-			d.wk_str.resize(10)
+
+## Garde-fou : jamais plus près que KEEP_OUT d'un planchiste (il glisse le long du cercle), même en
+## l'air si le planchiste vire vers lui pendant le saut.
+func _guard(p2: Vector2, riders: Array) -> Vector2:
+	for r in riders:
+		var v: Vector2 = p2 - (r[0] as Vector2)
+		var l := v.length()
+		if l < KEEP_OUT:
+			p2 = r[0] + (v / l if l > 0.05 else Vector2.RIGHT) * KEEP_OUT
+	return p2
 
 func _try_jump(d: Dol, P: Vector2, Pv: Vector2, riders: Array) -> bool:
-	var hs := clampf(d.spd, 6.2, 9.8)
+	var hs := maxf(d.spd, 6.2)      # à la vitesse du planchiste : il retombe à côté de lui, pas derrière
 	var fwd := Vector2(sin(d.hdg), cos(d.hdg))
 	var y0 := d.wy - 0.8
 	# durée jusqu'au retour à la surface (racine positive de y0 + v t - g t² / 2 = wy)
@@ -640,49 +615,64 @@ func _land(d: Dol, fwd: Vector2) -> void:
 	d.next_jump = _rng.randf_range(2.8, 5.6)
 	d.jumps += 1
 
-## Gerbe + bruit + rond d'écume dans la mer. exit : sortie de l'eau (plus petite, vers l'avant).
+## Gerbe + bruit + ronds et écume dans la mer. exit : sortie de l'eau (plus petite, vers l'avant).
 func _splash(p: Vector3, fwd: Vector2, force: float, exit: bool) -> void:
 	var near: bool = p.distance_to(main.camera.global_position) < 140.0
 	if main.sfx != null and near:
-		main.sfx.play_at("splash_small" if exit else "splash_big", p, -9.0 if exit else -3.0)
-	if not exit and force > 0.5 and Settings.fx() and main.ocean != null:
-		var om = main.ocean.mat
-		if om != null and om.get_shader_parameter("splashes") != null:
-			main.ocean.add_splash(p.x, p.z, force * 0.8)
-	if not near or not Settings.qv("spray", true):
+		main.sfx.play_at("splash_small" if exit else "splash_big", p, -9.0 if exit else -1.0)
+	if main.ocean != null and Settings.qv("ocean_foam", true):
+		main.ocean.add_ring_splash(p.x, p.z, 0.3 if exit else 0.55 + 0.45 * force)
+	if not near or not Settings.fx():
 		return
+	_burst(p, fwd, force, K_EXIT if exit else K_CROWN)
+	if not exit:
+		_late.append([0.22, p, fwd, force])
+
+## Un groupe de particules : K_EXIT = gerbe vers l'avant ; K_CROWN = couronne qui s'ouvre autour du
+## point d'entrée ; K_COLUMN = eau qui rejaillit au centre quand le cratère se referme.
+func _burst(p: Vector3, fwd: Vector2, force: float, kind: int) -> void:
 	if _pool.is_empty():
 		for i in POOL:
 			_pool.append(_make_group())
 	var g: Array = _pool[_pi]
 	_pi = (_pi + 1) % POOL
-	var dir := Vector3(fwd.x, 0.0, fwd.y)
-	var b := Basis.looking_at(dir, Vector3.UP)
-	var w := 0.35 + 0.5 * force
+	var b := Basis.looking_at(Vector3(fwd.x, 0.0, fwd.y), Vector3.UP)
 	for j in g.size():
 		var e: GPUParticles3D = g[j]
 		var pm := e.process_material as ParticleProcessMaterial
 		e.global_transform = Transform3D(b, p + Vector3(0, 0.1, 0))
-		match j:
-			0:
-				pm.emission_box_extents = Vector3(w, 0.15, w)
-				pm.direction = Vector3(0, 1.0, -0.35 if exit else 0.1)
-				pm.spread = 38.0 if exit else 55.0
-				pm.initial_velocity_min = 2.4 + 3.2 * force
-				pm.initial_velocity_max = 3.5 + 6.5 * force
-			1:
-				pm.emission_box_extents = Vector3(w, 0.2, w)
-				pm.direction = Vector3(0, 1.0, -0.4 if exit else 0.05)
-				pm.spread = 34.0 if exit else 60.0
-				pm.initial_velocity_min = 3.0 + 3.5 * force
-				pm.initial_velocity_max = 4.5 + 7.5 * force
+		var k: float = [1.0, 1.2, 0.35][j]      # nappes, gouttes (plus vives), brume (lente)
+		match kind:
+			K_EXIT:
+				pm.emission_ring_radius = 0.45
+				pm.emission_ring_inner_radius = 0.0
+				pm.direction = Vector3(0, 1.0, -0.4)
+				pm.spread = 34.0
+				pm.radial_velocity_min = 0.0
+				pm.radial_velocity_max = 0.8 * k
+				pm.initial_velocity_min = (2.2 + 2.6 * force) * k
+				pm.initial_velocity_max = (3.4 + 4.6 * force) * k
+				e.amount_ratio = 0.45
+			K_CROWN:
+				pm.emission_ring_radius = 0.55 + 0.45 * force
+				pm.emission_ring_inner_radius = 0.3
+				pm.direction = Vector3.UP
+				pm.spread = 16.0
+				pm.radial_velocity_min = (1.2 + 1.2 * force) * k
+				pm.radial_velocity_max = (2.2 + 2.8 * force) * k
+				pm.initial_velocity_min = (2.4 + 1.8 * force) * k
+				pm.initial_velocity_max = (3.8 + 3.8 * force) * k
+				e.amount_ratio = clampf(0.55 + 0.45 * force, 0.1, 1.0)
 			_:
-				pm.emission_box_extents = Vector3(w, 0.3, w)
-				pm.direction = Vector3(0, 1.0, 0.0)
-				pm.spread = 50.0
-				pm.initial_velocity_min = 0.4 + 1.2 * force
-				pm.initial_velocity_max = 1.0 + 2.6 * force
-		e.amount_ratio = clampf((0.35 if exit else 0.55) + 0.45 * force, 0.1, 1.0)
+				pm.emission_ring_radius = 0.35
+				pm.emission_ring_inner_radius = 0.0
+				pm.direction = Vector3.UP
+				pm.spread = 13.0
+				pm.radial_velocity_min = 0.0
+				pm.radial_velocity_max = 0.7 * k
+				pm.initial_velocity_min = (2.5 + 2.0 * force) * k
+				pm.initial_velocity_max = (5.0 + 4.6 * force) * k
+				e.amount_ratio = clampf(0.3 + 0.35 * force, 0.1, 1.0)
 		e.restart()
 		e.emitting = true
 
@@ -724,63 +714,3 @@ func _lod(cam: Vector3) -> void:
 				e.visible = l == 0
 			if d.body != null:
 				d.body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if dist < 55.0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-## Rubans d'écume : mis à jour à 20 Hz, seulement tant que le dauphin affleure.
-func _trails(dt: float) -> void:
-	for d: Dol in dolphins:
-		if d.rib == null:
-			continue
-		d.rib_t -= dt
-		if d.rib_t > 0.0:
-			continue
-		d.rib_t = 0.05
-		var im := d.rib.mesh as ImmediateMesh
-		im.clear_surfaces()
-		var n := d.wk.size()
-		if n < 2 or d.lod == 2 and (_frame % 2) == 0:
-			continue
-		var any := false
-		for s in d.wk_str:
-			if s > 0.04:
-				any = true
-				break
-		if not any:
-			continue
-		var rows: Array = []
-		# point de tête : position actuelle
-		var pts: Array = [Vector3(d.pos.x, d.wy, d.pos.z)]
-		var str_a: Array = [clampf(1.0 + d.off * 1.15, 0.0, 1.0) if d.st == St.SWIM else 0.0]
-		for i in n:
-			pts.append(d.wk[i])
-			str_a.append(d.wk_str[i])
-		for i in pts.size():
-			var a: Vector3 = pts[i]
-			var nx: Vector3 = pts[mini(i + 1, pts.size() - 1)]
-			var pv: Vector3 = pts[maxi(i - 1, 0)]
-			var dir := Vector2(pv.x - nx.x, pv.y - nx.y)
-			if dir.length() < 0.01:
-				dir = Vector2(sin(d.hdg), cos(d.hdg))
-			dir = dir.normalized()
-			var per := Vector2(-dir.y, dir.x)
-			var age := float(i) / float(pts.size() - 1)
-			var wd := (0.3 + 0.9 * age) * d.scl
-			var al: float = float(str_a[i]) * pow(1.0 - age, 1.6) * 0.42
-			var y := a.z + 0.05
-			rows.append([Vector3(a.x + per.x * wd, y, a.y + per.y * wd), Vector3(a.x, y, a.y), Vector3(a.x - per.x * wd, y, a.y - per.y * wd), al])
-		im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-		for i in rows.size() - 1:
-			var r0: Array = rows[i]
-			var r1: Array = rows[i + 1]
-			for s in 2:
-				var a0: Vector3 = r0[s]
-				var a1: Vector3 = r0[s + 1]
-				var b0: Vector3 = r1[s]
-				var b1: Vector3 = r1[s + 1]
-				var ca := Color(1, 1, 1, 0.0 if s == 0 else float(r0[3]))
-				var cb := Color(1, 1, 1, float(r0[3]) if s == 0 else 0.0)
-				var da := Color(1, 1, 1, 0.0 if s == 0 else float(r1[3]))
-				var db := Color(1, 1, 1, float(r1[3]) if s == 0 else 0.0)
-				for v in [[a0, ca], [a1, cb], [b0, da], [a1, cb], [b1, db], [b0, da]]:
-					im.surface_set_color(v[1])
-					im.surface_add_vertex(v[0])
-		im.surface_end()

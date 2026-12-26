@@ -57,6 +57,7 @@ const CAM_PARAMS_3P := [
 	["lag_side", "Décalage en virage", 0.0, 3.0, 0.05, "x"],
 	["bank", "Roulis en virage", 0.0, 4.0, 0.05, "x"],
 	["shake", "Tremblement", 0.0, 3.0, 0.05, "x"],
+	["land_shake", "Secousse à l'atterrissage", 0.0, 3.0, 0.05, "x"],
 ]
 const CAM_PARAMS_POV := [
 	["__", "Position dans la tête", 0, 0, 0, ""],
@@ -69,12 +70,14 @@ const CAM_PARAMS_POV := [
 	["lat_slow", "Écart au vent du mât", 0.0, 1.5, 0.01, "m"],
 	["__", "Pleine vitesse", 0, 0, 0, ""],
 	["lat_fast", "Gauche / droite en plus", -1.0, 1.0, 0.01, "m"],
+	["wind_fast", "Écart au vent en plus", -0.5, 0.8, 0.01, "m"],
 	["up_fast", "Hauteur en plus", -1.0, 1.0, 0.01, "m"],
 	["pitch_fast", "Inclinaison en plus", -30.0, 30.0, 0.5, "°"],
 	["__", "Regard", 0, 0, 0, ""],
 	["pitch", "Inclinaison (haut/bas)", -60.0, 45.0, 0.5, "°"],
 	["yaw", "Rotation (vers le vent)", -60.0, 60.0, 0.5, "°"],
 	["roll", "Roulis fixe", -30.0, 30.0, 0.5, "°"],
+	["horizon", "Horizon redressé (0 suit la planche, 1 droit)", 0.0, 1.0, 0.05, "x"],
 	["__", "Objectif", 0, 0, 0, ""],
 	["fov", "FOV", 30.0, 130.0, 0.5, "°"],
 	["fov_speed", "FOV + vitesse", -20.0, 40.0, 0.5, "°"],
@@ -83,6 +86,7 @@ const CAM_PARAMS_POV := [
 	["smooth", "Suivi de la planche", 1.0, 40.0, 0.5, "/s"],
 	["fov_smooth", "Lissage du FOV", 0.3, 20.0, 0.1, "/s"],
 	["shake", "Tremblement", 0.0, 3.0, 0.05, "x"],
+	["land_shake", "Secousse à l'atterrissage", 0.0, 3.0, 0.05, "x"],
 	["hide_head", "Masquer la tête (1 oui, 0 non)", 0.0, 1.0, 1.0, ""],
 ]
 
@@ -96,7 +100,7 @@ const CAM_DEFAULTS := {
 		"pitch": 0.0, "yaw": 0.0, "roll": 0.0,
 		"fov": 56.0, "fov_speed": 4.0, "fov_planing": 14.0, "surge_fov": 9.0,
 		"follow": 3.6, "yaw_smooth": 1.6, "side_smooth": 1.2, "look_smooth": 3.0, "fov_smooth": 2.5,
-		"turn_lag": 1.4, "lag_side": 1.0, "bank": 1.0, "shake": 1.0,
+		"turn_lag": 1.4, "lag_side": 1.0, "bank": 1.0, "shake": 1.0, "land_shake": 1.0,
 	},
 	1: {
 		"dist": 2.9, "height": -0.55, "side": 1.4, "target_h": 1.6, "min_water": 0.55,
@@ -106,16 +110,51 @@ const CAM_DEFAULTS := {
 		"pitch": 0.0, "yaw": 0.0, "roll": 0.0,
 		"fov": 56.0, "fov_speed": 4.0, "fov_planing": 14.0, "surge_fov": 9.0,
 		"follow": 4.2, "yaw_smooth": 1.6, "side_smooth": 1.2, "look_smooth": 3.0, "fov_smooth": 2.5,
-		"turn_lag": 1.4, "lag_side": 0.7, "bank": 1.0, "shake": 1.0,
+		"turn_lag": 1.4, "lag_side": 0.7, "bank": 1.0, "shake": 1.0, "land_shake": 1.0,
 	},
 	4: {
 		"fwd": 0.08, "up": 0.04, "lat": -0.2,
 		"fwd_slow": -0.18, "up_slow": 0.06, "lat_slow": 0.4,
-		"lat_fast": -0.12, "up_fast": -0.12, "pitch_fast": -3.4377,
-		"pitch": -9.1673, "yaw": 6.8755, "roll": 0.0,
+		"lat_fast": -0.12, "wind_fast": 0.0, "up_fast": -0.12, "pitch_fast": -3.4377,
+		"pitch": -9.1673, "yaw": 6.8755, "roll": 0.0, "horizon": 0.0,
 		"fov": 92.0, "fov_speed": 5.0, "surge_fov": 9.0,
-		"smooth": 14.0, "fov_smooth": 2.5, "shake": 1.0, "hide_head": 1.0,
+		"smooth": 14.0, "fov_smooth": 2.5, "shake": 1.0, "land_shake": 1.0, "hide_head": 1.0,
 	},
+}
+
+## Réglage conseillé de chaque vue (remi 25 déc.), proposé par un bouton dans F4 et jamais appliqué
+## tout seul. Écarts par rapport à CAM_DEFAULTS ; mesurés avec tools/cam_bench.tscn.
+const CAM_ADVICE := {
+	0: {
+		"dist": 6.1, "height": 0.1, "side": 2.4, "dist_speed": 0.2, "height_speed": 0.05, "dist_planing": 0.7, "height_planing": 0.5,
+		"acc_back": 0.9, "air_dist": 2.2, "air_h": 0.9, "far_dist": 2.4, "far_h": 0.8,
+		"look_dist": 10.0, "look_dist_speed": 5.0, "look_h": -0.5,
+		"fov": 55.0, "fov_speed": 5.0, "fov_planing": 20.0, "surge_fov": 6.0,
+		"follow": 4.0, "yaw_smooth": 3.2, "side_smooth": 2.0, "look_smooth": 5.0, "fov_smooth": 2.4,
+		"turn_lag": 1.4, "lag_side": 1.3, "bank": 1.5, "shake": 1.5,
+	},
+	1: {
+		"dist": 4.2, "height": -0.25, "side": 2.0, "min_water": 0.65, "dist_speed": 0.2, "height_speed": 0.05, "dist_planing": 0.3, "height_planing": 0.35,
+		"acc_back": 0.8, "air_dist": 2.2, "air_h": 0.9, "far_dist": 1.8, "far_h": 0.7,
+		"look_dist": 9.0, "look_dist_speed": 5.0, "look_h": -0.4,
+		"fov": 60.0, "fov_speed": 4.0, "fov_planing": 12.0, "surge_fov": 7.0,
+		"follow": 4.6, "yaw_smooth": 2.6, "side_smooth": 1.8, "look_smooth": 4.5, "fov_smooth": 2.5,
+		"turn_lag": 1.4, "lag_side": 0.9, "bank": 1.3, "shake": 1.2,
+	},
+	4: {
+		"fwd": -0.02, "up": 0.3, "lat": 0.0, "fwd_slow": 0.05, "up_slow": -0.15, "lat_slow": 0.5,
+		"lat_fast": 0.0, "wind_fast": 0.2, "up_fast": -0.12, "pitch_fast": -4.0,
+		"pitch": -10.0, "yaw": 18.0, "roll": 0.0, "horizon": 0.6,
+		"fov": 83.0, "fov_speed": 9.0, "surge_fov": 7.0,
+		"smooth": 15.0, "fov_smooth": 2.5, "shake": 1.0,
+	},
+}
+## Ce qui change en wingfoil par rapport au conseil ci-dessus.
+const CAM_ADVICE_WING := {
+	0: {"dist": 4.7, "height": 0.05, "side": 2.0, "target_h": 1.65},   # aile plus basse qu'une voile : on peut rester plus près
+	1: {"dist": 3.6, "height": -0.25, "side": 1.8},
+	# la planche gîte beaucoup plus : horizon presque droit ; l'aile est devant les yeux : regard plus dans l'axe
+	4: {"yaw": 8.0, "wind_fast": 0.3, "pitch": -13.0, "horizon": 0.85, "fov": 88.0, "lat_slow": 0.35},
 }
 
 ## Points du personnage. t = translation (m), r = rotation (degrés), ou les deux.
@@ -260,7 +299,25 @@ const WING_PARAMS := [
 	["b_lean", "Buste penché au vent", -30.0, 60.0, 0.5, "°"],
 	["b_lean_speed", "En plus avec la vitesse et la puissance", 0.0, 50.0, 0.5, "°"],
 ]
-const WING_DEFAULTS := {"w_up": 0.0, "w_fwd": 0.0, "w_out": 0.0, "w_tilt": 0.0, "w_rake": 0.0, "w_open": 0.0,
+## Wingfoil (remi 25 déc.) : position et angle de la planche sous le rider (onglet PLANCHE). Les
+## pieds restent dessus, la wing et le corps ne bougent pas ; la hauteur de vol ne change pas.
+const BOARD_PARAMS := [
+	["__", "Position de la planche", 0, 0, 0, ""],
+	["p_fwd", "Planche vers l'avant (+) / l'arrière (-)", -0.6, 0.6, 0.01, "m"],
+	["p_out", "Planche au vent (+) / sous le vent (-)", -0.5, 0.5, 0.01, "m"],
+	["p_up", "Planche plus haute (+) / plus basse (-)", -0.3, 0.3, 0.01, "m"],
+	["__", "Angle de la planche", 0, 0, 0, ""],
+	["p_roll", "Couchée au vent (+) / sous le vent (-)", -45.0, 45.0, 0.5, "°"],
+	["p_pitch", "Nez relevé (+) / baissé (-)", -30.0, 30.0, 0.5, "°"],
+	["p_yaw", "Nez tourné au vent (+) / sous le vent (-)", -45.0, 45.0, 0.5, "°"],
+	["__", "En plus avec la vitesse et la puissance", 0, 0, 0, ""],
+	["p_roll_speed", "Couchée au vent en plus", -30.0, 30.0, 0.5, "°"],
+	["p_pitch_speed", "Nez relevé en plus", -20.0, 20.0, 0.5, "°"],
+]
+## La planche est rangée avec la wing (même bloc « wing » du fichier, clés p_*).
+const WING_DEFAULTS := {"p_fwd": 0.0, "p_out": 0.0, "p_up": 0.0, "p_roll": 0.0, "p_pitch": 0.0, "p_yaw": 0.0,
+	"p_roll_speed": 0.0, "p_pitch_speed": 0.0,
+	"w_up": 0.0, "w_fwd": 0.0, "w_out": 0.0, "w_tilt": 0.0, "w_rake": 0.0, "w_open": 0.0,
 	"f_back": 0.0, "f_out": 0.0, "b_out": 0.15, "b_out_speed": 0.15, "b_back": 0.05, "b_low": 0.16, "b_lean": 4.0, "b_lean_speed": 10.0}
 static var wing := {}
 ## Deux poses : à basse vitesse (debout) et au planing (au harnais). Le jeu passe de l'une à
@@ -499,6 +556,47 @@ static func body_g_of(w: int = -1) -> Dictionary:
 	ensure()
 	return _bg(w)
 
+## Réglages du joueur mis de côté quand il essaie le conseil : "0:4" (jeu:vue) -> {clé: valeur}.
+## Enregistrés avec le reste : il peut y revenir même après avoir enregistré ou relancé le jeu.
+static var cam_mine := {}
+
+static func _mine_key(m: int) -> String:
+	return "%d:%d" % [1 if _is_w(-1) else 0, m]
+
+static func cam_advice(m: int, w: int = -1) -> Dictionary:
+	var d: Dictionary = (CAM_DEFAULTS[m] as Dictionary).duplicate()
+	d.merge(CAM_ADVICE[m], true)
+	if _is_w(w):
+		d.merge(CAM_ADVICE_WING[m], true)
+	return d
+
+## Vrai si la vue est partie du conseil (les réglages du joueur attendent à côté).
+static func cam_on_advice(m: int) -> bool:
+	ensure()
+	return cam_mine.has(_mine_key(m))
+
+## Applique le conseil à la vue et garde les réglages du joueur.
+static func cam_advise(m: int) -> bool:
+	ensure()
+	if not CAM_ADVICE.has(m):
+		return false
+	if not cam_mine.has(_mine_key(m)):
+		cam_mine[_mine_key(m)] = (_c()[m] as Dictionary).duplicate()
+	_c()[m] = cam_advice(m)
+	revision += 1
+	return true
+
+## Rend à la vue les réglages du joueur.
+static func cam_back(m: int) -> bool:
+	ensure()
+	var k := _mine_key(m)
+	if not cam_mine.has(k):
+		return false
+	_c()[m] = (cam_mine[k] as Dictionary).duplicate()
+	cam_mine.erase(k)
+	revision += 1
+	return true
+
 static var _loaded := false
 static var revision := 0  # +1 à chaque changement (les scripts qui cachent des valeurs relisent)
 
@@ -520,6 +618,16 @@ static func ensure() -> void:
 	if not (d is Dictionary):
 		return
 	var dc0 = d.get("camera", {})
+	var dcm = d.get("camera_perso", {})
+	if dcm is Dictionary:
+		for k: String in dcm:
+			var mv := int(k.get_slice(":", 1))
+			if CAM_DEFAULTS.has(mv) and dcm[k] is Dictionary:
+				var e: Dictionary = (CAM_DEFAULTS[mv] as Dictionary).duplicate()
+				for p in dcm[k]:
+					if e.has(p):
+						e[p] = float(dcm[k][p])
+				cam_mine[k] = e
 	var dsl = d.get("sail", {})
 	if dsl is Dictionary:
 		for k in dsl:
@@ -639,6 +747,7 @@ static func _v3(a) -> Vector3:
 static func reset_all(bump := true) -> void:
 	cam = CAM_DEFAULTS.duplicate(true)
 	w_cam = CAM_DEFAULTS.duplicate(true)
+	cam_mine = {}
 	sail = SAIL_DEFAULTS.duplicate()
 	wing = WING_DEFAULTS.duplicate()
 	sail_pose = {"lent": Vector2.ZERO, "planing": Vector2.ZERO}
@@ -740,9 +849,12 @@ static func set_wing(key: String, v: float) -> void:
 		wing[key] = v
 		revision += 1
 
-static func reset_wing() -> void:
+## Remet au code les réglages de la liste donnée (WING_PARAMS ou BOARD_PARAMS).
+static func reset_wing(params: Array = WING_PARAMS) -> void:
 	ensure()
-	wing = WING_DEFAULTS.duplicate()
+	for p in params:
+		if p[0] != "__":
+			wing[p[0]] = WING_DEFAULTS[p[0]]
 	revision += 1
 
 static func sail_of() -> Dictionary:
@@ -1036,12 +1148,22 @@ static func to_dict() -> Dictionary:
 			e[k] = snappedf(float(kf[st][k]), 0.0001)
 		dkf[st] = e
 	return {"version": 4, "mains_v": 1, "keyframes": dkf, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 2, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
-		"wingfoil": _bank_dict(w_cam, w_body, w_body_g, w_pose)}
+		"camera_perso": _mine_dict(), "wingfoil": _bank_dict(w_cam, w_body, w_body_g, w_pose)}
+
+
+static func _mine_dict() -> Dictionary:
+	var out := {}
+	for k in cam_mine:
+		var e := {}
+		for p in cam_mine[k]:
+			e[p] = snappedf(float(cam_mine[k][p]), 0.0001)
+		out[k] = e
+	return out
 
 
 ## remi 22 déc. 22h30 : retour en arrière dans F4. Copie complète des réglages en mémoire.
 static func _state() -> Array:
-	return [cam, sail, wing, sail_pose, body, body_g, pose, kf, gear, w_cam, w_body, w_body_g, w_pose]
+	return [cam, sail, wing, sail_pose, body, body_g, pose, kf, gear, w_cam, w_body, w_body_g, w_pose, cam_mine]
 
 
 static func snapshot() -> Array:
@@ -1167,8 +1289,8 @@ static func export_text() -> String:
 	lines.append("")
 	_export_bank(lines, "WINDSURF", cam, body, body_g, pose)
 	lines.append("")
-	lines.append("[WINGFOIL : WING]  (wing_mode.gd, position de la wing et posture)")
-	for p in WING_PARAMS:
+	lines.append("[WINGFOIL : WING ET PLANCHE]  (wing_mode.gd, position de la wing, posture, planche)")
+	for p in WING_PARAMS + BOARD_PARAMS:
 		if p[0] == "__":
 			continue
 		var v: float = wing[p[0]]

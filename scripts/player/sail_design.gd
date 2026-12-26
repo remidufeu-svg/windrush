@@ -3,7 +3,7 @@ extends RefCounted
 ## dans CUSTOM). Un « design » est un Dictionary (voir DEFAULT) : motif, couleurs, monofilm,
 ## marquages, numéro de voile, couleur du fourreau, du wishbone et du mât.
 ## Le dessin est fait par shaders/sail_design.gdshaderinc ; ici : palette, motifs, lecture /
-## écriture dans Custom (section "sail"), tirage pour les IA et masque des textes.
+## écriture dans Custom (une section par voile, "sail_slalom", "sail_foil"...), tirage pour les IA et masque des textes.
 ## Pas de class_name : const SailDesign = preload("res://scripts/player/sail_design.gd").
 
 const G := preload("res://scripts/player/gear.gd")
@@ -28,6 +28,10 @@ const INKS := ["Auto", "Blanc", "Noir", "Accent"]
 const FINISHES := ["Mat", "Satiné", "Brillant"]
 ## Modèles de wishbone : aluminium, carbone, carbone PRO (bordure réglable en navigation).
 const BOOM_MODELS := ["ALU", "CARBONE", "PRO"]
+## Le wishbone est un objet à part de la voile (remi 25 déc.) : modèle équipé dans Settings.boom_model,
+## couleurs propres à chaque modèle dans Custom, section "boom_<id>".
+const BOOM_IDS := ["alu", "carbon", "pro"]     # même ordre que BOOM_MODELS
+const BOOM_KEYS := ["boom", "boom_grip", "boom_print"]
 const FINISH_ROUGH := [0.5, 0.32, 0.17]
 ## Codes pays du numéro de voile.
 const COUNTRIES := ["FRA", "ESP", "ITA", "POR", "GBR", "GER", "NED", "BEL", "SUI", "DEN", "SWE", "NOR",
@@ -83,21 +87,80 @@ static func palette_colors() -> Array[Color]:
 	return out
 
 
-## Design du joueur : DEFAULT complété par la sauvegarde (Custom, section "sail").
-static func player() -> Dictionary:
+## Chaque voile a son propre décor (remi 25 déc. : « quand je customise une voile ça change tout »).
+## model = modèle de SailRig.SAIL_MODELS, "" = voile équipée.
+static func section(model: String = "") -> String:
+	return "sail_" + (model if model != "" else str(UITheme.sget("sail_model", "slalom")))
+
+
+static var _split_done := false
+
+## Avant, un seul décor (section "sail") servait à toutes les voiles : il est recopié une fois dans
+## chaque voile possédée, pour garder les couleurs du joueur. L'ancienne section n'est pas effacée.
+static func _split_old_design() -> void:
+	if _split_done:
+		return
+	_split_done = true
+	var old := Custom.section("sail")
+	if old.is_empty() or bool(old.get("split", false)):
+		return
+	Custom.set_v("sail", "split", true)
+	old.erase("split")
+	# load et non preload : la boutique charge déjà ce script
+	var models: Array = load("res://scripts/core/shop.gd").owned_models("sail_model")
+	var worn := str(UITheme.sget("sail_model", "slalom"))
+	if not models.has(worn):
+		models.append(worn)
+	for m in models:
+		if Custom.section(section(str(m))).is_empty():
+			Custom.set_many(section(str(m)), old)
+
+
+## Design du joueur pour une voile : DEFAULT complété par la sauvegarde de cette voile, avec
+## son wishbone équipé.
+static func player(model: String = "") -> Dictionary:
+	_split_old_design()
 	var d := DEFAULT.duplicate()
-	var saved := Custom.section("sail")
+	var saved := Custom.section(section(model))
 	for k in saved:
 		if d.has(k):
 			d[k] = saved[k]
+	d.merge(boom(boom_id()), true)
 	return d
 
 
-static func save_player(d: Dictionary) -> void:
+## Wishbone équipé par le joueur.
+static func boom_id() -> String:
+	var ml := Engine.get_main_loop()
+	var st: Node = (ml as SceneTree).root.get_node_or_null("Settings") if ml is SceneTree else null
+	var id := str(st.get("boom_model")) if st != null else ""
+	return id if id in BOOM_IDS else str(BOOM_IDS[0])
+
+
+## Modèle et couleurs d'un wishbone du joueur (clés "boom_model" et BOOM_KEYS du design). Pas encore
+## personnalisé : les couleurs qu'il avait quand le wishbone faisait partie de la voile (section "sail").
+static func boom(id: String) -> Dictionary:
+	var out := {"boom_model": maxi(BOOM_IDS.find(id), 0)}
+	for k in BOOM_KEYS:
+		out[k] = Custom.get_v("boom_" + id, k, Custom.get_v("sail", k, DEFAULT[k]))
+	return out
+
+
+static func save_boom(id: String, d: Dictionary) -> void:
+	var out := {}
+	for k in BOOM_KEYS:
+		out[k] = d.get(k, DEFAULT[k])
+	Custom.set_many("boom_" + id, out)
+
+
+## Décor de la voile seule : le wishbone a sa propre sauvegarde (save_boom).
+static func save_player(d: Dictionary, model: String = "") -> void:
+	_split_old_design()
 	var out := {}
 	for k in DEFAULT:
-		out[k] = d.get(k, DEFAULT[k])
-	Custom.set_many("sail", out)
+		if k != "boom_model" and not BOOM_KEYS.has(k):
+			out[k] = d.get(k, DEFAULT[k])
+	Custom.set_many(section(model), out)
 
 
 ## Ajoute un preset par-dessus DEFAULT (les clés absentes reprennent l'origine).

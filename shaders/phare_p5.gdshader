@@ -18,6 +18,7 @@ uniform sampler2D p5_enduit_n : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D p5_taches : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float feu = 1.0;        // 0 = feu eteint
 uniform float feu_force = 2.4;  // emission de l'optique
+uniform float eclat = 0.0;      // 0..1 : un pinceau passe sur la camera (phares.gd)
 uniform float age = 1.0;        // 0 = neuf, 1 = patine marine
 
 varying vec3 wp;
@@ -49,6 +50,17 @@ vec4 blocks(vec2 uv, float rh, float len) {
 
 void fragment() {
 	int k = int(COLOR.a * 10.0);
+	// lanterne vitrée tout autour : la tôle verte côté terre est percée entre des montants (la porte de
+	// service reste pleine), sinon le feu ne se verrait ni du port ni de la grande plage
+	if (k == 4) {
+		vec3 lo = wp - NODE_POSITION_WORLD;
+		float lr = length(lo.xz);
+		float la = abs(atan(lo.x, lo.z));      // 0 = porte, côté terre ; pi = large
+		if (lo.y > 42.42 && lo.y < 43.98 && lr > 1.5 && lr < 1.8 && la > 0.3 && la < 1.86) {
+			float mt = abs(fract((la - 0.3) / 0.39) - 0.5);
+			if (mt < 0.44) { discard; }
+		}
+	}
 	vec3 tint = pow(COLOR.rgb, vec3(2.2));
 	float dist = length(CAMERA_POSITION_WORLD - wp);
 	float near = 1.0 - smoothstep(35.0, 130.0, dist);
@@ -176,16 +188,11 @@ void fragment() {
 		rough = 0.06;
 		spec = 0.75;
 	} else if (k == 7) {
-		// feu a occultations : 2 + 1 eclats noirs toutes les 12 s
-		float t = mod(TIME, 12.0);
-		float on = 1.0;
-		on *= 1.0 - smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(1.0, 1.15, t));
-		on *= 1.0 - smoothstep(3.0, 3.15, t) * (1.0 - smoothstep(4.0, 4.15, t));
-		on *= 1.0 - smoothstep(8.0, 8.15, t) * (1.0 - smoothstep(9.0, 9.15, t));
+		// optique tournante : lueur fixe, eclat donne par phares.gd
 		col = vec3(0.55, 0.62, 0.6);
 		float cr = abs(fract(UV.y / 0.115) - 0.5) * 2.0;      // couronnes de prismes
 		float fc = pow(max(dot(n, normalize(CAMERA_POSITION_WORLD - wp)), 0.0), 1.5);
-		emi = vec3(1.0, 0.86, 0.56) * (0.05 + on * feu) * feu_force * (0.12 + 0.88 * fc) * (0.25 + 0.75 * cr) * step(0.001, feu);
+		emi = vec3(1.0, 0.86, 0.56) * (0.15 + eclat * feu) * feu_force * (0.12 + 0.88 * fc) * (0.25 + 0.75 * cr) * step(0.001, feu);
 		rough = 0.08;
 		spec = 0.8;
 	}

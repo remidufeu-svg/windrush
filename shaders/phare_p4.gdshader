@@ -12,6 +12,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 uniform sampler2D tex_enduit : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 slate_col : source_color = vec3(0.25, 0.27, 0.30);
 uniform float lamp = 1.0;        // intensité du feu (monter la nuit)
+uniform float eclat = 0.0;       // 0..1 : un pinceau passe sur la caméra (phares.gd)
 uniform vec3 lamp_col : source_color = vec3(1.0, 0.86, 0.62);
 uniform float usure = 1.0;       // coulures, rouille, enduit écaillé
 
@@ -155,9 +156,7 @@ void fragment() {
 		col = mix(COLOR.rgb, vec3(0.75, 0.86, 0.80), 0.35 * fr);
 		rough = 0.08;
 		spec = 1.0;
-		float ph = mod(TIME, 6.0);
-		float fl = exp(-pow((ph - 1.0) * 5.0, 2.0)) + exp(-pow((ph - 2.2) * 5.0, 2.0));
-		em = lamp_col * lamp * (0.12 + 3.0 * fl) * (0.4 + 0.6 * clamp(dot(n, v), 0.0, 1.0));
+		em = lamp_col * lamp * (0.12 + 3.0 * eclat) * (0.4 + 0.6 * clamp(dot(n, v), 0.0, 1.0));
 	} else {
 		// zinc patiné, cuivre
 		float m1 = pz_fbm(uv * 2.0);

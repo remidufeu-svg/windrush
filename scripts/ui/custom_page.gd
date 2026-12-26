@@ -1,7 +1,7 @@
 extends Control
-## Page CUSTOM de l'accueil (menu.gd, Page.CUSTOM) : personnalisation du joueur.
-## Onglets VOILE (motif, couleurs, gréement, détails, numéro) et RIDER (scripts/ui/custom_rider.gd,
-## ajouté seulement s'il existe). Chaque choix est sauvé tout de suite (Custom, section "sail") ;
+## Personnalisation d'un seul objet, ou du rider (menu.gd, Page.CUSTOM) : ouverte depuis l'atelier de CUSTOM
+## (rack_workshop.gd) par set_space. Espaces VOILE (motif, couleurs, gréement, détails, numéro) et RIDER (scripts/ui/custom_rider.gd,
+## ajouté seulement s'il existe). Chaque choix est sauvé tout de suite (Custom, une section par voile) ;
 ## le gréement du joueur et l'aperçu 3D à droite suivent en direct.
 ## Pas de class_name : const CustomPage = preload("res://scripts/ui/custom_page.gd").
 
@@ -11,24 +11,32 @@ const SailDesign := preload("res://scripts/player/sail_design.gd")
 const Custom := preload("res://scripts/core/custom.gd")
 const SH_THUMB := preload("res://shaders/sail_thumb.gdshader")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const RIDER_PATH := "res://scripts/ui/custom_rider.gd"
 const BOARD_PATH := "res://scripts/ui/custom_board.gd"   # onglet PLANCHE (fil planche de vague)
 const FOIL_PATH := "res://scripts/ui/custom_foil.gd"
+const DECK_PATH := "res://scripts/ui/custom_deck.gd"     # onglet PLANCHE (slalom et freeride)
+## Espaces des planches de slalom et freeride : id -> modèle. Un seul onglet (6) pour les trois.
+const DECK_TABS := {6: "slalom", 7: "rocket", 8: "bernard"}
+const BOOM_PATH := "res://scripts/ui/custom_boom.gd"     # onglet WISHBONE (objet à part de la voile)
+## Espaces des wishbones : id -> modèle. Un seul onglet (9) pour les trois.
+const BOOM_TABS := {9: "alu", 10: "carbon", 11: "pro"}
+## Espaces des planches de foil : id -> section de FoilDesign. Un seul onglet (2) pour les deux.
+const FOIL_TABS := {2: "foil", 12: "wingfoil"}
 const SHOP_PATH := "res://scripts/ui/custom_shop.gd"     # onglet BOUTIQUE (niveau, FINS, achats) # BOUTIQUE
 const Shop := preload("res://scripts/core/shop.gd")
 const WING_PATH := "res://scripts/ui/custom_wing.gd"     # onglet WING (wing SHOTSAIL du mode WINGFOIL)
 
 var _s := 1.0
 var _d: Dictionary = {}
+var _model := "slalom"     # voile en cours de personnalisation : celle qui est équipée
 var _tab := 0            # 0 voile, 1 rider, 2 foil, 3 wave
 var _tab_ids: Array[int] = []
 var _foil: Control
 var _foil_prev: Control
 var _sub := 0            # voile : 0 couleurs, 1 gréement, 2 détails
-var _tab_btns: Array[Button] = []
-var _tabs_box: Control     # rangée d'onglets (cachée dans l'espace de personnalisation)
 var _title_lbl: Label
-var _space := -1           # >= 0 : espace de personnalisation d'un objet de MY RACK (un seul onglet, sans barre)
+var _space := 0            # espace ouvert (voir set_space)
 var _sub_btns: Array[Button] = []
 var _mode_btns: Array[Button] = []
 var _sail_subs: Control
@@ -45,6 +53,8 @@ var _sub_boxes: Array[Control] = []
 var _rider: Control
 var _rider_prev: Control   # aperçu 3D du perso (onglet RIDER)
 var _board: Control   # onglet WAVE (fil planche de vague)
+var _boom: Control    # onglet WISHBONE
+var _deck: Control    # onglet PLANCHE (slalom, starships, bernard)
 var _wing: Control
 var _shop: Control
 var _wing_prev: Control
@@ -62,12 +72,15 @@ func build(s: float) -> void:
 	for c in get_children():
 		c.queue_free()
 	_s = s
-	_d = SailDesign.player()
-	_tab_btns.clear()
+	_load_sail()
 	_tab_ids.clear()
 	_foil = null
 	_foil_prev = null
+	_rider = null
 	_rider_prev = null
+	_board = null
+	_deck = null
+	_boom = null
 	_wing = null
 	_wing_prev = null
 	_shop = null
@@ -96,22 +109,20 @@ func build(s: float) -> void:
 	var col := VBoxContainer.new()
 	col.anchor_top = 0.0
 	col.anchor_bottom = 1.0
-	col.offset_left = _p(90)
-	col.offset_right = _p(90) + _p(660)
-	col.offset_top = _p(56)
+	col.offset_left = _p(110)
+	col.offset_right = _p(110) + _p(660)
+	col.offset_top = _p(BackArrow.CONTENT_Y)
 	col.offset_bottom = -_p(48)
 	col.add_theme_constant_override("separation", roundi(_p(18)))
 	add_child(col)
 	_title_lbl = _label("CUSTOM", "HeaderLabel")
-	col.add_child(_title_lbl)
+	BackArrow.place_title(_title_lbl, _s)
+	add_child(_title_lbl)
+	BackArrow.attach(self, _s, func() -> void: back.emit())
 	if not _adv_loaded:
 		_adv_loaded = true
 		advanced = bool(Custom.get_v("ui", "advanced", false))
 	_mode_btns.clear()
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", roundi(_p(18)))
-	col.add_child(tabs)
-	_tabs_box = tabs
 	var modes := HBoxContainer.new()
 	modes.add_theme_constant_override("separation", roundi(_p(16)))
 	for i in 2:
@@ -119,25 +130,23 @@ func build(s: float) -> void:
 		_mode_btns.append(_toggle(modes, ["Basique", "Avancé"][i], func() -> void: _set_advanced(on)))
 	var shop_ok := false   # la boutique est la page SURF SHOP (surf_shop.gd)
 	if shop_ok:
-		_tab_btns.append(_toggle(tabs, "Boutique", func() -> void: _set_tab(5), "BigButton"))
 		_tab_ids.append(5)
-	_tab_btns.append(_toggle(tabs, "Voile", func() -> void: _set_tab(0), "BigButton"))
 	_tab_ids.append(0)
 	var rider_ok := ResourceLoader.exists(RIDER_PATH)
 	if rider_ok:
-		_tab_btns.append(_toggle(tabs, "Rider", func() -> void: _set_tab(1), "BigButton"))
 		_tab_ids.append(1)
 	var foil_ok := ResourceLoader.exists(FOIL_PATH)
 	if foil_ok:
-		_tab_btns.append(_toggle(tabs, "Foil", func() -> void: _set_tab(2), "BigButton"))
 		_tab_ids.append(2)
 	var board_ok := ResourceLoader.exists(BOARD_PATH)
 	if board_ok:
-		_tab_btns.append(_toggle(tabs, "Wave", func() -> void: _set_tab(3), "BigButton"))
 		_tab_ids.append(3)
+	var deck_ok := ResourceLoader.exists(DECK_PATH)
+	if deck_ok:
+		_tab_ids.append(6)
+	_tab_ids.append(9)
 	var wing_ok := ResourceLoader.exists(WING_PATH)
 	if wing_ok:
-		_tab_btns.append(_toggle(tabs, "Wing", func() -> void: _set_tab(4), "BigButton"))
 		_tab_ids.append(4)
 
 	# --- VOILE ---
@@ -185,74 +194,8 @@ func build(s: float) -> void:
 		_set_all(r))
 	_small(pr, "Réinitialiser", func() -> void: _set_all(SailDesign.DEFAULT.duplicate(true)))
 
-	# --- RIDER (fil personnage) ---
-	if rider_ok:
-		var scr: Script = load(RIDER_PATH)
-		if scr != null:
-			_rider = scr.new() as Control
-		if _rider != null:
-			_rider.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			if _rider.has_method("build"):
-				_rider.call("build", s)
-			col.add_child(_rider)
-			_rider_prev = null
-			if _rider.has_method("make_preview"):
-				_rider_prev = _rider.call("make_preview") as Control
-			if _rider_prev != null:
-				_rider_prev.anchor_left = 0.46
-				_rider_prev.anchor_right = 1.0
-				_rider_prev.anchor_top = 0.0
-				_rider_prev.anchor_bottom = 1.0
-				add_child(_rider_prev)
-				move_child(_rider_prev, 0)
-
-	# --- FOIL (planches foil, wingfoil et foils) ---
-	if foil_ok:
-		var fscr: Script = load(FOIL_PATH)
-		if fscr != null:
-			_foil = fscr.new() as Control
-		if _foil != null:
-			_foil.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			_foil.call("build", s)
-			col.add_child(_foil)
-			_foil_prev = _foil.call("make_preview") as Control
-			if _foil_prev != null:
-				_foil_prev.anchor_left = 0.46
-				_foil_prev.anchor_right = 1.0
-				_foil_prev.anchor_top = 0.0
-				_foil_prev.anchor_bottom = 1.0
-				add_child(_foil_prev)
-				move_child(_foil_prev, 0)
-
-	# --- PLANCHE (planche de vague TRIOTONE, couleurs et straps) ---
-	_board = null
-	if board_ok:
-		var bscr: Script = load(BOARD_PATH)
-		if bscr != null:
-			_board = bscr.new() as Control
-		if _board != null:
-			_board.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			col.add_child(_board)
-			if _board.has_method("build"):
-				_board.call("build", s)
-
-	# --- WING (wing SHOTSAIL du mode WINGFOIL) ---
-	if wing_ok:
-		var wscr: Script = load(WING_PATH)
-		if wscr != null:
-			_wing = wscr.new() as Control
-		if _wing != null:
-			_wing.size_flags_vertical = Control.SIZE_EXPAND_FILL
-			_wing.call("build", s)
-			col.add_child(_wing)
-			_wing_prev = _wing.call("make_preview") as Control
-			if _wing_prev != null:
-				_wing_prev.anchor_left = 0.40
-				_wing_prev.anchor_right = 1.0
-				_wing_prev.anchor_top = 0.0
-				_wing_prev.anchor_bottom = 1.0
-				add_child(_wing_prev)
-				move_child(_wing_prev, 0)
+	# rider, foil, planches, wishbone et wing se construisent à leur première ouverture : _need_tab
+	_col = col
 
 	# --- BOUTIQUE (niveau du rider, FINS, achats) ---
 	if shop_ok:
@@ -264,24 +207,78 @@ func build(s: float) -> void:
 			_shop.call("build", s)
 			col.add_child(_shop)
 
-	# bascule BASIQUE / AVANCÉ sous les onglets, pour tous
+	# bascule BASIQUE / AVANCÉ en haut, pour tous
 	col.add_child(modes)
-	col.move_child(modes, tabs.get_index() + 1)
+	col.move_child(modes, 0)
 
-	var back_btn := Button.new()
-	back_btn.text = "Retour"
-	back_btn.theme_type_variation = "BigButton"
-	back_btn.custom_minimum_size = Vector2(_p(220), _p(50))
-	back_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	back_btn.pressed.connect(func() -> void: back.emit())
-	col.add_child(back_btn)
-
-	_set_tab(_tab if _tab_ids.has(_tab) else 0)
 	_set_sub(_sub)
 	_sync()
 	set_space(_space, _space_title)
 	SetupPanel.upper_buttons(self)
 	_apply_advanced()
+
+
+var _col: VBoxContainer
+
+## Construit un onglet et son aperçu 3D la première fois qu'on le montre : la page s'ouvre sur un seul aperçu
+## au lieu de sept.
+func _need_tab(i: int) -> void:
+	match i:
+		1:
+			if _rider == null:
+				_rider = _make_tab(RIDER_PATH)
+				_rider_prev = _make_preview(_rider, 0.46)
+		2:
+			if _foil == null:
+				_foil = _make_tab(FOIL_PATH)
+				_foil_prev = _make_preview(_foil, 0.46)
+				_foil.call("set_space", str(FOIL_TABS.get(_space, "foil")))
+		3:
+			if _board == null:
+				_board = _make_tab(BOARD_PATH)
+		4:
+			if _wing == null:
+				_wing = _make_tab(WING_PATH)
+				_wing_prev = _make_preview(_wing, 0.40)
+		6:
+			if _deck == null:
+				_deck = _make_tab(DECK_PATH)
+				_deck.call("set_space", str(DECK_TABS.get(_space, "")))
+		9:
+			if _boom == null:
+				_boom = _make_tab(BOOM_PATH)
+				_boom.call("set_space", str(BOOM_TABS.get(_space, "")))
+
+
+func _make_tab(path: String) -> Control:
+	var t := (load(path) as Script).new() as Control
+	t.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# le RIDER se dessine en entrant dans l'arbre et a besoin de l'échelle avant ; les planches posent leur
+	# aperçu sur la page et doivent y être avant build
+	var first := path not in [BOARD_PATH, DECK_PATH, BOOM_PATH]
+	if first:
+		t.call("build", _s)
+	_col.add_child(t)
+	if not first:
+		t.call("build", _s)
+	SetupPanel.upper_buttons(t)
+	_walk_adv(t)
+	if t.has_method("set_advanced"):
+		t.call("set_advanced", advanced)
+	# caché d'abord : l'aperçu des planches s'allume quand l'onglet devient visible (_set_tab)
+	t.visible = false
+	return t
+
+
+func _make_preview(tab: Control, left: float) -> Control:
+	var pv := tab.call("make_preview") as Control
+	pv.anchor_left = left
+	pv.anchor_right = 1.0
+	pv.anchor_top = 0.0
+	pv.anchor_bottom = 1.0
+	add_child(pv)
+	move_child(pv, 0)
+	return pv
 
 
 ## Marque un élément comme AVANCÉ : visible seulement en mode avancé. Pour les onglets :
@@ -304,7 +301,7 @@ func _apply_advanced() -> void:
 	_walk_adv(self)
 	if not advanced:
 		_set_sub(0)
-	for t in [_rider, _foil, _board, _wing]:
+	for t in [_rider, _foil, _board, _deck, _wing]:
 		if t != null and is_instance_valid(t) and t.has_method("set_advanced"):
 			t.call("set_advanced", advanced)
 
@@ -316,36 +313,56 @@ func _walk_adv(n: Node) -> void:
 		_walk_adv(c)
 
 
-## Espace de personnalisation (remi 19 déc.) : depuis un objet de MY RACK (bouton CUSTOMISER), la page
-## n'est plus une barre d'onglets mais l'espace d'un seul objet. tab = id d'onglet (0 voile, 2 foil,
-## 3 planche de vague, 4 wing), -1 = page CUSTOM complète de l'accueil (tous les onglets).
+## Espace d'un seul objet de l'atelier (bouton CUSTOMISER) ou du rider. tab : 0 voile, 1 rider, 2 et 12 planches
+## de FOIL_TABS, 3 planche de vague, 4 wing, 6 à 8 planches de DECK_TABS, 9 à 11 wishbones de BOOM_TABS.
 var _space_title := ""
 
 func set_space(tab: int, title: String = "") -> void:
 	_space = tab
 	_space_title = title
-	if _tabs_box == null:
+	if _title_lbl == null:
 		return
-	_tabs_box.visible = tab < 0
-	_title_lbl.text = "CUSTOM" if tab < 0 else tr("CUSTOMISER") + "  ·  " + title
-	if tab >= 0 and _tab_ids.has(tab):
+	_title_lbl.text = "CUSTOM" + ("  ·  " + title if title != "" else "")
+	if FOIL_TABS.has(tab):
+		if _foil != null:
+			_foil.call("set_space", FOIL_TABS[tab])
+		tab = 2
+	if _deck != null:
+		_deck.call("set_space", str(DECK_TABS.get(tab, "")))
+	if DECK_TABS.has(tab):
+		tab = 6
+	if _boom != null:
+		_boom.call("set_space", str(BOOM_TABS.get(tab, "")))
+	if BOOM_TABS.has(tab):
+		tab = 9
+	if _tab_ids.has(tab):
 		_set_tab(tab)
 
 
 ## Rafraîchit depuis la sauvegarde (à l'ouverture de la page).
 func refresh() -> void:
-	_d = SailDesign.player()
+	_load_sail()
 	_sync()
+	_preview.call("show_sail")
 	if _rider != null and _rider.has_method("refresh"):
 		_rider.call("refresh")
 	if _foil != null and _foil.has_method("refresh"):
 		_foil.call("refresh")
 	if _board != null and _board.has_method("refresh"):
 		_board.call("refresh")
+	if _deck != null:
+		_deck.call("refresh")
+	if _boom != null:
+		_boom.call("refresh")
 	if _wing != null:
 		_wing.call("refresh")
 	if _shop != null:
 		_shop.call("refresh")
+
+
+func _load_sail() -> void:
+	_model = str(UITheme.sget("sail_model", "slalom"))
+	_d = SailDesign.player(_model)
 
 
 func _p(v: float) -> float:
@@ -383,10 +400,6 @@ func _make_colors() -> Control:
 func _make_rig() -> Control:
 	var v := _vbox()
 	_swatch_row(v, "FOURREAU", "sleeve", false)
-	_seg_row(v, "MODÈLE DE WISHBONE", "boom_model", SailDesign.BOOM_MODELS)
-	_swatch_row(v, "WISHBONE", "boom", true)
-	_swatch_row(v, "POIGNÉES DU WISHBONE", "boom_grip", false)
-	_swatch_row(v, "MARQUAGES DU WISHBONE", "boom_print", false)
 	_swatch_row(v, "MÂT", "mast", true)
 	return v
 
@@ -463,9 +476,8 @@ func _seg_row(v: VBoxContainer, title: String, key: String, values: Array) -> vo
 # --- État ---------------------------------------------------------------------------
 
 func _set_tab(i: int) -> void:
+	_need_tab(i)
 	_tab = i
-	for k in _tab_btns.size():
-		_tab_btns[k].set_pressed_no_signal(_tab_ids[k] == i)
 	_sail_root.visible = i == 0
 	_preview.visible = i == 0 or i == 5
 	if _shop != null:
@@ -482,6 +494,10 @@ func _set_tab(i: int) -> void:
 		_foil_prev.visible = i == 2
 	if _board != null:
 		_board.visible = i == 3
+	if _deck != null:
+		_deck.visible = i == 6
+	if _boom != null:
+		_boom.visible = i == 9
 	if _wing != null:
 		_wing.visible = i == 4
 	if _wing_prev != null:
@@ -499,15 +515,15 @@ func _set_sub(i: int) -> void:
 
 func _set_key(key: String, val: Variant) -> void:
 	_d[key] = val
-	SailDesign.save_player(_d)
+	SailDesign.save_player(_d, _model)
 	_sync()
 
 
 func _set_all(d: Dictionary) -> void:
 	for k in d:
-		if k != "name" and k != "boom_model":
+		if k != "name" and k != "boom_model" and not SailDesign.BOOM_KEYS.has(k):
 			_d[k] = d[k]
-	SailDesign.save_player(_d)
+	SailDesign.save_player(_d, _model)
 	_sync()
 
 
@@ -528,7 +544,7 @@ func _on_number(t: String) -> void:
 	if digits == "":
 		return
 	_d["number"] = int(digits)
-	SailDesign.save_player(_d)
+	SailDesign.save_player(_d, _model)
 
 
 func _sync() -> void:
@@ -780,6 +796,7 @@ class _Preview extends SubViewportContainer:
 	var _vp: SubViewport
 	var _rig: SailRig
 	var _pivot: Node3D
+	var _cam: Camera3D
 	var _yaw := -0.5
 	var _drag := false
 	var _idle := 0.0
@@ -821,6 +838,16 @@ class _Preview extends SubViewportContainer:
 		_vp.add_child(_pivot)
 		_rig = SailRig.new()
 		_pivot.add_child(_rig)
+		_cam = Camera3D.new()
+		_cam.fov = 34.0
+		_vp.add_child(_cam)
+		_cam.current = true
+		show_sail()
+
+	## Monte la voile équipée et cadre dessus (à l'ouverture de la page : elle a pu changer).
+	func show_sail() -> void:
+		if _rig == null:
+			return
 		var area := float(UITheme.sget("sail_m2", 7.8))
 		_rig.configure(area, float(UITheme.sget("outhaul", 0.5)), str(UITheme.sget("sail_model", "slalom")), float(UITheme.sget("boom_h", 0.5)))
 		_rig.rotation_degrees = Vector3(0, -90, 0)
@@ -832,12 +859,7 @@ class _Preview extends SubViewportContainer:
 		var hgt := maxf(bb.size.y, 3.0)
 		var cy := bb.get_center().y if bb.size.y > 0.5 else 2.4
 		var dist := (hgt / 0.74) * 0.5 / tan(deg_to_rad(34.0 * 0.5))
-		var cam := Camera3D.new()
-		cam.fov = 34.0
-		cam.position = Vector3(-0.1, cy, dist)
-		_vp.add_child(cam)
-		cam.look_at_from_position(cam.position, Vector3(-0.1, cy, 0))
-		cam.current = true
+		_cam.look_at_from_position(Vector3(-0.1, cy, dist), Vector3(-0.1, cy, 0))
 
 	func _bounds(n: Node3D, xf: Transform3D) -> AABB:
 		var t := xf * n.transform

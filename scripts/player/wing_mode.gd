@@ -4,42 +4,34 @@ extends RefCounted
 ## (Windsurfer.tick lui passe la main) et tient à jour les champs lus par le HUD, la caméra,
 ## le son et les IA (pos, yaw, vh, vf, state, twa, awa, side, power, sheet...).
 ##
-## Physique (ordres de grandeur réels) :
-## - wing : portance 0,5·ρ·va²·A·CL, CL jusqu'à ~1,2, tirée un peu vers le haut (la wing est
-##   tenue en l'air) : la composante verticale allège la planche ;
-## - sur la coque la planche ne plane pas comme un windsurf : elle pousse de l'eau (traînée
-##   forte, succion) jusqu'au décollage, qui demande de border et de pomper ;
-## - en vol : le foil porte (0,5·ρ_eau·v²·S·CL), le rider règle la hauteur tout seul tant
-##   qu'il peut ; trop de puissance (surbordé) = la planche monte et le foil sort de l'eau ;
+## Pilotage (remi 25 déc. : « la même logique que le windfoil ») : barre, écoute, pompage, vol,
+## Espace, jibe et virement passent par les fonctions du Windsurfer ; ne restent ici que ce qui est
+## propre à la wing :
+## - la wing tire aussi vers le haut (elle est tenue en l'air) : elle allège la planche ;
 ## - contre-gîte : plus la wing tire, plus la planche penche au vent ;
-## - jibe en vol (dur) : la wing passe en drapeau (tenue par la poignée avant), on change de
-##   main au vent arrière, la vitesse baisse dans la courbe ; virement en vol (très dur) :
-##   changement de pieds et de main dans une fenêtre étroite face au vent.
+## - remontée sur la planche après une chute, figures (touche Figure) et rotations en l'air.
 
 const WingRig := preload("res://scripts/player/wing_rig.gd")
 const Tuning := preload("res://scripts/core/tuning.gd")
 
-const RHO := 1.225
 const RHO_W := 1025.0
 const G := 9.81
 const GEAR_KG := 13.0            # planche + foil + wing
-const FOIL_CL_MAX := 0.55        # foil cabré à fond (stab et fuselage compris) : vol mini ~9 nds
-const FOIL_CL_MIN := 0.05        # le rider ne peut plus piquer plus : au-delà la planche monte
-const RIDE_H := 0.42             # hauteur de vol visée (dessous de la planche au-dessus de l'eau)
 const FLOAT_H := -0.07           # planche posée : dessous sous la surface
 const BREACH_D := 0.06           # profondeur mini de l'aile du foil avant ventilation
-const HOLD_K := 1.0              # force tenable à bout de bras (fois le poids)
-const OVER_TIME := 1.4           # s de surpuissance avant d'être arraché
+const WING_POW := 1.0            # rendement de la wing par rapport à une voile de même surface
+const WING_UP := 0.36            # inclinaison de la traction vers le haut (rad)
+const RIDER_CDA := 0.4            # traînée du corps dans le vent (m²)
+const FIG_WET := 0.35             # s sur la coque avant de rater une figure (une crête effleurée passe)
+const BOTTOM_V := 7.0            # m/s : au-delà, toucher le fond en vol fait chuter
 const FRONT_Z := 0.34            # pied avant (repère planche)
 const BACK_Z := 0.86             # pied arrière
-const JIBE_W := 1.05             # rotation du jibe en vol (rad/s)
-const TACK_W := 1.25             # rotation du virement en vol (rad/s)
-const JIBE_WIN := [-0.26, 0.44]  # fenêtre du changement de main (rad après le vent arrière)
-const TACK_WIN := 0.19           # fenêtre du changement de pieds (|twa| < ~11°)
 const JUMP_SWEET := 0.84         # jauge d'appel : zone parfaite
 const WFH := Vector3(0.3, 1.62, 0.1)   # main avant en navigation (repère planche, x sous le vent)
 const AIR_PIVOT := Vector3(0.0, 1.15, 0.6)   # centre des rotations en l'air (repère planche)
-const LAND_TOL := 0.62           # écart toléré à la réception (rad) sur chaque rotation
+const TIP_D := 0.12              # profondeur gardée au-dessus de la pointe d'aile la plus haute, en vol
+const HULL_CLEAR := 0.15         # garde mini sous le rail quand la planche est gîtée à fond
+const LAND_TOL := 1.0            # écart toléré à la réception (rad) sur chaque rotation, comme en windfoil
 const FIG_ACTION := "figure"     # touche Figure (G, LB) : figures de l'étape 3
 const FIG_WIN := Vector2(0.72, 0.93)   # 2e appui dans cette zone = figure propre
 ## Figures au sol / en vol (étape 3) : nom, points, durée (s), vitesse mini (nds, 0 = sur la coque),
@@ -74,30 +66,21 @@ var mass := 88.0
 var h := FLOAT_H                 # hauteur du dessous de la planche au-dessus de l'eau
 var hv := 0.0
 var fly := false
-var cl_f := 0.6
 var flag := 1.0                  # wing en drapeau (tenue par la poignée avant) 0..1
-var pwr := 0.0                   # traction / force tenable
-var lift_k := 0.0                # (portance foil + wing) / poids : approche du décollage
-var over_t := 0.0
-var breach_t := 0.0              # s passees avec l'aile du foil a la surface (ventilation)
-var pump_t := 0.0                # coup de pompe en cours (s restantes)
-var pump_cd := 0.0
+var pwr := 0.0                   # traction / poids
 var pump_a := 0.0                # animation du pompage 0..1
+var _rs := 0.0                   # surface de la mer lissée (hauteur de vol)
 var rise := 0.0                  # remontée sur la planche après une chute (0..1)
 var drop_msg_cd := 0.0
 var _wb := Basis.IDENTITY        # orientation lissée de la wing (repère planche)
 var _fh := Vector3.ZERO          # mains lissées
 var _bh := Vector3.ZERO
 var _init_vis := false
+var _pl_side := 0.0              # planche réglée en F4 : bord lissé (-1..1) et part appliquée (0..1)
+var _pl_k := 0.0
 var _snap := false   # mode réglage en pause : visuels recalés d'un coup, sans sillage ni embruns
 var _pitch_v := 0.0
-
-# manœuvres
-var man := ""                    # "", "jibe", "tack"
-var man_fly := false             # manœuvre commencée en vol
-var man_done := false            # changement de main / de pieds fait
-var man_t := 0.0
-var _man_side := 1.0
+var _sink := 0.0                 # planche descendue (m) pour garder l'aile du foil sous l'eau
 
 # sauts (étape 2)
 var charge := 0.0
@@ -124,6 +107,7 @@ var _fig_side0 := 1.0
 var _fig_fail_cd := 0.0
 var _fig_wb0 := Basis.IDENTITY   # wing au début de la figure (repère planche)
 var _fig_last := ""
+var _fig_wet := 0.0              # s passées sur la coque pendant la figure
 var _fig_chain := 0.0
 var _fig_counts := {}
 var toe := false                 # navigation toeside (face tournée)
@@ -193,8 +177,6 @@ func ai_visuals(dt: float, yr: float) -> void:
 	w.yaw_rate = yr
 	fly = w.foil_fly > 0.5
 	pwr = 0.35 + 0.4 * w.foil_fly
-	man = ""
-	man_t = 0.0
 	rise = 1.0
 	h = w.pos.y - w.water_h
 	_visuals(dt)
@@ -212,6 +194,16 @@ func on_gear() -> void:
 	mass = w._rider_kg() + GEAR_KG
 	w.mass = mass
 	w.area = m2
+	# le foil et la wing passent par la physique du windfoil : ses réglages, sans ceux de la voile
+	w.foil_cm2 = foil_cm2
+	w.foil_s = foil_s
+	# aile à 12 cm sous le bout du mât : elle ventile à BREACH_D de la surface
+	w.foil_mast = Gear.WFOIL_MAST - 0.12 - BREACH_D + 0.01
+	w.bh = 0.5
+	w.sail_pow = WING_POW
+	w.sail_pump = 1.0
+	w.sail_stab = 0.0
+	w.sail_weight = 1.0
 	if w.rig != null:
 		w.rig.visible = false
 	build_wing()
@@ -246,10 +238,6 @@ func respawn() -> void:
 	hv = 0.0
 	fly = false
 	flag = 0.6
-	over_t = 0.0
-	breach_t = 0.0
-	pump_t = 0.0
-	man = ""
 	rise = 1.0
 	charge = 0.0
 	fig = ""
@@ -263,23 +251,48 @@ func respawn() -> void:
 	w.vh = Vector3(-sin(w.yaw), 0.0, -cos(w.yaw)) * 1.5
 	w.vf = 1.5
 	w.foil_fly = 0.0
+	w._last_ws = main.waves.sample(w.pos.x, w.pos.z, main.time_s)
+	w.water_h = w._last_ws.x
 	w.pos.y = w.water_h + h
+	w.vy = 0.0
+	w.hooked = false
+	_rs = w.water_h
 	_init_vis = false
 
 # ---------------------------------------------------------------------------
 
 func tick(dt: float) -> void:
-	var n := 1 if dt <= 1.0 / 55.0 else 2
+	var n := clampi(ceili(dt / 0.0185), 1, 3)   # même pas de calcul que le windfoil
 	for i in n:
 		_step(dt / n)
 	w._fall_vib_tick(dt)
 	_visuals(dt)
 
+## Planche réglée en F4 (onglet PLANCHE), dans le repère du rider : décalage puis rotation autour
+## du pont, au-dessus du mât (l'aile du foil garde sa profondeur à très peu près). Visuel seulement :
+## la physique (hauteur de vol, foil) ne la connaît pas. Effacée en douceur en chute et à l'eau.
+var _pl_off := Vector3.ZERO      # décalage seul : retiré du bassin, qui sinon suivrait les pieds
+func _board_offset(dt: float, tw: Dictionary, body_k: float) -> Transform3D:
+	var down := w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER
+	var k_t := 0.0 if down else 1.0
+	if not _init_vis:
+		_pl_side = w.side
+		_pl_k = k_t
+	else:
+		_pl_side = lerpf(_pl_side, w.side, 1.0 - exp(-6.0 * dt))
+		_pl_k = lerpf(_pl_k, k_t, 1.0 - exp(-6.0 * dt))
+	_pl_off = Vector3(_pl_side * float(tw["p_out"]), float(tw["p_up"]), -float(tw["p_fwd"])) * _pl_k
+	var roll := deg_to_rad(float(tw["p_roll"]) + float(tw["p_roll_speed"]) * body_k) * _pl_k
+	var pit := deg_to_rad(float(tw["p_pitch"]) + float(tw["p_pitch_speed"]) * body_k) * _pl_k
+	var yw := deg_to_rad(float(tw["p_yaw"])) * _pl_k
+	var b := Basis(Vector3.UP, -_pl_side * yw) * Basis(Vector3.RIGHT, pit) * Basis(Vector3.BACK, -_pl_side * roll)
+	var piv := Vector3(0.0, Gear.deck_y(0.0, Gear.WFOIL_Z), Gear.WFOIL_Z)
+	return Transform3D(b, _pl_off + piv - b * piv)
+
 func _step(dt: float) -> void:
 	var t: float = main.time_s
-	var yaw := w.yaw
-	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
-	var right := Vector3(cos(yaw), 0, -sin(yaw))
+	var fwd := Vector3(-sin(w.yaw), 0, -cos(w.yaw))
+	var right := Vector3(cos(w.yaw), 0, -sin(w.yaw))
 	var wv: Vector2 = main.wind.at(w.pos.x, w.pos.z)
 	w.true_wind = Vector3(wv.x, 0, wv.y)
 	w.gust = w.true_wind.length() / maxf(Settings.wind_ms(), 0.1)
@@ -290,9 +303,6 @@ func _step(dt: float) -> void:
 	w.twa = atan2(from_t.dot(right), from_t.dot(fwd))
 	var from_a := -w.app_wind / va if va > 0.01 else from_t
 	w.awa = atan2(from_a.dot(right), from_a.dot(fwd))
-	var ws: Vector4 = main.waves.sample(w.pos.x, w.pos.z, t)
-	w._last_ws = ws
-	w.water_h = ws.x
 	w.energy.tick(dt)
 	w.points_pop = 0
 	w.fins_pop = 0
@@ -301,200 +311,104 @@ func _step(dt: float) -> void:
 		if w.combo_t <= 0.0:
 			w.combo = 1
 	drop_msg_cd -= dt
+	pump_a = maxf(pump_a - dt * 2.6, 0.0)
+	w.flip_anim = maxf(w.flip_anim - dt * w._flip_rate, 0.0)
 
 	var st := w.state
 	var riding := st == Windsurfer.S.SAILING or st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK
 	# --- commandes -----------------------------------------------------------
-	var steer_in := w._in_str("abattre") - w._in_str("lofer") + (w._in_str("gauche") - w._in_str("droite")) * w.side
-	steer_in = clampf(steer_in, -1.0, 1.0)
-	w.steer = move_toward(w.steer, steer_in, dt * (3.0 if absf(steer_in) > absf(w.steer) else 4.5))
+	w._steer_step(dt)
 	var sheet_in := w._in_str("border") - w._in_str("deborder")
-	if riding:
-		if man == "" or man_done:
-			w.sheet = clampf(w.sheet + sheet_in * 0.7 * dt, 0.0, 1.0)
-			if man != "" and sheet_in == 0.0:
-				w.sheet = move_toward(w.sheet, 0.65, dt * 0.8)   # sortie : on reborde
-		else:
-			w.sheet = move_toward(w.sheet, 0.0, dt * 1.6)        # entrée : wing en drapeau
-		# réflexe : arraché, le rider lâche un peu de toile (sauf s'il borde exprès)
-		if pwr > 1.0 and sheet_in <= 0.0:
-			w.sheet = maxf(w.sheet - (pwr - 1.0) * 1.5 * dt, 0.0)
+	if st == Windsurfer.S.SAILING or st == Windsurfer.S.JIBE:
+		_sheet_step(sheet_in, dt)
 
-	# --- pompage ---------------------------------------------------------------
-	pump_cd -= dt
-	pump_t = maxf(pump_t - dt, 0.0)
-	pump_a = maxf(pump_a - dt * 2.6, 0.0)
-	if riding and man == "" and w._in_tap("pomper") and pump_cd <= 0.0:
-		# à bout de souffle : on pompe encore, mais mollement (sinon impossible de redécoller)
-		var pk: float = maxf(w.energy.pump_k(), 0.35) if not w.energy.exhausted else 0.35
-		pump_cd = 0.42
-		pump_t = 0.35
-		pump_a = 1.0
-		if not w.energy.exhausted:
-			w.energy.pumped()
-		# coup de wing + appui sur le foil : relance (plus efficace wing bordée)
-		w.vf += (0.42 if not fly else 0.28) * pk * lerpf(0.4, 1.0, smoothstep(0.2, 0.7, w.sheet))
-		w.sound.emit("pump")
-
-	# --- wing --------------------------------------------------------------------
-	var fl := 0.0   # portance de la wing (N)
-	var f_h := Vector3.ZERO
-	var f_v := 0.0
-	var luff := smoothstep(0.08, 0.2, w.sheet)
+	# --- wing : même loi d'écoute qu'une voile, tirée un peu vers le haut ---------
+	w.sail_force = Vector3.ZERO
+	w.flutter = 0.0
+	if (st == Windsurfer.S.SAILING or st == Windsurfer.S.JIBE) and va > 0.3:
+		w.sail_force = w._sail(w.app_wind, va, right)
+	elif st == Windsurfer.S.TACK:
+		w.flutter = 0.8
 	if fig != "" and fig != "feet":
 		# wing en drapeau, passée, lâchée ou à contre : elle ne tire plus qu'au début et à la fin
-		luff *= 1.0 - smoothstep(0.0, 0.18, fig_t) * (1.0 - smoothstep(0.82, 1.0, fig_t))
-	if riding and va > 0.3:
-		var alpha := minf(w.sheet * 0.42, maxf(absf(w.awa) - 0.12, 0.0))
-		var cl := minf(3.0 * alpha, 1.05) * luff
-		if pump_t > 0.0:
-			cl *= 1.25
-		var cd := 0.07 + 0.09 * cl * cl
-		var q := 0.5 * RHO * va * va * m2
-		fl = q * cl * 0.85
-		var ad := w.app_wind / va
-		var perp := Vector3(-ad.z, 0.0, ad.x)
-		if perp.dot(fwd) < 0.0:
-			perp = -perp
-		var th := 0.38 + 0.12 * flag
-		# + traînée du rider (debout dans le vent apparent)
-		f_h = perp * fl * cos(th) + ad * (q * cd + 0.5 * RHO * va * va * 0.7)
-		f_v = fl * sin(th)
-	w.sail_force = f_h + Vector3(0, f_v, 0)
-	var wgt := mass * G
-	pwr = fl / (HOLD_K * wgt)
-	w.power = clampf(pwr, 0.0, 1.5)
-	w.force_ratio = pwr
-	w.power_idx = pwr
-	# trop de puissance (bras) : arraché par la wing
-	if riding and pwr > 1.0:
-		over_t += dt * (pwr - 0.9) * 4.0
-		if over_t > OVER_TIME:
-			_crash("catapult", "Arraché ! Choquez quand ça tire")
-			return
+		w.sail_force *= 1.0 - smoothstep(0.0, 0.18, fig_t) * (1.0 - smoothstep(0.82, 1.0, fig_t))
+	var pull := w.sail_force.length()
+	w.foil_up = pull * sin(WING_UP)
+	w.sail_force *= cos(WING_UP)
+	# choquée à fond et poussée au-delà : la wing passe à contre et freine
+	if st == Windsurfer.S.SAILING and w.sheet <= 0.02 and sheet_in < -0.5:
+		w.brake_k = minf(w.brake_k + dt * 1.4, 1.0)
 	else:
-		over_t = maxf(over_t - dt * 1.5, 0.0)
-
-	# --- foil et coque -------------------------------------------------------------
-	var vf := w.vf
-	var qw := 0.5 * RHO_W * vf * absf(vf) * foil_s
-	var drive := f_h.dot(fwd)
-	var drag := 0.0
-	var mast_wet := clampf(Gear.WFOIL_MAST - maxf(h, 0.0) - 0.1, 0.0, Gear.WFOIL_MAST)
+		w.brake_k = maxf(w.brake_k - dt * 3.0, 0.0)
+	var cap := w._capacity(true, 1.0, w.vh.length())
+	if w.brake_k > 0.0 and va > 0.3:
+		var fb := minf(0.5 * Windsurfer.RHO * m2 * va * va * 1.15, cap * 1.1) * w.brake_k
+		w.sail_force = w.sail_force * (1.0 - w.brake_k) - fwd * fb * clampf(w.vf / 1.5 + 0.35, 0.0, 1.0)
+	# rider debout, sans harnais, dans le vent apparent : la pointe reste sous celle du windfoil
 	if riding:
-		if fly:
-			# la hauteur est tenue par le rider (assiette) tant que l'aile peut porter moins
-			var cl_req := (wgt - f_v) / maxf(qw, 1.0)
-			var cmd := cl_req + 0.9 * (RIDE_H - h) - 0.35 * hv
-			cl_f = clampf(cmd, FOIL_CL_MIN, FOIL_CL_MAX)
-			# surbordé : le rider tire en arrière, appuie sur le pied arrière, le nez monte
-			# (il ne peut plus compenser) : la planche grimpe jusqu'à sortir le foil de l'eau
-			cl_f += 0.6 * maxf(pwr - 0.2, 0.0) * smoothstep(0.82, 1.0, w.sheet)
-			var depth := Gear.WFOIL_MAST - h - 0.12
-			var vent := smoothstep(BREACH_D + 0.12, BREACH_D, depth)
-			# aile a la surface : le foil ventile, la portance s'effondre d'un coup (audit 23 dec)
-			if depth < BREACH_D:
-				vent = 1.0
-			var lf := qw * cl_f * (1.0 - 0.8 * vent)
-			if pump_t > 0.0:
-				lf += wgt * 0.25 * (pump_t / 0.35)
-			hv += ((lf + f_v - wgt) / mass) * dt
-			hv *= exp(-1.2 * dt)
-			h += hv * dt
-			var ar := Gear.WFOIL_AR
-			# aile (profil + induite), stab et fuselage, mât mouillé
-			drag = qw * (0.011 + cl_f * cl_f / (PI * ar * 0.85)) + 0.5 * RHO_W * vf * vf * (mast_wet * 0.11 * 0.012 + 0.0012)
-			lift_k = (lf + f_v) / wgt
-			if depth < BREACH_D:
-				# plus de chute immediate : le foil ventile et retombe ; chute seulement si
-				# ca dure, si le rider est surpuissant ou si la vitesse est trop basse
-				breach_t += dt
-				if breach_t > 0.6 or pwr > 1.0 or vf < 5.0:
-					_crash("catapult", "Foil sorti de l'eau : choquez")
-					return
-				if drop_msg_cd <= 0.0:
-					w.notify.emit("Foil ventile : choquez", "warn")
-					drop_msg_cd = 2.0
-			else:
-				breach_t = maxf(breach_t - dt * 2.0, 0.0)
-			if h <= 0.0:
-				# touche l'eau : trop lent, la coque se repose ; sinon rebond (touch and go)
-				var v_min := sqrt(maxf(wgt - f_v, 0.0) / (0.5 * RHO_W * foil_s * FOIL_CL_MAX))
-				if vf < v_min + 0.3 or hv < -1.6:
-					_touchdown(hv)
-				else:
-					h = 0.0
-					hv = absf(hv) * 0.3
-					w.vf *= 0.9
-					w._splash_at(w.pos, 0.35)
-					if drop_msg_cd <= 0.0:
-						w.notify.emit("Touché !", "warn")
-						drop_msg_cd = 3.0
-		else:
-			# coque : elle pousse de l'eau (pas de planing), le foil allège avec la vitesse
-			var cl_d := 0.22 if w.sheet < 0.8 else 0.45
-			var lf := qw * cl_d
-			var pump_l := wgt * 0.55 * (pump_t / 0.35) if pump_t > 0.0 else 0.0
-			var load := clampf((wgt - f_v - lf - pump_l) / wgt, 0.0, 1.0)
-			var vk := pow(105.0 / board_l, 0.5)
-			drag = (38.0 * absf(vf) + 22.0 * vf * absf(vf)) * (0.35 + 0.65 * load) * vk
-			drag += 0.5 * RHO_W * vf * absf(vf) * mast_wet * 0.11 * 0.012 + qw * 0.012
-			lift_k = (lf + f_v + pump_l) / (wgt * 1.15)
-			# décollage : la portance dépasse le poids plus la succion de la coque
-			if lift_k > 1.0 and vf > 2.2 and man == "":
-				fly = true
-				hv = 0.55
-				h = maxf(h, 0.0)
-				w.sound.emit("planing_on")
-				if drop_msg_cd <= 0.0:
-					w.notify.emit("Décollage !", "good")
-					drop_msg_cd = 4.0
-			else:
-				h = lerpf(h, FLOAT_H, 1.0 - exp(-5.0 * dt))
-				hv = 0.0
-		# virage : traînée de carve (figures : perte réglée par figure)
-		if fig == "":
-			drag += mass * 0.1 * absf(vf) * absf(w.yaw_rate)
-		else:
-			drag += mass * absf(vf) * float(FIGS[fig].loss) / float(FIGS[fig].dur)
-		var acc := (drive - drag * signf(vf)) / mass
-		w.vf = vf + acc * dt
-		w.vf = clampf(w.vf, -0.8, 18.0)
-	elif st == Windsurfer.S.AIR:
+		w.sail_force += w.app_wind * (0.5 * Windsurfer.RHO * va * RIDER_CDA)
+	pwr = pull / (mass * G)
+	w.force_ratio = pull / cap
+	var drive := w.sail_force.dot(fwd)
+	if st == Windsurfer.S.SAILING:
+		drive *= 1.0 - 0.5 * w._over_k()
+		_balance(sheet_in, va, dt)
+		if w.state != Windsurfer.S.SAILING:
+			return
+
+	# --- planche et foil : ceux du windfoil -------------------------------------------
+	w.vf = w.vh.dot(fwd)
+	var vl := w.vh.dot(right)
+	if st == Windsurfer.S.AIR:
 		_air_step(dt, va)
 		if w.state != Windsurfer.S.AIR:
 			return
 	else:
-		w.vf = vf * exp(-1.8 * dt)
-		lift_k = 0.0
-	w.foil_fly = 1.0 if fly else 0.0
-	w.planing = w.foil_fly
-	w.foil_lift = lift_k
+		w._foil_forces(dt)
+		w.planing = move_toward(w.planing, w.foil_fly, dt * (1.6 if w.foil_fly > w.planing else 2.5))
+		var vf := w.vf
+		var ff := w.foil_fly
+		var wet := (1.0 - ff) * (1.0 - Windsurfer.FOIL_UNLOAD * clampf(w.foil_lift, 0.0, 1.0))
+		var drag := w.k_disp * vf * absf(vf) * wet + Windsurfer.LIN_DRAG * vf * lerpf(1.0, 0.3, ff) + w._foil_drag * signf(vf)
+		if fig == "":
+			drag += absf(w.yaw_rate) * vf * 14.0 * w._b_tdrag * lerpf(1.0, 0.45, ff)
+		else:
+			drag += mass * absf(vf) * float(FIGS[fig].loss) / float(FIGS[fig].dur)   # perte réglée par figure
+		if not riding:
+			drag += 60.0 * vf
+		w._speed_step(drive, drag, fwd, dt)
+		vl += w.sail_force.dot(right) / mass * dt / (1.0 + 0.5 * absf(w.vf))
+		vl *= exp(-(2.5 + 1.4 * absf(w.vf)) * w.fin_k * dt)
+		if riding:
+			_pump(dt)
 
 	# --- direction ---------------------------------------------------------------
-	match st:
+	match w.state:
 		Windsurfer.S.SAILING:
 			if fig != "":
 				_fig_steer(dt)
 			else:
-				var rate := (0.45 + 0.07 * minf(absf(w.vf), 10.0)) * (1.15 if fly else 0.8)
-				w.yaw_rate = lerpf(w.yaw_rate, w.steer * w.side * rate, 1.0 - exp(-2.2 * dt))
-		Windsurfer.S.JIBE, Windsurfer.S.TACK:
-			_man_steer(dt)
+				var rate := (0.38 + 0.075 * minf(absf(w.vf), 12.0)) * (1.0 + 0.15 * w.planing)
+				rate *= (1.0 - 0.35 * w._over_k()) * w._b_turn
+				w.yaw_rate = lerpf(w.yaw_rate, w.steer * w.side * rate, 1.0 - exp(-1.7 * dt))
+		Windsurfer.S.JIBE:
+			w._jibe_steer(dt)
+		Windsurfer.S.TACK:
+			pass   # cap piloté par _tack_update
 		_:
 			w.yaw_rate = lerpf(w.yaw_rate, 0.0, 1.0 - exp(-3.0 * dt))
-	w.yaw += w.yaw_rate * dt
-	fwd = Vector3(-sin(w.yaw), 0, -cos(w.yaw))
-	w.vh = fwd * w.vf
+	if w.state != Windsurfer.S.TACK:
+		w.yaw += w.yaw_rate * dt
+	w.vh = Vector3(-sin(w.yaw), 0, -cos(w.yaw)) * w.vf + Vector3(cos(w.yaw), 0, -sin(w.yaw)) * vl
 
-	# --- manœuvres ---------------------------------------------------------------
+	# --- manœuvres : jibe et virement du windfoil ----------------------------------
 	_fig_fail_cd -= dt
 	_fig_chain -= dt
 	if w._in_tap(FIG_ACTION):
 		_fig_pressed()
-	if w._in_tap("manoeuvre") and fig == "":
-		_man_pressed()
-	match st:
+	if w._in_tap("manoeuvre") and fig == "" and w.state != Windsurfer.S.AIR:
+		w._maneuver_pressed()
+	match w.state:
 		Windsurfer.S.SAILING:
 			if fig != "":
 				_fig_update(dt)
@@ -503,11 +417,15 @@ func _step(dt: float) -> void:
 			else:
 				_side_check()
 				_wave_watch(dt)
-		Windsurfer.S.JIBE, Windsurfer.S.TACK:
-			_man_update(dt)
+		Windsurfer.S.JIBE:
+			w._jibe_update(dt)
+		Windsurfer.S.TACK:
+			w._tack_update(dt)
 		Windsurfer.S.FALL:
 			w.fall_t += dt / 0.9
-			if w.fall_t >= 1.0 and w._fly_landed and not w._fall_fading:
+			if w._fly_landed:
+				w._land_t += dt
+			if w.fall_t >= 1.0 and w._fly_landed and w._land_t >= w._cr_wait and not w._fall_fading:
 				w._fall_fading = true
 				if main.has_method("fall_fade"):
 					main.fall_fade(_after_fall)
@@ -516,8 +434,8 @@ func _step(dt: float) -> void:
 		Windsurfer.S.WATER:
 			_water_update(dt)
 
-	# --- saut : Espace tenu (jauge qui monte et redescend), lâcher dans le haut ---------
-	if w.state == Windsurfer.S.SAILING and fly and fig == "":
+	# --- saut : Espace tenu fait voler plus haut, le relâcher fait sauter ---------------
+	if w.state == Windsurfer.S.SAILING and fig == "":
 		if w._in_held("saut"):
 			if charge <= 0.0:
 				_charge_dir = 1.0
@@ -528,76 +446,213 @@ func _step(dt: float) -> void:
 			elif charge <= 0.05 and _charge_dir < 0.0:
 				_charge_dir = 1.0
 		elif charge > 0.0:
-			if w.vf > 4.5:
+			if fly and w.vf > 3.0:
 				_take_off(va)
 			charge = 0.0
 	else:
 		charge = 0.0
 	w.jump_charge = charge
 
-	# --- position --------------------------------------------------------------
+	# --- position et hauteur -----------------------------------------------------
+	var p_prev := w.pos
 	w.pos += w.vh * dt
-	if w.state == Windsurfer.S.WATER or w.state == Windsurfer.S.FALL:
-		h = lerpf(h, FLOAT_H, 1.0 - exp(-4.0 * dt))
-	w.pos.y = w.water_h + h
-	w.on_water = true
-	w.vy = hv
+	if Terrain.is_bretagne() and (w.state == Windsurfer.S.SAILING or w.state == Windsurfer.S.AIR):
+		_tremplin(p_prev, va, dt)
+	_height_step(dt, t)
 	w.max_speed = maxf(w.max_speed, w.vh.length())
-	# fond : en vol le foil accroche (chute) ; sur la coque il racle et freine
-	if w.state != Windsurfer.S.FALL and w.state != Windsurfer.S.WATER and w.state != Windsurfer.S.AIR:
-		var gnd: float = main.terrain.height_fast(w.pos.x, w.pos.z)
-		if gnd > w.water_h - (Gear.WFOIL_MAST - maxf(h, 0.0)) - 0.05:
-			if fly:
-				_crash("", "Le foil a touché le fond")
-				return
-			w.vf = move_toward(w.vf, 0.0, dt * 4.0)
-			if drop_msg_cd <= 0.0:
-				w.notify.emit("Pas assez de fond : au large", "warn")
-				drop_msg_cd = 4.0
+	_bottom_check(dt)
+	w._coast_watch(dt)
 
-## Côté de la wing : sur la coque, passer face au vent ou vent arrière sans manœuvre fait
-## simplement changer de main (lentement) ; en vol, c'est la chute.
-func _side_check() -> void:
-	var s := 1.0 if w.twa >= 0.0 else -1.0
-	if s == w.side or absf(w.twa) < 0.25 or absf(w.twa) > PI - 0.25:
+## Écoute : même vitesse, mêmes réflexes et même jibe qu'en windfoil.
+func _sheet_step(sheet_in: float, dt: float) -> void:
+	w.sheet = clampf(w.sheet + sheet_in * 0.55 * dt, 0.0, 1.0)
+	# surchargé, le rider choque un peu tout seul (sauf s'il borde volontairement)
+	if w.force_ratio > 1.1 and (sheet_in <= 0.0 or w.force_ratio > 1.4):
+		w.sheet = maxf(w.sheet - (w.force_ratio - 1.1) * 1.2 * dt, 0.0)
+	w.sheet_max = lerpf(1.0, 0.55, smoothstep(0.55, 1.0, w.power))
+	if w.sheet > w.sheet_max:
+		w.sheet = move_toward(w.sheet, w.sheet_max, dt * 1.5)
+	if w.state == Windsurfer.S.JIBE:
+		var sh_t := 0.3 if not w.jibe_flipped else (0.75 if w.flip_anim < 0.5 else 0.45)
+		w.sheet = move_toward(w.sheet, minf(sh_t, w.sheet_max), dt * 1.1)
+
+## Chutes en navigation : arraché si on borde dans la surcharge, wing à contre trop longtemps.
+func _balance(sheet_in: float, va: float, dt: float) -> void:
+	var ok := w._over_k()
+	var gust_c := w.gust / (1.0 + Wind.PATCH_WIND * w.patch)
+	var pre := 0.0
+	if sheet_in > 0.0:
+		pre = ok * smoothstep(0.3, 0.6, w.planing) * smoothstep(1.03, 1.08, gust_c) * smoothstep(0.95, 1.05, w.force_ratio)
+		pre = maxf(pre, smoothstep(1.7, 2.1, w.force_ratio))
+	w._cata_pre = move_toward(w._cata_pre, pre, dt * 4.0)
+	if w.force_ratio > 2.1 and sheet_in > 0.0:
+		w.over_t += dt
+	elif ok > 0.5 and w.planing > 0.5 and gust_c > 1.07 and w.force_ratio > 1.05 and sheet_in > 0.0:
+		w.over_t += dt * ok * 0.5
+	else:
+		w.over_t = maxf(w.over_t - dt * 2.5, 0.0)
+	var a := absf(w.awa)
+	var backwind := fly and fig == "" and signf(w.awa) != w.side and a > 0.2 and a < PI - 0.3 and va > 2.5 and w.brake_k < 0.1
+	w.back_t = w.back_t + dt if backwind else maxf(w.back_t - dt * 2.0, 0.0)
+	if w.over_t > Windsurfer.CATA_TIME:
+		_crash("catapult", "Arraché ! Choquez quand ça tire")
+	elif w.back_t > w._back_limit():
+		_crash("back", "Wing à contre : manœuvre")
+
+func _pump(dt: float) -> void:
+	w.pump_cd -= dt
+	w._pump_msg_cd -= dt
+	if fig != "" or not w._in_tap("pomper"):
+		return
+	if w.energy.exhausted:
+		if w._pump_msg_cd <= 0.0:
+			w._pump_msg_cd = 2.5
+			w.notify.emit("À bout de souffle", "warn")
+		return
+	if w.pump_cd > 0.0 or not (w.state == Windsurfer.S.SAILING or (w.state == Windsurfer.S.JIBE and w.jibe_flipped)):
+		return
+	# plus efficace juste sous la vitesse de décollage : c'est là qu'il fait voler
+	var near := 1.0 - clampf(absf(w.vf - w._foil_v_to()) / 2.0, 0.0, 1.0)
+	w.vf += 0.32 * (1.0 - w.planing * 0.6) * clampf(w.force_ratio * 2.0 + 0.4, 0.4, 1.2) * w.energy.pump_k() * (1.0 + 0.5 * near * (1.0 - w.planing))
+	w.energy.pumped()
+	w.pump_cd = 0.38
+	pump_a = 1.0
+	w.sound.emit("pump")
+
+## Hauteur : foil du windfoil (décollage à la vitesse, hauteur tenue par le rider, Espace pour
+## monter). h reste la hauteur du dessous de la planche au-dessus de l'eau.
+func _height_step(dt: float, t: float) -> void:
+	var ws: Vector4 = main.waves.sample(w.pos.x, w.pos.z, t)
+	w._last_ws = ws
+	var dh := ws.x - w.water_h
+	var surf_v := clampf(dh / maxf(dt, 0.001), -7.0, 7.0) if absf(dh) < 0.6 else 0.0
+	w.water_h = ws.x
+	if w.state == Windsurfer.S.SAILING or w.state == Windsurfer.S.JIBE or w.state == Windsurfer.S.TACK:
+		# surface lissée en vitesse : la houle porte la planche, pas le petit clapot
+		if absf(_rs - ws.x) > 0.4:
+			_rs = ws.x
+		var r0 := _rs
+		_rs = lerpf(_rs, ws.x, 1.0 - exp(-4.5 * dt))
+		var k := 0.75 * smoothstep(3.0, 8.0, w.vh.length())
+		var ride := -(0.012 + 0.07 * w._b_sink) * (1.0 - w.planing)
+		var rt := maxf(lerpf(ws.x, _rs, k), ws.x - 0.03) + ride
+		var sv := clampf(lerpf(surf_v, (_rs - r0) / maxf(dt, 0.001), k), -6.0, 6.0)
+		w._foil_vertical(dt, rt, sv)
+		h = w.pos.y - ws.x
+		hv = w.vy - sv
+		fly = w.foil_fly > 0.5
+		_fig_wet = _fig_wet + dt if fig != "" and not fly else 0.0
+		if _fig_wet > FIG_WET and float(FIGS[fig].kts) > 0.0:
+			w.notify.emit("%s : touché" % str(FIGS[fig].name), "warn")
+			_fig_end(false)
+	else:
+		if w.state != Windsurfer.S.AIR:
+			h = lerpf(h, FLOAT_H, 1.0 - exp(-4.0 * dt))
+			hv = 0.0
+		w.pos.y = ws.x + h
+		w.vy = hv
+		_rs = ws.x
+	w.on_water = w.state != Windsurfer.S.AIR and (h < 0.3 or w.foil_depth > 0.0)
+
+## Fond : doucement, la planche retombe sur sa coque ; à pleine vitesse, c'est la chute.
+func _bottom_check(dt: float) -> void:
+	if w.state != Windsurfer.S.SAILING and w.state != Windsurfer.S.JIBE and w.state != Windsurfer.S.TACK:
+		return
+	var gnd: float = main.terrain.height_fast(w.pos.x, w.pos.z)
+	if gnd <= w.water_h - (Gear.WFOIL_MAST - maxf(h, 0.0)) - 0.05:
 		return
 	if fly:
-		_crash("back", "Wing à contre : manœuvre")
+		if w.vf > BOTTOM_V:
+			_crash("", "Le foil a touché le fond")
+		else:
+			w._foil_ground(false)
+			fly = false
+		return
+	w.vf = move_toward(w.vf, 0.0, dt * 4.0)
+	# la planche elle-même est au sec : elle ne monte pas sur la terre (avant, la wing glissait sur l'herbe)
+	if gnd > w.water_h - 0.12:
+		var back := w.pos - w.vh * dt
+		if gnd >= main.terrain.height_fast(back.x, back.z):
+			w.pos.x = back.x
+			w.pos.z = back.z
+			w.vf = 0.0
+			w.vh = Vector3.ZERO
+	if drop_msg_cd <= 0.0:
+		w.notify.emit("Pas assez de fond : au large", "warn")
+		drop_msg_cd = 4.0
+
+## Avancement du virement (0..1).
+func _tack_k() -> float:
+	return clampf(w.man_t / maxf(w._tk_dur, 0.1), 0.0, 1.0) if w.state == Windsurfer.S.TACK else 0.0
+
+## Sur la coque, passer face au vent ou vent arrière sans manœuvre fait simplement changer de main.
+func _side_check() -> void:
+	var s := 1.0 if w.twa >= 0.0 else -1.0
+	if fly or s == w.side or absf(w.twa) < 0.25 or absf(w.twa) > PI - 0.25:
 		return
 	w.side = s
 	flag = 1.0
-
-func _touchdown(v: float) -> void:
-	if fig != "" and FIGS[fig].kts > 0.0:
-		w.notify.emit("%s : touché" % str(FIGS[fig].name), "warn")
-		_fig_end(false)
-	fly = false
-	h = 0.0
-	hv = 0.0
-	w.vf *= 0.55 if v > -1.0 else 0.35
-	w._splash_at(w.pos, clampf(0.4 + absf(v) * 0.3, 0.4, 0.9))
-	w.sound.emit("splash_big")
-	if drop_msg_cd <= 0.0:
-		w.notify.emit("Retour sur la coque", "warn")
-		drop_msg_cd = 2.5
 
 func _crash(kind: String, msg: String) -> void:
 	if fig != "":
 		_fig_end(false)
 	toe = false
 	sw = false
-	var was_fly := fly
 	fly = false
-	man = ""
-	over_t = 0.0
-	breach_t = 0.0
+	w.over_t = 0.0
+	w.back_t = 0.0
+	w._cata_pre = 0.0
 	w.foil_fly = 0.0
-	if was_fly:
-		h = maxf(h, 0.0)
+	w.foil_up = 0.0
+	_wf_on = false
 	w._fall(kind, msg)
 
+## Wing lâchée : elle garde la vitesse du rider, le vent la prend, puis elle se pose sur l'eau, retenue par le leash.
+const LEASH := 2.4
+var _wf_on := false
+var _wf_p := Vector3.ZERO
+var _wf_v := Vector3.ZERO
+var _wf_b := Basis.IDENTITY
+
+func _wing_fall(dt: float) -> void:
+	if not _wf_on:
+		_wf_on = true
+		_wf_b = wing.global_basis.orthonormalized()
+		_wf_p = wing.global_position
+		_wf_v = w.vh
+	var wh: float = w.main.waves.sample(_wf_p.x, _wf_p.z, w.main.time_s).x + 0.2
+	var wet := clampf((wh + 0.15 - _wf_p.y) / 0.3, 0.0, 1.0)
+	# grande et légère : le vent l'emporte vite, l'eau la colle ensuite
+	_wf_v += (w.true_wind * 0.6 - _wf_v) * (1.0 - exp(-1.6 * (1.0 - wet) * dt))
+	_wf_v = _wf_v.lerp(w.true_wind * 0.05, 1.0 - exp(-3.0 * wet * dt))
+	_wf_v.y += (-3.5 + 14.0 * wet) * dt
+	_wf_v.y *= exp(-(0.8 + 5.0 * wet) * dt)
+	_wf_p += _wf_v * dt
+	# leash au poignet avant
+	var hand: Vector3 = w._fb._lp[0]
+	var d := _wf_p - hand
+	if d.length() > LEASH:
+		var n := d.normalized()
+		_wf_p = _wf_p.lerp(hand + n * LEASH, 1.0 - exp(-14.0 * dt))
+		var out := (_wf_v - w._fb.v).dot(n)
+		if out > 0.0:
+			_wf_v -= n * out * (1.0 - exp(-14.0 * dt))
+	# nez au vent, toile à plat
+	var z := Vector3(w.true_wind.x, 0.0, w.true_wind.z)
+	if z.length() > 0.5:
+		z = z.normalized()
+		var flat := Basis(Vector3.UP.cross(z), Vector3.UP, z).orthonormalized()
+		_wf_b = Basis(_wf_b.get_rotation_quaternion().slerp(flat.get_rotation_quaternion(), 1.0 - exp(-2.6 * dt)))
+	wing.global_transform = Transform3D(_wf_b, _wf_p)
+
+## Après une chute (remi 25 déc.) : plus de relevage, on réapparaît debout sur la planche arrêtée, wing en
+## main et en drapeau. Border fait repartir.
 func _after_fall() -> void:
+	var was_fall := w.state == Windsurfer.S.FALL
 	w._fall_reset()
+	if not was_fall:
+		return
+	w.state = Windsurfer.S.SAILING
 	h = FLOAT_H
 	hv = 0.0
 	fly = false
@@ -607,6 +662,11 @@ func _after_fall() -> void:
 	w.man_t = 0.0
 	w.vf = 0.0
 	w.vh = Vector3.ZERO
+	w.planing = 0.0
+	w.foil_fly = 0.0
+	w.yaw_rate = 0.0
+	w.steer = 0.0
+	w.rider.set_fall("", 0.0)
 
 ## Dans l'eau : maintenir « border » pour remonter sur la planche (genoux puis debout).
 func _water_update(dt: float) -> void:
@@ -630,115 +690,6 @@ func _water_update(dt: float) -> void:
 		w.rider.set_fall("", 0.0)
 	if w.man_t > 40.0:
 		w.died.emit("Trop longtemps à l'eau")
-
-# --- Manœuvres -----------------------------------------------------------------
-
-func _man_pressed() -> void:
-	if w.state == Windsurfer.S.SAILING:
-		# règle de remi (14 déc.) : le sens où l'on tourne décide (abattre = jibe, lofer =
-		# virement) ; sans direction, l'angle au vent
-		var up := absf(w.twa) < deg_to_rad(88.0)
-		var ti: float = w.turn_intent()
-		if ti != 0.0 and w.ai == null:
-			up = ti < 0.0
-		man = "tack" if up else "jibe"
-		man_fly = fly
-		man_done = false
-		man_t = 0.0
-		_man_side = w.side
-		w.state = Windsurfer.S.TACK if up else Windsurfer.S.JIBE
-		w.man_t = 0.0
-		if fly and up and w.vf < 6.0 and drop_msg_cd <= 0.0:
-			w.notify.emit("Virement en vol : trop lent", "warn")
-			drop_msg_cd = 2.0
-	elif (w.state == Windsurfer.S.JIBE or w.state == Windsurfer.S.TACK) and not man_done:
-		_man_switch()
-
-## Angle après le vent arrière (jibe) ou au-delà du lit du vent (virement), en rad, signé
-## par rapport au bord de départ : négatif avant, positif après.
-func _man_phase() -> float:
-	if man == "jibe":
-		# avant le vent arrière : side·twa va de ~1,7 à PI ; après, il repart de -PI
-		return -wrapf(PI - _man_side * w.twa, -PI, PI)
-	return -_man_side * w.twa
-
-func _man_window() -> bool:
-	var ph := _man_phase()
-	if man == "jibe":
-		return ph >= JIBE_WIN[0] and ph <= JIBE_WIN[1]
-	return absf(ph) <= TACK_WIN
-
-func _man_switch() -> void:
-	if not man_fly:
-		return   # sur la coque, le changement se fait tout seul
-	if _man_window():
-		man_done = true
-		w.side = -_man_side
-		flag = 1.0
-		w.sound.emit("flip")
-		var q := 1.0 - absf(_man_phase() - (0.09 if man == "jibe" else 0.0)) / 0.35
-		w.notify.emit(("Changement de main" if man == "jibe" else "Changement de pieds") + (" parfait" if q > 0.6 else ""), "good")
-	else:
-		var early := _man_phase() < (JIBE_WIN[0] if man == "jibe" else -TACK_WIN)
-		if early:
-			_crash("back", "Trop tôt : wing à contre")
-		else:
-			_crash("", "Trop tard : %s raté" % ("jibe" if man == "jibe" else "virement"))
-
-func _man_steer(dt: float) -> void:
-	var c := w._in_str("abattre") - w._in_str("lofer") + (w._in_str("gauche") - w._in_str("droite")) * w.side
-	var sgn := _man_side if man == "jibe" else -_man_side
-	var om: float
-	if man_fly:
-		om = (JIBE_W if man == "jibe" else TACK_W) * (1.0 + 0.35 * clampf(c * (1.0 if man == "jibe" else -1.0), -1.0, 1.0))
-	else:
-		om = 0.65 if man == "jibe" else 0.55
-	w.yaw_rate = lerpf(w.yaw_rate, sgn * om, 1.0 - exp(-3.0 * dt))
-
-func _man_update(dt: float) -> void:
-	man_t += dt
-	w.man_t = man_t
-	var ph := _man_phase()
-	if not man_fly:
-		# sur la coque (lent) : la wing passe en drapeau et change de main toute seule
-		if not man_done and ph > (0.0 if man == "jibe" else 0.12):
-			man_done = true
-			w.side = -_man_side
-		if man_done and _man_exit():
-			_man_end(false)
-		elif man_t > 9.0:
-			_man_end(false)
-		return
-	if fly == false and not man_done:
-		# touché pendant la manœuvre : on la finit sur la coque
-		man_fly = false
-		w.notify.emit("%s touché" % ("Jibe" if man == "jibe" else "Virement"), "warn")
-		return
-	if not man_done:
-		var late := JIBE_WIN[1] + 0.15 if man == "jibe" else TACK_WIN + 0.12
-		if ph > late:
-			_crash("back" if man == "tack" else "", "Trop tard : %s raté" % ("jibe" if man == "jibe" else "virement"))
-			return
-	elif _man_exit():
-		_man_end(fly)
-
-func _man_exit() -> bool:
-	var a := absf(w.twa)
-	if man == "jibe":
-		return a < deg_to_rad(115.0)
-	return a > deg_to_rad(52.0)
-
-func _man_end(in_air: bool) -> void:
-	w.state = Windsurfer.S.SAILING
-	var kind := man
-	man = ""
-	man_done = false
-	w.yaw_rate *= 0.4
-	if in_air:
-		if kind == "jibe":
-			w._award(250, "Jibe en vol", "trick", true)
-		else:
-			w._award(400, "Virement en vol", "trick", true)
 
 # --- Figures (étape 3) -------------------------------------------------------------------
 # Touche Figure (G / LB) + direction au moment de l'appui ; un 2e appui dans la zone haute de
@@ -785,7 +736,7 @@ func _fig_pressed() -> void:
 			if fig_t < 0.45:
 				_crash("", "%s lâché trop tôt" % str(FIGS[fig].name))
 		return
-	if w.state != Windsurfer.S.SAILING or man != "" or charge > 0.0:
+	if w.state != Windsurfer.S.SAILING or charge > 0.0:
 		return
 	var id := _fig_pick()
 	var m: Dictionary = FIGS[id]
@@ -977,11 +928,29 @@ func _take_off(va: float) -> void:
 	if perfect:
 		w.notify.emit("Appel parfait !", "good")
 
+## Tremplin de l'épave (Bretagne) : la lèvre franchie lance la planche. h est compté au-dessus de
+## l'eau : on y ajoute la hauteur de la lèvre, sinon la planche tombait d'un coup au bout.
+func _tremplin(p0: Vector3, va: float, dt: float) -> void:
+	var kick: float = Terrain.PG_BRETAGNE.tremplin(Vector2(p0.x, p0.z), Vector2(w.pos.x, w.pos.z), dt)
+	if kick <= 0.0:
+		return
+	var sea: float = main.waves.sample(w.pos.x, w.pos.z, main.time_s).x
+	h += maxf(w.water_h - sea, 0.0)
+	w.water_h = sea
+	if w.state == Windsurfer.S.SAILING:
+		if fig != "":
+			_fig_end(false)
+		charge = 0.0
+		_take_off(va)
+		hv = kick
+		_air_h0 = h
+		fly = true
+
 func _air_step(dt: float, va: float) -> void:
 	air_t += dt
 	w.air_time = air_t
 	# la wing bordée porte un peu : jusqu'à ~35 % du poids, moins en fin de saut
-	var q := 0.5 * RHO * va * va * m2
+	var q := 0.5 * Windsurfer.RHO * va * va * m2
 	air_lift = clampf(q * 1.0 * clampf(w.sheet, 0.2, 1.0) * 0.4 / (mass * G), 0.0, 0.45) * clampf(1.0 - air_t / 3.0, 0.3, 1.0)
 	hv -= G * (1.0 - air_lift) * dt
 	h += hv * dt
@@ -1019,7 +988,7 @@ func _air_step(dt: float, va: float) -> void:
 		w.energy.spend(0.32 * dt)
 	w.air_rot = maxf(absf(air_p), absf(air_r))
 	# réception : l'aile du foil rentre dans l'eau
-	if hv < 0.0 and h <= Gear.WFOIL_MAST - 0.27:
+	if hv < 0.0 and h <= clampf(_air_h0, 0.2, 0.6):
 		_land()
 
 func _land() -> void:
@@ -1071,14 +1040,15 @@ func _land() -> void:
 	w._splash_at(w.pos, clampf(0.4 + absf(vy) * 0.08, 0.4, 0.9))
 	w.sound.emit("land")
 	w.state = Windsurfer.S.SAILING
-	# le foil reprend : on continue en vol si on garde de la vitesse et une réception souple
-	var v_min := sqrt(mass * G / (0.5 * RHO_W * foil_s * FOIL_CL_MAX))
-	if w.vf > v_min + 0.4 and vy > -6.5 - 0.5 * w._b_land:
-		fly = true
-		hv = vy * 0.2
-		w.vf *= 0.93
-	else:
-		_touchdown(vy)
+	# comme en windfoil : on retombe sur l'aile, pas sur la coque ; le régulateur reprend la hauteur
+	# (trop lent, l'aile ne porte plus et la planche redescend d'elle-même)
+	var bad := clampf((maxf(absf(ep), maxf(absf(er), absf(es))) - 0.2) / 0.6, 0.0, 1.0)
+	w.vf *= 0.95 - 0.25 * bad
+	fly = true
+	w.foil_fly = 1.0
+	w._foil_was = true
+	hv = maxf(vy * 0.3, -1.5)
+	w.vy = hv
 
 # --- Visuels -----------------------------------------------------------------------
 
@@ -1093,10 +1063,12 @@ func _visuals(dt: float) -> void:
 	var flag_t := 0.0
 	if st == Windsurfer.S.WATER or st == Windsurfer.S.FALL:
 		flag_t = 1.0
-	elif (st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK) and not man_done:
-		flag_t = smoothstep(0.1, 0.5, man_t)
-	elif st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK:
-		flag_t = 1.0 - smoothstep(0.15, 0.55, w.sheet)
+	elif st == Windsurfer.S.JIBE:
+		# la wing passe en drapeau autour du changement de main, puis se remplit
+		flag_t = smoothstep(0.1, 0.5, w.flip_anim) if w.jibe_flipped else smoothstep(-0.7, -0.2, w.jibe_phi)
+	elif st == Windsurfer.S.TACK:
+		var tk0 := _tack_k()
+		flag_t = smoothstep(0.1, 0.4, tk0) * (1.0 - smoothstep(0.65, 0.95, tk0))
 	else:
 		flag_t = 1.0 - smoothstep(0.08, 0.3, w.sheet)
 	# figures : wing en drapeau dans les tours et les changements de bord (duck : à l'envers)
@@ -1117,16 +1089,18 @@ func _visuals(dt: float) -> void:
 	var heel_k := clampf(float(Settings.q.get("wing_heel", 1.0)), 0.0, 2.0)
 	var spd_k := smoothstep(3.5, 11.0, w.vf)
 	if fly:
-		pitch_t = (cl_f - 0.35) * 0.14 + clampf(hv, -1.0, 1.0) * 0.05
+		pitch_t = w.foil_pitch   # assiette du régulateur, comme en windfoil
 		roll_t = -s * clampf((0.05 + 0.22 * clampf(pwr, 0.0, 1.2) + 0.38 * spd_k) * heel_k, 0.0, 0.9)
 	else:
 		var ws: Vector4 = w._last_ws
-		pitch_t = atan(-(ws.y * fwd.x + ws.z * fwd.z)) * 0.8
+		# nez qui monte sur la pente qui monte (le signe était inversé : la planche piquait dans la vague)
+		pitch_t = atan(ws.y * fwd.x + ws.z * fwd.z) * 0.8
 		roll_t = atan(-(ws.y * right.x + ws.z * right.z)) - s * (0.04 * clampf(pwr, 0.0, 1.0) + 0.1 * spd_k) * heel_k
-		if lift_k > 0.6:
-			pitch_t += 0.06 * smoothstep(0.6, 1.0, lift_k)
+		pitch_t += maxf(w.foil_pitch, 0.0)
 	# carve : la planche se couche dans le virage
 	roll_t += 0.45 * tanh(w.yaw_rate * 0.32 * clampf(w.vf / 7.0, 0.0, 1.2) / 0.45)
+	if fly:
+		roll_t = clampf(roll_t, -_heel_max(), _heel_max())
 	if st == Windsurfer.S.WATER or st == Windsurfer.S.FALL:
 		roll_t = 0.0
 	w.pitch = lerp_angle(w.pitch, pitch_t, 1.0 - exp(-4.0 * dt))
@@ -1144,8 +1118,15 @@ func _visuals(dt: float) -> void:
 		spin_v += -s * TAU * smoothstep(0.15, 0.85, fig_t)
 		hop = 0.9 * sin(PI * fig_t)
 	var hb_air := Basis(Vector3.UP, spin_v) * Basis(Vector3.RIGHT, air_p) * Basis(Vector3.BACK, air_r) * hb
-	w.hull.transform = Transform3D(hb_air, AIR_PIVOT - hb_air * AIR_PIVOT + Vector3(0.0, hop, 0.0))
+	var hx := Transform3D(hb_air, AIR_PIVOT - hb_air * AIR_PIVOT + Vector3(0.0, hop, 0.0))
+	var sink_t := _sink_for(hx) if fly and st != Windsurfer.S.AIR and hop <= 0.0 else 0.0
+	_sink = lerpf(_sink, sink_t, 1.0 - exp(-(35.0 if sink_t > _sink else 5.0) * dt))
+	hx.origin.y -= _sink
+	w.hull.transform = hx
 	w._update_fin()
+	if w._foil_mi != null:
+		# découpe à la surface : l'eau au droit du foil, pas sous le rider
+		w._foil_mi.set_instance_shader_parameter("water_y", w.pos.y + _sea_y(hx * Vector3(0.0, -Gear.WFOIL_MAST, Gear.WFOIL_Z)))
 
 	# --- wing : orientation dans le repère de cap, puis ramenée au repère planche ---
 	Gear.use_shape("wingfoil", board_l)
@@ -1156,6 +1137,11 @@ func _visuals(dt: float) -> void:
 	var ff := Vector3(fx, Gear.deck_y(fx, FRONT_Z + fz) + Gear.PAD_H, FRONT_Z + fz)
 	var bf := Vector3(fx, Gear.deck_y(fx, BACK_Z + fz) + Gear.PAD_H, BACK_Z + fz)
 	var pw := clampf(pwr, 0.0, 1.0)
+	var body_k := clampf(0.5 * spd_k + 0.5 * pw, 0.0, 1.0) * (0.5 if st == Windsurfer.S.AIR else 1.0)
+	# réglages F4 (onglet PLANCHE) : planche déplacée et inclinée, pieds dessus
+	var deck := _board_offset(dt, tw, body_k)
+	ff = deck * ff
+	bf = deck * bf
 	var aa := absf(w.awa)
 	var alpha := minf(w.sheet * 0.42, maxf(aa - 0.12, 0.0))
 	var beta := clampf(aa - alpha - 0.18, 0.05, 1.35)
@@ -1225,7 +1211,9 @@ func _visuals(dt: float) -> void:
 		wxf = Transform3D(rb, pv - rb * pv + low) * wxf
 	if wing != null:
 		wing.visible = true
-		if st == Windsurfer.S.WATER or st == Windsurfer.S.FALL:
+		if st == Windsurfer.S.FALL and w._cr_on:
+			_wing_fall(dt)
+		elif st == Windsurfer.S.WATER or st == Windsurfer.S.FALL:
 			# wing posée sur l'eau, sous le vent, en drapeau
 			var k := smoothstep(0.0, 0.6, w.fall_t) if st == Windsurfer.S.FALL else 1.0 - rise
 			var lay_b := hb.inverse() * Basis(Vector3.UP, -s * 0.9)   # toile à plat
@@ -1237,6 +1225,8 @@ func _visuals(dt: float) -> void:
 	# --- rider ---
 	if not _snap:
 		w._fly_update(dt)
+	if w.board != null and not w._tb_on:
+		w.board.transform = deck
 	if fig == "nohands360":
 		# le rider lâche la wing (leash au poignet) et fait un tour sur lui-même
 		var rph := -s * TAU * smoothstep(0.1, 0.9, fig_t)
@@ -1245,12 +1235,12 @@ func _visuals(dt: float) -> void:
 		w.rider.transform = Transform3D(rr, rc - rr * rc) * w.rider.transform
 	w.rider.visible = Settings.get_q("rider")
 	if st == Windsurfer.S.FALL:
-		w.rider.set_fall(w.fall_kind, w.fall_t)
+		w.rider.set_fall(w.fall_kind, w.fall_t * Windsurfer.CR_POSE_K)
 	elif st == Windsurfer.S.WATER and rise < 0.05:
 		w.rider.set_fall("back", 1.0)
 	else:
 		w.rider.set_fall("", 0.0)
-		var crouch := (0.42 if fly else 0.3) + 0.2 * smoothstep(0.5, 1.0, lift_k) * (0.0 if fly else 1.0)
+		var crouch := (0.42 if fly else 0.3) + 0.2 * smoothstep(0.5, 1.0, w.foil_lift) * (0.0 if fly else 1.0)
 		if st == Windsurfer.S.WATER:
 			crouch = lerpf(1.0, 0.3, rise)
 		if st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK:
@@ -1261,7 +1251,7 @@ func _visuals(dt: float) -> void:
 		if st == Windsurfer.S.AIR:
 			crouch = lerpf(0.55, 0.95, grab)
 			# grab : la main arrière lâche la wing et attrape le rail au vent
-			bh_pose = _bh.lerp(Vector3(s * 0.2, Gear.deck_y(0.0, 0.62) + 0.06, 0.62), grab)
+			bh_pose = _bh.lerp(deck * Vector3(s * 0.2, Gear.deck_y(0.0, 0.62) + 0.06, 0.62), grab)
 		var front := ff
 		var back := bf
 		var fh_pose := _fh
@@ -1279,15 +1269,14 @@ func _visuals(dt: float) -> void:
 			bh_pose = bh_pose.lerp(Vector3(s * 0.35, 1.2, 0.7), kh)
 		elif fig == "flaka":
 			crouch = maxf(crouch, 0.6 * sin(PI * fig_t))
-		if st == Windsurfer.S.TACK and man_fly:
+		if st == Windsurfer.S.TACK:
 			# changement de pieds : le pied arrière passe devant
-			var k := clampf(man_t / 0.8, 0.0, 1.0) if not man_done else 1.0
-			front = ff.lerp(bf, 0.5 * sin(k * PI))
-		var body_k := clampf(0.5 * spd_k + 0.5 * pw, 0.0, 1.0) * (0.5 if st == Windsurfer.S.AIR else 1.0)
+			front = ff.lerp(bf, 0.5 * sin(_tack_k() * PI))
 		w.rider.update_pose({
 			"side": s,
 			"front_foot": front,
 			"back_foot": back,
+			"deck": deck,
 			"front_hand": fh_pose,
 			"back_hand": bh_pose,
 			"man": "",
@@ -1297,11 +1286,12 @@ func _visuals(dt: float) -> void:
 			"hang": 0.0,
 			"pump": pa * 6.0,
 			"hooked": false,
+			"back_free": smoothstep(0.55, 0.95, flag) if fig == "" else 0.0,
 			"tune_wing": true,   # réglages F4 propres au wingfoil
 			"crouch": crouch,
 			"back_lean": 0.18 * pw,
 			# corps sorti au vent avec la vitesse et la puissance (remi 14 déc.), réglable en F4
-			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k), -float(tw.get("b_low", 0.0)), float(tw["b_back"])) * (1.0 - 0.7 * flag),
+			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k), -float(tw.get("b_low", 0.0)), float(tw["b_back"])) * (1.0 - 0.7 * flag) - _pl_off,
 			"torso_add": deg_to_rad(float(tw["b_lean"]) + float(tw["b_lean_speed"]) * body_k) * (1.0 - 0.7 * flag),
 			"absorb": 0.0,
 			"shake_y": 0.0,
@@ -1324,6 +1314,33 @@ func _visuals(dt: float) -> void:
 		w.spray_fx.tick(dt, on, false, w.vh.length(), 0.3, -s, 0.5, 0.0, 0.0, w.lod)
 		w.spray_fx.sync_env(w.ocean_over if w.ocean_over != null else main.get("ocean"), dt)
 
+## Hauteur de l'eau (repère de cap, 0 = w.pos.y) sous le point p, d'après la pente de la vague.
+func _sea_y(p: Vector3) -> float:
+	var d := w.basis * p
+	return w.water_h - w.pos.y + w._last_ws.y * d.x + w._last_ws.z * d.z
+
+func _half_span() -> float:
+	return 0.5 * sqrt(Gear.WFOIL_AR * foil_s)
+
+## Gîte maxi en vol (rad) : au-delà, le mât est trop court pour garder à la fois la pointe
+## d'aile sous l'eau et le rail de la planche au-dessus.
+func _heel_max() -> float:
+	var b := _half_span() + 0.33
+	return acos((TIP_D + HULL_CLEAR) / Vector2(Gear.WFOIL_MAST, b).length()) - atan2(b, Gear.WFOIL_MAST)
+
+## De combien descendre la planche pour que l'aile du foil reste immergée. La gîte tourne autour
+## du corps du rider (AIR_PIVOT) : penchée, la planche monte et le foil avec, ce que la hauteur h
+## de la physique ne voit pas. Près de la ventilation (BREACH_D) la pointe affleure, puis sort.
+func _sink_for(hx: Transform3D) -> float:
+	var hs := _half_span()
+	var y := -Gear.WFOIL_MAST + 0.02
+	var up := -INF
+	for p: Vector3 in [Vector3(-hs, y, Gear.WFOIL_Z - 0.25), Vector3(hs, y, Gear.WFOIL_Z - 0.25), Vector3(0.0, y, Gear.WFOIL_Z + 0.36)]:
+		var q := hx * p
+		up = maxf(up, q.y - _sea_y(q))
+	var depth := Gear.WFOIL_MAST - h - 0.12
+	return clampf(up + minf(TIP_D, (depth - BREACH_D) * 0.5), 0.0, 0.8)
+
 # --- Aide à l'écran -------------------------------------------------------------------
 
 ## Mode réglage (F4), jeu en pause : réapplique tout de suite la wing et la pose du rider.
@@ -1332,32 +1349,11 @@ func tune_refresh() -> void:
 	_visuals(1.0)
 	_snap = false
 
+## Aides propres à la wing ; vide : le Windsurfer donne la même aide qu'en windfoil
+## (pompage, hauteur, saut, fenêtre de jibe, virement).
 func prompt() -> Dictionary:
-	var st := w.state
-	if st == Windsurfer.S.WATER:
+	if w.state == Windsurfer.S.WATER:
 		return {"id": "wing_up", "action": "border", "text": "Maintenez : remontez", "fill": rise, "urgent": false}
-	if st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK:
-		if not man_fly or man_done:
-			return {"id": "wing_man", "action": "border", "text": "Rebordez", "fill": w.sheet, "urgent": false}
-		var ph := _man_phase()
-		if _man_window():
-			return {"id": "wing_switch", "action": "manoeuvre", "text": "Changez de main !" if man == "jibe" else "Changez de pieds !", "fill": 1.0, "urgent": true}
-		var lo: float = JIBE_WIN[0] if man == "jibe" else -TACK_WIN
-		return {"id": "wing_man", "action": "manoeuvre", "text": "Attendez le vent arrière" if man == "jibe" else "Attendez le lit du vent", "fill": clampf(1.0 + (ph - lo) / 1.4, 0.0, 1.0), "urgent": false}
-	if st == Windsurfer.S.AIR:
-		return {}
-	if st != Windsurfer.S.SAILING:
-		return {}
-	if charge > 0.0:
-		var sweet := charge >= JUMP_SWEET
-		return {"id": "jump", "action": "saut", "text": "LÂCHEZ !" if sweet else "Appel...", "fill": charge, "urgent": sweet, "sweet": JUMP_SWEET}
-	if over_t > 0.2:
-		return {"id": "wing_over", "action": "deborder", "text": "Choquez !", "fill": clampf(over_t / OVER_TIME, 0.0, 1.0), "urgent": true}
-	if fly:
-		var depth := Gear.WFOIL_MAST - h - 0.12
-		if depth < 0.3:
-			return {"id": "wing_high", "action": "deborder", "text": "Foil trop haut : choquez !", "fill": clampf(1.0 - (depth - BREACH_D) / 0.24, 0.0, 1.0), "urgent": true}
-		return {}
-	if w.sheet < 0.75:
-		return {"id": "wing_sheet", "action": "border", "text": "Bordez", "fill": w.sheet / 0.75, "urgent": false}
-	return {"id": "wing_pump", "action": "pomper", "text": "Pompez", "fill": clampf(lift_k, 0.0, 1.0), "urgent": false}
+	if w.state == Windsurfer.S.SAILING and not fly and w.sheet < 0.35 and charge <= 0.0:
+		return {"id": "wing_sheet", "action": "border", "text": "Bordez", "fill": w.sheet / 0.35, "urgent": false}
+	return {}

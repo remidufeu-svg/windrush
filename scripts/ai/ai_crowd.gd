@@ -19,9 +19,7 @@ const MAX_AI := 12
 const CIRCUIT_LEN := 430.0
 const RIDER_RANGE := 120.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
 const FULL_RANGE := 110.0      # au-delà (ou hors écran), déplacement simplifié seulement
-const TRAIL_STEP := 5.0        # sillage peint par la mer (même forme que le joueur) : un point tous les 5 m
-const TRAIL_N := 9             # + la tête (poupe) = 10 points (ocean.gdshader ai_tr, ai_wake)
-const TRAIL_RANGE := 350.0
+const Trails := preload("res://scripts/world/rider_trails.gd")
 const GEAR_RANGE := 900.0
 
 var main: Node
@@ -45,7 +43,7 @@ func spot_clear() -> void:
 		w.visible = false
 	for b in _buoys:
 		b.node.visible = false
-	_trail_clear()
+	trails.clear(main.ocean if main != null else null)
 
 func spot_marks(a: Vector2, b: Vector2, show: bool) -> void:
 	mark_a = a
@@ -133,13 +131,13 @@ var _kin_wan_t: Array = []     # cible de cet écart
 var _kin_wan_cd: Array = []    # délai avant la prochaine cible
 var _kin_aul: Array = []       # cinématique : s restantes d'auloffée (lofe dans une rafale, petite faute)
 var _kin_drop: Array = []      # cinématique : s restantes de décrochage (perd le planing)
+var _kin_esc: Array = []       # cinématique : s restantes à fuir la terre ou un haut-fond
+var _kin_esc_y: Array = []     # cap de fuite (rad)
 var _kin_roll: Array = []      # gîte affichée (rad), lissée
 var _kin_pitch: Array = []     # tangage affiché (rad), lissé
 var _rb_cd := 0.0
 var _duel_cd := 6.0            # course : délai avant la prochaine IA qui vient chercher le joueur
-var _trails: Array = []        # PackedVector4Array par IA (x, z, instant, force), le plus récent en dernier
-var _trail_on := false
-var _trail_gap: Array = []     # vol/chute depuis le dernier point : la trace reprend à la réception
+var trails := Trails.new()   # traînées peintes par la mer (même forme que le sillage du joueur)
 
 # course
 var race_order: Array = []     # indices d'IA arrivées, dans l'ordre
@@ -215,9 +213,9 @@ func build(n: int) -> void:
 		_kin_aul.append(0.0)
 		_kin_drop.append(0.0)
 		_kin_roll.append(0.0)
+		_kin_esc.append(0.0)
+		_kin_esc_y.append(0.0)
 		_kin_pitch.append(0.0)
-		_trails.append(PackedVector4Array())
-		_trail_gap.append(false)
 		_sail_material(w, {})
 		_built += 1
 
@@ -242,9 +240,7 @@ func stop() -> void:
 	for b in _buoys:
 		b.node.visible = false
 	race_order.clear()
-	for i in _trails.size():
-		_trails[i] = PackedVector4Array()
-	_trail_clear()
+	trails.clear(main.ocean if main != null else null)
 	for i in _rb.size():
 		_rb[i] = 0.0
 		_rb_t[i] = 0.0
@@ -478,7 +474,7 @@ func _spawn(i: int, p: Vector2, dir: Vector2) -> void:
 	w.respawn({"pos": Vector3(p.x, 0.0, p.y), "yaw": y})
 	_kin_clear_fall(w)
 	w.visible = true
-	_trails[i] = PackedVector4Array()
+	trails.reset(i)
 	_kin[i] = false
 	_tier[i] = -1
 	# départ lancé quand il y a du vent : pas douze planchistes plantés à l'arrêt
@@ -572,8 +568,6 @@ func _kin_clear_fall(w: Windsurfer) -> void:
 	w._loop_k = 0.0
 	w._fall_fading = false
 	w._flat_k = 0.0
-	w._fly_spin = 0.0
-	w._fly_spin_w = 0.0
 	w._tumble_reset()
 	w._rig_tilt = 0.2
 	w.air_spin = 0.0
@@ -612,6 +606,38 @@ func _to_full(i: int) -> void:
 	w.visible = true
 	if w.rider.has_method("snap_pose"):
 		w.rider.snap_pose()
+
+const KIN_DRY := -0.45        # m : fond à partir duquel une IA simplifiée n'avance plus
+
+## IA simplifiées : terre ou haut-fond juste devant (la sonde du choix de bord ne regarde que la route vers
+## la bouée, et les deux bords peuvent finir au sec). Choisit le cap le plus dégagé ; vrai tant qu'on le suit.
+func _kin_land(i: int, dt: float) -> bool:
+	var w: Windsurfer = riders[i]
+	var terr = main.terrain
+	_kin_esc[i] = maxf(float(_kin_esc[i]) - dt, 0.0)
+	var v := float(_kin_v[i])
+	var ah := maxf(9.0, v * 1.5)
+	var dir := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
+	if terr.height_fast(w.pos.x + dir.x * ah, w.pos.z + dir.z * ah) < -1.0 \
+			and terr.height_fast(w.pos.x + dir.x * ah * 0.5, w.pos.z + dir.z * ah * 0.5) < -1.0:
+		return float(_kin_esc[i]) > 0.0
+	if float(_kin_esc[i]) > 1.2:
+		return true      # déjà en train de tourner
+	var from: float = pilots[i]._from_yaw()
+	var best := -1e9
+	for k in 16:
+		var y := w.yaw + TAU * float(k) / 16.0
+		var deep := 0.0
+		for d: float in [8.0, 18.0, 32.0, 50.0]:
+			deep += clampf(-terr.height_fast(w.pos.x - sin(y) * d, w.pos.z - cos(y) * d), -2.0, 3.0)
+		var sc := deep - 0.8 * absf(wrapf(y - w.yaw, -PI, PI))
+		if absf(wrapf(y - from, -PI, PI)) < deg_to_rad(42.0):
+			sc -= 4.0      # face au vent : seulement s'il n'y a rien d'autre
+		if sc > best:
+			best = sc
+			_kin_esc_y[i] = y
+	_kin_esc[i] = 2.2
+	return true
 
 func _kin_step(i: int, dt: float) -> void:
 	var w: Windsurfer = riders[i]
@@ -686,6 +712,9 @@ func _kin_step(i: int, dt: float) -> void:
 			dev -= deg_to_rad(24.0) * sin(clampf(float(_kin_aul[i]) / 1.6, 0.0, 1.0) * PI)
 	var a_w := clampf(absf(want) + dev, p.twa_up * 0.9, deg_to_rad(168.0))
 	var yt := p._from_yaw() + s * a_w
+	if _kin_land(i, dt):
+		yt = float(_kin_esc_y[i])
+		_kin_turn[i] = 0.0
 	var err := wrapf(yt - w.yaw, -PI, PI)
 	var kt := float(_kin_turn[i])
 	if kt != 0.0:
@@ -708,6 +737,9 @@ func _kin_step(i: int, dt: float) -> void:
 		var vj := float(_kin_v[i])
 		rmax = clampf(5.2 * (0.95 + 0.7 * cj) / maxf(vj, 5.0), 0.3, 1.0) if vj > 5.0 else 0.75
 		racc = 1.0
+	if float(_kin_esc[i]) > 0.0:
+		rmax = 1.4
+		racc = 2.2
 	var r_t := signf(err) * minf(rmax, sqrt(2.0 * racc * absf(err)))
 	_kin_yr[i] = move_toward(float(_kin_yr[i]), r_t, racc * 1.6 * dt)
 	w.yaw += float(_kin_yr[i]) * dt
@@ -737,6 +769,8 @@ func _kin_step(i: int, dt: float) -> void:
 		vt *= 0.3
 	if float(_kin_fall[i]) > 0.0:
 		vt = 0.0
+	if float(_kin_esc[i]) > 0.0 and absf(err) > 0.5:
+		vt = minf(vt, 3.0)          # demi-tour devant la terre : elle ralentit pour tourner court
 	if p.brake:
 		vt = minf(vt, 1.3)          # voile choquée (attente du départ, on cède le passage)
 	elif p.lazy > 0.0:
@@ -746,7 +780,12 @@ func _kin_step(i: int, dt: float) -> void:
 	var fwd := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
 	w.vf = _kin_v[i]
 	w.vh = fwd * w.vf
-	w.pos += w.vh * dt
+	var nx := w.pos + w.vh * dt
+	var gnd: float = main.terrain.height_fast(nx.x, nx.z)
+	if gnd > KIN_DRY and gnd > main.terrain.height_fast(w.pos.x, w.pos.z):
+		_kin_v[i] = minf(float(_kin_v[i]), 1.0)      # jamais sur la terre : sur place le temps de tourner
+	else:
+		w.pos = nx
 	if w.foil:
 		# windfoil en cinématique : en vol au-dessus de la vitesse de décollage (avec un peu
 		# d'hystérésis), planche ~0,5 m au-dessus de l'eau, coupe du foil à la surface
@@ -838,86 +877,6 @@ func _kin_errors(i: int, dt: float) -> void:
 ## Fréquence des erreurs selon le niveau (facile : plus d'erreurs ; difficile : rares).
 func _lvl_err() -> float:
 	return [1.0, 1.5, 1.0, 0.55][level]
-
-# --- Traînées blanches à plat (tracé des IA, lisible de loin) -------------------------------
-
-func _trail_drop(i: int) -> void:
-	var w: Windsurfer = riders[i]
-	if w.state == Windsurfer.S.AIR or w.state == Windsurfer.S.FALL or w.state == Windsurfer.S.WATER:
-		_trail_gap[i] = true
-		return
-	var trk: PackedVector4Array = _trails[i]
-	var p := _trail_tail(w)
-	var dl := INF if trk.is_empty() else Vector2(trk[trk.size() - 1].x, trk[trk.size() - 1].y).distance_to(p)
-	if dl >= TRAIL_STEP:
-		# même intensité que le sillage du joueur (wake.gd), avec la même respiration le long de la trace
-		var f := _trail_force(w) * (0.75 + 0.25 * sin(p.x * 0.37 + p.y * 0.11))
-		# force négative = pas de trace entre ce point et le précédent (saut, chute, téléport)
-		if not trk.is_empty() and (_trail_gap[i] or dl > TRAIL_STEP * 3.0):
-			f = -maxf(f, 0.01)
-		_trail_gap[i] = false
-		trk.append(Vector4(p.x, p.y, main.time_s, f))
-		if trk.size() > TRAIL_N:
-			trk.remove_at(0)
-		_trails[i] = trk
-
-## Tête du sillage (comme wake.gd : point fixe au tiers avant de la planche).
-func _trail_tail(w: Windsurfer) -> Vector2:
-	var k := Gear.LENGTH / 3.0 - Gear.TAIL_Z   # 2/3 de la planche depuis le nez
-	return Vector2(w.pos.x - sin(w.yaw) * k, w.pos.z - cos(w.yaw) * k)
-
-func _trail_force(w: Windsurfer) -> float:
-	return clampf((w.vh.length() - 0.5) / 6.0, 0.0, 1.0)
-
-func _trail_clear() -> void:
-	if _trail_on and main != null and main.ocean != null:
-		_trail_on = false
-		var pts := PackedVector4Array()
-		pts.resize(MAX_AI * 10)
-		var box := PackedVector4Array()
-		box.resize(MAX_AI)
-		main.ocean.set_ai_trails(pts, box)
-
-## Envoie les traînées au shader de la mer (écume peinte dans la surface, suit les vagues).
-func _trail_build(cp: Vector3) -> void:
-	if main.ocean == null or not main.ocean.has_method("set_ai_trails"):
-		return
-	var pts := PackedVector4Array()
-	pts.resize(MAX_AI * 10)
-	var box := PackedVector4Array()
-	box.resize(MAX_AI)
-	var now: float = main.time_s
-	for i in mini(_active, MAX_AI):
-		var trk: PackedVector4Array = _trails[i]
-		var w: Windsurfer = riders[i]
-		if trk.size() < 1 or cp.distance_to(w.pos) > TRAIL_RANGE + 60.0:
-			continue
-		# le plus récent en premier, comme wake_pts : tête (poupe, âge 0) puis les points posés
-		var c := Vector2.ZERO
-		var n := 0
-		var head_ok := w.state != Windsurfer.S.AIR and w.state != Windsurfer.S.FALL and w.state != Windsurfer.S.WATER
-		if head_ok:
-			var hp := _trail_tail(w)
-			pts[i * 10] = Vector4(hp.x, hp.y, 0.0, _trail_force(w))
-			c += hp
-			n = 1
-		for k in range(trk.size() - 1, -1, -1):
-			var q: Vector4 = trk[k]
-			if now - q.z > 9.0:
-				break  # même durée de vie que le sillage du joueur (Wake.LIFE)
-			pts[i * 10 + n] = Vector4(q.x, q.y, now - q.z, q.w)
-			c += Vector2(q.x, q.y)
-			n += 1
-		if n < 2:
-			continue
-		c /= float(n)
-		var r := 0.0
-		for k in n:
-			r = maxf(r, c.distance_to(Vector2(pts[i * 10 + k].x, pts[i * 10 + k].y)))
-		# marge : le V s'ouvre jusqu'à ~7 m de la trace en vieillissant
-		box[i] = Vector4(c.x, c.y, r + 9.0, float(n))
-	main.ocean.set_ai_trails(pts, box)
-	_trail_on = true
 
 ## Point d'eau profonde le plus proche (évite d'apparaître sur un haut-fond).
 func _wet_point(p: Vector2) -> Vector2:
@@ -1149,7 +1108,8 @@ func tick(dt: float) -> void:
 				if _tier[i] != 2:
 					_set_tier(i, 2)
 				# posée sur l'eau : hauteur de la vague sous la planche (1 image sur 3, sinon elle flotte)
-				if (Engine.get_process_frames() + i) % 3 == 0:
+				# wing proche : à chaque image, le foil décalé d'une image sur 3 se voyait en petites marches
+				if (Engine.get_process_frames() + i) % 3 == 0 or (w.is_wing() and d < 60.0):
 					var ws: Vector4 = main.waves.sample(w.pos.x, w.pos.z, main.time_s)
 					w.water_h = ws.x
 					w._last_ws = ws
@@ -1166,7 +1126,12 @@ func tick(dt: float) -> void:
 				var sk := 1.0 - exp(-6.0 * dt)
 				_kin_pitch[i] = lerpf(float(_kin_pitch[i]), p_t, sk)
 				_kin_roll[i] = lerpf(float(_kin_roll[i]), r_t, sk)
-				w.rotation = Vector3(float(_kin_pitch[i]), w.yaw, float(_kin_roll[i]))
+				# wing : tangage et gîte sont portés par la planche dans wing_mode.gd ; les remettre ici
+				# faisait alterner deux orientations d'une image à l'autre (les wings vibraient)
+				if w.is_wing():
+					w.rotation = Vector3(0.0, w.yaw, 0.0)
+				else:
+					w.rotation = Vector3(float(_kin_pitch[i]), w.yaw, float(_kin_roll[i]))
 				# pose de la voile et du rider : animée pendant ~1-2,6 s après un changement de bord
 				# ou un gros changement d'allure, puis figée (avant : UNE image à dt 0,016 ; les
 				# lissages n'avançaient que de 20 %, la voile restait sur l'ancien bord)
@@ -1175,7 +1140,8 @@ func tick(dt: float) -> void:
 				# perf (remi 14 déc.) : la pose animée n'est calculée qu'une image sur 2-4 selon la
 				# distance (2 à 8), avec le temps cumulé : une pose complète coûte autant que celle du joueur
 				_kin_vacc[i] = float(_kin_vacc[i]) + dt
-				var k_every := 2 if d < 40.0 else (3 if d < 100.0 else (5 if d < 200.0 else 8))
+				# wing toute proche : à chaque image, sinon la hauteur saute de 1 à 2 cm une image sur deux
+				var k_every := (1 if w.is_wing() and d < 25.0 else 2) if d < 40.0 else (3 if d < 100.0 else (5 if d < 200.0 else 8))
 				var k_now: bool = _kin_dirty[i] or (Engine.get_process_frames() + i) % k_every == 0
 				if w.is_wing() and k_now and d < 260.0:
 					w.wing_ctl.call("ai_visuals", minf(float(_kin_vacc[i]), 0.2), float(_kin_yr[i]))
@@ -1204,13 +1170,13 @@ func tick(dt: float) -> void:
 			us_step += t2 - t1
 			us_vis += Time.get_ticks_usec() - t2
 		PerfLog.b()
-		_trail_drop(i)
+		trails.track(i, w, main.time_s)
 		_stuck_check(i, dt)
 		PerfLog.e("ia_trainee")
 	if mode == "race":
 		_player_shadow(dt)
 	PerfLog.b()
-	_trail_build(cp)
+	trails.send(riders, _active, cp, main.time_s, main.ocean)
 	PerfLog.e("ia_trail_build")
 	PerfLog.b()
 	_collisions(dt)
@@ -2465,9 +2431,9 @@ func _hard_hit(wa: Windsurfer, wb: Windsurfer, nrm: Vector2, contact: Vector2, r
 		if down:
 			w.vf = v2.dot(f)
 			w.vh = Vector3(v2.x, 0.0, v2.y)
-			# le rider est projeté dans le sens de sa nouvelle vitesse (repère local de la planche)
-			var vloc := Vector3(v2.x, 0.0, v2.y).rotated(Vector3.UP, -w.yaw)
-			w.fly_v = Vector3(vloc.x * 0.8, maxf(w.fly_v.y, 1.2 + v2.length() * 0.12), vloc.z * 0.8)
+			# le rider est projeté dans le sens de sa nouvelle vitesse
+			var vk := Vector3(v2.x, 0.0, v2.y)
+			w._crash_kick(vk + Vector3(0.0, 1.2 + v2.length() * 0.12, 0.0), Vector3.UP.cross(vk.normalized()) * minf(v2.length() * 0.45, 5.0))
 		else:
 			# reste sur sa planche : on garde la vitesse dans l'axe (amputée) et la poussée latérale
 			w.vf = maxf(v2.dot(f), w.vf * 0.6)

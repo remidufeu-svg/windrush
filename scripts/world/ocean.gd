@@ -52,12 +52,19 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 		mat.set_shader_parameter("shore_rough", 1.0)
 		mat.set_shader_parameter("scum_k", 1.0)   # écume jaunâtre sous le vent, au fond des criques
 		_set_boat_shadows(Terrain.PG.boat_shadows())
+	if Terrain.is_bretagne():
+		var bassins: Array[Vector4] = Terrain.PG_BRETAGNE.port_basins()
+		mat.set_shader_parameter("port_a", bassins[0])
+		mat.set_shader_parameter("port_b", bassins[1])
+		mat.set_shader_parameter("port_p", Vector3(WaveField.PORT_FADE, WaveField.PORT_SWELL, WaveField.PORT_CHOP))
 	mat.set_shader_parameter("gust_tex", wind.tex)
 	mat.set_shader_parameter("gust_tile", Wind.TILE)
 	# 16 déc. (photoréalisme) : rides et vagues de vent issues d'un spectre de mer (FFT,
 	# assets/textures/ocean, générées par tools/gen_ocean_tex.py) ; repli : bruit simplex
 	mat.set_shader_parameter("micro_a", _wave_tex("wave_n_a", 1, 0.02))
 	mat.set_shader_parameter("micro_b", _wave_tex("wave_n_b", 2, 0.05))
+	if Terrain.is_bretagne():
+		Terrain.PG_BRETAGNE.BaseSousMarine.ombre_mer(mat)
 	var bub := _wave_tex("foam_bubbles", -1, 0.0)
 	if bub != null:
 		mat.set_shader_parameter("bub_tex", bub)
@@ -174,6 +181,31 @@ func _smooth_noise() -> NoiseTexture2D:
 	t.noise = n
 	return t
 
+## Impact d'un dauphin : cratère, ronds dans l'eau (relief) et tache d'écume. 8 à la fois, à part des
+## deux taches du rider ; ring_box évite tout calcul dans le shader loin des impacts ou sans impact.
+const RING_LIFE := 9.0
+var _rings: Array[Vector4] = []
+
+func add_ring_splash(x: float, z: float, force: float) -> void:
+	_rings.append(Vector4(x, z, _t, clampf(force, 0.0, 1.0)))
+	if _rings.size() > 8:
+		_rings.pop_front()
+	_write_rings()
+
+func _write_rings() -> void:
+	var c := Vector2.ZERO
+	var a := PackedVector4Array()
+	for r in _rings:
+		c += Vector2(r.x, r.y) / float(_rings.size())
+		a.append(r)
+	var rad := 0.0
+	for r in _rings:
+		rad = maxf(rad, c.distance_to(Vector2(r.x, r.y)) + 22.0)   # 22 m : portée du train de vagues
+	while a.size() < 8:
+		a.append(Vector4.ZERO)
+	mat.set_shader_parameter("ring_sp", a)
+	mat.set_shader_parameter("ring_box", Vector4(c.x, c.y, rad, _rings.size()))
+
 ## Chute du rider : l'écume apparaît dans la mer elle-même (pas de gerbe en particules).
 var _splashes := PackedVector4Array([Vector4(0, 0, -100, 0), Vector4(0, 0, -100, 0)])
 var _splash_i := 0
@@ -184,18 +216,24 @@ func add_splash(x: float, z: float, force: float) -> void:
 	_splash_i = (_splash_i + 1) % _splashes.size()
 	mat.set_shader_parameter("splashes", _splashes)
 
-## Sillage de la planche : points de la trace (x, z, âge, force), le plus récent en premier.
-func set_wake(pts: PackedVector4Array) -> void:
+## Sillage de la planche : points de la trace (x, z monde, âge, force) et distance parcourue à chaque
+## point (m), le plus récent en premier.
+func set_wake(pts: PackedVector4Array, s: PackedFloat32Array) -> void:
 	var a := pts.duplicate()
+	var sa := s.duplicate()
 	var n := a.size()
 	while a.size() < 24:
 		a.append(Vector4(0, 0, 100, 0))
+	sa.resize(24)
 	mat.set_shader_parameter("wake_pts", a)
+	mat.set_shader_parameter("wake_s", sa)
 	mat.set_shader_parameter("wake_n", n)
 
-## Traînées d'écume des IA : pts = 5 x 10 Vector4 (x, z, âge, force), box = 5 Vector4 (cx, cz, rayon, nb).
-func set_ai_trails(pts: PackedVector4Array, box: PackedVector4Array) -> void:
+## Traînées des autres planchistes (rider_trails.gd) : 12 x 20 points (x, z monde, âge, force), distance
+## parcourue à chaque point, boîtes (cx, cz, rayon, nombre de points).
+func set_ai_trails(pts: PackedVector4Array, s: PackedFloat32Array, box: PackedVector4Array) -> void:
 	mat.set_shader_parameter("ai_tr", pts)
+	mat.set_shader_parameter("ai_tr_s", s)
 	mat.set_shader_parameter("ai_tr_box", box)
 
 func build_mesh(detail: int) -> void:
@@ -311,6 +349,9 @@ func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 	# des vagues, chaque saut de 2 m faisait sauter toute la mer (impression de mer à 2 fps)
 	global_position = Vector3(cam_pos.x, 0.0, cam_pos.z)
 	_t = t
+	if not _rings.is_empty() and (t - _rings[0].z > RING_LIFE or t < _rings[0].z):
+		_rings.pop_front()
+		_write_rings()
 	mat.set_shader_parameter("time_s", t)
 	mat.set_shader_parameter("cam_center", cam_pos)
 	mat.set_shader_parameter("gust_offset", wind.offset())
@@ -326,7 +367,7 @@ var _cl_set := false
 ## et force du soleil pour les pointes des vaguelettes. Appelé chaque image par main.
 func update_rig_reflect(pl: Node3D, sky: SkyEnv) -> void:
 	if sky != null and sky.sun != null:
-		var e := clampf((sky.sun.light_energy - 0.95) / 0.6, 0.0, 1.0)
+		var e := clampf((sky.sun.light_energy - 0.25) / 1.0, 0.0, 1.0)
 		var sk := clampf(1.0 - sky.dark * 1.3, 0.0, 1.0) * (0.35 + 0.65 * e)
 		if not sky.sun.visible:
 			sk = 0.0
