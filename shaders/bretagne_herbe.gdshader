@@ -3,9 +3,9 @@ render_mode cull_disabled, diffuse_lambert_wrap, specular_disabled;
 #include "res://shaders/cloud_shadow.gdshaderinc"
 #include "res://shaders/map_tune.gdshaderinc"
 // Touffes d'herbe au pied des murs et des menhirs (MultiMesh). UV.y = 0 au pied, 1 a la pointe.
-uniform vec3 pied : source_color = vec3(0.20, 0.24, 0.09);
-uniform vec3 pointe : source_color = vec3(0.53, 0.54, 0.26);
-uniform vec3 sec : source_color = vec3(0.68, 0.60, 0.36);
+uniform vec3 pied : source_color = vec3(0.23, 0.25, 0.13);
+uniform vec3 pointe : source_color = vec3(0.49, 0.50, 0.29);
+uniform vec3 sec : source_color = vec3(0.63, 0.57, 0.38);
 varying vec3 wp;
 varying float rnd;
 void vertex() {

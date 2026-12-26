@@ -7,10 +7,10 @@ render_mode diffuse_lambert_wrap, specular_disabled;
 // texture. De près, veg_lod les remplace par les buissons à feuilles de la map. COLOR.r = hauteur dans le dôme.
 uniform sampler2D cote_detail : filter_linear_mipmap, repeat_enable;
 uniform float genre = 0.0;      // 0 ajonc, 1 ronce et prunellier
-uniform vec3 ajonc : source_color = vec3(0.29, 0.34, 0.17);
-uniform vec3 ronce : source_color = vec3(0.33, 0.40, 0.20);
-uniform vec3 prunel : source_color = vec3(0.37, 0.37, 0.23);
-uniform vec3 fleur : source_color = vec3(0.72, 0.60, 0.20);
+uniform vec3 ajonc : source_color = vec3(0.33, 0.37, 0.21);
+uniform vec3 ronce : source_color = vec3(0.35, 0.39, 0.22);
+uniform vec3 prunel : source_color = vec3(0.37, 0.37, 0.24);
+uniform vec3 fleur : source_color = vec3(0.68, 0.57, 0.24);
 varying vec3 wp;
 varying vec3 wn;
 varying flat vec2 rnd;

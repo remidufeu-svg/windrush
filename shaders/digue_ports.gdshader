@@ -88,7 +88,7 @@ void fragment() {
 		float st = smoothstep(0.52, 0.8, pz_vn(vec2(sx * 1.7, wp.y * 0.22)) * 0.65 + pz_vn(vec2(sx * 6.0, wp.y * 0.5)) * 0.35);
 		col *= 1.0 - 0.42 * st * vert * (1.0 - wetk);
 		float li = smoothstep(0.62, 0.78, pz_vn(vec2(sx, wp.y) * 1.3 + 7.0) * 0.55 + pz_vn(vec2(sx, wp.y) * 6.0) * 0.45);
-		col = mix(col, vec3(0.6, 0.47, 0.16), li * vert * 0.4 * smoothstep(2.4, 3.6, wp.y));
+		col = mix(col, vec3(0.58, 0.49, 0.26), li * vert * 0.4 * smoothstep(2.4, 3.6, wp.y));
 		// algues vertes sur les marches et les cales
 		float slime = smoothstep(0.35, 0.8, n.y) * (1.0 - smoothstep(0.9, 1.7, wp.y + pz_vn(wp.xz * 1.5) * 0.7));
 		col = mix(col, vec3(0.10, 0.15, 0.035), slime * 0.6);

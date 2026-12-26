@@ -13,7 +13,7 @@ uniform vec3 stone_warm : source_color = vec3(0.66, 0.55, 0.42);
 uniform vec3 stone_grey : source_color = vec3(0.5, 0.48, 0.44);
 uniform vec3 mortar_col : source_color = vec3(0.6, 0.55, 0.46);
 uniform vec3 slate_col : source_color = vec3(0.23, 0.245, 0.27);
-uniform vec3 lichen_jaune : source_color = vec3(0.68, 0.45, 0.06);
+uniform vec3 lichen_jaune : source_color = vec3(0.66, 0.51, 0.22);
 uniform vec3 grass_col : source_color = vec3(0.24, 0.27, 0.1);
 // falaise CC0 (Poly Haven rock_face_03)
 uniform sampler2D tex_rock : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
