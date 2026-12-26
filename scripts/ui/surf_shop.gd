@@ -31,8 +31,10 @@ const IMAGES := {
 		"boom_alu": "boom_alu", "boom_carbon": "boom_carbon", "boom_pro": "boom_pro",
 		"fin_babou": "fin_babou", "fin_brise": "fin_brise", "fin_large": "fin_large",
 }
-## Seules catégories : le type de support (remi 26 déc.). Les accessoires servent à tous : à la fin de chaque onglet.
-const TABS := ["WINDSURF", "WINDFOIL", "WINGFOIL"]
+## TOUT, puis une catégorie par type de support (remi 26 déc.). Les accessoires servent à tous : à la fin de chaque onglet.
+const SPORTS := ["WINDSURF", "WINDFOIL", "WINGFOIL"]
+const TAB_ALL := "TOUT"
+const TABS := [TAB_ALL, "WINDSURF", "WINDFOIL", "WINGFOIL"]
 const ALL_SPORTS := "TOUS SPORTS"
 ## Ordre des articles dans un onglet.
 const ORDER := ["board", "sail", "wing", "foil", "fin", "boom", "acc", "sticker"]
@@ -73,7 +75,7 @@ var _yo := 0.0                 # défilement appliqué au dessin du contenu (pix
 var _scroll := 0.0
 var _scroll_t := 0.0
 var _max_scroll := 0.0
-var _cat := "WINDSURF"
+var _cat := TAB_ALL
 var _cards: Array = []          # {id, r (Rect2 de conception, contenu), kind}
 var _tabs: Array = []           # {key, label, r}
 var _focus := 0
@@ -142,6 +144,7 @@ func _on_changed() -> void:
 
 ## Appelé à chaque ouverture de la page.
 func refresh() -> void:
+	_cat = TAB_ALL             # on rouvre toujours sur TOUT
 	_scroll = 0.0
 	_scroll_t = 0.0
 	_armed = ""
@@ -169,7 +172,7 @@ func _featured() -> Array:
 	var mine: Array = []
 	for it in Shop.ITEMS:
 		var id := str(it.id)
-		if not Shop.level_ok(id) or _sport_tag(id) != _cat or not str(it.cat) in ["board", "sail", "foil", "wing"]:
+		if not Shop.level_ok(id) or (_cat != TAB_ALL and _sport_tag(id) != _cat) or not str(it.cat) in ["board", "sail", "foil", "wing"]:
 			continue
 		if Shop.owned(id):
 			mine.append(id)
@@ -230,13 +233,13 @@ func _layout() -> void:
 	var x := _x0
 	for t in TABS:
 		var label := tr(str(t)).to_upper()
-		var w := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x + TAB_ICON + 78.0
+		var w := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x + 72.0 + (0.0 if str(t) == TAB_ALL else TAB_ICON + 6.0)
 		_tabs.append({"key": str(t), "label": label, "r": Rect2(x, TAB_TOP, w, TAB_H)})
 		x += w + 12.0
 	var ids: Array = []
 	for it in Shop.ITEMS:
 		var iid := str(it.id)
-		if _sport_tag(iid) in [_cat, ALL_SPORTS] and not feat.has(iid):
+		if (_cat == TAB_ALL or _sport_tag(iid) in [_cat, ALL_SPORTS]) and not feat.has(iid):
 			ids.append(iid)
 	ids.sort_custom(func(a: String, b: String) -> bool:
 		var ca := ORDER.find(str(Shop.item(a).cat))
@@ -278,7 +281,7 @@ func _sport_tag(id: String) -> String:
 ## Pictos de sport d'une carte (dessins de remi) : un seul, ou les trois pour les accessoires.
 func _sport_icons(t: String) -> Array:
 	var out: Array = []
-	for n in (TABS if t == ALL_SPORTS else [t]):
+	for n in ([] if t == TAB_ALL else (SPORTS if t == ALL_SPORTS else [t])):
 		var path: String = "res://assets/ui/sports/" + str(n).to_lower() + ".png"
 		if not _tex.has(path):
 			_tex[path] = load(path) as Texture2D if ResourceLoader.exists(path) else null
