@@ -151,9 +151,10 @@ func build(p_menu: Control, s: float) -> Control:
 		c.flat_select = true
 		var pv := str(sp[3])
 		if not ResourceLoader.exists(pv):
-			pv = "res://assets/ui/preview_race.jpg"
+			pv = "res://assets/ui/cards/race.jpg"
 		if ResourceLoader.exists(pv):
 			c.preview = load(pv)
+			c.show_image = true
 		c.custom_minimum_size = Vector2(cw, ch)
 		c.chosen.connect(Callable(menu, "_select_sport").bind(str(sp[0])))
 		cards.add_child(c)
