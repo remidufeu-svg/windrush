@@ -71,7 +71,8 @@ const SPOTS := {
 const LEFT_X := 72.0
 const LEFT_W := 456.0
 const RIGHT_X := 64.0
-const FOOT_Y := 52.0          # bouton NAVIGUER : écart au bas de l'écran, puis hauteur
+const TOP_Y := BackArrow.POS.y   # les deux colonnes vont de la flèche de retour...
+const FOOT_Y := TOP_Y            # ... au bas du bouton NAVIGUER, à la même distance des bords de l'écran
 const FOOT_H := 82.0
 const ADVICE_FINS := 500      # prix du réglage conseillé : dix chutes, ou plus de trois figures simples
 const RIGHT_W := 456.0
@@ -266,7 +267,7 @@ func _build_spots() -> void:
 func _build_left() -> void:
 	var lc := _vbox(8)
 	lc.position = Vector2(_p(LEFT_X), _p(158))
-	lc.size = Vector2(_p(LEFT_W), 0)
+	lc.size = Vector2(_p(LEFT_W), size.y - _p(158 + FOOT_Y))
 	lc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(lc)
 	_ctx = _label("", "CapsLabel", 22)
@@ -301,6 +302,7 @@ func _build_left() -> void:
 		_tabs[id] = t
 		var v := _vbox(8)
 		v.visible = false
+		v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		lc.add_child(v)
 		_panels[id] = v
 		match id:
@@ -347,7 +349,7 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 	grid.add_theme_constant_override("v_separation", roundi(_p(8)))
 	v.add_child(grid)
 	var cw := (_p(LEFT_W) - 2.0 * roundi(_p(8))) / 3.0
-	var ch := _p(184 if kind == "board" else 166)
+	var ch := _p({"board": 184, "sail": 210}.get(kind, 166))
 	for m in ShopData.owned_models(key):
 		var mdl := str(m)
 		if kind == "board" and (mdl == "wingfoil" or (mdl == "foil") != (sport == "windfoil")):
@@ -398,6 +400,9 @@ func _add_sizes(v: VBoxContainer, key: String, title: String, values: Array = []
 		if ShopData.size_owned(key, float(x)):
 			sp.values.append(float(x))
 	sp.picked.connect(func(x: float) -> void: UITheme.sset(key, x))
+	var models: Dictionary = _cards.get({"board_l": "board", "sail_m2": "sail"}.get(key, ""), {})
+	if models.size() >= 3:   # deux rangées de cartes
+		sp.size_flags_vertical = Control.SIZE_EXPAND_FILL   # la colonne finit au même niveau que NAVIGUER
 	v.add_child(sp)
 	_sizes[key] = sp
 
@@ -475,9 +480,9 @@ func _build_right() -> void:
 	rc.anchor_right = 1.0
 	rc.offset_left = -_p(RIGHT_X + RIGHT_W)
 	rc.offset_right = -_p(RIGHT_X)
-	# du haut des onglets jusqu'au bouton NAVIGUER : la fiche prend la hauteur qui reste
+	# de la flèche de retour jusqu'au bouton NAVIGUER : la fiche prend la hauteur qui reste
 	rc.anchor_bottom = 1.0
-	rc.offset_top = _p(158)
+	rc.offset_top = _p(TOP_Y)
 	rc.offset_bottom = -_p(FOOT_Y + FOOT_H + 12)
 	rc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(rc)
