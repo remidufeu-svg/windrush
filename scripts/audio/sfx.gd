@@ -9,7 +9,7 @@ extends Node
 ##   vient le vent apparent (le son tourne quand on change de cap) ;
 ## - MER : longues vagues lourdes qui arrivent au vent, passent et s'éloignent ; nappe de déferlantes dans la zone de
 ##   vagues de bord ; côte selon l'endroit, plage, rochers ou côte sauvage (ShoreSound) ;
-## - CARÈNE : clapot lent, eau sous la planche au planing, aileron simulé (FinSound), claquements de carène sur le
+## - CARÈNE : clapot lent, eau sous la planche au planing, aileron (FinSound) et foil (FoilSound) simulés, claquements de carène sur le
 ##   clapot (hull_slap), nage quand on est à l'eau ;
 ## - ÉVÉNEMENTS : éclaboussures 3D au niveau de la planche (appel, réception, chute,
 ##   catapulte, waterstart), claquement de voile (empannage, virement, pumping, catapulte),
@@ -50,6 +50,7 @@ const SHORE_DB := -4.0     # côte (plage, rochers, sauvage) au bord de l'eau
 ## Côte coupée quand il n'y a pas de vagues de bord : il reste ce niveau (dB).
 const SHORE_CALM_DB := -9.0
 const FIN_DB := -7.0        # aileron simulé
+const FOIL_DB := 0.0        # foil en vol : un peu sous le vent
 ## Atténuation de toute l'ambiance quand la musique des menus joue (dB à plein volume).
 const MENU_DUCK_DB := -16.0
 const AMB_BUS_DB := -5.0
@@ -143,6 +144,7 @@ var _pool3d: Array = []
 var _pool3d_i := 0
 var _shore: ShoreSound = null   # plage, rochers, côte sauvage : la côte la plus proche
 var _fin: FinSound = null
+var _foil: FoilSound = null
 var _gulls: Array = []     # [{player, next}]
 var _flutter_prev := 0.0
 var _flap_cd := 0.0
@@ -213,7 +215,7 @@ func update(d: Dictionary) -> void:
 	var app: float = d.get("app_wind_ms", 0.0)
 	var in_air: bool = d.get("in_air", false)
 	var on_water: bool = d.get("on_water", true)
-	# foil en vol (0..1) : plus de bruit de carène, seul le mât siffle dans l'eau
+	# foil en vol (0..1) : plus de bruit de carène, seuls le mât et l'aile sont dans l'eau
 	var foil_k: float = clampf(d.get("foil", 0.0), 0.0, 1.0)
 	_cam = d.get("cam_pos", _cam)
 	var pl = main.get("player") if main != null else null
@@ -248,10 +250,9 @@ func update(d: Dictionary) -> void:
 	var gmul := (1.0 + 0.5 * maxf(gk, 0.0) - 0.3 * maxf(-gk, 0.0)) * (1.0 + (0.6 + 0.7 * gl) * _gust_push) * bmul * (1.0 + 0.5 * gl)
 	# les lecteurs gardent un niveau fixe : c'est le bus qui pousse dans l'écrêtage puis règle le volume
 	var wk := clampf(app / 18.5, 0.0, 1.3)
-	var wp := 0.94 + 0.1 * wk + 0.02 * gk + 0.02 * _buffet
 	var there := smoothstep(0.5, 4.0, app)
-	_amb_set("wind_loop", there, wp, dt, 1.6, 6.0)
-	_amb_set("wind_lee", there * (0.75 + 0.25 * _buffet), wp * 0.965, dt, 1.6, 6.0)
+	_amb_set("wind_loop", there, 1.02, dt, 1.6, 6.0)
+	_amb_set("wind_lee", there * (0.75 + 0.25 * _buffet), 0.985, dt, 1.6, 6.0)
 	if _wind_clip != null:
 		var push := (1.2 + 3.6 * smoothstep(4.0, 16.5, app)) * (1.0 + 0.5 * maxf(gk, -0.5) + 0.5 * _gust_push) \
 			+ (0.8 if in_air else 0.0)
@@ -304,11 +305,11 @@ func update(d: Dictionary) -> void:
 	# --- carène et nage ----------------------------------------------------------
 	var slow := (1.0 - 0.75 * planing) * clampf(0.35 + speed / 4.0, 0.35, 1.0)
 	_amb_set("water_slow_loop", slow if wet and not swimming else 0.0,
-		clampf(0.9 + speed * 0.03, 0.9, 1.2), dt, 20.0 if in_air else 4.0)
+		1.0, dt, 20.0 if in_air else 4.0)
 	# eau qui file sous la planche (remi 26 déc. : « planche au planing ») : monte avec le planing, s'arrête net en l'air
 	var plane := (0.1 + 0.95 * planing + 0.35 * smoothstep(5.0, 18.5, speed)) * smoothstep(2.0, 6.0, speed) * (1.0 - foil_k)
 	_amb_set("planing_loop", plane * (1.0 + 0.3 * gl) if wet and not swimming else 0.0,
-		0.82 + 0.3 * clampf(speed / 18.5, 0.0, 1.2), dt, 25.0 if in_air else 5.0, 12.0)
+		1.02, dt, 25.0 if in_air else 5.0, 12.0)
 	# aileron : simulé, il force avec l'appui de la voile et décroche en spin out
 	if _fin != null:
 		var fk := (1.0 - foil_k) if wet and active and not swimming and pl != null else 0.0
@@ -318,36 +319,31 @@ func update(d: Dictionary) -> void:
 	# gargouillis sous la coque : planche lente ou arrêtée, et quand on est à l'eau
 	var gurgle := (1.0 - planing) * (1.0 - smoothstep(2.0, 6.0, speed)) if wet else 0.0
 	_amb_set("gurgle_loop", maxf(gurgle, 0.7 if swimming else 0.0) if active else 0.0, 1.0, dt, 2.0)
-	# sifflement d'aileron continu, façon foil : naît doucement au planing vers 14 nœuds,
-	# monte en force et en hauteur avec la vitesse (en l'air il s'éteint en douceur)
-	# remi 13 déc. « augmente son sifflement aileron » : base -5 -> 0 dB, hauteur plafonnée à x1,4
-	# (~1,15 kHz) pour qu'il reste rond et pas strident plus fort
-	var wh := smoothstep(7.0, 15.0, speed) * smoothstep(0.5, 0.9, planing)
-	# remi 15 déc. : coupé par défaut avec un aileron (Réglages > Son) ; le foil garde son chant
-	if not bool(Settings.q.get("fin_whistle", false)):
-		wh *= foil_k
-	wh = maxf(wh, foil_k * smoothstep(3.5, 9.0, speed))
-	# remi 19 déc. : en windsurf normal l'aileron est a peine audible (x0,07 = -23 dB) et plus grave
-	# (hauteur x0,72, plafond 0,95) ; le foil garde son chant d'origine
-	var wh_gain := lerpf(0.07, 1.0, foil_k)
-	var wh_pitch := clampf(0.7 + speed * 0.022, 0.75, 1.4) * lerpf(0.72, 1.0, foil_k)
-	_amb_set("board_whistle_loop", wh * wh_gain * clampf(0.45 + (speed - 7.0) / 10.0, 0.45, 1.25) if wet else 0.0,
-		wh_pitch, dt, 1.5 if in_air else 2.5, 0.6)
+	# foil : l'eau sur le mât et l'aile, selon la vitesse, la hauteur de vol et l'appui (windfoil et wing)
+	if _foil != null:
+		_foil.tick(dt, ppos + Vector3(0.0, -0.4, 0.0), speed, float(d.get("foil_rise", 0.5)), float(d.get("foil_load", 1.0)),
+			float(d.get("foil_vent", 0.0)), gk, foil_k if wet and active and not swimming else 0.0)
+	# sifflement d'aileron (Réglages > Son, coupé par défaut) : à peine audible, plafonné pour rester grave. Pas en foil.
+	var wh := 0.0
+	if wet and bool(Settings.q.get("fin_whistle", false)):
+		wh = smoothstep(7.0, 15.0, speed) * smoothstep(0.5, 0.9, planing) * (1.0 - foil_k)
+	_amb_set("board_whistle_loop", wh * 0.07 * clampf(0.45 + (speed - 7.0) / 10.0, 0.45, 1.25),
+		0.75, dt, 1.5 if in_air else 2.5, 0.6)
 	# la chute siffle quand la voile est bordée et tire fort (vent apparent soutenu)
 	var fr: float = clampf(float(pl.force_ratio), 0.0, 1.5) if pl != null else 0.0
 	var leech := smoothstep(0.45, 1.1, fr) * smoothstep(5.0, 13.0, app) * (1.0 - flutter)
 	_amb_set("leech_loop", leech if LEECH_ON and active and st == Windsurfer.S.SAILING else 0.0,
-		clampf(0.85 + 0.2 * fr + app * 0.008, 0.85, 1.35), dt, 1.5, 2.0)
+		1.05, dt, 1.5, 2.0)
 	# faseyement continu (prise de remi) : plus on choque ou plus on est dévent, plus il bat
 	# en tempete la toile vibre meme bordee (vibration de la chute), de plus en plus fort
 	var vibe := 0.6 * gl * smoothstep(8.0, 16.0, app) * (1.0 if st == Windsurfer.S.SAILING else 0.0)
 	_amb_set("sail_flutter_loop", maxf(pow(flutter, 0.8) * clampf(app / 8.0, 0.25, 1.3), vibe) if active else 0.0,
-		clampf(0.9 + app * 0.012 + 0.08 * gl, 0.9, 1.3), dt, 4.0, 5.0)
+		1.03, dt, 4.0, 5.0)
 	# sifflement dans le greement et les haubans : seulement en tempete, bouffees et rafales
 	var howl := smoothstep(0.3, 1.0, gl) * smoothstep(8.0, 20.0, app) \
 		* clampf(0.4 + 0.35 * (0.5 + 0.5 * _buffet) + 0.6 * _gust_push, 0.0, 1.3)
 	_amb_set("rig_howl_loop", howl if active and not swimming else 0.0,
-		clampf(0.88 + 0.12 * gl + 0.16 * _gust_push + 0.05 * _buffet, 0.85, 1.3), dt, 1.5, 1.8)
+		1.0, dt, 1.5, 1.8)
 
 	# Carène qui claque sur le clapot au planing : cadence et force suivent la vitesse
 	# (remplace les petites éclaboussures, jugées comme des « gouttes » en fond).
@@ -1247,6 +1243,10 @@ func _build_players() -> void:
 	_fin.name = "Aileron"
 	_fin.gain_db = FIN_DB
 	add_child(_fin)
+	_foil = FoilSound.new()
+	_foil.name = "Foil"
+	_foil.gain_db = FOIL_DB
+	add_child(_foil)
 
 	# Goélands : falaise est et phare.
 	if streams.has("gulls"):
@@ -1287,6 +1287,8 @@ func _start_loops() -> void:
 			p.play(randf() * _length(p.stream) * 0.9)
 
 
+## pitch : fixe pour toutes les couches (remi 26 déc. : « tout se pitche, c'est horrible »). La vitesse, le vent et les
+## rafales jouent sur le volume et les filtres, jamais sur la hauteur.
 func _amb_set(n: String, target: float, pitch: float, dt: float, rate: float, up := 2.5) -> void:
 	var p = _amb.get(n)
 	if p == null:
