@@ -112,7 +112,7 @@ func _measure(n: String, t: float) -> void:
 				var o := _bone(q).origin * 100.0
 				g += " %s %.0f %.0f %.0f |" % [q, o.x * _side, o.y, o.z]
 			var r := w.rider as MeshyRider
-			print(g, " r %.2f z %.2f push %.2f" % [r._st_r, r._st_z, r.boom_push])
+			print(g, " prises %s %s | appris r %.2f z %.2f, recul %s, voile %s m/s, cap %.0f mer %.2f" % [(r._fh * 100.0).round(), (r._bh * 100.0).round(), r._st_r, r._st_z, (r._gap * 100.0).round(), (r._st_wv * 100.0).round() * 0.01, rad_to_deg(w.yaw), w.water_h])
 	cur["v"] = v
 	cur["c"] = Quaternion(ch.basis.orthonormalized())
 	_p0 = cur

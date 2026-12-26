@@ -954,6 +954,14 @@ func _grip_update(k: int) -> void:
 			_away_t[k] = 0.0
 	else:
 		_away_t[k] = 0.0
+		# navigation droite : le côté du rider suit le wishbone qui pivote. Figé, il finissait en travers du
+		# tube et la main se retournait de 180° (poignet derrière le tube, bras trop court, main décollée)
+		if _st_w > 0.0 and _tack_w <= 0.0 and _air_w <= 0.0 and _sm_dt > 0.0 and _ch_lp[k] != Vector3.ZERO:
+			var ta := _tn_g[k]
+			var ha := _ch_lp[k] - ta * _ch_lp[k].dot(ta)
+			ha.y = 0.0
+			if ha.length() > 0.2 and _away[k].dot(ha) < 0.0:
+				_away[k] = _away[k].lerp(-ha.normalized(), 1.0 - exp(-8.0 * _sm_dt))
 
 
 func nose_dir_fallback() -> Vector3:
@@ -1124,13 +1132,19 @@ const STAND_LEARN := 2.0       # 1/s
 const STAND_LEAD := 0.30       # s : le corps part vers l'endroit où le wishbone sera, il recule avant la voile
 const GAP_CHEST := 0.42        # m : de l'axe du tube à la colonne (navigation droite), jamais moins
 const GAP_HEAD := 0.42         # m : idem pour la tête
+const GAP_LAT := 0.03          # m : décalage toléré entre épaules et mains, le long du tube
 const GAP_HIP := 0.6            # part de ce recul prise par le bassin
 const GAP_SHEET := 0.07        # m : recul en plus dès qu'il borde, avant même que la voile vienne à lui
 const GAP_SPRING := 16.0       # raideur du ressort qui tient cette distance
 var _st_wm := Vector3.INF      # milieu des mains à l'image d'avant
+var _st_ax := Vector3.ZERO     # écart entre les mains à l'image d'avant
+var _st_av := Vector3.ZERO     # sa vitesse : la voile pivote, l'arrière du wishbone va plus vite
 var _st_wv := Vector3.ZERO     # sa vitesse, lissée
 var _gap := Vector3.ZERO       # recul ajouté aux épaules
 var _gap_v := Vector3.ZERO
+var _gap_free := 1.0
+var _gap_lat := 0.0            # m : décalage vers la main avant, appris (bras pareils)
+const GAP_LAT_RATE := 6.0      # 1/s
 const FRONT_FOOT_DIR := Vector2(0.78, 0.62)        # pied avant : (sous le vent, vers le nez)
 const BACK_FOOT_DIR := Vector2(0.97, 0.25)
 ## valeurs mesurées à chaque image (tests, F4)
@@ -1422,7 +1436,8 @@ func _stand_pose(s: float, ank: Array[Vector3], wt: Array[Vector3], legs: float,
 	# plus en arrière, sinon le bras avant se replie contre le buste et l'autre se tend
 	var ax := wt[1] - wt[0]
 	var nz := clampf(-ax.x * s / maxf(Vector2(ax.x, ax.z).length(), 0.05), -0.5, 1.0)
-	var aft := clampf(wm.z + nz * r * STAND_TURN + _st_z - foot.z, -0.10, STAND_AFT_MAX)
+	# décalage appris : le long du wishbone, donc presque rien voile ouverte (il partait en butée)
+	var aft := clampf(wm.z + nz * r * STAND_TURN + _st_z * absf(ax.z) / maxf(Vector2(ax.x, ax.z).length(), 0.05) - foot.z, -0.10, STAND_AFT_MAX)
 	var p := Vector3.ZERO
 	var t := Vector3.UP
 	var lo := STAND_OUT_MIN
@@ -2001,9 +2016,13 @@ func _drive() -> void:
 	if _sm_dt > 0.0 and _st_wm != Vector3.INF:
 		var wv_n := ((wm_now - _st_wm) / _sm_dt * Vector3(1.0, 0.0, 1.0)).limit_length(1.0)
 		_st_wv = _st_wv.lerp(wv_n, 1.0 - exp(-10.0 * _sm_dt))
+		var av_n := ((wt[1] - wt[0] - _st_ax) / _sm_dt * Vector3(1.0, 0.0, 1.0)).limit_length(1.0)
+		_st_av = _st_av.lerp(av_n, 1.0 - exp(-10.0 * _sm_dt))
 	else:
 		_st_wv = Vector3.ZERO
+		_st_av = Vector3.ZERO
 	_st_wm = wm_now
+	_st_ax = wt[1] - wt[0]
 
 	# --- debout à l'arrêt ---------------------------------------------------------------------------
 	if _st_k > 0.0:
@@ -2097,17 +2116,31 @@ func _drive() -> void:
 		if g_n.length_squared() > 1e-4:
 			g_n = g_n.normalized()
 			var g_need := 0.0
-			var g_sh := GAP_SHEET * smoothstep(0.05, 0.5, _sheet_pose) * _st_k
+			# bras à bout de portée (wishbone haut sur une vague) : ce recul en plus s'efface
+			_gap_free = move_toward(_gap_free, 1.0 - smoothstep(0.0, 0.04, _reach_need), 3.0 * _sm_dt)
+			var g_sh := GAP_SHEET * smoothstep(0.05, 0.5, _sheet_pose) * _st_k * _gap_free
 			for q: Vector2 in [Vector2(0.55, GAP_CHEST), Vector2(1.0, GAP_CHEST), Vector2(1.35, GAP_HEAD)]:
 				var g_p := pelvis + tup * (TORSO_LEN * q.x)
 				var g_u := clampf((g_p - g_a).dot(g_l) / maxf(g_l.length_squared(), 1e-6), 0.0, 1.0)
-				var g_d := g_p - (g_a + g_l * g_u) - _st_wv * STAND_LEAD * 0.8
+				var g_d := g_p - (g_a + g_l * g_u) - (_st_wv + _st_av * (g_u * 2.0 - 1.0)) * STAND_LEAD * 0.8
 				var g_al := g_d.dot(g_n)
 				var g_q := (g_d - g_n * g_al).length()
 				var g_r := q.y + g_sh
 				if g_q < g_r:
 					g_need = maxf(g_need, (sqrt(g_r * g_r - g_q * g_q) - g_al) / lerpf(GAP_HIP, 1.0, q.x))
-			gap_t = g_n * minf(g_need, 0.6) * boom_w * smoothstep(0.0, 1.0, _st_w) * (1.0 - _tack_w)
+			# épaules en face des mains : décalées le long du tube, un bras se tend à fond et la prise
+			# ramenait tout le corps contre le wishbone
+			var g_h := Vector3(g_ax.x, 0.0, g_ax.z).normalized()
+			var g_lat := (pelvis + tup * TORSO_LEN - (boom_g[0] + boom_g[1]) * 0.5 - (_st_wv * STAND_LEAD * 0.8)).dot(g_h)
+			if _sm_dt > 0.0 and _g.size() > 0:
+				# un bras tendu, l'autre plié : le corps glisse vers la main du bras tendu
+				var g_f := "Right" if s > 0.0 else "Left"
+				var g_b := "Left" if s > 0.0 else "Right"
+				var g_df := _g[_idx[g_f + "Arm"]].origin.distance_to(_g[_idx[g_f + "Hand"]].origin) - _g[_idx[g_b + "Arm"]].origin.distance_to(_g[_idx[g_b + "Hand"]].origin)
+				_gap_lat = clampf(_gap_lat + g_df * (1.0 - exp(-GAP_LAT_RATE * _sm_dt)), -0.2, 0.2)
+			g_lat += _gap_lat
+			var g_sl := -g_h * clampf(g_lat - clampf(g_lat, -GAP_LAT, GAP_LAT), -0.3, 0.3) * smoothstep(0.0, 0.4, _st_k)
+			gap_t = (g_n * minf(g_need, 0.6) + g_sl) * boom_w * smoothstep(0.0, 1.0, _st_w) * (1.0 - _tack_w)
 	if _sm_dt > 0.0:
 		var g_sp := _spring_v(_gap, _gap_v, gap_t, GAP_SPRING, _sm_dt)
 		_gap = g_sp[0]
@@ -2355,6 +2388,10 @@ func _drive() -> void:
 						wr2 = wr2.lerp(grip2[k] + _wg_prev[k], maxf(free_k, air_k))   # poignet réel : le corps ne bouge pas plus que nécessaire
 					var d2 := wr2 - sh2
 					var dl2 := d2.length()
+					# debout ou au planing : poignet passé derrière le tube (main en train de tourner), l'écart
+					# comptait 15 cm de trop et collait le corps au wishbone ; c'est le tube qu'il faut atteindre
+					if free_s and air_k <= 0.0:
+						dl2 = lerpf(dl2, minf(dl2, grip2[k].distance_to(sh2) - SLIDE_PALM * 0.5), smoothstep(0.0, 1.0, _st_w) * (1.0 - _tack_w))
 					var over2 := dl2 + _reach_fix[k] - reach2
 					if k == 1 and _air_hand > 0.0:
 						over2 *= 1.0 - smoothstep(0.0, 0.8, _air_hand)   # main lâchée : elle ne tire plus le corps
@@ -2713,7 +2750,7 @@ func _drive() -> void:
 						# en tient compte à l'image suivante (son poignet estimé est jusqu'à 4 cm trop près)
 						if _sm_dt > 0.0:
 							var miss := sh.distance_to(wt[k]) - (_m_uarm + _m_farm)
-							_reach_fix[k] = clampf(_reach_fix[k] + miss * (1.0 - exp(-REACH_FIX_RATE * _sm_dt)), 0.0, REACH_FIX_MAX) * g_snap[k]
+							_reach_fix[k] = clampf(_reach_fix[k] + miss * (1.0 - exp(-REACH_FIX_RATE * _sm_dt)), 0.0, lerpf(REACH_FIX_MAX, 0.03, _st_w * (1.0 - _tack_w) * (1.0 - air_k))) * g_snap[k]
 						# coude et poignet imposés : les os du bras droit et du gauche n'ont pas la même
 						# longueur dans le modèle (4 mm), la main droite tombait à côté de la prise
 						if g_snap[k] > 0.0:
