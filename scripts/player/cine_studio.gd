@@ -13,6 +13,7 @@ extends Control
 
 signal closed
 
+const RecMp4 := preload("res://scripts/player/rec_mp4.gd")
 const BLUE := Color(0.08, 0.47, 1.0)
 const PANEL_W := 470.0
 const SAVE_PATH := "user://cine_studio.json"
@@ -1778,13 +1779,9 @@ func _format_preset(id: String) -> void:
 func _mp4_launch(path: String) -> void:
 	if not bool(F["mp4"]) or path == "" or OS.get_name() != "Windows":
 		return
-	var out := path.get_basename() + ".mp4"
 	var crf := "12" if String(F["fmt"]) == "16:9" else "14"
-	var ps := "$f='%s';$o='%s';$e=(Get-Command ffmpeg -ErrorAction SilentlyContinue).Source;" % [path.replace("'", "''"), out.replace("'", "''")]
-	ps += "if(-not $e){$e=(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\\WinGet\\Packages') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue|Select-Object -First 1).FullName};if(-not $e){exit 1};"
-	ps += "& $e -y -hide_banner -loglevel error -i $f -c:v libx264 -preset slow -crf %s -pix_fmt yuv420p " % crf
-	ps += "-vf 'scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p' -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -r 30 -c:a aac -b:a 192k -movflags +faststart $o"
-	OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+	if not RecMp4.launch([path], path.get_basename() + ".mp4", "-preset slow -crf %s -r 30" % crf, "-c:a aac -b:a 192k", false):
+		return
 	_msg("Conversion MP4 lancée : le fichier .mp4 apparaît à côté de l'AVI dans Vidéos/WINDRUSH")
 
 
