@@ -1681,6 +1681,8 @@ const D := {
 	"Couche de nuages : voile d'altitude": "Cloud layer: high veil",
 	"Couche de nuages : couche grise": "Cloud layer: grey overcast",
 	"QUANTITÉ DE NUAGES": "CLOUD AMOUNT",
+	"HAUTEUR DES NUAGES": "CLOUD HEIGHT",
+	"Hauteur des nuages : %d m": "Cloud height: %d m",
 	"Nuages : %d %%": "Clouds: %d %%",
 	"MOMENT DE LA JOURNÉE": "TIME OF DAY",
 	"Après-midi": "Afternoon",
