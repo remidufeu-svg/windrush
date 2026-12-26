@@ -31,7 +31,7 @@ static func boom(holder: Node3D, design: Dictionary) -> MeshInstance3D:
 	rig.configure(6.3, 0.5, "slalom", 0.5)
 	rig.boom_model = int(design.boom_model)
 	var mesh := ArrayMesh.new()
-	var mat: ShaderMaterial = BoomBuildS.add_surface(mesh, rig)
+	var mat: ShaderMaterial = BoomBuildS.add_surface(mesh, BoomBuildS.make(rig))
 	holder.remove_child(rig)
 	rig.queue_free()
 	var mi := MeshInstance3D.new()

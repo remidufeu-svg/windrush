@@ -231,7 +231,7 @@ func _draw_badge() -> void:
 	var pw := (w - bw) * unroll
 	if pw > k + 1.0:
 		# k de recouvrement : les deux bords penchés se rejoignent sans jour
-		_ctl.draw_colored_polygon(ShopStyle.para(Rect2(x + bw - k, y, pw + k, h), k), Color(ShopStyle.PANEL_DARK, 0.88 * b_a))
+		_ctl.draw_colored_polygon(ShopStyle.para(Rect2(x + bw - k, y, pw + k, h), k), Color(0.035, 0.06, 0.1, 0.88 * b_a))
 	_ctl.draw_colored_polygon(ShopStyle.para(Rect2(x, y, bw, h), k), Color(col, b_a))
 	var pop := _back((_t - 0.1) / 0.4)
 	if pop > 0.01:
