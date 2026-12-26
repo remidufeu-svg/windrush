@@ -78,7 +78,7 @@ func _start_music() -> void:
 	var p := AudioStreamPlayer.new()
 	p.stream = tr["stream"]
 	p.set_meta("trim", tr["db"])
-	p.volume_db = -2.0 + float(tr["db"]) + linear_to_db(maxf(float(Settings.get("vol_music")), 0.0001))
+	p.volume_db = -2.0 + float(tr["db"]) + linear_to_db(maxf(float(Settings.get("vol_music")) * SoundTune.value("music_menu", "vol"), 0.0001))
 	p.process_mode = Node.PROCESS_MODE_ALWAYS
 	# hors de l'écran de chargement (qui disparaît) : rattaché à la racine
 	get_tree().root.add_child.call_deferred(p)

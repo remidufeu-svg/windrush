@@ -74,6 +74,12 @@ var _board: Node3D
 var _rig: SailRig
 var _wing: Node3D
 var _floor_y := 0.0
+## Panneau placé pour que la flèche et le titre tombent au même endroit que sur les autres pages.
+const PANEL_W := 440.0
+const PANEL_PAD := 18.0
+const HEAD_H := 64.0
+const PANEL_X := BackArrow.MARGIN - PANEL_PAD
+const PANEL_Y := BackArrow.POS.y + BackArrow.BOX.y * 0.5 - HEAD_H * 0.5 - PANEL_PAD
 var _panel: PanelContainer
 var _pad: Control
 var _toast: Label
@@ -378,7 +384,7 @@ func _mm_fov(mm: float) -> float:
 
 ## Zone libre à droite du panneau (le sujet y est centré à l'aperçu).
 func _free_aspect() -> float:
-	var w := size.x - _p(464)
+	var w := size.x - _p(PANEL_X + PANEL_W)
 	return maxf(w, 100.0) / maxf(size.y, 1.0)
 
 
@@ -392,7 +398,7 @@ func _apply_cam() -> void:
 	_cam.position = tgt + dir * d
 	_cam.look_at(tgt, Vector3.UP if absf(st.pitch) < 85.0 else Vector3.FORWARD)
 	# l'aperçu décale le cadre pour centrer le sujet dans la zone libre (pas à l'export)
-	var shift := _p(464) * 0.5 / maxf(size.y, 1.0)
+	var shift := _p(PANEL_X + PANEL_W) * 0.5 / maxf(size.y, 1.0)
 	var vh := 2.0 * d * tan(deg_to_rad(_cam.fov) * 0.5)
 	_cam.h_offset = -shift * vh if _panel != null and _panel.visible else 0.0
 	_rig_l.rotation.y = yaw
@@ -475,15 +481,15 @@ func _apply_all() -> void:
 func _build_panel() -> void:
 	_panel = PanelContainer.new()
 	_panel.anchor_bottom = 1.0
-	_panel.offset_left = _p(24)
-	_panel.offset_top = _p(24)
+	_panel.offset_left = _p(PANEL_X)
+	_panel.offset_top = _p(PANEL_Y)
 	_panel.offset_bottom = -_p(24)
-	_panel.offset_right = _p(24) + _p(440)
+	_panel.offset_right = _p(PANEL_X + PANEL_W)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.03, 0.06, 0.11, 0.80)
 	sb.border_color = UITheme.LINE
 	sb.set_border_width_all(1)
-	sb.set_content_margin_all(_p(18))
+	sb.set_content_margin_all(_p(PANEL_PAD))
 	_panel.add_theme_stylebox_override("panel", sb)
 	add_child(_panel)
 	var outer := VBoxContainer.new()
@@ -492,14 +498,17 @@ func _build_panel() -> void:
 	var title := Label.new()
 	title.text = "STUDIO PHOTO"
 	title.add_theme_font_override("font", UITheme.font_title())
-	title.add_theme_font_size_override("font_size", int(_p(40)))
+	title.add_theme_font_size_override("font_size", UITheme.px(BackArrow.TITLE_PX, _s))
+	title.add_theme_color_override("font_color", Color.WHITE)
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", roundi(_p(BackArrow.GAP)))
+	head.custom_minimum_size.y = _p(HEAD_H)
 	outer.add_child(head)
 	var back := BackArrow.new()
 	back.sc = _s
 	back.pressed.connect(close)
 	head.add_child(back)
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(title)
 	var sc := ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL

@@ -101,14 +101,14 @@ func _make(i: int) -> Ferry:
 	f.root = Model.build(i)
 	add_child(f.root)
 	f.obs = [Vector2.ZERO, Vector2.ZERO, Model.B * 0.5, Model.TOP, "Percuté par un ferry !"]
-	if _engine_wav == null:
-		_engine_wav = _make_engine()
-	f.engine = _sound(_engine_wav, 34.0, -4.0, 900.0)
+	f.engine = _sound(engine_stream(), 34.0, -4.0, 900.0)
 	f.engine.position = Vector3(0.0, 2.0, 14.0)
 	f.root.add_child(f.engine)
+	SoundTune.attach(f.engine, "ferry_engine")
 	f.horn = _sound(load(HORN), 70.0, 2.0, 2200.0)
 	f.horn.position = Vector3(0.0, 11.0, -5.0)
 	f.root.add_child(f.horn)
+	SoundTune.attach(f.horn, "ferry_horn")
 	return f
 
 func _sound(st: AudioStream, unit: float, db: float, far: float) -> AudioStreamPlayer3D:
@@ -473,6 +473,12 @@ static func bump(x: float, z: float) -> Vector3:
 	return out
 
 # --- son --------------------------------------------------------------------------------------------------------------------
+
+## Son du moteur, fabriqué une seule fois.
+static func engine_stream() -> AudioStreamWAV:
+	if _engine_wav == null:
+		_engine_wav = _make_engine()
+	return _engine_wav
 
 ## Diesel lent : 2 s en boucle, harmoniques de 21 Hz et souffle grave.
 static func _make_engine() -> AudioStreamWAV:

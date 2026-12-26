@@ -1,11 +1,13 @@
 extends RefCounted
-## Base sous-marine abandonnée (remi, 25 déc.) : grand bloc de béton posé sur le fond, quatre alvéoles
+## Base sous-marine abandonnée (remi, 25 déc.) : grand bloc de béton pris dans une falaise à peine plus basse que lui, quatre alvéoles
 ## ouvertes aux deux bouts. On entre à fond dans le noir et on ressort de l'autre côté. Aucun insigne.
 ## Maillage : assets/bretagne/base_sous_marine/base.glb (tools/base_sous_marine/bake_base.py), alvéoles selon Z.
-## Seuls POS et CAP sont à changer si la carte bouge ; il faut 4 m d'eau au moins et 80 m d'eau libre aux deux bouts.
+## Encastrée dans la bande de terre entre la mer intérieure et la mer extérieure (remi, 26 déc.) : la brèche, les
+## falaises autour sont dans la carte, faits par tools/falaises_volume. Changer POS ou CAP oblige à
+## relancer cet outil depuis la carte d'avant.
 
-const POS := Vector2(675.75, 724.75)      # x, z monde
-const CAP := 8.0                        # deg, 0 = alvéoles nord-sud
+const POS := Vector2(-1122.0, 512.0)  # x, z monde
+const CAP := 0.0                    # deg, 0 = alvéoles nord-sud
 const NOM := "la base sous-marine"
 const MSG := "Dans la base sous-marine !"
 const GLB := "res://assets/bretagne/base_sous_marine/base.glb"
@@ -14,9 +16,9 @@ const ALVEOLES := 4
 const TRAVEE := 20.0
 const MUR := 1.5
 const QUAI := 1.4
-const DEMI_L := 40.0
+const DEMI_L := 52.0
 const PLAFOND := 11.4                   # dessous des poutres
-const TOIT := 16.6
+const TOIT := 17.2
 const PUITS := Vector3(10.0, 6.0, 4.2)  # trou de bombe dans le toit : x, z, rayon
 const MAT := 4.9                        # tête de mât au-dessus de la planche
 
@@ -57,9 +59,9 @@ static func build() -> Node3D:
 	o.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 	o.ambient_color = Color(0.36, 0.42, 0.46)
 	o.ambient_color_energy = 0.16
-	o.size = Vector3(TRAVEE * ALVEOLES, 16.0, DEMI_L * 2.0 - 4.0)
+	o.size = Vector3(TRAVEE * ALVEOLES, 20.0, DEMI_L * 2.0 - 4.0)
 	o.blend_distance = 9.0
-	o.position = Vector3(0.0, 4.5, 0.0)
+	o.position = Vector3(0.0, 5.0, 0.0)
 	root.add_child(o)
 	return root
 
@@ -75,8 +77,16 @@ static func obstacles() -> Array:
 		elif i == ALVEOLES:
 			x -= QUAI * 0.5
 			r -= QUAI * 0.5
-		var e := DEMI_L + 0.8 - r * 0.6
+		var e := DEMI_L + 2.4 - r * 0.6
 		out.append([vers_monde(Vector2(x, -e)), vers_monde(Vector2(x, e)), r, TOIT, MSG])
+	return out
+
+## Bouées de danger devant les deux façades (remi, 26 déc.) : dans l'axe des murs, les couloirs restent libres.
+static func bouees_danger() -> Array:
+	var out: Array = []
+	for z: float in [-DEMI_L - 45.0, DEMI_L + 45.0]:
+		for x: float in [-TRAVEE, TRAVEE]:
+			out.append(vers_monde(Vector2(x, z)))
 	return out
 
 ## Écume au pied des murs, côté large et côté plage : Vector4(x, z, rayon, sommet), voir rock_surf.gd.
@@ -84,7 +94,7 @@ static func foam_rocks() -> Array:
 	var out: Array = []
 	for i in ALVEOLES + 1:
 		for s: float in [-1.0, 1.0]:
-			var p := vers_monde(Vector2(TRAVEE * (i - ALVEOLES * 0.5), s * (DEMI_L - 1.0)))
+			var p := vers_monde(Vector2(TRAVEE * (i - ALVEOLES * 0.5), s * (DEMI_L + 0.6)))
 			out.append(Vector4(p.x, p.y, 2.6, TOIT))
 	return out
 
