@@ -617,6 +617,7 @@ func _build_porz() -> void:
 		pv.free()
 	if _br:
 		load("res://scripts/world/bretagne/hameaux.gd").appliquer(porz_scene)   # villages en hameaux (25 déc.)
+		load("res://scripts/world/bretagne/cotes.gd").appliquer(porz_scene)     # fourrés, haies et rochers des côtes (26 déc.)
 	add_child(porz_scene)
 	load("res://scripts/world/veg_lod.gd").apply(porz_scene)
 	_porz_veg()
@@ -651,7 +652,7 @@ func _porz_veg() -> void:
 	if porz_scene == null or not is_instance_valid(porz_scene):
 		return
 	var map := {
-		"Pins": "veg_trees", "Feuillus": "veg_trees", "Masses": "veg_mass", "Ajoncs": "veg_bush",
+		"Pins": "veg_trees", "Feuillus": "veg_trees", "Masses": "veg_mass", "Ajoncs": "veg_bush", "Fourres": "veg_bush",
 		"Oyats": "veg_oyat", "Branchages": "veg_debris", "Rochers": "rocks_coast", "Chaos": "shore_blocks",
 	}
 	for n: String in map:

@@ -318,7 +318,16 @@ const SM_TORSO := 3.5      # buste (12 déc. : 6 -> 4,5 ; le pompage est ajouté
 var _sm := {}
 var _iso_y := 0.0        # amorti_a : décalage vertical (monde) du gréement filtré, le corps le suit (jambes)
 var _shake_y := 0.0      # secousse verticale de la planche, absorbée par les jambes
-var hide_head := false
+var hide_head := false:
+	set(v):
+		if v == hide_head:
+			return
+		hide_head = v
+		# tout de suite, sans attendre la prochaine pose : en pause (F4) la tête restait absente
+		# des autres vues après un passage par le POV
+		if _sk != null and _idx.has("Head"):
+			_scale_head()
+			_sk.process_mode = Node.PROCESS_MODE_ALWAYS
 var flail := 0.0          # chute en vol (0..1) : bras en moulinets, jambes qui battent
 var _flail_k := 0.0
 var _ep_s: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # pôles des coudes lissés
@@ -648,6 +657,10 @@ func head_global() -> Vector3:
 		return super.head_global()
 	var p := _g[_idx["Head"]] * Vector3(0.0, 0.1, 0.02)
 	return global_transform * p if is_inside_tree() else transform * p
+
+
+func _scale_head() -> void:
+	_sk.set_bone_pose_scale(_idx["Head"], Vector3.ONE * (0.001 if hide_head else 1.0))
 
 
 ## Sommet de la tête (POV, 22 déc.) : os Head + HEAD_TOP_UP le long de l'axe haut de l'os, donc il
@@ -2813,7 +2826,7 @@ func _drive() -> void:
 		var loc := _g[i] if pi < 0 else _g[pi].affine_inverse() * _g[i]
 		_sk.set_bone_pose_position(i, loc.origin)
 		_sk.set_bone_pose_rotation(i, Quaternion(loc.basis.orthonormalized()))
-	_sk.set_bone_pose_scale(_idx["Head"], Vector3.ONE * (0.001 if hide_head else 1.0))
+	_scale_head()
 	# bout de harnais accroché : V du crochet aux deux attaches du wishbone
 	var vis := _hooked and on_board and _flail_k < 0.05 and _ha != _hb
 	var hook := _g[_idx["Hips"]] * (_rest[_idx["Hips"]].affine_inverse() * _hook_rest)

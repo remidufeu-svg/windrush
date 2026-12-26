@@ -4324,8 +4324,11 @@ func _update_visuals(dt: float) -> void:
 	PerfLog.b()
 	if wake:
 		wake.visible = Settings.get_q("wake")
+		# petits rebonds sur le clapot : la trace reste accrochée à la poupe (avant, elle s'arrêtait au
+		# dernier point posé et la planche filait devant)
+		var hop := state == S.AIR and pos.y - water_h < Wake.Trails.HOP
 		# foil en vol : seul le mât fend l'eau, sillage fin
-		wake.track(pos, Vector3(sin(yaw), 0, cos(yaw)), speed * (1.0 - 0.7 * foil_fly), on_water and state != S.WATER and state != S.AIR, dt)
+		wake.track(pos, Vector3(sin(yaw), 0, cos(yaw)), speed * (1.0 - 0.7 * foil_fly), (on_water and state != S.WATER and state != S.AIR) or hop, dt)
 	PerfLog.e("v_sillage")
 
 ## Aileron : invisible sous l'eau, visible dès qu'il sort (saut, planche retournée).

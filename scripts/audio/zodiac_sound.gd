@@ -58,10 +58,13 @@ func _ready() -> void:
 	_seed = randf() * 100.0
 	for l in RPM_LAYERS:
 		var p := _player(stream(l[0], true), UNIT_ENGINE)
+		SoundTune.attach(p, "zodiac_engine")
 		_engine.append(p)
 	_hull = _player(stream("coque", true), UNIT_HULL)
+	SoundTune.attach(_hull, "zodiac_hull")
 	for k in 3:
 		_slaps.append(_player(null, UNIT_ENGINE))
+		SoundTune.attach(_slaps[k], "zodiac_slap")
 
 
 func _player(st: AudioStream, unit: float) -> AudioStreamPlayer3D:
@@ -113,13 +116,13 @@ func tick(dt: float, pos: Vector3, vel: Vector3, fwd: Vector3, cam: Vector3, lis
 		var p := _engine[i]
 		p.pitch_scale = clampf(tr / float(RPM_LAYERS[i][1]) * _dop, 0.1, 6.0)
 		p.volume_db = maxf(ENGINE_DB + load_db + fade + linear_to_db(maxf(layer_gain(i, tr), 0.0001)), -80.0)
-		p.panning_strength = pan
+		p.panning_strength = pan * SoundTune.pan("zodiac_engine")
 	var k := clampf((spd - 2.0) / 12.0, 0.0, 1.0) * lerpf(0.25, 1.0, wet)
 	_hull.volume_db = maxf(HULL_DB + fade + linear_to_db(maxf(pow(k, 1.3), 0.0001)), -80.0)
 	_hull.pitch_scale = lerpf(0.82, 1.08, k) * _dop
-	_hull.panning_strength = pan
+	_hull.panning_strength = pan * SoundTune.pan("zodiac_hull")
 	for s in _slaps:
-		s.panning_strength = pan
+		s.panning_strength = pan * SoundTune.pan("zodiac_slap")
 	# lecture lancée seulement une fois la place et le volume connus : pas d'éclat de moteur à l'apparition
 	if not _started:
 		_started = true
