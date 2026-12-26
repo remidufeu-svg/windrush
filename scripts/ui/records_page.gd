@@ -35,8 +35,8 @@ func build(scl: float) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v := VBoxContainer.new()
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = -_p(BackArrow.MARGIN)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	add_child(v)
@@ -49,8 +49,8 @@ func build(scl: float) -> void:
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr.anchor_left = 1.0
 	tr.anchor_right = 1.0
-	tr.offset_left = -_p(110)
-	tr.offset_right = -_p(110)
+	tr.offset_left = -_p(BackArrow.MARGIN)
+	tr.offset_right = -_p(BackArrow.MARGIN)
 	tr.offset_top = _p(50)
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var cap := _label("NOUVEAUX DÉFIS DANS", "AccentLabel")

@@ -461,10 +461,10 @@ func _do_layout() -> void:
 		rail.position = Vector3(0, y_floor - 0.04, -0.2)
 		for i in n:
 			var t: Dictionary = row[i]
-			# colonnes de COL_PX depuis le bord gauche ; si ça ne tient pas, on resserre
+			# colonnes de COL_PX depuis le bord gauche, sous la flèche retour ; si ça ne tient pas, on resserre
 			var wpp := VIEW_H / sz.y
-			var col := minf(_p(float(COL_PX[r])) * wpp, view_w * 0.9 / maxf(next, 1.0))
-			var x := -view_w * 0.45 + col * (float(cols[i]) + 0.5)
+			var col := minf(_p(float(COL_PX[r])) * wpp, view_w * 0.98 / maxf(next, 1.0))
+			var x := -view_w * 0.5 + col * (float(cols[i]) + 0.5)
 			var root: Node3D = t.root
 			var low: float = t.low
 			root.position = Vector3(x, y_floor - low * float(t.scale), 0.0)

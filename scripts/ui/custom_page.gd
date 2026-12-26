@@ -110,8 +110,8 @@ func build(s: float) -> void:
 	var col := VBoxContainer.new()
 	col.anchor_top = 0.0
 	col.anchor_bottom = 1.0
-	col.offset_left = _p(110)
-	col.offset_right = _p(110) + _p(660)
+	col.offset_left = _p(BackArrow.MARGIN)
+	col.offset_right = _p(BackArrow.MARGIN) + _p(660)
 	col.offset_top = _p(BackArrow.CONTENT_Y)
 	col.offset_bottom = -_p(48)
 	col.add_theme_constant_override("separation", roundi(_p(18)))
