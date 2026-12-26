@@ -9,11 +9,13 @@ extends Button
 ## Case de la flèche et place sur les pages, en pixels à 1080p.
 ## MARGIN : marge gauche et droite des pages ; la pointe de la flèche touche le bord gauche de sa case.
 const MARGIN := 72.0
-const BOX := Vector2(42.0, 44.0)
-const POS := Vector2(MARGIN, 86.0)
-const GAP := 22.0
+const BOX := Vector2(30.0, 32.0)
+const POS := Vector2(MARGIN, 92.0)
+const GAP := 18.0
+## Corps du titre, le même sur toutes les pages.
+const TITLE_PX := 48.0
 ## La zone cliquable déborde du dessin.
-const HIT := 16.0
+const HIT := 22.0
 const TITLE_X := POS.x + BOX.x + GAP
 ## Haut du contenu quand il commence sous l'en-tête.
 const CONTENT_Y := 168.0
@@ -35,9 +37,10 @@ static func attach(root: Control, s: float, cb: Callable) -> Button:
 	return b
 
 
-static func place_title(l: Label, s: float, px: float = 48.0) -> void:
+static func place_title(l: Label, s: float) -> void:
 	l.add_theme_font_override("font", UITheme.font_title())
-	l.add_theme_font_size_override("font_size", UITheme.px(px, s))
+	l.add_theme_font_size_override("font_size", UITheme.px(TITLE_PX, s))
+	l.add_theme_color_override("font_color", Color.WHITE)
 	l.offset_left = TITLE_X * s
 	l.offset_right = l.offset_left
 	l.offset_top = (POS.y + BOX.y * 0.5) * s
@@ -62,9 +65,9 @@ func _has_point(p: Vector2) -> bool:
 
 
 func _draw() -> void:
-	var k := sc * 0.64
-	var c := Vector2(21.5, BOX.y * 0.5) * sc
+	var k := sc * 0.45
+	var c := Vector2(15.0, BOX.y * 0.5 + 2.4) * sc   # au milieu des capitales, un peu sous le milieu de la ligne
 	var col := Color.WHITE if is_hovered() or has_focus() else Color(0.8, 0.84, 0.9)   # opaque : la tige et la pointe se recouvrent
-	var w := maxf(3.0, 6.6 * sc)
+	var w := maxf(2.5, 4.8 * sc)
 	draw_polyline(PackedVector2Array([c + Vector2(-1.8, -22.9) * k, c + Vector2(-26.4, 0.0) * k, c + Vector2(-1.8, 22.9) * k]), col, w, true)
 	draw_line(c + Vector2(-24.6, 0.0) * k, c + Vector2(28.2, 0.0) * k, col, w, true)
