@@ -313,6 +313,8 @@ func start_race(lvl: int) -> void:
 	if level == 0:
 		return
 	var n := count_wanted()
+	if n == 0 and main.tour.active:   # un tournoi a toujours des adversaires
+		n = 5
 	build(n)
 	if n == 0:
 		return
@@ -1052,6 +1054,8 @@ func tick(dt: float) -> void:
 			_race_task(i, dt)
 		if not (mode == "race" and _race_duel(i, dt)):
 			_avoid_player(i)
+		if mode == "race" and not main.race.nature.groups.is_empty():
+			p.set_goal(main.race.nature.detour(Vector2(w.pos.x, w.pos.z), p.goal, p.skill))
 		if mode == "race" and main.race.phase == "prep":
 			_line_guard(i)
 		PerfLog.e("ia_taches")
@@ -2490,6 +2494,20 @@ func player_rank() -> Dictionary:
 		if _progress(int(mem[i].leg), q, _race_target(i)) > my:
 			ahead += 1
 	return {"rank": ahead + 1, "field": field}
+
+## Classement de la course au moment présent : indices d'IA, -1 pour le joueur. Les arrivés d'abord,
+## par temps, puis les autres selon leur avance sur le parcours.
+func race_ranking() -> Array:
+	var race: Race = main.race
+	var rows: Array = []        # [arrivé, temps ou -avance, indice]
+	var pl := Vector2(main.player.pos.x, main.player.pos.z)
+	rows.append([race.phase == "finished", race.elapsed if race.phase == "finished" else -_progress(race.leg, pl, race._target_point()), -1])
+	for i in (_active if mode == "race" else 0):
+		var fin := float(mem[i].fin)
+		var q := Vector2(riders[i].pos.x, riders[i].pos.z)
+		rows.append([fin >= 0.0, fin if fin >= 0.0 else -_progress(int(mem[i].leg), q, _race_target(i)), i])
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1] if a[0] == b[0] else a[0])
+	return rows.map(func(r: Array) -> int: return r[2])
 
 ## Annonce du classement à l'arrivée du joueur (une fois).
 func race_finished_note() -> void:
