@@ -1,7 +1,7 @@
 extends Node
 ## Chocs mortels en windsurf, windfoil et wingfoil, sans carte (environ 20 s) :
 ##   godot --headless --audio-driver Dummy --path . res://tools/death_test.tscn
-## Lance le rider sur un rocher, un ponton, une côte rocheuse et une plage : chute sous 13 m/s (25 nds),
+## Lance le rider sur un rocher, un ponton, une côte rocheuse et une plage : chute sous 20 nds,
 ## mort au-dessus (sans casque ni gilet), et jamais à travers l'obstacle.
 
 const Base := preload("res://tools/hard_fall_test.gd")
@@ -14,7 +14,7 @@ const CASES := [
 	["cote_rocheuse", 0.6, 0.6, []],
 	["plage", -0.3, 0.07, []],
 ]
-const KTS := [15, 20, 24, 26, 30, 35]
+const KTS := [15, 17, 19, 21, 25, 35]
 
 var m
 var w: Windsurfer
@@ -52,7 +52,7 @@ func _ready() -> void:
 			var line := "%-9s %-14s" % [sport, c[0]]
 			for kn: int in KTS:
 				var r := _run(c, kn / 1.94384)
-				var ok := r == ("mort" if kn > 25 else "chute")
+				var ok := r == ("mort" if kn > 20 else "chute")
 				if not ok:
 					_ko += 1
 				line += " %d:%s%s" % [kn, r, "" if ok else "(KO)"]

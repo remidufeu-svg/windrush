@@ -2051,9 +2051,9 @@ func _waterstart_update(dt: float, _t: float) -> void:
 
 ## Choc contre un obstacle flottant (barge) : la planche s'arrête net, catapulte.
 # --- Mort sur impact violent (remi 18 déc.) -----------------------------------
-## Choc normal (m/s) à partir duquel le joueur ne se relève pas : il faut vraiment y aller
-## (~25 nds de face dans un rocher, une balise, une éolienne, un autre planchiste).
-const DEATH_IMPACT := 13.0
+## Choc normal (m/s) à partir duquel le joueur ne se relève pas : 20 nds dans un rocher, une balise,
+## une éolienne, un autre planchiste (remi 26 déc. : 20 nds au lieu de 25).
+const DEATH_IMPACT := 10.28
 const HELMET_K := 0.78      # le casque encaisse : l'impact compte 22 % de moins
 const VEST_K := 0.85        # le gilet impact : 15 % de moins
 const DEATH_FINS_MIN := 1500
@@ -3611,7 +3611,9 @@ func _obstacles(spd: float) -> void:
 		var top: float = o[3]
 		# en saut, la planche passe par-dessus si elle dépasse le sommet (rocher, balise, ponton)
 		var clear_y := top - 0.15
-		if d < half and pos.y < clear_y:
+		# en vol sur le foil, le mât est dans l'eau : il bute dans l'obstacle même si la planche est au-dessus
+		var low := minf(pos.y, water_h) if foil and state != S.AIR else pos.y
+		if d < half and low < clear_y:
 			_obstacle_hit(p, cp, d, half, str(o[4]) if o.size() > 4 else "Dans le ponton !")
 		elif d < half - 0.3 and state == S.AIR and vy < -0.5 and pos.y < top + 0.25:
 			# retombé sur le sommet : réception ratée sur l'obstacle
@@ -3653,7 +3655,10 @@ func _obstacle_hit(p: Vector2, cp: Vector2, d: float, half: float, msg: String) 
 	vf = v2.dot(Vector2(-sin(yaw), -cos(yaw)))
 	if state != S.FALL:
 		rock_hit_start(is_rock(msg))
-	if impact > 8.0 and (sailing or state == S.AIR) and _lethal(impact, msg):
+	if impact > (8.0 if sailing else DEATH_IMPACT) and (sailing or state == S.AIR):
+		# mortel ou non, le rider est projeté dans l'axe d'arrivée (avant, un choc mortel le laissait sur place)
+		_rock_cd = 0.35
+		_violent_hit(maxf(impact, v0.length() * 0.9), msg, true, 0.0, v0)
 		return
 	if _rock_cd > 0.0:
 		return
