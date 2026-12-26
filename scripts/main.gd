@@ -232,6 +232,24 @@ func _home_prebuild() -> void:
 		await _step(0.975 + 0.02 * float(n) / 6.0, "Décor de l'accueil")
 	await home.setup_async(self, step)
 
+## Zodiacs et dauphins construits puis montrés quelques images derrière l'écran de chargement : avant, tout se
+## faisait en pleine partie, au moment de l'apparition (remi, 26 déc. : chute de FPS).
+func _events_warmup() -> void:
+	while zodiacs.prepare():
+		await _step(0.99, "Zodiacs et dauphins")
+	var n := 0
+	while dolphins.prepare():
+		n += 1
+		if n % 4 == 0:
+			await _step(0.99, "Zodiacs et dauphins")
+	for i in 3:
+		var cam := get_viewport().get_camera_3d().global_transform
+		zodiacs.warm_up(cam, true)
+		dolphins.warm_up(cam, true)
+		await _step(0.99, "Zodiacs et dauphins")
+	zodiacs.warm_up(Transform3D.IDENTITY, false)
+	dolphins.warm_up(Transform3D.IDENTITY, false)
+
 func _home_warmup() -> void:
 	if (HOME_3D and home == null) or not _home_wanted() or _menu_demo:
 		return
@@ -591,6 +609,7 @@ func _build() -> void:
 	# direct (tutoriel de départ, session après un changement de map) : l'accueil n'est pas montré.
 	_load_lowres(true)
 	await _home_prebuild()
+	await _events_warmup()
 	await _home_warmup()
 	_load_lowres(false)
 	_pmark("accueil pret")
