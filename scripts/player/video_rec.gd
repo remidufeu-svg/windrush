@@ -11,8 +11,9 @@ extends Control
 ## Le son est pris en sortie du bus Master (AudioEffectCapture posé seulement pendant la prise),
 ## les trous éventuels du tampon sont comblés par du silence pour rester synchro.
 ## Prise verrouillée (réglage par défaut) : 30 images différentes par seconde, garanties, avec le son.
-## Si le PC ne suit pas, le jeu et le son ralentissent ensemble pendant la prise, et la vidéo est à
-## vitesse normale : voir « Son de la prise verrouillée ».
+## Si le PC ne suit pas, le jeu et ses sons ralentissent ensemble pendant la prise, et la vidéo est à
+## vitesse normale : voir « Son de la prise verrouillée ». La musique entendue, elle, ne ralentit pas
+## (rec_music.gd).
 ## Inactif, il ne coûte rien (ni _process, ni dessin, ni effet audio).
 
 const RecMp4 := preload("res://scripts/player/rec_mp4.gd")
@@ -286,7 +287,7 @@ func _process(delta: float) -> void:
 		# Ciné Studio : il règle Engine.time_scale, le son prend la même allure
 		_clk += minf(_real_step() * _pace_v, MAX_STEP)
 		_pace_v = Engine.time_scale
-		AudioServer.playback_speed_scale = _pace_v
+		_audio_pace(_pace_v)
 	_mon_tick(delta)
 	if _skip > 0:
 		_skip -= 1
@@ -338,7 +339,7 @@ func _pace() -> void:
 		_pace_v = 0.05
 	_set_ts = _base_ts * _pace_v
 	Engine.time_scale = _set_ts
-	AudioServer.playback_speed_scale = _pace_v
+	_audio_pace(_pace_v)
 
 ## Durée réelle de la dernière image (s).
 func _real_step() -> float:
@@ -437,8 +438,22 @@ func _audio_start() -> void:
 		bi = AudioServer.bus_count - 1
 		AudioServer.set_bus_name(bi, PILOT_BUS)
 	AudioServer.set_bus_mute(bi, true)   # inaudible, mais ses effets tournent
-	AudioServer.lock()   # les deux captures démarrent sur la même trame
-	AudioServer.add_bus_effect(0, _cap)
+	var gi := 0
+	var mi := -1
+	var sfx = main.get("sfx") if main != null else null
+	if sfx != null and AudioServer.get_bus_index(RecMusic.MUSIC_BUS) != -1:
+		_mus = RecMusic.new()
+		add_child(_mus)
+		_mus.begin(sfx.music_players())
+		gi = AudioServer.get_bus_index(RecMusic.GAME_BUS)
+		mi = AudioServer.get_bus_index(RecMusic.FILM_BUS)
+		bi = AudioServer.get_bus_index(PILOT_BUS)   # les bus ont bougé
+		_mus_cap = AudioEffectCapture.new()
+		_mus_cap.buffer_length = 2.0
+	AudioServer.lock()   # les captures démarrent sur la même trame
+	AudioServer.add_bus_effect(gi, _cap)
+	if mi != -1:
+		AudioServer.add_bus_effect(mi, _mus_cap)
 	AudioServer.add_bus_effect(bi, _pil_cap)
 	AudioServer.unlock()
 	var d := PackedByteArray()
@@ -465,8 +480,20 @@ func _audio_flush() -> void:
 	_audio_q.clear()
 	_amutex.unlock()
 
+## Allure du son : tout ralentit, sauf la musique dans les haut-parleurs.
+func _audio_pace(pace: float) -> void:
+	if _mus != null:
+		_mus.tick(pace)
+	else:
+		AudioServer.playback_speed_scale = pace
+
 func _audio_stop() -> void:
 	AudioServer.playback_speed_scale = 1.0
+	if _mus != null:
+		_mus.end()   # vide aussi les bus où étaient posées les captures
+		_mus.queue_free()
+		_mus = null
+		_mus_cap = null
 	if _pil != null:
 		_pil.queue_free()
 		_pil = null
@@ -533,7 +560,8 @@ func _pull_audio() -> void:
 	_amutex.unlock()
 
 # --- Son de la prise verrouillée -------------------------------------------------------
-# Quand le jeu ralentit, tous les sons sont joués à la même allure (AudioServer.playback_speed_scale) :
+# Quand le jeu ralentit, tous les sons sont joués à la même allure (AudioServer.playback_speed_scale),
+# sauf la musique des haut-parleurs (rec_music.gd en joue un double au ralenti pour la vidéo) :
 # plus lents et plus graves dans les haut-parleurs, mais il suffit de les relire plus vite pour
 # retrouver le son d'origine, à la bonne vitesse et à la bonne hauteur. Pour connaître l'allure exacte
 # de chaque instant, un signal témoin (sinus et cosinus) est joué sur un bus muet et capturé en même
@@ -547,6 +575,9 @@ const LOCK_DELAY := 2.0 / 30.0   # l'image filmée montre le jeu d'il y a 2 imag
 
 var _pil: AudioStreamPlayer
 var _pil_cap: AudioEffectCapture
+const RecMusic := preload("res://scripts/player/rec_music.gd")
+var _mus: RecMusic                    # musique à part pendant la prise (null : pas de musique)
+var _mus_cap: AudioEffectCapture      # musique de la vidéo, au ralenti comme le reste
 var _wp_in := PackedVector2Array()    # son du jeu en attente
 var _wp_pil := PackedVector2Array()   # témoin en attente
 var _wp_o := 0.0                      # position, dans la vidéo, du prochain bloc (trames)
@@ -563,18 +594,34 @@ func _warp_reset() -> void:
 func _pull_locked() -> void:
 	AudioServer.lock()
 	var n := mini(_cap.get_frames_available(), _pil_cap.get_frames_available())
+	if _mus_cap != null:
+		n = mini(n, _mus_cap.get_frames_available())
 	var a := _cap.get_buffer(n)
 	var p := _pil_cap.get_buffer(n)
+	var m := _mus_cap.get_buffer(n) if _mus_cap != null else PackedVector2Array()
 	AudioServer.unlock()
 	if a.is_empty() or p.size() != a.size():
 		return
 	_amutex.lock()
-	_audio_q.append([a, p, float(_queued) / FPS])
+	_audio_q.append([a, p, float(_queued) / FPS, m])
 	_amutex.unlock()
+
+## Sons du jeu + musique, chacun déjà limité à -1 dB : les crêtes de la somme sont arrondies.
+func _add_music(a: PackedVector2Array, m: PackedVector2Array) -> PackedVector2Array:
+	if m.size() != a.size():
+		return a
+	for i in a.size():
+		var v := a[i] + m[i]
+		if absf(v.x) > 0.8:
+			v.x = signf(v.x) * (0.8 + 0.2 * tanh((absf(v.x) - 0.8) * 5.0))
+		if absf(v.y) > 0.8:
+			v.y = signf(v.y) * (0.8 + 0.2 * tanh((absf(v.y) - 0.8) * 5.0))
+		a[i] = v
+	return a
 
 ## Remet un paquet à vitesse normale (fil d'encodage, _wmutex tenu). vt : temps de vidéo à sa réception.
 func _warp(item: Array) -> void:
-	_wp_in.append_array(item[0])
+	_wp_in.append_array(_add_music(item[0], item[3]))
 	_wp_pil.append_array(item[1])
 	var out := PackedByteArray()
 	out.resize(_wp_in.size() * 5 + 64)

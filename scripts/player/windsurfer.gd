@@ -412,7 +412,7 @@ const JB_DEC := 1.2            # décélération max de la rotation en fin de co
 const JB_FLIP_LO := -0.05      # racing jibe : zone idéale du flip, en angle après le vent arrière (rad)
 const JB_FLIP_HI := 0.28
 const JB_RACE_LAY := 1.0            # racing jibe : planche plus couchée sur le rail (0 = comme avant, 36° ; 1 = 50° environ)
-const JB_FLIP_RATE := [0.5, 0.7, 1.0]   # vitesse du passage de la voile par jibe (JK_SLOW, JK_CARVE, JK_RACE), 1/s ; avant 0,85 / 1,25 / 1,7
+const JB_FLIP_RATE := [0.5, 0.8, 1.15]   # remi 26 déc. soir : « accélère un peu le passage » en planant et racing (avant 0,7 / 1,0) ; jibe lent validé, gardé à 0,5 (plus vite, le corps se rapproche du wishbone) ; vitesse du passage de la voile par jibe (JK_SLOW, JK_CARVE, JK_RACE), 1/s ; avant 0,85 / 1,25 / 1,7
 const JB_FLIP_C := 0.115        # centre du moment idéal du flip (rad après le vent arrière)
 const JB_FLIP_CORE := 0.05      # demi-largeur de la zone parfaite
 const JB_FLIP_EXT := 0.40       # distance au centre où la qualité tombe à 0
@@ -1112,7 +1112,9 @@ func _step(dt: float) -> void:
 		_award(100, "Record : %d nds" % int(_speed_record_kts), "good", false)
 	_plane_msg_cd -= dt
 	# en jibe la voile passe devant plus lentement (remi 13 déc. : jibe trop brutal)
+	var flip_was := flip_anim
 	flip_anim = maxf(flip_anim - dt * _flip_rate, 0.0)
+	_jibe_feel(dt, flip_was)
 
 	var sailing := state == S.SAILING or state == S.JIBE or state == S.AIR
 	if sailing:
@@ -1856,6 +1858,34 @@ func jibe_gauge() -> Dictionary:
 func jibe_window() -> float:
 	return _jibe_win if state == S.JIBE and not jibe_flipped else -1.0
 
+# --- Sensations du jibe (remi 26 déc. : « l'impression de faire un vrai jibe ») ---------------
+# Joueur seulement. Trois moments qu'on sent en vrai :
+# 1. l'appui sur le rail dans la courbe : grondement continu dans la manette, d'autant plus fort
+#    que la planche est couchée et va vite ;
+# 2. la voile qui s'allège au passage : plus rien dans les mains (le grondement se coupe) ;
+# 3. la voile qui se regonfle sur le nouveau bord : coup sec dans la manette, petite secousse de
+#    caméra, et le champ qui s'ouvre si la planche plane encore (la relance).
+const JF_CARVE_VIB := 0.32       # manette : force maxi du grondement d'appui (moteur léger)
+const JF_REFILL_AT := 0.35       # part du passage restante quand la voile se regonfle
+const JF_REFILL := [0.4, 0.8, 1.0]   # force du regonflement : lent, planant, racing
+var _jf_cd := 0.0
+
+func _jibe_feel(dt: float, flip_was: float) -> void:
+	if ai != null:
+		return
+	_jf_cd -= dt
+	if state == S.JIBE and _jb_kind != JK_SLOW and flip_anim <= 0.0 and not jibe_flipped and on_water and _jf_cd <= 0.0:
+		var load := clampf(absf(roll) / 0.8, 0.0, 1.0) * planing * clampf(vf / 9.0, 0.0, 1.0)
+		if load > 0.08:
+			_jf_cd = 0.08
+			_vib(JF_CARVE_VIB * load, 0.0, 0.12)
+	if jibe_flipped and flip_was > JF_REFILL_AT and flip_anim <= JF_REFILL_AT and (state == S.JIBE or state == S.SAILING):
+		var k: float = float(JF_REFILL[_jb_kind]) * lerpf(0.6, 1.0, planing)
+		_vib(0.35 * k, 0.6 * k, 0.18 + 0.08 * k)
+		feel.emit(0.4 * k)
+		if planing > 0.4:
+			surge.emit(0.45 * k * planing)
+
 ## La voile passe devant le rider : elle pivote autour du mât, wishbone par-dessus le nez.
 func _jibe_flip() -> void:
 	jibe_flipped = true
@@ -2398,6 +2428,8 @@ func _tack_update(dt: float) -> void:
 		score += 50
 		notify.emit("Virement réussi", "good")
 
+const TACK_HAND_MIN := 0.09   # jamais plus près de la tête : la main ne monte pas sur la poignée
+const TACK_HAND_GAP := 0.09   # la 2e main se pose derrière la 1re sur le nouveau bras
 const TACK_HAND := 0.07       # virement : mains de chaque côté du mât (part de la longueur du wishbone)
 
 ## Point du pont où poser le pied.
@@ -2410,6 +2442,20 @@ static func _tk_val(k: float, keys: Array) -> float:
 		if k <= float(keys[i][0]):
 			return lerpf(keys[i - 1][1], keys[i][1], smoothstep(float(keys[i - 1][0]), float(keys[i][0]), k))
 	return keys[-1][1]
+
+## Main qui change de côté du wishbone (remi 26 déc. soir : les mains se croisent, aucune ne glisse
+## sur la poignée de tête) : elle lâche le tube en a, passe en l'air par-dessus la tête du wishbone
+## et l'autre main, et reprend le tube en b. t 0..1.
+const HAND_OVER_UP := 0.17     # hauteur du passage au-dessus de la tête du wishbone (m)
+const HAND_OVER_FWD := 0.05    # ... et devant elle (m)
+func _hand_over(a: Vector3, b: Vector3, t: float) -> Vector3:
+	if t <= 0.0:
+		return a
+	if t >= 1.0:
+		return b
+	var top: Vector3 = rig._to_global_turn(rig.boom_point(0.0, 1.0) + Vector3(0.0, HAND_OVER_UP, -HAND_OVER_FWD))
+	var e := smoothstep(0.0, 1.0, t)
+	return a.lerp(top, e).lerp(top.lerp(b, e), e)
 
 ## Chemin continu par jalons [k, position] : courbe douce entre deux jalons différents,
 ## avec un petit lever de pied (lift, m) pendant le déplacement.
@@ -4584,17 +4630,18 @@ func _update_fin() -> void:
 		_fin_hide_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_fin_mi.set_surface_override_material(_fin_idx, _fin_hide_mat if fin_hide else null)
 
-## Ombre portée sur l'eau (shader de la mer) : voile, planche et corps projetés le long du soleil.
+## Ombre portée du joueur sur l'eau (shader de la mer) ; les autres planchistes : sea_shadows.gd.
+const SeaShadows := preload("res://scripts/world/sea_shadows.gd")
 func _cast_shadow() -> void:
 	if ai != null:
-		return   # l'ombre portée analytique de la mer est réservée au joueur
+		return   # les autres planchistes passent par sea_shadows.gd
 	var oc: Ocean = (ocean_over if ocean_over != null else main.get("ocean")) as Ocean
 	var sk: SkyEnv = main.get("sky")
 	if oc == null or oc.mat == null or sk == null or sk.sun == null:
 		return
 	var on := 0.0
 	if Settings.get_q("shadows") and sk.sun.visible:
-		on = clampf(sk.sun.shadow_opacity, 0.0, 1.0) * clampf(sk.sun.light_energy, 0.0, 1.0) * 0.8
+		on = SeaShadows.strength(sk)
 	var L := -sk.sun.global_transform.basis.z
 	if L.y > -0.08:
 		on = 0.0
@@ -4608,19 +4655,26 @@ func _cast_shadow() -> void:
 	oc.mat.set_shader_parameter("sh_on", on)
 	if on <= 0.0:
 		return
+	oc.mat.set_shader_parameter("sh_y", water_h)
+	var f := shadow_shape(L)
+	oc.mat.set_shader_parameter("sh_tri", f[0])
+	oc.mat.set_shader_parameter("sh_board", f[1])
+	oc.mat.set_shader_parameter("sh_body", f[2])
+
+## Voile (ou wing), planche et corps projetés le long du soleil L sur l'eau à la hauteur water_h :
+## [triangle (3 Vector2), centre et cap de la planche, segment pieds -> tête].
+func shadow_shape(L: Vector3) -> Array:
 	var wy := water_h
 	var proj := func(q: Vector3) -> Vector2:
-		var k := (q.y - wy) / -L.y
-		var r := q + L * k
+		var r := q + L * ((q.y - wy) / -L.y)
 		return Vector2(r.x, r.z)
-	var tri := rig.sail_tri()
-	oc.mat.set_shader_parameter("sh_tri", PackedVector2Array([proj.call(tri[0]), proj.call(tri[1]), proj.call(tri[2])]))
+	var tri: PackedVector3Array = wing_ctl.shadow_tri() if wing_ctl != null else rig.sail_tri()
 	var c: Vector2 = proj.call(pos + Vector3(0, 0.1, 0))
 	var fw := Vector2(-sin(yaw), -cos(yaw))
-	oc.mat.set_shader_parameter("sh_board", Vector4(c.x, c.y, fw.x, fw.y))
 	var feet: Vector2 = proj.call(global_position + Vector3(0, 0.15, 0))
 	var head: Vector2 = proj.call(rider.head_global() if rider.visible else global_position)
-	oc.mat.set_shader_parameter("sh_body", Vector4(feet.x, feet.y, head.x, head.y))
+	return [PackedVector2Array([proj.call(tri[0]), proj.call(tri[1]), proj.call(tri[2])]),
+		Vector4(c.x, c.y, fw.x, fw.y), Vector4(feet.x, feet.y, head.x, head.y)]
 
 ## Anticipation du regard (rad, + = vers la gauche du nez) : on regarde où l'on va, plus loin
 ## dans le virage pendant un jibe ou un virement (vers la sortie de la manœuvre).
@@ -4724,11 +4778,16 @@ func _pose_rider(vis_side: float) -> void:
 		var mB := _tk_deck(B * 0.08, 0.3)
 		var l1 := _tk_path(k, [[0.0, ffA], [0.08, ffA], [0.20, a1], [0.26, a1], [0.42, b2], [0.56, b2], [0.70, mB], [0.84, mB], [0.96, bfB]])
 		var l2 := _tk_path(k, [[0.0, bfA], [0.04, bfA], [0.16, mA], [0.30, mA], [0.44, a2], [0.58, a2], [0.74, b1], [0.80, b1], [0.92, ffB]])
-		# les deux mains restent sur l'avant du wishbone, de part et d'autre du mât, et y glissent
-		# sans jamais se croiser (abscisse comptée depuis la tête, + côté A, - côté B)
+		# abscisse sur le wishbone comptée depuis la tête, + côté A, - côté B
 		var hs := rig.hand_s()
-		var h1 := rig.boom_grip(A * _tk_val(k, [[0.0, hs.x], [0.12, hs.x], [0.46, -TACK_HAND], [0.62, -TACK_HAND], [0.90, -hs.y]]))
-		var h2 := rig.boom_grip(A * _tk_val(k, [[0.0, hs.y], [0.10, hs.y], [0.38, TACK_HAND], [0.54, TACK_HAND], [0.88, -hs.x]]))
+		# remi 26 déc. soir : les mains se croisent. La main avant glisse vers la tête sans monter sur
+		# la poignée ; la main arrière lâche, passe par-dessus elle et prend l'autre bras ; puis la
+		# main avant lâche à son tour, passe par-dessus et se pose derrière. Toujours une main posée.
+		var th := maxf(TACK_HAND, TACK_HAND_MIN)
+		var h2 := _hand_over(rig.boom_grip(A * _tk_val(k, [[0.0, hs.y], [0.10, hs.y], [0.22, lerpf(hs.x, hs.y, 0.5)]])),
+			rig.boom_grip(B * _tk_val(k, [[0.0, th], [0.56, th], [0.88, hs.x]])), smoothstep(0.20, 0.40, k))
+		var h1 := _hand_over(rig.boom_grip(A * _tk_val(k, [[0.0, hs.x], [0.12, hs.x], [0.36, th]])),
+			rig.boom_grip(B * _tk_val(k, [[0.0, th + TACK_HAND_GAP], [0.66, th + TACK_HAND_GAP], [0.92, hs.y]])), smoothstep(0.48, 0.66, k))
 		# pied / main avant = 1 tant que le bord n'a pas changé, 2 ensuite. Le rang suit le BORD et
 		# non la phase : décalés, les jambes se croisaient et le corps faisait un tour sur lui-même.
 		if s == A:
@@ -4768,12 +4827,16 @@ func _pose_rider(vis_side: float) -> void:
 		var hs := rig.hand_s()
 		var hy2 := rig.BOOM_H - 0.22
 		var mast_g: Vector3 = rig.to_global(Vector3(0.0, hy2, rig.mast_z(hy2) + 0.035))
-		var h1: Vector3 = rig.boom_grip(A * _tk_val(kf, [[0.0, hs.x], [0.08, hs.x], [0.30, JB_HEAD_S]]))
-		# nouveau côté : la main prend le wishbone près du mât (voile encore ouverte, le reste du tube est
-		# loin sous le vent), puis glisse à sa place quand la voile se borde
-		h1 = h1.lerp(rig.boom_grip(B * lerpf(minf(hs.y, hs.x + JB_NEAR), hs.y, smoothstep(0.84, 1.0, kf))), smoothstep(0.52, 0.72, kf))
+		# remi 26 déc. soir : les mains se croisent, aucune ne glisse sur la poignée de tête. La main
+		# avant avance sur son bras sans monter sur la tête ; la main arrière (au mât) passe la première
+		# sur le nouveau bras, par-dessus elle ; puis la main avant lâche, passe par-dessus et se pose
+		# derrière, près du mât (voile encore ouverte, le reste du tube est loin sous le vent), et
+		# glisse à sa place quand la voile se borde.
+		var jh := maxf(JB_HEAD_S, minf(hs.x, TACK_HAND_MIN))
+		var h1: Vector3 = _hand_over(rig.boom_grip(A * _tk_val(kf, [[0.0, hs.x], [0.08, hs.x], [0.30, jh]])),
+			rig.boom_grip(B * lerpf(minf(hs.y, hs.x + JB_NEAR), hs.y, smoothstep(0.84, 1.0, kf))), smoothstep(0.62, 0.80, kf))
 		var h2: Vector3 = rig.boom_grip(A * hs.y).lerp(mast_g, maxf(_jb_rel, smoothstep(0.04, 0.24, kf)))
-		h2 = h2.lerp(rig.boom_grip(B * hs.x), smoothstep(0.76, 0.94, kf))
+		h2 = h2.lerp(rig.boom_grip(B * lerpf(jh, hs.x, smoothstep(0.80, 0.96, kf))), smoothstep(0.42, 0.60, kf))
 		if s == A:
 			ff = l1
 			bf = l2

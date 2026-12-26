@@ -738,6 +738,11 @@ func _build_music() -> void:
 	add_child(radio)
 
 
+## Tous les lecteurs du bus Musique : l'enregistrement vidéo les garde à vitesse normale (rec_music.gd).
+func music_players() -> Array:
+	return [_music, _storm, _race_mus, _wave_mus, _tide_mus] + radio.players()
+
+
 func _menu_next() -> void:
 	var tr := MusicList.next("menu", false)
 	if tr.is_empty():

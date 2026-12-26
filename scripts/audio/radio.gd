@@ -35,6 +35,10 @@ func _ready() -> void:
 	add_child(_fx)
 
 
+func players() -> Array:
+	return [_p, _fx]
+
+
 ## Place sur la roue, -1 en « auto ».
 static func index() -> int:
 	return WHEEL.find(Settings.radio)
