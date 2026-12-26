@@ -650,7 +650,7 @@ func _energy_process(delta: float) -> void:
 
 ## Énergie à droite de la jauge de tension : 10 segments en parallélogrammes, blancs ;
 ## la touche de pompage pulse dans l'aide d'action (_draw_prompt), une seule fois à l'écran.
-## Alerte catapulte (remi 13 déc.). « CHOQUEZ » rouge seul (allégé le 26 déc.),
+## Alerte catapulte (remi 13 déc.). « CHOQUEZ » rouge et sa jauge (allégé le 26 déc.),
 ## ancré au wishbone, un peu au vent, qui tremble. Pré-alerte dès qu'on est surtoilé, bordé,
 ## dans une rafale ; puis plein rouge, plus gros et plus secoué quand la catapulte se prépare.
 var _cata_a := 0.0
@@ -696,9 +696,22 @@ func _draw_cata(vp: Vector2) -> void:
 	var m := _p(70)
 	c.x = clampf(c.x, m, vp.x - m)
 	c.y = clampf(c.y, _p(90), vp.y - _p(200))
-	# remi 26 déc. : le mot seul. Plus de losange rouge au wishbone, de barre de compte à rebours
-	# ni de « surtoilé » dessous ; le danger se lit à la taille, au tremblement et au clignotement.
+	# remi 26 déc. : le mot et sa jauge. Plus de losange rouge au wishbone ni de « surtoilé » dessous.
 	_t_flat(c, "CHOQUEZ", sz, col, true)
+	# jauge sous le mot, à sa taille : se remplit jusqu'à la catapulte
+	var n := 10
+	var gap := _p(2)
+	var bw := _p(sz * 3.3)
+	var sw := (bw - gap * (n - 1)) / n
+	var bh := _p(5)
+	var bsk := _p(2)
+	var x0 := c.x - bw * 0.5
+	var y1 := c.y + _p(sz * 0.26 + 8.0)
+	for i in n:
+		var sx0 := x0 + (sw + gap) * i
+		var box := PackedVector2Array([Vector2(sx0 + bsk, y1 - bh), Vector2(sx0 + sw + bsk, y1 - bh), Vector2(sx0 + sw - bsk, y1), Vector2(sx0 - bsk, y1)])
+		var on := k * n - i >= 0.5
+		draw_colored_polygon(box, Color(red, 0.9 * a) if on else Color(1, 1, 1, 0.18 * a))
 
 func _draw_energy(vp: Vector2) -> void:
 	var e = _d.get("energy", {})
