@@ -25,7 +25,7 @@ const SPACING := 12.0       # un point d'impact par tronçon de côte de cette l
 const STEEP := 0.35         # pente du rivage : au-dessus, c'est de la roche ; en dessous, une plage
 const AHEAD := 8.0          # la vague est lue à cette distance devant la roche
 const CYCLE := 1.0          # chaque point est relu à ce rythme (s)
-const H_MAX := 18.0
+const H_MAX := 12.0
 
 var main: Node
 var _rocks: Array[Vector4] = []        # x, z, rayon à fleur d'eau, hauteur du sommet
@@ -332,7 +332,7 @@ func _foam(cam: Vector3) -> void:
 		var i := int(near[k].y)
 		var p: Vector2 = _sites[i][0]
 		var rad: float = _sites[i][2]
-		_a[k] = Vector4(p.x, p.y, rad, clampf(float(_amp.get(i, 0.0)) / 0.9, 0.0, 1.6))
+		_a[k] = Vector4(p.x, p.y, rad, clampf(float(_amp.get(i, 0.0)) / 0.9, 0.0, 1.4))
 		_t[k] = _hit_t.get(i, -1000.0)
 		var ext := Vector2.ONE * (rad + 30.0)
 		bmin = bmin.min(p - ext)
@@ -346,22 +346,22 @@ func _foam(cam: Vector3) -> void:
 	else:
 		mat.set_shader_parameter("rk_box", Vector4.ZERO)
 
-## Hauteur de la gerbe (m) : elle suit la vague locale (17 déc., remi : pas de grosses gerbes pour
-## de petites vagues) et l'état de la mer. Près des rochers la vague est limitée par le fond et ne
-## dit presque rien du gros temps : c'est la houle du large qui fait exploser l'eau.
+## Hauteur de la gerbe (m) : proportionnelle à la vague qui frappe (26 déc., remi : « taille des écumes
+## proportionnelle à la vague, il y en a un peu trop »). Environ 1,5 fois la hauteur creux-crête par
+## petite brise, 4 fois par tempête : près des rochers la vague est limitée par le fond, c'est la
+## houle du large qui fait exploser l'eau.
 func _height(amp: float, waves) -> float:
-	var sea := lerpf(0.5, 1.9, smoothstep(0.8, 3.2, Settings.swell_m * waves.swell_boost))
-	return 11.0 * pow(maxf(amp - 0.15, 0.0), 1.2) * sea
+	return 2.0 * amp * lerpf(1.3, 4.0, smoothstep(0.6, 3.4, Settings.swell_m * waves.swell_boost))
 
 func _fire(e: Array, waves, cam: Vector3, t: float) -> bool:
 	var s: Array = _sites[e[1]]
 	var p: Vector2 = s[0]
 	var rock: bool = s[1] == Vector2.ZERO
 	var d := Vector2(p.x - cam.x, p.y - cam.z).length()
-	# au loin, une gerbe sur deux ou trois suffit
-	if d > FAR or _rng.randf() > lerpf(0.95, 0.35, d / FAR):
+	# au loin, une gerbe sur trois suffit ; les petites vagues giclent moins souvent que les grosses
+	if d > FAR or _rng.randf() > lerpf(0.9, 0.3, d / FAR) * clampf(e[3] / 0.7, 0.3, 1.0):
 		return false
-	var hh := _height(e[3], waves) * _rng.randf_range(0.6, 1.35)
+	var hh := _height(e[3], waves) * _rng.randf_range(0.75, 1.25)
 	if rock:
 		hh *= clampf(0.55 + 0.2 * float(s[2]), 0.6, 1.0)   # un petit caillou arrête moins d'eau
 	hh = minf(hh, H_MAX)
