@@ -6,6 +6,7 @@ extends Node
 signal ready_for(kind: String, model: String, tex: Texture2D)
 
 const GearStage := preload("res://scripts/ui/gear_stage.gd")
+const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const ShopModels := preload("res://scripts/ui/shop_models.gd")
 const SailDesign := preload("res://scripts/player/sail_design.gd")
 const Custom := preload("res://scripts/core/custom.gd")
@@ -126,6 +127,7 @@ func _build(kind: String, model: String) -> void:
 		ShopModels.boom(_obj, SailDesign.boom(model))
 	else:
 		var rig := SailRig.new()
+		StudioLight.sail(rig)
 		rig.configure(SAIL_M2, 0.5, model, 0.5)
 		rig.set_state(1.0, 0.1, 0.3, 0.3, 0.0, 0.0)
 		rig.rotation_degrees = Vector3(0, -90, 0)
