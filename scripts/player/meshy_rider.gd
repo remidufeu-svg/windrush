@@ -605,6 +605,8 @@ func update_pose(p: Dictionary) -> void:
 	_land_abs = float(p.get("land_abs", 0.0))
 	_air_t = clampf(float(p.get("air", 0.0)), 0.0, 1.0)
 	_air_tuck = clampf(float(p.get("air_tuck", 0.0)), 0.0, 1.0)
+	_air_up = p.get("air_up", Vector3.UP)
+	_air_hand = clampf(float(p.get("air_hand", 0.0)), 0.0, 1.0)
 	_tune_base = bool(p.get("tune_base", true))
 	_tune_w = 1 if bool(p.get("tune_wing", false)) else 0
 	var now := Time.get_ticks_usec()
@@ -1150,17 +1152,22 @@ var _land_abs := 0.0         # sauts_b : genoux qui encaissent la réception (co
 const AIR_RATE := 4.0          # 1/s : entrée dans la pose
 const AIR_RATE_OUT := 2.5      # 1/s : retour à la navigation après la réception
 const AIR_LEG_OUT := 0.78      # jambes à l'appel et avant l'impact (1 = tendues)
-const AIR_LEG_IN := 0.5       # jambes groupées
+const AIR_LEG_IN := 0.8        # jambes groupées (moyenne : l'avant plus tendue, l'arrière plus pliée)
 const AIR_LEG_MIN := 0.36      # jambe jamais plus pliée : au-delà le pied sortirait du strap
 const AIR_ARM := 0.985         # bras tendus
 const AIR_BACK := 6.0          # ° : buste en arrière (au vent) sous les mains
-const AIR_OUT := 0.07          # m : corps un peu au vent de l'aplomb des mains
-const AIR_LOW := -0.08           # m : hanches jamais plus bas que ça au-dessus des chevilles
-const AIR_FORE := 1.0
+const AIR_OUT := 0.12          # corps un peu au vent de l'aplomb des mains
+const AIR_LOW := -0.3         # m : hanches jamais plus bas que ça par rapport aux chevilles (repère planche)
+const AIR_SIDE := 0.2          # m : bassin au moins à cette distance au vent des pieds quand il est bas
+const AIR_ARM_FWD := 0.9      # bras vers l'avant : 0 = à la verticale des épaules
+const AIR_AFT := 42.0          # ° : buste en arrière de la vraie verticale
+const AIR_FREE := Vector3(0.4, -0.9, -0.25)   # direction du bras lâché : au vent, haut, arrière (négatif : vers l'avant, main près de la hanche)
 const AIR_TAIL := 26.0         # ° : bassin basculé, fesses rentrées
 var _air_t := 0.0              # demandée par windsurfer (0..1)
 var _air_w := 0.0              # lissée
 var _air_tuck := 0.0           # genoux groupés (0..1)
+var _air_up := Vector3.UP      # vraie verticale, vue de la planche
+var _air_hand := 0.0           # main arrière lâchée (0..1)
 var _air_fix := 0.0            # m : ce qui manque aux bras pour être vraiment tendus (appris d'une image à l'autre)
 var _air_sh := 0.0             # rad : épaules inclinées pour que les deux bras soient tendus (appris)
 var _kfd := {}                 # écarts des keyframes F4 à cet instant
@@ -2186,8 +2193,7 @@ func _drive() -> void:
 	# Les mains tiennent le corps : épaules à bras tendus sous les prises, bassin sous les épaules,
 	# à la longueur de jambes voulue des chevilles. Les curseurs F4 des étapes SAUT agissent ici.
 	if on_board and air_k > 0.0:
-		var a_wm := (wt[0] + wt[1]) * 0.5
-		a_wm.x += s * AIR_OUT
+		var a_wm := ((wt[0] + wt[1]) * 0.5).lerp(wt[0], 0.6 * _air_hand)
 		var a_hh := (wt[0] - wt[1]).length() * 0.5
 		var a_arm := arm * clampf(AIR_ARM + float(_kfd.get("arm_ext", 0.0)), 0.5, 0.99)
 		var a_r := sqrt(maxf(a_arm * a_arm - pow(a_hh - M_SHOULDER_HALF, 2.0), 0.04))
@@ -2195,25 +2201,39 @@ func _drive() -> void:
 		if _sm_dt > 0.0 and _air_w > 0.3 and _g.size() > 0:
 			var a_el := _g[_idx["LeftArm"]].origin.distance_to(_g[_idx["LeftHand"]].origin)
 			var a_er := _g[_idx["RightArm"]].origin.distance_to(_g[_idx["RightHand"]].origin)
-			var a_ext := (a_el + a_er) * 0.5
+			var a_ext := lerpf((a_el + a_er) * 0.5, a_er if s > 0.0 else a_el, _air_hand)
 			# un bras plié, l'autre tendu : la ligne des épaules s'incline jusqu'à les tendre tous les deux
-			_air_sh = clampf(_air_sh + (a_el - a_er) / (2.0 * M_SHOULDER_HALF) * (1.0 - exp(-8.0 * _sm_dt)), -0.5, 0.5)
+			_air_sh = clampf(_air_sh + (a_el - a_er) * (1.0 - _air_hand) / (2.0 * M_SHOULDER_HALF) * (1.0 - exp(-8.0 * _sm_dt)), -0.5, 0.5)
 			_air_fix = clampf(_air_fix + (a_arm - a_ext) * (1.0 - exp(-12.0 * _sm_dt)), -0.05, 0.15)
 		a_r += _air_fix
 		var a_leg := legs * clampf(lerpf(AIR_LEG_OUT, AIR_LEG_IN, _air_tuck) + float(_kfd.get("leg_ext", 0.0)), 0.36, 0.98)
-		var a_up := Vector3.UP.rotated(Vector3.BACK, -s * deg_to_rad(AIR_BACK + float(_kfd.get("torso_lean", 0.0)))).rotated(Vector3.RIGHT, -_kf_fwd)
+		var a_up := _air_up.rotated(Vector3.BACK, -s * deg_to_rad(AIR_BACK + float(_kfd.get("torso_lean", 0.0)))).rotated(Vector3.RIGHT, deg_to_rad(AIR_AFT) - _kf_fwd)
 		var a_foot := (ank[0] + ank[1]) * 0.5
-		# bassin aussi bas que les bras tendus le laissent pendre ; les jambes pliées le poussent au vent,
-		# à côté de la planche, au lieu de le remonter
-		var a_p := a_wm - Vector3.UP * a_r - a_up * TORSO_LEN
+		# pendu aux mains : les épaules sous et derrière le wishbone, le bassin sous les épaules, selon la
+		# VRAIE verticale (_air_up). Nez qui monte = corps qui pend vers l'arrière de la planche.
+		var a_ad := (_air_up + Vector3(-s * AIR_OUT, 0.0, -AIR_ARM_FWD)).normalized()
+		var a_p := a_wm - a_ad * a_r - a_up * TORSO_LEN
 		var a_half := (ank[0] - ank[1]).length() * 0.5 - HIP_JOINT.x
 		var a_l := sqrt(maxf(a_leg * a_leg - a_half * a_half, 0.01))
 		var a_d := a_p + Vector3.UP * HIP_JOINT.y - a_foot
-		a_d.z *= AIR_FORE
-		a_d.y = clampf(a_d.y, AIR_LOW, a_l)
-		a_d.x = s * sqrt(maxf(a_l * a_l - a_d.y * a_d.y - a_d.z * a_d.z, 0.0))
+		a_d.y = maxf(a_d.y, AIR_LOW)
+		# assis à côté du bord, jamais dans la planche : l'écart vient peu à peu quand le bassin descend
+		var a_sd := AIR_SIDE * (1.0 - smoothstep(AIR_SIDE * 0.5, AIR_SIDE * 2.0, a_d.y))
+		a_d.x = s * maxf(a_d.x * s, a_sd)
+		# les jambes décident de la distance. Trop près des pieds, le bassin s'écarte toujours du même côté
+		# (au vent, vers l'arrière) : en suivant sa propre direction, il passait d'un bout à l'autre en une image
+		if a_d.length() < a_l * 0.9:
+			var a_b := Vector3(s * 0.55, 0.35, 0.75).normalized()
+			var a_bd := a_d.dot(a_b)
+			a_d += a_b * (-a_bd + sqrt(maxf(a_bd * a_bd + pow(a_l * 0.9, 2.0) - a_d.length_squared(), 0.0)))
+		else:
+			a_d = a_d.limit_length(a_l * 1.1)
 		a_p = a_foot + a_d - Vector3.UP * HIP_JOINT.y
 		a_p += Vector3(s * float(_kfd.get("hip_out", 0.0)), 0.0, float(_kfd.get("hip_back", 0.0)) * (ank[1].z - ank[0].z))
+		for _i in 4:
+			for i in 2:
+				var a_h := a_p + Vector3(HIP_JOINT.x * 0.5 * -s, HIP_JOINT.y, HIP_JOINT.x * (-1.0 if i == 0 else 1.0)) - ank[i]
+				a_p += a_h.normalized() * (clampf(a_h.length(), legs * 0.4, legs * 0.95) - a_h.length())
 		var a_to := a_wm - a_p
 		var a_t := a_up
 		if a_to.length() > 1e-4:
@@ -2336,6 +2356,8 @@ func _drive() -> void:
 					var d2 := wr2 - sh2
 					var dl2 := d2.length()
 					var over2 := dl2 + _reach_fix[k] - reach2
+					if k == 1 and _air_hand > 0.0:
+						over2 *= 1.0 - smoothstep(0.0, 0.8, _air_hand)   # main lâchée : elle ne tire plus le corps
 					if over2 > 0.0:
 						pull2 += d2 / dl2 * over2
 						worst2 = maxf(worst2, over2)
@@ -2714,6 +2736,20 @@ func _drive() -> void:
 						_fa_lp[k] = _fa_k(k, fa).lerp(fa, lk).normalized()
 						_ch_lp[k] = _ch_k(k, ch).lerp(ch, lk)
 						_grip_update(k)
+						if k == 1 and _air_hand > 0.0:
+							# main lâchée : le bras part vers l'arrière de la planche, main ouverte, doigts détendus
+							var fr := smoothstep(0.0, 1.0, _air_hand)
+							var fd := (Vector3(s * AIR_FREE.x, 0.0, AIR_FREE.z) + _air_up * AIR_FREE.y).normalized()
+							# le bras tourne autour de l'épaule, tendu, en passant au large de la tête
+							var f0 := wt[k] - sh
+							var fv := f0.normalized().slerp(Vector3(s * 0.85, 0.1, 0.4).normalized(), minf(fr * 2.0, 1.0)).slerp(fd, maxf(fr * 2.0 - 1.0, 0.0))
+							wt[k] = sh + fv * lerpf(f0.length(), (_m_uarm + _m_farm) * 0.93, minf(fr * 2.0, 1.0))
+							elbow = _ik(sh, wt[k], _m_uarm, _m_farm, (epole[k] as Vector3).lerp(Vector3(s * 0.3, -0.2, 1.0), fr))
+							arm_o[sd + "ForeArm"] = elbow
+							arm_o[sd + "Hand"] = wt[k]
+							hdir[k] = hdir[k].slerp((wt[k] - elbow).normalized(), fr).normalized()
+							hpalm[k] = hpalm[k].slerp((-_air_up + Vector3(0.0, 0.0, -0.4)).normalized(), fr).normalized()
+							_off_w[k] = maxf(_off_w[k], fr)
 					for _r in (0 if (on_board and tn != Vector3.ZERO) else 2):
 						var pn := tube.cross(fa)
 						pn = pn.normalized() if pn.length_squared() > 1e-6 else Vector3.DOWN
@@ -2790,7 +2826,7 @@ func _drive() -> void:
 							xf.basis = (hb * dl * hb.inverse()) * xf.basis
 							if _off_w[hk] > 0.001:
 								# fondu vers les doigts relâchés (main hors de portée), jamais d'un coup
-								var a_rel := (0.4 if thumb else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))) * 1.0
+								var a_rel := (0.4 if thumb else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))) * (1.0 - 0.8 * _air_hand if hk == 1 else 1.0)
 								b_rel = Basis(curl[sd], a_rel) * b_rel
 								var sc_b := xf.basis.get_scale()
 								xf.basis = Basis(Quaternion(xf.basis.orthonormalized()).slerp(Quaternion(b_rel.orthonormalized()), smoothstep(0.0, 1.0, _off_w[hk]))).scaled(sc_b)

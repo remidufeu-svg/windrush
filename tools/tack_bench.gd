@@ -158,6 +158,8 @@ func _hand_gap() -> float:
 	var sk: Skeleton3D = r._sk
 	var worst := 0.0
 	for sd: String in ["Left", "Right"]:
+		if r._air_hand > 0.0 and sd == ("Left" if w.side > 0.0 else "Right"):
+			continue   # main lâchée exprès en saut
 		var h := sk.get_bone_global_pose(sk.find_bone(sd + "Hand"))
 		var c := sk.get_bone_global_pose(sk.find_bone(sd + "HandMiddle1")).origin
 		var x := (c - h.origin).normalized()
