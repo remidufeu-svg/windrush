@@ -48,6 +48,13 @@ const GRIP_FIX := {
 		"Pinky1": Vector3(0, 0, 26), "Pinky2": Vector3(0, 0, 5), "Pinky3": Vector3(0, 0, 31),
 		"Thumb1": Vector3(6, -27, 32), "Thumb2": Vector3(0, -2, 7), "Thumb3": Vector3(0, -1, -18)},
 }
+## Mêmes doigts, main en biais de -16 et +16 degrés sur le tube (main droite, seule la flexion change, pouce entier).
+## Calé comme GRIP_FIX sur la peau de la main ; entre les deux, mélange linéaire. Gauche = miroir.
+const GRIP_YAW_DEG := 16.0
+const GRIP_YAW := [
+	{"Thumb1": Vector3(-17, 15, 15), "Thumb2": Vector3(0, 2, 23), "Thumb3": Vector3(0, 1, -12), "Index1": Vector3(0, 0, 15), "Index2": Vector3(0, 0, 64), "Index3": Vector3(0, 0, 23), "Ring1": Vector3(0, 0, 56), "Ring2": Vector3(0, 0, 4), "Ring3": Vector3(0, 0, 56), "Pinky1": Vector3(0, 0, 50), "Pinky2": Vector3(0, 0, -2), "Pinky3": Vector3(0, 0, 31)},
+	{"Thumb1": Vector3(-15, 39, 50), "Thumb2": Vector3(0, 2, -41), "Thumb3": Vector3(0, 1, 5), "Index1": Vector3(0, 0, 41), "Index2": Vector3(0, 0, 56), "Index3": Vector3(0, 0, 30), "Ring1": Vector3(0, 0, 34), "Ring2": Vector3(0, 0, 14), "Ring3": Vector3(0, 0, 53), "Pinky1": Vector3(0, 0, 10), "Pinky2": Vector3(0, 0, -4), "Pinky3": Vector3(0, 0, 33)},
+]
 var grip_fix: Dictionary = GRIP_FIX   # banc : remplaçable pour régler la pose
 const THUMB_SIDE := 0.008   # m : le pouce se pose à côté de l'index, jamais sur lui
 const GRIP_CLR := [0.0116, 0.0098, 0.0087, 0.0137, 0.0129, 0.0104]   # rayon des phalanges côté paume + 1 mm (doigts 1-3, pouce 1-3)
@@ -478,6 +485,7 @@ var _fa_lp: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 ## valeur appliquée lissée UNE fois par image (mains stables, 23 déc. : la main avant se retournait).
 var _gr_ang: Array[float] = [0.0, 0.0]
 var _gr_tgt: Array[float] = [0.0, 0.0]
+var _tn_g: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   # axe du tube vu par _grip_wrist
 var _gr_init: Array[bool] = [false, false]
 ## côté « loin du rider » : ne change qu'après un vrai passage du buste de l'autre côté (0,35 s)
 var _away_new: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
@@ -987,9 +995,10 @@ func _grip_wrist(k: int, c: Vector3, tn: Vector3, fa: Vector3, chest: Vector3, m
 	nn = nn * cos(tilt) + dh * sin(tilt)
 	dh = dh2
 	var knuckle := c + nn * (BOOM_R + GRIP_PALM + 0.001 * float(_bp.get("hg_lift" + suf, 0.0))) + dh * (KNUCKLE_PAST + 0.001 * float(_bp.get("hg_slide" + suf, 0.0)))
-	# main toujours en travers du tube : la pose des doigts est figée, un biais automatique les
-	# décollait du tube d'un côté et les y enfonçait de l'autre. Seul le réglage F4 reste.
-	var yaw := deg_to_rad(float(_bp.get("hg_yaw" + suf, 0.0)))
+	# main en biais sur le tube, vers l'axe de l'avant-bras (_swivel). Les doigts gardent leur pose figée et
+	# restent en travers du tube : ils pivotent d'autant à leur base.
+	var yaw := deg_to_rad(float(_bp.get("hg_yaw" + suf, 0.0))) + _yaw_g[k]
+	_tn_g[k] = tn
 	dh = (dh * cos(yaw) + tn * sin(yaw)).normalized()
 	return [knuckle - dh * m_len, dh, -nn]
 
@@ -2464,6 +2473,10 @@ func _drive() -> void:
 						# haut / rider ; la base des doigts touche le tube (doigts par-dessus,
 						# pouce dessous). Le poignet plie un peu pour ça.
 						var give := 1.0
+						# coude tourné vers l'extérieur pour que la main n'ait pas à se vriller (voir _swivel)
+						var ep_k := epole[k]
+						if _swv[k] != 0.0 and sh.distance_squared_to(gck) > 1e-4:
+							ep_k = ep_k.rotated((gck - sh).normalized(), _swv[k])
 						for _r in 3:
 							var gw := _grip_wrist(k, gck, tn, _fa_k(k, fa), _ch_k(k, pelvis + tup * TORSO_LEN - grip[k]), _rp(sd + "HandMiddle1").distance_to(_rp(sd + "Hand")))
 							wt[k] = gck + ((gw[0] as Vector3) - gck).rotated(tn, roll_o)
@@ -2471,7 +2484,7 @@ func _drive() -> void:
 							hpalm[k] = (gw[2] as Vector3).rotated(tn, roll_o)
 							# bras un peu trop court (jusqu'à 3 cm) : il s'étire au lieu de décoller la main
 							give = lerpf(1.0, clampf(sh.distance_to(wt[k]) / (_m_uarm + _m_farm - 0.001), 1.0, 1.0 + (ARM_GIVE_FREE if free_s else ARM_GIVE)), g_snap[k])
-							elbow = _ik(sh, wt[k], _m_uarm * give, _m_farm * give, epole[k])
+							elbow = _ik(sh, wt[k], _m_uarm * give, _m_farm * give, ep_k)
 							var nf2 := wt[k] - elbow
 							if nf2.length_squared() > 1e-6:
 								fa = nf2.normalized()
@@ -2547,6 +2560,7 @@ func _drive() -> void:
 						# avant-bras vrillé progressivement du coude à la main (RiderHands.TWIST_N)
 						if part.ends_with("1"):
 							_tw_arm[k] = _fore_twist(sd, _tw_arm[k])
+							_swivel(k, on_board and hand_w < 1.0 and g_snap[k] > 0.5, _g[_idx[sd + "Arm"]].origin, xf.origin, _g[_idx[sd + "Hand"]].origin, _tn_g[k])
 						var ax_t := (_g[_idx[sd + "Hand"]].origin - xf.origin).normalized()
 						xf.basis = Basis(ax_t, _tw_arm[k] * float(part.right(1).to_int()) / RiderHands.TWIST_N) * xf.basis
 					# doigts enroulés autour du tube
@@ -2560,6 +2574,19 @@ func _drive() -> void:
 							# pose figée (23 déc.) : rotation fixe dans le repère de la main, aucun calcul de contact
 							var gk: Vector3 = (grip_fix[sd] as Dictionary).get(bn.substr(sd.length() + 4), Vector3.ZERO) * GRIP_CLOSE
 							var hb := Basis(fing[sd][0], fing[sd][1], (fing[sd][0] as Vector3).cross(fing[sd][1]))
+							# main en biais : les doigts pivotent à leur base et restent en travers du tube
+							var pn_f: Vector3 = fing[sd][1]
+							var x_f := _tn_g[hk].cross(pn_f)
+							if g_snap[hk] > 0.5 and x_f.length_squared() > 0.25:
+								x_f = x_f.normalized() * (1.0 if x_f.dot(fing[sd][0]) >= 0.0 else -1.0)
+								var th := clampf(x_f.signed_angle_to(fing[sd][0], pn_f), -YAW_MAX, YAW_MAX)
+								hb = Basis(pn_f, -th) * hb
+								if bn.ends_with("1"):
+									xf.basis = Basis(pn_f, -th) * xf.basis
+								var mir := 1.0 if sd == "Right" else -1.0
+								var gy: Vector3 = (GRIP_YAW[1 if th * mir > 0.0 else 0] as Dictionary).get(bn.substr(sd.length() + 4), Vector3.INF)
+								if gy != Vector3.INF:
+									gk = gk.lerp(gy * Vector3(mir, mir, 1.0) * GRIP_CLOSE, absf(rad_to_deg(th)) / GRIP_YAW_DEG)
 							var dl := Basis(Vector3(0, 0, 1), deg_to_rad(gk.z)) * Basis(Vector3(0, 1, 0), deg_to_rad(gk.y)) * Basis(Vector3(1, 0, 0), deg_to_rad(gk.x))
 							xf.basis = (hb * dl * hb.inverse()) * xf.basis
 							if _off_w[hk] > 0.001:
@@ -2627,6 +2654,55 @@ func _aim(i: int, c: int, dir: Vector3, pole: Vector3, rest_pole: Vector3) -> Ba
 
 var _tw_arm: Array[float] = [0.0, 0.0]   # torsion main / coude autour de l'avant-bras (rad), image d'avant
 
+## Coude tourné autour de l'axe épaule - main (rad), lissé. Remi 26 déc. : « toujours trop tourné » : coude
+## toujours vers le bas, la main sur le tube se vrillait de 70 à 125° par rapport à lui. Le coude prend la
+## place où la main est la moins vrillée ET la moins de travers ; la main et le corps ne bougent pas.
+const TWIST_OK := 0.6       # rad : torsion naturelle de l'avant-bras
+const TWIST_MID := 0.9      # rad : milieu de la plage de torsion, main posée sur le tube
+const SWIVEL_MAX := 1.3     # rad : rotation maxi du coude
+const SWIVEL_RATE := 5.0    # 1/s
+const SWIVEL_SPEED := 1.5   # rad/s : vitesse maxi du coude quand la meilleure place change d'un coup
+const YAW_MAX := 0.28       # rad : biais maxi de la main sur le tube, vers l'axe de l'avant-bras
+var _swv: Array[float] = [0.0, 0.0]
+var _yaw_g: Array[float] = [0.0, 0.0]     # biais de la main (rad), lissé
+
+## sh, el, wr : épaule, coude, poignet ; tn : axe du tube, orienté comme le biais de _grip_wrist.
+func _swivel(k: int, held: bool, sh: Vector3, el: Vector3, wr: Vector3, tn: Vector3) -> void:
+	var best := 0.0
+	var yaw := 0.0
+	var u := (wr - sh).normalized()
+	var c := sh + u * (el - sh).dot(u)
+	var p := (el - c).rotated(u, -_swv[k])       # rayon du coude sans rotation
+	var q := u.cross(p)
+	var fl := el.distance_to(wr)
+	if held and tn != Vector3.ZERO and fl > 0.01:
+		var free_t := _tw_arm[k] + _swv[k]       # torsion qu'aurait la main sans tourner le coude
+		var k0 := (wr - c).dot(tn) / fl
+		var kp := p.dot(tn) / fl
+		var kq := q.dot(tn) / fl
+		var cost := PackedFloat32Array()
+		var n := 26
+		var bi := 0
+		for i in n + 1:
+			var a := lerpf(-SWIVEL_MAX, SWIVEL_MAX, float(i) / n)
+			var side := maxf(absf(asin(clampf(k0 - kp * cos(a) - kq * sin(a), -1.0, 1.0))) - YAW_MAX * 0.7, 0.0)
+			var tw := maxf(absf(free_t - a) - TWIST_OK, 0.0)
+			cost.append(side * side * 6.0 + tw * tw + a * a * 0.15)
+			if cost[i] < cost[bi]:
+				bi = i
+		best = lerpf(-SWIVEL_MAX, SWIVEL_MAX, float(bi) / n)
+		if bi > 0 and bi < n:   # creux entre deux essais : le coude ne saute pas d'un cran à l'autre
+			var d2 := cost[bi - 1] - 2.0 * cost[bi] + cost[bi + 1]
+			if d2 > 1e-9:
+				best += 0.5 * (cost[bi - 1] - cost[bi + 1]) / d2 * 2.0 * SWIVEL_MAX / n
+		yaw = clampf(asin(clampf((wr - el).dot(tn) / fl, -1.0, 1.0)), -YAW_MAX, YAW_MAX) * clampf(float(_bp.get("hg_follow", 0.35)), 0.0, 1.0)
+	var r := 1.0 - exp(-SWIVEL_RATE * _sm_dt)
+	# corps non détaché : bras avant replié contre le tube, le coude tourné ferait passer la main dessous
+	best *= clampf(float(_bp.get("free_body", 0.0)), 0.0, 1.0)
+	_swv[k] = move_toward(_swv[k], lerpf(_swv[k], best, r), SWIVEL_SPEED * _sm_dt)
+	_yaw_g[k] += (yaw - _yaw_g[k]) * r
+
+
 ## Torsion de la main autour de l'avant-bras depuis le repos (rad), sans saut de +180 à -180 degrés.
 func _fore_twist(sd: String, prev: float) -> float:
 	var f := _idx[sd + "ForeArm"] as int
@@ -2634,7 +2710,9 @@ func _fore_twist(sd: String, prev: float) -> float:
 	var ax := (_g[h].origin - _g[f].origin).normalized()
 	var q := Quaternion((_g[h].basis * _rest[h].basis.inverse()).orthonormalized()) * Quaternion((_g[f].basis * _rest[f].basis.inverse()).orthonormalized()).inverse()
 	var a := prev + wrapf(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(ax), q.w) - prev, -PI, PI)
-	return a if absf(a) < PI * 1.25 else wrapf(a, -PI, PI)
+	# tour complet compté dans le sens naturel du bras (droit : négatif), sinon 156° devenait -204°
+	var mid := TWIST_MID * (-1.0 if sd == "Right" else 1.0)
+	return a if absf(a - mid) < PI * 1.2 else mid + wrapf(a - mid, -PI, PI)
 
 
 ## Normale de paume au repos : en A-pose la paume regarde la cuisse.
