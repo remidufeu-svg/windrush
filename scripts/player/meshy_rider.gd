@@ -2902,7 +2902,7 @@ func _drive() -> void:
 						# en tient compte à l'image suivante (son poignet estimé est jusqu'à 4 cm trop près)
 						if _sm_dt > 0.0:
 							var miss := sh.distance_to(wt[k]) - (_m_uarm + _m_farm)
-							_reach_fix[k] = clampf(_reach_fix[k] + miss * (1.0 - exp(-REACH_FIX_RATE * _sm_dt)), 0.0, lerpf(REACH_FIX_MAX, 0.03, _st_w * (1.0 - _tack_w) * (1.0 - air_k))) * g_snap[k]
+							_reach_fix[k] = clampf(_reach_fix[k] + miss * (1.0 - exp(-REACH_FIX_RATE * _sm_dt)), 0.0, REACH_FIX_MAX) * g_snap[k]
 						# coude et poignet imposés : les os du bras droit et du gauche n'ont pas la même
 						# longueur dans le modèle (4 mm), la main droite tombait à côté de la prise
 						if g_snap[k] > 0.0:
