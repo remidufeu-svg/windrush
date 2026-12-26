@@ -7,7 +7,7 @@ extends RefCounted
 ## niveaux partagent la même bande : il y en a toujours un, et un seul, par pixel.
 ## À appeler avant porz_stream.setup (qui lit les plages de visibilité). Sans class_name.
 
-const GROUPS := ["Pins", "Feuillus", "Masses", "Ajoncs", "Oyats"]
+const GROUPS := ["Pins", "Feuillus", "Masses", "Ajoncs", "Oyats", "Fourres"]
 const HALF := 6.0         # demi-bande du passage entre deux niveaux (m) : court, le tramage ne se voit qu'un instant
 const HALF_FAR := 80.0    # demi-bande de la disparition au loin (m)
 const SLACK := 10.0       # marge de la plage de la cellule (m)

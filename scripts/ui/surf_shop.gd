@@ -38,32 +38,32 @@ const TABS := [["all", "Tout"], ["board", "Planches"], ["fin", "Ailerons"], ["sa
 # Mise en page en pixels de conception (1920 x 1080), mise à l'échelle au dessin.
 const DW := 1920.0
 const DH := 1080.0
-const MARGIN := 100.0
+## Colonnes de la grille : du bord gauche commun aux pages (sous la flèche retour) à la marge droite, largeur selon l'écran.
+const COL_GAP := 40.0
+const COL_MAX := 520.0
 ## Marge autour : tout le contenu est réduit de ce facteur et centré (remi 18 déc. : "aucune marge").
 const K := 0.88
 const VIS := DH / K              # hauteur visible en pixels de conception
-const HEAD_H := 190.0
+const HEAD_H := 115.0
 ## Flèche RETOUR à gauche du titre (remi 21 déc.)
-const BACK_R := Rect2(80.0, 44.0, 84.0, 76.0)
-const TITLE_X := 190.0
-const FEAT_TOP := 225.0
+const FEAT_TOP := 150.0
 const FEAT_ART := 330.0
 const FEAT_PLATE := 76.0
 ## SÉLECTION : une grande carte (2 colonnes de la grille) + 2 cartes normales, sur la même rangée de 4 colonnes
-const FEAT_X := [100.0, 980.0, 1420.0]
-const FEAT_W := [840.0, 400.0, 400.0]
 const TAB_GAP := 69.0
 const TAB_H := 42.0
 const CAT_GAP := 36.0
 const CAT_ART := 214.0
 const CAT_PLATE := 68.0
 const CAT_ROW_GAP := 84.0
-const CAT_X := [100.0, 540.0, 980.0, 1420.0]
-const CAT_W := 400.0
 
 var _s := 1.0
 var _sc := 1.0
 var _off := Vector2.ZERO
+var _title: Label
+var _x0 := 100.0               # bord gauche du contenu (pixels de conception)
+var _x1 := 1820.0              # bord droit
+var _cw := 400.0               # largeur d'une colonne
 var _yo := 0.0                 # défilement appliqué au dessin du contenu (pixels de conception)
 var _scroll := 0.0
 var _scroll_t := 0.0
@@ -96,7 +96,7 @@ func build(s: float) -> void:
 	_fins.set("sc", s)
 	_fins.anchor_left = 1.0
 	_fins.anchor_right = 1.0
-	_fins.offset_right = -_p(MARGIN)
+	_fins.offset_right = -_p(BackArrow.MARGIN)
 	_fins.offset_left = _fins.offset_right - _p(640)
 	_fins.offset_top = _p(50)
 	_fins.offset_bottom = _p(50) + _p(70)
@@ -105,6 +105,10 @@ func build(s: float) -> void:
 	_back.focus_mode = Control.FOCUS_NONE   # clavier et manette : la page gère son propre focus, Échap pour sortir
 	_back.pressed.connect(func() -> void: back.emit())
 	add_child(_back)
+	_title = Label.new()
+	_title.text = "SURF SHOP"
+	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_title)
 	_pop = ShopPopup.new()
 	_pop.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_pop.visible = false
@@ -203,7 +207,28 @@ func _flagship_first(ids: Array) -> Array:
 	return big + small
 
 
+## Échelle, décalage et colonnes selon la taille de la page. Rend vrai si les colonnes ont bougé.
+func _metrics() -> bool:
+	if size.y < 50.0:
+		return false
+	_sc = size.y / DH * K
+	_off = Vector2((size.x - DW * _sc) * 0.5, size.y * (1.0 - K) * 0.5)
+	var m := BackArrow.MARGIN * size.y / DH
+	var x0 := (m - _off.x) / _sc
+	var cw := minf(((size.x - 2.0 * m) / _sc - 3.0 * COL_GAP) / 4.0, COL_MAX)
+	var moved := absf(x0 - _x0) > 0.1 or absf(cw - _cw) > 0.1
+	_x0 = x0
+	_cw = cw
+	_x1 = x0 + 4.0 * cw + 3.0 * COL_GAP
+	return moved
+
+
+func _col_x(i: int) -> float:
+	return _x0 + float(i) * (_cw + COL_GAP)
+
+
 func _layout() -> void:
+	_metrics()
 	_cards.clear()
 	_tabs.clear()
 	# TOUT : sélection puis tous les articles restants. Une catégorie = simple filtre : on ne montre que
@@ -211,13 +236,13 @@ func _layout() -> void:
 	var feat: Array = _featured() if _cat == "all" else []
 	var y := FEAT_TOP
 	for i in feat.size():
-		var r := Rect2(FEAT_X[i], FEAT_TOP, FEAT_W[i], FEAT_ART + FEAT_PLATE)
+		var r := Rect2(_col_x(0 if i == 0 else i + 1), FEAT_TOP, _cw * 2.0 + COL_GAP if i == 0 else _cw, FEAT_ART + FEAT_PLATE)
 		_cards.append({"id": feat[i], "r": r, "kind": "feat", "first": i == 0})
 	if not feat.is_empty():
 		y = FEAT_TOP + FEAT_ART + FEAT_PLATE + TAB_GAP
 	# onglets
 	var f := UITheme.font_num()
-	var x := MARGIN
+	var x := _x0
 	for t in TABS:
 		var label := tr(str(t[1])).to_upper()
 		var w := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x + 68.0
@@ -256,7 +281,7 @@ func _layout() -> void:
 		var col := i % 4
 		var row := floori(float(i) / 4.0)
 		rows = row + 1
-		var r2 := Rect2(CAT_X[col], cy + float(row) * (CAT_ART + CAT_PLATE + CAT_ROW_GAP), CAT_W, CAT_ART + CAT_PLATE)
+		var r2 := Rect2(_col_x(col), cy + float(row) * (CAT_ART + CAT_PLATE + CAT_ROW_GAP), _cw, CAT_ART + CAT_PLATE)
 		_cards.append({"id": ids[i], "r": r2, "kind": "cat", "first": false})
 	var bottom := cy + (float(rows) * (CAT_ART + CAT_PLATE + CAT_ROW_GAP) if rows > 0 else 200.0)
 	_max_scroll = maxf(0.0, bottom - VIS + 90.0)
@@ -544,8 +569,8 @@ func _draw() -> void:
 	if size.y < 50.0:
 		return
 	_draw_bg()
-	_sc = size.y / DH * K
-	_off = Vector2((size.x - DW * _sc) * 0.5, size.y * (1.0 - K) * 0.5)
+	if _metrics():
+		_layout()
 	_place_fins()
 	_place_back()
 	# contenu défilant
@@ -558,14 +583,14 @@ func _draw() -> void:
 	for i in _tabs.size():
 		_draw_tab(i)
 	if _empty_cat:
-		_txt(UITheme.font_num(), Vector2(MARGIN, _tabs[0].r.end.y + CAT_GAP + 120.0), "BIENTÔT", 56.0, Color(1, 1, 1, 0.35))
+		_txt(UITheme.font_num(), Vector2(_x0, _tabs[0].r.end.y + CAT_GAP + 120.0), "BIENTÔT", 56.0, Color(1, 1, 1, 0.35))
 	# en-tête fixe : fondu sombre sous le titre, le contenu passe dessous
 	_yo = 0.0
 	# voile bleu foncé derrière le titre et le bloc FINS : opaque jusqu'au bas du titre, puis fondu très progressif
 	# (courbe douce, 28 bandes) vers la scène floutée ; le contenu qui défile passe dessous
 	var vc := Color(0.03, 0.07, 0.17)
-	var hy0 := 96.0 * _sc + _off.y
-	var hy1 := (HEAD_H + 190.0) * _sc + _off.y
+	var hy0 := 64.0 * _sc + _off.y
+	var hy1 := (HEAD_H + 160.0) * _sc + _off.y
 	draw_rect(Rect2(0, 0, size.x, hy0), Color(vc.r, vc.g, vc.b, 0.92))
 	var nst := 28
 	for i in nst:
@@ -579,15 +604,13 @@ func _draw() -> void:
 		var cb := Color(vc.r, vc.g, vc.b, ab)
 		draw_polygon(PackedVector2Array([Vector2(0, ya), Vector2(size.x, ya), Vector2(size.x, yb), Vector2(0, yb)]),
 			PackedColorArray([ca, ca, cb, cb]))
-	UITheme.text(self, UITheme.font_title(1), _pt(Vector2(TITLE_X, 108.0)), "SURF SHOP", int(84.0 * _sc), Color.WHITE)
-	ShopStyle.draw_slant(self, _pr(Rect2(TITLE_X + 4.0, 124.0, 150.0, 8.0)), Color.WHITE)
 	# barre de défilement
 	if _max_scroll > 1.0:
-		var tr_y := 230.0
-		var tr_h := 700.0
+		var tr_y := FEAT_TOP + 5.0
+		var tr_h := 775.0
 		var th := maxf(60.0, tr_h * VIS / (VIS + _max_scroll))
 		var ty := tr_y + (tr_h - th) * (_scroll / _max_scroll)
-		var x := 1846.0
+		var x := _x1 + 26.0
 		draw_rect(_pr(Rect2(x, tr_y, 6.0, tr_h)), Color(1, 1, 1, 0.14))
 		draw_rect(_pr(Rect2(x, ty, 6.0, th)), Color.WHITE)
 	# message
@@ -777,20 +800,23 @@ func _draw_card(i: int) -> void:
 		ShopStyle.draw_outline(self, pr, k * _sc, Color(1, 1, 1, 0.9), 2.0)
 
 
-## Bloc FINS et niveau : calé sur le bord droit du contenu et sur la ligne du titre.
+## Flèche et titre : même taille et même place que sur les autres pages.
 func _place_back() -> void:
 	var s := _sc / K
-	if not is_equal_approx(_back.sc, s):
+	if not is_equal_approx(_back.sc, s) or _title.offset_left <= 0.0:
 		_back.sc = s
+		BackArrow.place_title(_title, s)
 	_back.size = BackArrow.BOX * s
-	_back.position = _pr(BACK_R).get_center() - _back.size * 0.5
+	_back.position = BackArrow.POS * s
 
 
+## Bloc FINS et niveau : même place que sur les autres pages, calé sur le bord droit du contenu.
 func _place_fins() -> void:
 	if _fins == null:
 		return
-	_fins.set("sc", _sc)
-	_fins.offset_right = -(size.x - (_off.x + (DW - MARGIN) * _sc))
-	_fins.offset_left = _fins.offset_right - 640.0 * _sc
-	_fins.offset_top = _off.y + 50.0 * _sc
-	_fins.offset_bottom = _fins.offset_top + 70.0 * _sc
+	var s := _sc / K
+	_fins.set("sc", s)
+	_fins.offset_right = -(size.x - (_off.x + _x1 * _sc))
+	_fins.offset_left = _fins.offset_right - 640.0 * s
+	_fins.offset_top = 44.0 * s
+	_fins.offset_bottom = _fins.offset_top + 70.0 * s

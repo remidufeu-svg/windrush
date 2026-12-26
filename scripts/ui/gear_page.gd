@@ -261,19 +261,21 @@ func _build_left() -> void:
 	lc.size = Vector2(_p(LEFT_W), 0)
 	lc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(lc)
-	_ctx = _label("", "CapsLabel", 18)
+	_ctx = _label("", "CapsLabel", 22)
 	_ctx.add_theme_font_override("font", UITheme.font_caps(roundi(_p(2))))
 	_ctx.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0))
 	var bk := BackArrow.new()
 	bk.sc = _s
-	bk.position = Vector2(_p(110), _p(74))   # même place que sur les autres pages
+	bk.position = BackArrow.POS * _s   # même place que sur les autres pages
 	bk.pressed.connect(func() -> void: back.emit())
 	add_child(bk)
 	var ht := _vbox(-4)
-	ht.position = Vector2(_p(202), _p(56))
+	ht.position = Vector2(_p(BackArrow.TITLE_X), _p(56))
 	add_child(ht)
 	ht.add_child(_ctx)
-	ht.add_child(_label("TON MATÉRIEL", "HeaderLabel", 52))
+	# pas de titre (remi 26 déc.) : le nom de la course, centré sur la flèche
+	ht.custom_minimum_size = Vector2(0, _p(104))
+	ht.alignment = BoxContainer.ALIGNMENT_CENTER
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(6)))
 	lc.add_child(row)

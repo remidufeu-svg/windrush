@@ -18,6 +18,7 @@ var sky_mat: ShaderMaterial
 const SH_SKY := preload("res://shaders/sky.gdshader")
 const SH_SKY_HQ := preload("res://shaders/sky_hq.gdshader")
 const CloudShadow := preload("res://scripts/world/cloud_shadow.gd")
+const Contrails := preload("res://scripts/world/contrails.gd")
 ## Réglages de couleur et de lumière PAR MAP (scripts/world/map_look.gd) : neutres par défaut
 const MapLook := preload("res://scripts/world/map_look.gd")
 var _look: Dictionary = MapLook.DEFAULT
@@ -141,6 +142,7 @@ func build() -> void:
 	add_child(world_env)
 	# ombres des nuages sur la mer et la terre + hauteur de la couche selon la météo
 	add_child(CloudShadow.new(self))
+	add_child(Contrails.new(self))
 	apply_settings()
 	set_moment(int(Settings.get("moment")) if Settings.get("moment") != null else 0)
 
@@ -333,6 +335,13 @@ func set_mist(m: float) -> void:
 ## nuages choisie par le joueur (jamais relevée par le vent).
 var fair := 0.0
 var nuages_fixes := false
+## Hauteur (m) des nuages bas donnée par la météo et la map, posée par CloudShadow (menu : « Auto »).
+var base_auto := 480.0
+## Applique tout de suite la hauteur des nuages (réglage changé, jeu en pause dans le menu).
+func refresh_layer() -> void:
+	var cs := get_node_or_null("CloudShadow")
+	if cs != null:
+		cs._apply_layer(false)
 ## Couche choisie par le joueur : opacités des nappes hautes (cirrus, altocumulus, voile),
 ## lues par CloudShadow ; couche_type pilote les nuages bas (uniform cloud_type), 0 = auto.
 var couche_type := 0
@@ -370,8 +379,12 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	var lk_: Dictionary = _look
 	sky_mat.set_shader_parameter("zenith", zen.lerp(Color(0.23, 0.25, 0.28) * lowk, d) * (lk_.zen_mul as Color))
 	var hor: Color = (mo.hor as Color) * (lk_.hor_mul as Color)
+	if not menu_mood:
+		# beau temps, soleil haut : horizon bleu clair et non gris (lever et coucher inchangés)
+		hor = hor.lerp(_bluer(_bluer(hor)) * 1.04, fair * smoothstep(10.0, 24.0, float(mo.el)))
 	var hz := hor.lerp(Color(0.5, 0.52, 0.54) * lowk, d)
 	sky_mat.set_shader_parameter("horizon", hz)
+	sky_mat.set_shader_parameter("clear_blue", 0.0 if menu_mood else fair * (1.0 - d))
 	sky_mat.set_shader_parameter("below", (hor * Color(0.47, 0.54, 0.57)).lerp(Color(0.27, 0.29, 0.3) * lowk, d))
 	var cl: Color = mo.cl
 	var cs: Color = mo.cs

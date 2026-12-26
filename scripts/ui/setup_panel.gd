@@ -178,7 +178,7 @@ func _build_rack() -> void:
 	ShopData.fix_selection()   # un modèle non possédé repasse sur un modèle possédé
 	var lc := VBoxContainer.new()
 	lc.set_anchors_preset(Control.PRESET_FULL_RECT)
-	lc.offset_left = _p(64)
+	lc.offset_left = _p(BackArrow.MARGIN)
 	lc.offset_right = -_p(64)
 	lc.offset_top = _p(BackArrow.CONTENT_Y - 14.0)
 	lc.offset_bottom = -_p(40)
@@ -189,7 +189,7 @@ func _build_rack() -> void:
 	var ttl := Label.new()
 	ttl.text = "CUSTOM"
 	ttl.theme_type_variation = "HeaderLabel"
-	BackArrow.place_title(ttl, _s, 68.0)
+	BackArrow.place_title(ttl, _s)
 	add_child(ttl)
 	_build_rack_tabs(BackArrow.TITLE_X * _s + ttl.get_combined_minimum_size().x + _p(44))
 	_workshop = RackWorkshop.new()

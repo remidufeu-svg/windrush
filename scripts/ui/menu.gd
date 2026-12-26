@@ -331,8 +331,8 @@ func _left_column(width: float) -> VBoxContainer:
 	v.anchor_right = 0.0
 	v.anchor_top = 0.5
 	v.anchor_bottom = 0.5
-	v.offset_left = _p(110)
-	v.offset_right = _p(110) + width
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = _p(BackArrow.MARGIN) + width
 	v.grow_vertical = Control.GROW_DIRECTION_BOTH
 	v.offset_top = -_p(300)
 	v.offset_bottom = _p(300)
@@ -433,8 +433,8 @@ func _make_races() -> Control:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = -_p(BackArrow.MARGIN)
 	v.offset_top = _p(48)
 	v.offset_bottom = -_p(48)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -447,7 +447,7 @@ func _make_races() -> Control:
 	v.add_child(_race_step2)
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var gap := _p(18)
-	var width := minf(vp.x - _p(220), _p(1500))
+	var width := minf(vp.x - _p(2.0 * BackArrow.MARGIN), _p(1500))
 	var w2 := VBoxContainer.new()
 	w2.add_theme_constant_override("separation", roundi(_p(8)))
 	w2.custom_minimum_size = Vector2(width, 0)
@@ -614,6 +614,8 @@ func _players_row(v: VBoxContainer, width: float) -> void:
 	_seg_row(pads, "Manette", [[1, "J1 (ZQSD)"], [2, "J2 (Flèches)"]], int(sp.pad_to),
 		func(x) -> void: sp.pad_to = int(x), minf(width, _p(760)))
 
+var _wind_slider: WindSlider = null
+
 ## LIBRE (remi 22h05) : choix de la météo avant de partir. « Aléatoire » = tirage 18-30 nds.
 func _make_free() -> Control:
 	var root := Control.new()
@@ -621,61 +623,43 @@ func _make_free() -> Control:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = -_p(BackArrow.MARGIN)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(10)))
 	root.add_child(v)
 	_page_head(root, "CONDITIONS")
 	v.add_child(_spacer(18))
-	# remi 12 déc. : tuiles visuelles (gros chiffre du vent, couleur du vent, mer et rafales)
-	# au lieu d'étiquettes de texte
+	# remi 26 déc. : la force du vent se règle avec un curseur géant (avant : 10 tuiles)
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var cols := 5
 	var gap := _p(14)
-	var tw := minf(_p(270), (vp.x - _p(220) - gap * float(cols - 1)) / float(cols))
-	var grid := GridContainer.new()
-	grid.columns = cols
-	grid.add_theme_constant_override("h_separation", roundi(gap))
-	grid.add_theme_constant_override("v_separation", roundi(gap))
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	v.add_child(grid)
-	var grp := ButtonGroup.new()
-	var custom := bool(UITheme.sget("meteo_custom", false))
-	var cur := int(UITheme.sget("meteo", 4))
-	var levels := UITheme.weather_levels()
-	for i in range(-1, levels.size()):
-		var t := _MeteoTile.new()
-		t.lv = {} if i < 0 else levels[i]
-		t.sc = _s
-		t.toggle_mode = true
-		t.button_group = grp
-		t.custom_minimum_size = Vector2(tw, tw * 0.6)
-		t.set_pressed_no_signal((i < 0 and not custom) or (custom and i == cur))
-		var lv := i
-		t.pressed.connect(func() -> void:
-			if lv < 0:
-				UITheme.sset("meteo_custom", false)
-			else:
-				UITheme.sset("meteo_custom", true)
-				UITheme.sset("meteo", lv))
-		grid.add_child(t)
+	var tw := minf(_p(270), (vp.x - _p(2.0 * BackArrow.MARGIN) - gap * float(cols - 1)) / float(cols))
+	var wind := WindSlider.new()
+	wind.sc = _s
+	wind.custom_minimum_size = Vector2(tw * float(cols) + gap * float(cols - 1), _p(WindSlider.HEIGHT))
+	wind.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	v.add_child(wind)
+	_wind_slider = wind
 	if Terrain.is_bretagne():
-		var dep := HBoxContainer.new()
-		dep.custom_minimum_size.x = tw * cols + gap * (cols - 1)   # même grille que la météo
-		dep.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		v.add_child(_spacer(14))
+		v.add_child(_spacer(30))
+		var dep := HBoxContainer.new()   # même largeur que le curseur de vent
+		dep.add_theme_constant_override("separation", roundi(gap))
 		v.add_child(dep)
-		var dopts: Array = []
+		var dgrp := ButtonGroup.new()
 		for d in Terrain.PG_BRETAGNE.DEPARTS:
-			dopts.append([d[0], d[1], d[2]])
-		var dts := _tile_group(dep, "Départ", "map", dopts, Terrain.PG_BRETAGNE.depart, func(x) -> void: Terrain.PG_BRETAGNE.depart = str(x), 1.0, tw * 0.56)
-		(dts[0].get_parent() as HBoxContainer).add_theme_constant_override("separation", roundi(gap))
-		for t in dts:
-			t.dim_off = 0.86
-			var img := "res://assets/ui/departs/%s.jpg" % str(t.val)
-			if ResourceLoader.exists(img):
-				t.texs = [load(img)]
+			var c := SpotCard.new()
+			c.val = d[0]
+			c.label = d[1]
+			c.sub = d[2]
+			c.sc = _s
+			c.tex = load("res://assets/ui/departs/%s.jpg" % d[0])
+			c.toggle_mode = true
+			c.button_group = dgrp
+			c.custom_minimum_size = Vector2(tw, tw * 0.66)
+			c.set_pressed_no_signal(Terrain.PG_BRETAGNE.depart == d[0])
+			c.pressed.connect(func() -> void: Terrain.PG_BRETAGNE.depart = c.val)
+			dep.add_child(c)
 	_next_button(root, _emit.bind("start_free"))
 	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
 	return root
@@ -804,8 +788,8 @@ func _next_button(root: Control, cb: Callable) -> Button:
 	b.label = "Suivant"
 	b.anchor_left = 1.0
 	b.anchor_right = 1.0
-	b.offset_left = -_p(550)
-	b.offset_right = -_p(110)
+	b.offset_left = -_p(BackArrow.MARGIN + 440.0)
+	b.offset_right = -_p(BackArrow.MARGIN)
 	b.offset_top = _p(928)
 	b.offset_bottom = _p(1020)
 	b.pressed.connect(cb)
@@ -847,8 +831,8 @@ func _make_maps() -> Control:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(110)
-	v.offset_right = -_p(110)
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = -_p(BackArrow.MARGIN)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", roundi(_p(8)))
 	root.add_child(v)
@@ -856,7 +840,7 @@ func _make_maps() -> Control:
 	v.add_child(_spacer(8))
 	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
 	var ch := minf(_p(440), vp.y * 0.4)
-	var cw := minf(ch * 1.15, (vp.x - _p(220) - _p(18) * (MAPS.size() - 1)) / float(MAPS.size()))
+	var cw := minf(ch * 1.15, (vp.x - _p(2.0 * BackArrow.MARGIN) - _p(18) * (MAPS.size() - 1)) / float(MAPS.size()))
 	_map_cards.clear()
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(18)))
@@ -959,6 +943,12 @@ func _open_map_tune() -> void:
 	var m := _main()
 	if m != null and m.has_method("open_map_tune"):
 		m.call("open_map_tune", true)
+
+## Réglage de chaque son (volume, graves, aigus, spatialisation), aussi sur Ctrl+N.
+func _open_sound_panel() -> void:
+	var m := _main()
+	if m != null and m.has_method("open_sound_panel"):
+		m.call("open_sound_panel", true)
 
 ## Caméra libre de debug, aussi sur Ctrl+T ou F7 en jeu.
 func _open_free_cam() -> void:
@@ -1155,8 +1145,8 @@ func _make_settings() -> Control:
 	var v := VBoxContainer.new()
 	v.anchor_right = 0.0
 	v.anchor_bottom = 1.0
-	v.offset_left = _p(110)
-	v.offset_right = _p(110) + minf(_p(1560), vpw - _p(220))
+	v.offset_left = _p(BackArrow.MARGIN)
+	v.offset_right = _p(BackArrow.MARGIN) + minf(_p(1560), vpw - _p(2.0 * BackArrow.MARGIN))
 	v.offset_top = _p(BackArrow.CONTENT_Y)
 	v.offset_bottom = -_p(64)
 	v.add_theme_constant_override("separation", roundi(_p(12)))
@@ -1410,6 +1400,11 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_note(c, "Wishbone haut : plus de puissance et déjauge plus tôt. Bas : plus de contrôle dans la brise et le clapot.")
 
 func _tab_debug(c: VBoxContainer) -> void:
+	_sec(c, "Réglage des sons")
+	_note(c, "Volume, graves, aigus et spatialisation de chaque son, à l'oreille pendant que le jeu tourne (Ctrl+N).")
+	var sp_btn := _button("Ouvrir le réglage des sons", _open_sound_panel)
+	sp_btn.custom_minimum_size.x = _p(380)
+	c.add_child(sp_btn)
 	_sec(c, "Mode réglage")
 	_note(c, "Caméras, position du planchiste et de la voile, en direct (F4 ou Ctrl+J en jeu).")
 	_tune_btn = _button("Ouvrir le mode réglage", _open_tune)
@@ -1661,6 +1656,17 @@ func _nuages_fmt(x: float) -> String:
 		return "Auto · %d %%" % roundi(x)
 	return "%d %%" % roundi(x)
 
+## Hauteur des nuages bas (m) donnée par le ciel choisi, calée sur le pas du curseur.
+func _nuages_h_auto() -> float:
+	var m := _main()
+	var sk: SkyEnv = m.get("sky") if m != null else null
+	return clampf(snappedf(sk.base_auto, 50.0), 150.0, 2000.0) if sk != null else 450.0
+
+func _nuages_h_fmt(x: float) -> String:
+	if float(UITheme.sget("nuages_h", -1.0)) < 0.0 and is_equal_approx(x, _nuages_h_auto()):
+		return "Auto · %d m" % roundi(x)
+	return "%d m" % roundi(x)
+
 ## Section météo : niveau de 0 à 8 et option « évolutive ».
 func _make_weather(v: VBoxContainer) -> void:
 	var levels := UITheme.weather_levels()
@@ -1695,6 +1701,8 @@ func _make_weather(v: VBoxContainer) -> void:
 	# quantité de nuages : suit le ciel (« Auto ») tant qu'on n'y touche pas
 	_slider(v, "Quantité de nuages", "nuages", 0.0, 100.0, 5.0, _nuages_fmt, Callable(),
 		func(raw: float) -> float: return raw if raw >= 0.0 else _nuages_auto())
+	_slider(v, "Hauteur des nuages", "nuages_h", 150.0, 2000.0, 50.0, _nuages_h_fmt, Callable(),
+		func(raw: float) -> float: return raw if raw >= 0.0 else _nuages_h_auto())
 	# moment de la journée (lever, coucher...) : soleil, couleurs du ciel et des nuages
 	v.add_child(_label("MOMENT DE LA JOURNÉE", "CapsLabel"))
 	var mom_ob := OptionButton.new()
@@ -1935,7 +1943,7 @@ func _apply_page() -> void:
 		Page.PAUSE:
 			first = _first_button(_pause_box)
 		Page.FREE:
-			pass
+			first = _wind_slider   # gauche / droite règle le vent tout de suite
 		Page.RECORDS:
 			first = _records_box.first_button()
 		Page.SPORT, Page.MAPS:
@@ -2184,81 +2192,7 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.01, 0.025, 0.05, 0.6))
 
 
-## Tuile de météo (page FREE) : parallélogramme penché comme les vignettes, bande de la
-## couleur du vent à gauche, gros chiffre en nœuds, nom du temps, force, mer et rafales.
-## lv vide = tirage au hasard (18 à 30 nds).
-class _MeteoTile extends Button:
-	var lv: Dictionary = {}
-	var sc := 1.0
-	var _hot := 0.0
-
-	func _ready() -> void:
-		flat = true
-		focus_mode = Control.FOCUS_ALL
-		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
-			add_theme_stylebox_override(st, StyleBoxEmpty.new())
-		mouse_entered.connect(queue_redraw)
-		mouse_exited.connect(queue_redraw)
-		toggled.connect(func(_on: bool) -> void: queue_redraw())
-
-	func _process(dt: float) -> void:
-		var target := 1.0 if (is_hovered() or has_focus()) else 0.0
-		var n := move_toward(_hot, target, dt * 6.0)
-		if n != _hot:
-			_hot = n
-			queue_redraw()
-
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var k := h * UITheme.BUTTON_SKEW * 0.5
-		var on := button_pressed
-		var pts := PackedVector2Array([Vector2(k, 0), Vector2(w, 0), Vector2(w - k, h), Vector2(0, h)])
-		var a0 := 0.34 if on else 0.1 + 0.1 * _hot
-		var a1 := 0.12 if on else 0.02 + 0.04 * _hot
-		var c0 := Color(1, 1, 1, a0)
-		var c1 := Color(1, 1, 1, a1)
-		draw_polygon(pts, PackedColorArray([c0, c1, c1, c0]))
-		var kts := float(lv.get("kts", 24.0))
-		# tout en blanc (remi 13 déc. : les couleurs par force de vent font "IA") ; la bande
-		# de gauche et la jauge s'allument quand la tuile est choisie ou survolée
-		var wc := Color(1, 1, 1, 0.95 if on else 0.3 + 0.35 * _hot)
-		# bande de gauche (même pente)
-		var bw := 7.0 * sc
-		draw_colored_polygon(PackedVector2Array([Vector2(k, 0), Vector2(k + bw, 0), Vector2(bw, h), Vector2(0, h)]), wc)
-		var x := k * 0.6 + 22.0 * sc
-		var big := UITheme.font_title()
-		var white := Color(1, 1, 1, 1.0 if on else 0.92)
-		if lv.is_empty():
-			UITheme.text(self, big, Vector2(x, h * 0.52), "?", int(h * 0.42), white)
-			UITheme.text(self, UITheme.font_caps(2), Vector2(x, h * 0.72), "ALÉATOIRE", int(15 * sc), white)
-			UITheme.text(self, UITheme.font(), Vector2(x - k * 0.25, h * 0.88), "18 à 30 nds", int(14 * sc), Color(1, 1, 1, 0.7))
-		else:
-			var num := str(roundi(kts))
-			var fs := int(h * 0.42)
-			var nw := UITheme.text(self, big, Vector2(x, h * 0.52), num, fs, white)
-			UITheme.text(self, UITheme.font_caps(2), Vector2(x + nw + 6.0 * sc, h * 0.52), "NDS", int(13 * sc), Color(1, 1, 1, 0.75))
-			UITheme.text(self, UITheme.font_caps(2), Vector2(x, h * 0.72), str(lv.get("name", "")).to_upper(), int(15 * sc), white)
-			var info := "Force %s · houle %s m" % [str(lv.get("bf", "")), UITheme.fr(float(lv.get("swell", 0.0)))]
-			UITheme.text(self, UITheme.font(), Vector2(x - k * 0.25, h * 0.88), info, int(14 * sc), Color(1, 1, 1, 0.7))
-			# force du vent (remi 13 déc.) : vraie jauge horizontale, remplie selon le vent (0 à 50 nds),
-			# posée à droite du chiffre, dans la pente de la tuile
-			var gx0 := x + nw + 46.0 * sc
-			var gx1 := w - k * 0.5 - 18.0 * sc
-			var gy := h * 0.52 - 10.0 * sc
-			var gh := 6.0 * sc
-			if gx1 - gx0 > 30.0 * sc:
-				var fr := clampf(kts / 50.0, 0.04, 1.0)
-				var gsk := gh * 0.5
-				draw_colored_polygon(PackedVector2Array([Vector2(gx0 + gsk, gy), Vector2(gx1 + gsk, gy), Vector2(gx1, gy + gh), Vector2(gx0, gy + gh)]), Color(1, 1, 1, 0.14))
-				var gxf := lerpf(gx0, gx1, fr)
-				draw_colored_polygon(PackedVector2Array([Vector2(gx0 + gsk, gy), Vector2(gxf + gsk, gy), Vector2(gxf, gy + gh), Vector2(gx0, gy + gh)]), Color(1, 1, 1, 0.9 if on else 0.6 + 0.25 * _hot))
-		if on:
-			var ub := 4.0 * sc
-			draw_colored_polygon(PackedVector2Array([Vector2(k * 0.1, h - ub), Vector2(w - k * 0.9, h - ub), Vector2(w - k, h), Vector2(0, h)]), Color.WHITE)
-
-
-## Tuile de réglage de la page des courses : parallélogramme comme les tuiles météo, avec un
+## Tuile de réglage de la page des courses : parallélogramme penché, avec un
 ## petit dessin selon le réglage (silhouettes de planchistes, écran coupé, fantôme, jauge de
 ## niveau, rangée de voiles, vignette de la map). Sélection : plus claire + liseré blanc en bas.
 class _OptTile extends Button:
@@ -2269,7 +2203,6 @@ class _OptTile extends Button:
 	var sub := ""
 	var sc := 1.0
 	var texs: Array = []
-	var dim_off := 0.62   # clarté de l'image quand la tuile n'est pas choisie
 	var _hot := 0.0
 
 	func _ready() -> void:
@@ -2368,7 +2301,7 @@ class _OptTile extends Button:
 				var u := 0.5 + ((p.x - x0) / maxf(bw, 1.0) - 0.5) * span_u
 				var vv := 0.5 + (p.y / h - 0.5) * minf(1.0, (ts.x / ts.y) / maxf(bw / h, 0.01))
 				uvs.append(Vector2(u, vv))
-			var dim := 1.0 if on else lerpf(dim_off, 1.0, 0.66 * _hot)
+			var dim := 1.0 if on else 0.62 + 0.25 * _hot
 			if locked:
 				dim = 0.32
 			draw_colored_polygon(poly, Color(dim, dim, dim), uvs, tex)
