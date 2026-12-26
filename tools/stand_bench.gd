@@ -3,16 +3,24 @@ extends "res://tools/jump_pose_bench.gd"
 ##   godot --headless --path . res://tools/stand_bench.tscn --               mesures
 ##   xvfb-run godot --path . res://tools/stand_bench.tscn -- img=/dossier    + images (travers, arrière, dessus)
 ## Options : foil, libre, vent=, bord=, pas= (écart entre images pendant le passage, s),
-##   reglages=/chemin.json (réglages F4 à essayer, rien n'est enregistré)
-## Mesures : celles du banc de saut, plus strap = du pied (talon - orteils) au strap le plus proche (cm).
+##   reglages=/chemin.json (réglages F4 à essayer, rien n'est enregistré), trace (distance buste - wishbone au fil du temps)
+## Mesures : celles du banc de saut, plus strap = du pied (talon - orteils) au strap le plus proche (cm),
+##   buste-wishbone = de l'axe du tube à la colonne ou à la tête (cm), bras = extension du bras le plus plié.
 
 var _side := 1.0
 var _p0 := {}
 var _max := {}
+var _trace := false
+var _geo := false
 
 func _ready() -> void:
 	_step = 0.25
 	for a in OS.get_cmdline_user_args():
+		if a == "trace":
+			_trace = true
+		if a == "geo":
+			_trace = true
+			_geo = true
 		if a.begins_with("reglages="):
 			Tuning.ensure()
 			Tuning.load_text(FileAccess.get_file_as_string(a.substr(9)))
@@ -93,9 +101,45 @@ func _measure(n: String, t: float) -> void:
 		_top("buste deg/s", rad_to_deg(Quaternion(ch.basis.orthonormalized()).angle_to(_p0["c"])) * 60.0, t)
 	_top("main cm", _hand_gap(), t)
 	_top("pied cm", (w.rider as MeshyRider).foot_error * 100.0, t)
+	var wg := _wish_gap()
+	_low("buste-wishbone cm", wg[0], t)
+	_low("bras", wg[1], t)
+	if _trace and int(round(t * 60.0)) % 9 == 0:
+		print("    %-7s %5.2f borde %.2f voile %4.0f debout %.2f planing %.2f | buste-wishbone %3.0f (os %s) bras %.2f %.2f" % [n, t, w.sheet, rad_to_deg(w.rig.rotation.y), (w.rider as MeshyRider)._st_k, (w.rider as MeshyRider)._tk, wg[0], wg[2], wg[3], wg[4]])
+		if _geo:
+			var g := "      "
+			for q: String in ["Hips", "LeftArm", "RightArm", "LeftHand", "RightHand", "LeftFoot", "RightFoot", "Head"]:
+				var o := _bone(q).origin * 100.0
+				g += " %s %.0f %.0f %.0f |" % [q, o.x * _side, o.y, o.z]
+			var r := w.rider as MeshyRider
+			print(g, " r %.2f z %.2f push %.2f" % [r._st_r, r._st_z, r.boom_push])
 	cur["v"] = v
 	cur["c"] = Quaternion(ch.basis.orthonormalized())
 	_p0 = cur
+
+func _low(q: String, x: float, t: float) -> void:
+	q += " mini"
+	if not _max.has(q) or x < _max[q][0]:
+		_max[q] = [x, t]
+
+## [distance mini axe du tube - colonne et tête (cm), extension mini des bras, os le plus proche, bras g, bras d]
+func _wish_gap() -> Array:
+	var r := w.rider as MeshyRider
+	var ab := r._bh - r._fh
+	var a := r._fh - ab * 0.5
+	var b := r._bh + ab * 0.5
+	var best := INF
+	var who := ""
+	for n: String in ["Hips", "Spine02", "Spine01", "Spine", "neck", "Head"]:
+		if not r._idx.has(n):
+			continue
+		var p := _bone(n).origin
+		var d := p.distance_to(Geometry3D.get_closest_point_to_segment(p, a, b)) * 100.0
+		if d < best:
+			best = d
+			who = n
+	var e: Array = _pose()["bras"]
+	return [best, minf(e[0], e[1]), who, e[0], e[1]]
 
 func _top(q: String, x: float, t: float) -> void:
 	if not _max.has(q) or x > _max[q][0]:
