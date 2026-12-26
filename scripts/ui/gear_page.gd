@@ -262,9 +262,7 @@ func _build_left() -> void:
 	lc.size = Vector2(_p(LEFT_W), size.y - _p(158 + FOOT_Y))
 	lc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(lc)
-	_ctx = _label("", "CapsLabel", 22)
-	_ctx.add_theme_font_override("font", UITheme.font_caps(roundi(_p(2))))
-	_ctx.add_theme_color_override("font_color", Color(0.55, 0.78, 1.0))
+	_ctx = _label("", "HeaderLabel")   # police et couleur des titres (remi 26 déc.)
 	var bk := BackArrow.new()
 	bk.sc = _s
 	bk.position = BackArrow.POS * _s   # même place que sur les autres pages
@@ -655,10 +653,21 @@ func _apply_advice() -> void:
 
 # --- Synchronisation ----------------------------------------------------------------------
 
+## « RACE / DOWNWIND SLALOM / PORT GWEN », réduit pour ne pas dépasser la colonne de gauche.
+func _sync_title() -> void:
+	var parts: Array = []
+	for t in context_title.split("·", false):
+		parts.append(tr(t.strip_edges()))
+	_ctx.text = " / ".join(parts)
+	var w := _p(LEFT_X + LEFT_W - BackArrow.TITLE_X)
+	var fs := UITheme.px(BackArrow.TITLE_PX, _s)
+	_ctx.add_theme_font_size_override("font_size", Widgets.Art.fit(_ctx.get_theme_font("font"), _ctx.text, fs, w))
+
+
 func sync() -> void:
 	var bm := str(UITheme.sget("board_model", "slalom"))
 	var sm := str(UITheme.sget("sail_model", "slalom"))
-	_ctx.text = context_title
+	_sync_title()
 	for m in _cards.board:
 		var c: Widgets.ModelCard = _cards.board[m]
 		c.selected = m == bm
