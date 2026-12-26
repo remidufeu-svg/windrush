@@ -14,6 +14,11 @@ const POS := Vector2(MARGIN, 92.0)
 const GAP := 18.0
 ## Corps du titre, le même sur toutes les pages.
 const TITLE_PX := 48.0
+## Capitales de la police des titres, en part du corps : hauteur, et ligne de base sous le milieu de la ligne.
+const CAP_H := 0.7
+const CAP_BASE := 0.4
+## Milieu de l'en-tête (flèche, titre, niveau, FINS).
+const MID_Y := POS.y + BOX.y * 0.5
 ## La zone cliquable déborde du dessin.
 const HIT := 22.0
 const TITLE_X := POS.x + BOX.x + GAP
@@ -43,7 +48,7 @@ static func place_title(l: Label, s: float) -> void:
 	l.add_theme_color_override("font_color", Color.WHITE)
 	l.offset_left = TITLE_X * s
 	l.offset_right = l.offset_left
-	l.offset_top = (POS.y + BOX.y * 0.5) * s
+	l.offset_top = MID_Y * s
 	l.offset_bottom = l.offset_top
 	l.grow_vertical = Control.GROW_DIRECTION_BOTH
 
