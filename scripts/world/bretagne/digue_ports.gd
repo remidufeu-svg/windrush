@@ -5,9 +5,9 @@ extends RefCounted
 
 const FOOTPRINT := Vector2(384, 260)     # port principal seul
 const FOUNDATION := 14.0                 # la digue descend jusqu'au fond (12,9 m au musoir)
-const PORT1 := Vector2(-400, 1000)
-const PORT2 := Vector2(1740, 540)
-const PONT := Vector2(-102, 963)
+const PORT1 := Vector2(-346.3, 791.5)
+const PORT2 := Vector2(1478.1, 465.0)
+const PONT := Vector2(-48.3, 754.5)
 const DECK1 := 3.4                       # dessus des quais : caler le terrain derriere a 3,3
 const DECK2 := 2.7
 const R_NEAR := 60.0                    # pierres une a une en deca

@@ -5,6 +5,7 @@
 Les deux grilles viennent de tools/bretagne_retouche.gd (-- --essai) : 1167 x 727 flottants, pas de 4 m,
 origine (-2332, -1452). Redessine seulement les zones modifiées, dans bretagne_marine.jpg (1 px par mètre)
 et dans ses 60 carrés de 512 m (2 px par mètre). Peut être relancé sans dégât sur la même image.
+Date d'avant la réduction de 15 % (tools/bretagne_echelle.py) : l'image couvre désormais 3964,4 x 2468,4 m.
 Dépendances : numpy, scipy, Pillow.
 """
 import os

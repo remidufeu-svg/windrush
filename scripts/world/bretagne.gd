@@ -1,5 +1,6 @@
 extends RefCounted
-## Bretagne : 5e map (plan v5 validé par remi le 23 déc.), 4,5 x 2,7 km, précalculée dans maps/bretagne
+## Bretagne : 5e map (plan v5 validé par remi le 23 déc.), 4 x 2,5 km depuis la réduction de 15 %
+## (tools/bretagne_echelle.gd), précalculée dans maps/bretagne
 ## (tools/bretagne_bake.gd). Même interface que porz.gd : Terrain.PG pointe sur l'un ou l'autre selon la
 ## map. Nord = -Z (le large), continent au sud. Sans class_name.
 
@@ -81,29 +82,29 @@ static func plan() -> Dictionary:
 const MARKS := {"danger_isole": 0, "cardinale_nord": 1, "cardinale_est": 2, "cardinale_sud": 3, "cardinale_ouest": 4,
 	"babord_rouge": 5, "tribord_vert": 6, "eaux_saines": 7, "speciale": 8}
 ## Tête de roche émergée la plus proche : une balise du plan tombée à moins de 14 m d'un caillou est poussée au large.
-const DEPLACE := {Vector2(-109.2, -121.1): Vector2(-150.0, -128.0), Vector2(-680.0, -304.0): Vector2(-694.0, -330.0),
-	Vector2(-888.0, 104.0): Vector2(-878.0, 130.0),
-	Vector2(0.0, 17.6): Vector2(-20.0, 80.0)}     # cardinale sud, au sud de l'épave
+const DEPLACE := {Vector2(-106.65, -111.8): Vector2(-143.03, -116.51), Vector2(-578.0, -258.4): Vector2(-589.9, -280.5),
+	Vector2(-742.14, 96.33): Vector2(-738.15, 117.08),
+	Vector2(2.55, 26.9): Vector2(-17.38, 86.07)}     # cardinale sud, au sud de l'épave
 
 ## Bouées spéciales ajoutées à celles du plan (remi, 25 déc.), coordonnées monde : elles délimitent des
 ## zones existantes. Toujours des bouées flottantes, à garder hors des chenaux et à plus de 2,5 m de fond.
 const SPECIALES := [
 	# la réserve (complète les trois du plan)
-	Vector2(-2215.0, -40.0), Vector2(-2165.0, -150.0), Vector2(-1900.0, -150.0), Vector2(-1900.0, 60.0), Vector2(-2165.0, 75.0),
+	Vector2(-1882.75, -34.0), Vector2(-1840.25, -127.5), Vector2(-1615.0, -127.5), Vector2(-1615.0, 51.0), Vector2(-1840.25, 63.75),
 	# l'épave, au sud du sémaphore : l'axe du tremplin (d'ouest en est, z de 0 à 10) reste libre
-	Vector2(-108.0, -25.0), Vector2(-75.0, 45.0), Vector2(40.0, 45.0),
+	Vector2(-105.45, -15.7), Vector2(-72.36, 54.13), Vector2(42.47, 54.15),
 	# les bouchots
-	Vector2(1870.0, 705.0), Vector2(2050.0, 695.0), Vector2(2240.0, 705.0), Vector2(1870.0, 905.0),
+	Vector2(1561.6, 582.45), Vector2(1741.6, 572.45), Vector2(1931.6, 582.45), Vector2(1561.6, 782.45),
 	# le parc à huîtres, entre les deux passes
-	Vector2(284.0, 945.0),
+	Vector2(241.4, 803.25),
 	# zone de baignade de la grande plage
-	Vector2(1124.0, 1010.0), Vector2(1356.0, 1008.0),
+	Vector2(955.4, 858.5), Vector2(1152.6, 856.8),
 	# parc éolien : milieu des côtés
-	Vector2(1425.0, -1210.0), Vector2(1895.0, -1060.0), Vector2(1565.0, -850.0), Vector2(1085.0, -1090.0),
+	Vector2(1211.25, -1028.5), Vector2(1610.75, -901.0), Vector2(1330.25, -722.5), Vector2(922.25, -926.5),
 	# le fort
-	Vector2(540.0, -1110.0), Vector2(672.0, -1230.0), Vector2(810.0, -1110.0),
+	Vector2(453.08, -943.05), Vector2(571.2, -1056.45), Vector2(692.87, -943.18),
 	# bouée de mesure au large
-	Vector2(-150.0, -1380.0),
+	Vector2(-127.5, -1173.0),
 ]
 
 ## Balisage IALA A : Vector4(x, z, marque, variante), comme porz.gd. Variante selon la profondeur :
@@ -124,7 +125,7 @@ static func beacons() -> Array:
 			v = 1   # la perche ne flotte pas, or la spéciale est toujours une bouée
 		out.append(Vector4(p.x, p.y, m, v))
 	# parc éolien : quatre bouées spéciales autour des six machines
-	for q: Vector2 in [Vector2(1050.0, -1210.0), Vector2(1800.0, -1210.0), Vector2(1940.0, -850.0), Vector2(1190.0, -850.0)]:
+	for q: Vector2 in [Vector2(892.5, -1028.5), Vector2(1530.0, -1028.5), Vector2(1649.0, -722.5), Vector2(1011.5, -722.5)]:
 		out.append(Vector4(q.x, q.y, 8, 2))
 	for q: Vector2 in SPECIALES:
 		out.append(Vector4(q.x, q.y, 8, 2 if -height(q.x, q.y) >= 11.0 else 1))
@@ -138,15 +139,15 @@ static func turbines() -> Array:
 	return out
 
 static func lighthouse() -> Vector2:
-	return Vector2(2016.0, -704.0)
+	return Vector2(1713.6, -598.4)
 
 ## Phares et repères dessinés sur la carte : [nom, position].
-const REPERES := [["Phare à damier", Vector2(128, -800)], ["Phare de pierre", Vector2(-1160, -962)], ["Phare carré", Vector2(-2000, -640)],
-	["Phare rouge", Vector2(2016, -704)], ["Phare vert", Vector2(1684, 360)]]
-const SEMAPHORE := Vector2(-14.0, -128.0)
-const EPAVE := Vector3(-20.0, 5.0, -95.0)      # x, z, cap (deg)
-const PORT := Vector2(-400.0, 1000.0)                 # origine de digue_ports.gd
-const PORT_ILE := Vector2(1740.0, 540.0)              # centre du port de l'île (PORT2 de digue_ports.gd)
+const REPERES := [["Phare à damier", Vector2(108.8, -680.0)], ["Phare de pierre", Vector2(-986.0, -817.7)], ["Phare carré", Vector2(-1700.0, -544.0)],
+	["Phare rouge", Vector2(1713.6, -598.4)], ["Phare vert", Vector2(1422.1, 285.0)]]
+const SEMAPHORE := Vector2(-11.45, -118.7)
+const EPAVE := Vector3(-17.45, 14.3, -95.0)      # x, z, cap (deg)
+const PORT := Vector2(-346.3, 791.5)                 # origine de digue_ports.gd
+const PORT_ILE := Vector2(1478.1, 465.0)              # centre du port de l'île (PORT2 de digue_ports.gd)
 
 ## Bassins abrités par les digues (houle et clapot réduits, WaveField.port_k) : centre x, z, demi-largeurs.
 static func port_basins() -> Array[Vector4]:
@@ -173,28 +174,28 @@ static func obstacles() -> Array:
 	return out
 
 static func places() -> Array:
-	return [["le port", Vector2(-400, 1010)], ["île du port", Vector2(1880, 440)], ["la grande plage", Vector2(1240, 960)],
-		["le parc à huîtres", Vector2(330, 1040)], ["les bancs de sable", Vector2(1150, 500)], ["les bouchots", Vector2(2060, 800)],
-		["la mer intérieure", Vector2(-1420, 860)], ["le château", Vector2(-713, -160)], ["le sémaphore", SEMAPHORE + Vector2(0, 60)],
-		["île aux menhirs", Vector2(-985, 90)], ["la grotte", Vector2(1945, -190)], ["les arches", Vector2(1610, -330)],
-		["le fort", Vector2(672, -1060)], ["l'épave", Vector2(-20, 5)], ["la réserve", Vector2(-2032, -30)],
-		["basse du large", Vector2(-800, -1150)], ["parc éolien", Vector2(1500, -1030)], ["la chapelle", Vector2(800, -14)],
-		[BaseSousMarine.NOM, BaseSousMarine.POS], [EpavesBois.NOM, EpavesBois.CENTRE], ["le manoir", Vector2(-1312, -354)],
-		["au large", Vector2(-150, -1700)]]
+	return [["le port", Vector2(-346.3, 801.5)], ["île du port", Vector2(1618.1, 365.0)], ["la grande plage", Vector2(1054.0, 816.0)],
+		["le parc à huîtres", Vector2(280.5, 884.0)], ["les bancs de sable", Vector2(977.5, 425.0)], ["les bouchots", Vector2(1751.0, 680.0)],
+		["la mer intérieure", Vector2(-1207.0, 731.0)], ["le château", Vector2(-606.05, -136.0)], ["le sémaphore", SEMAPHORE + Vector2(0, 60)],
+		["île aux menhirs", Vector2(-836.95, 83.7)], ["la grotte", Vector2(1653.25, -161.5)], ["les arches", Vector2(1368.5, -280.5)],
+		["le fort", Vector2(571.2, -892.0)], ["l'épave", Vector2(-17.45, 14.3)], ["la réserve", Vector2(-1727.2, -25.5)],
+		["basse du large", Vector2(-680.0, -977.5)], ["parc éolien", Vector2(1275.0, -875.5)], ["la chapelle", Vector2(680.0, -11.9)],
+		[BaseSousMarine.NOM, BaseSousMarine.POS], [EpavesBois.NOM, EpavesBois.CENTRE], ["le manoir", Vector2(-1115.2, -300.9)],
+		["au large", Vector2(-127.5, -1445.0)]]
 
 ## Page matériel (setup_stage) : sur la grande plage, au sec.
 static func stage_spot() -> Vector2:
-	return Vector2(1240.0, 1085.0)
+	return Vector2(1054.0, 922.25)
 
 ## Départs du mode libre, choisis dans la page des conditions : [id, nom, ambiance, spot IA, position].
 ## Un départ par spot d'IA (AiSpots.SPOTS), au plus près de la côte ; le cap de départ (vent d'ONO) mène
 ## vers les riders. Images : assets/ui/departs/<id>.jpg, refaites par tools/depart_previews.tscn.
 const DEPARTS := [
-	["grande_plage", "Grande plage", "Au bord du sable", "wing", Vector2(1160.0, 940.0)],
-	["port", "Port", "À la sortie des quais", "rade", Vector2(-150.0, 660.0)],
-	["recif", "Le récif", "Vagues au ras des rochers", "wave", Vector2(-1840.0, 190.0)],
-	["large", "Au large", "Grosse houle, près du phare carré", "mix", Vector2(-1840.0, -770.0)],
-	["eoliennes", "Parc éolien", "Eau profonde, entre les îlots", "foil", Vector2(1400.0, -640.0)],
+	["grande_plage", "Grande plage", "Au bord du sable", "wing", Vector2(986.0, 799.0)],
+	["port", "Port", "À la sortie des quais", "rade", Vector2(-117.99, 527.63)],
+	["recif", "Le récif", "Vagues au ras des rochers", "wave", Vector2(-1564.0, 161.5)],
+	["large", "Au large", "Grosse houle, près du phare carré", "mix", Vector2(-1564.0, -654.5)],
+	["eoliennes", "Parc éolien", "Eau profonde, entre les îlots", "foil", Vector2(1190.0, -544.0)],
 ]
 const DEPART_FOND := 2.0      # m d'eau au moins sous la planche
 static var depart := "grande_plage"
@@ -227,18 +228,18 @@ static func _eau_libre(p: Vector2) -> bool:
 
 ## Course Storm : au large de l'île ouest, dans les séries qui lèvent sur la basse du large.
 static func storm_spawn() -> Vector3:
-	return Vector3(-1040.0, 0.0, -1080.0)
+	return Vector3(-884.0, 0.0, -918.0)
 
 ## Départ des manches WAVES (spot vague, à l'ouest) et FREESTYLE (rade, eau profonde).
-const WAVE_SPAWN := Vector3(-1840.0, 0.0, 190.0)
-const FREESTYLE_SPAWN := Vector3(130.0, 0.0, 310.0)
+const WAVE_SPAWN := Vector3(-1564.0, 0.0, 161.5)
+const FREESTYLE_SPAWN := Vector3(110.5, 0.0, 263.5)
 
 static func ai_box() -> Rect2:
-	return Rect2(-2150.0, -1350.0, 4250.0, 2280.0)
+	return Rect2(-1827.5, -1147.5, 3612.5, 1938.0)
 
-## Zone navigable : au-delà, « Trop au large » (1 200 m de plus au nord, 500 m à l'ouest et à l'est).
+## Zone navigable : au-delà, « Trop au large » (1 000 m de plus au nord, 400 m à l'ouest et à l'est).
 static func play_bounds() -> Rect2:
-	var a: Array = obj["bounds"] if data() != null else [-2740, -2560, 5480, 3960]
+	var a: Array = obj["bounds"] if data() != null else [-2329, -2176, 4658, 3366]
 	return Rect2(a[0], a[1], a[2], a[3])
 
 ## Courses : le lieu est tiré au hasard à chaque départ dans toute cette zone (race.gd).
@@ -246,19 +247,19 @@ static func race_zone() -> Rect2:
 	return ai_box()
 
 ## Ports du bourg et de l'île, entrées comprises (x, z) : aucun parcours n'y passe.
-const RACE_CLOSED := [Rect2(-610.0, 835.0, 390.0, 320.0), Rect2(1595.0, 425.0, 280.0, 255.0)]
+const RACE_CLOSED := [Rect2(-556.3, 626.5, 390.0, 320.0), Rect2(1333.1, 350.0, 280.0, 255.0)]
 
 ## Rade centrale, entre le sémaphore, le port et les bancs de sable (repli de la course et de SPEED).
 static func race_area() -> Array:
-	return [Vector2(140.0, 330.0), Vector2(-420.0, -40.0), Vector2(800.0, 700.0)]
+	return [Vector2(119.0, 280.5), Vector2(-357.0, -34.0), Vector2(680.0, 595.0)]
 
 ## Couloir de vitesse : eau plate de la mer intérieure, à l'abri de la dune.
 static func speed_area() -> Array:
-	return [Vector2(-1440.0, 850.0), Vector2(-1760.0, 660.0), Vector2(-960.0, 1080.0)]
+	return [Vector2(-1224.0, 722.5), Vector2(-1496.0, 561.0), Vector2(-816.0, 918.0)]
 
 ## Houle régulière au large (centre x, z, demi-longueur, demi-largeur) : elle nourrit la basse du large.
 static func swell_zone() -> Vector4:
-	return Vector4(-560.0, -1420.0, 340.0, 760.0)
+	return Vector4(-476.0, -1207.0, 289.0, 646.0)
 
 ## Vitesse verticale donnée par le tremplin de l'épave quand la planche franchit la lèvre entre les
 ## points p0 et p1 en un pas de dt secondes ; 0 sinon. La pente seule (34 %) donnait un saut mou.

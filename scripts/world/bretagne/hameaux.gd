@@ -11,20 +11,20 @@ const Maisons := preload("res://scripts/world/bretagne/maisons.gd")
 
 const RETIRER := ["Bourg", "Village", "Hameau1", "Hameau4"]
 ## Zones dont les obstacles « Maison » cuits sont remplacés (mêmes maisons que RETIRER).
-const ZONES := [Rect2(-760, 900, 660, 280), Rect2(1640, 430, 230, 170), Rect2(340, 1130, 90, 70), Rect2(2010, 950, 140, 70)]
+const ZONES := [Rect2(-706.3, 691.5, 660.0, 280.0), Rect2(1378.1, 355.0, 230.0, 170.0), Rect2(283.0, 952.1, 90.0, 70.0), Rect2(1701.75, 798.8, 140.0, 70.0)]
 
 ## Chemins : demi-largeur (m) et ligne lissée.
 const CHEMINS := {
 	# bourg : la route du port longe le quai et l'anse, trois ruelles montent dans les terres
-	"port": [2.3, [Vector2(-584, 938), Vector2(-576, 965), Vector2(-575, 1076), Vector2(-564, 1097), Vector2(-505, 1112), Vector2(-440, 1123), Vector2(-370, 1123), Vector2(-296, 1122), Vector2(-256, 1106), Vector2(-216, 1086), Vector2(-190, 1056), Vector2(-160, 1046), Vector2(-120, 1052)]],
-	"arriere": [1.5, [Vector2(-575, 1052), Vector2(-597, 1040), Vector2(-604, 1010), Vector2(-600, 976), Vector2(-577, 960)]],
-	"haute": [1.7, [Vector2(-520, 1110), Vector2(-512, 1138), Vector2(-478, 1152), Vector2(-430, 1158), Vector2(-385, 1155), Vector2(-352, 1144), Vector2(-338, 1123)]],
-	"montee": [1.7, [Vector2(-446, 1122), Vector2(-440, 1140), Vector2(-436, 1158), Vector2(-430, 1184), Vector2(-438, 1212), Vector2(-428, 1250), Vector2(-436, 1290), Vector2(-420, 1334)]],
-	"bois": [1.6, [Vector2(-207, 1080), Vector2(-203, 1102), Vector2(-208, 1128), Vector2(-203, 1152), Vector2(-190, 1172), Vector2(-196, 1210), Vector2(-214, 1250)]],
-	"bois_bas": [1.4, [Vector2(-206, 1112), Vector2(-190, 1104), Vector2(-178, 1086), Vector2(-178, 1050)]],
+	"port": [2.3, [Vector2(-530.3, 729.5), Vector2(-522.3, 756.5), Vector2(-521.3, 867.5), Vector2(-510.3, 888.5), Vector2(-451.3, 903.5), Vector2(-386.3, 914.5), Vector2(-316.3, 914.5), Vector2(-242.3, 913.5), Vector2(-202.3, 897.5), Vector2(-162.3, 877.5), Vector2(-136.3, 847.5), Vector2(-106.3, 837.5), Vector2(-66.3, 843.5)]],
+	"arriere": [1.5, [Vector2(-521.3, 843.5), Vector2(-543.3, 831.5), Vector2(-550.3, 801.5), Vector2(-546.3, 767.5), Vector2(-523.3, 751.5)]],
+	"haute": [1.7, [Vector2(-466.3, 901.5), Vector2(-458.3, 929.5), Vector2(-424.3, 943.5), Vector2(-376.3, 949.5), Vector2(-331.3, 946.5), Vector2(-298.3, 935.5), Vector2(-284.3, 914.5)]],
+	"montee": [1.7, [Vector2(-392.3, 913.5), Vector2(-386.3, 931.5), Vector2(-382.3, 949.5), Vector2(-376.3, 975.5), Vector2(-384.3, 1003.5), Vector2(-374.3, 1041.5), Vector2(-382.3, 1081.5), Vector2(-366.3, 1125.5)]],
+	"bois": [1.6, [Vector2(-153.3, 871.5), Vector2(-149.3, 893.5), Vector2(-154.3, 919.5), Vector2(-149.3, 943.5), Vector2(-136.3, 963.5), Vector2(-142.3, 1001.5), Vector2(-160.3, 1041.5)]],
+	"bois_bas": [1.4, [Vector2(-152.3, 903.5), Vector2(-136.3, 895.5), Vector2(-124.3, 877.5), Vector2(-124.3, 841.5)]],
 	# île : quai, puis montée à flanc de coteau jusqu'au plateau
-	"quai": [2.0, [Vector2(1668, 459), Vector2(1748, 459), Vector2(1772, 468), Vector2(1814, 487), Vector2(1833, 502), Vector2(1835, 530), Vector2(1837, 562), Vector2(1848, 565), Vector2(1857, 555), Vector2(1864, 538), Vector2(1868, 516), Vector2(1869, 492), Vector2(1875, 473), Vector2(1878, 458), Vector2(1870, 443), Vector2(1852, 436), Vector2(1830, 432), Vector2(1812, 420), Vector2(1806, 400)]],
-	"plateau": [1.5, [Vector2(1850, 436), Vector2(1846, 420), Vector2(1852, 404)]],
+	"quai": [2.0, [Vector2(1406.1, 384.0), Vector2(1486.1, 384.0), Vector2(1510.1, 393.0), Vector2(1552.1, 412.0), Vector2(1571.1, 427.0), Vector2(1573.1, 455.0), Vector2(1575.1, 487.0), Vector2(1586.1, 490.0), Vector2(1595.1, 480.0), Vector2(1602.1, 463.0), Vector2(1606.1, 441.0), Vector2(1607.1, 417.0), Vector2(1613.1, 398.0), Vector2(1616.1, 383.0), Vector2(1608.1, 368.0), Vector2(1590.1, 361.0), Vector2(1568.1, 357.0), Vector2(1550.1, 345.0), Vector2(1544.1, 325.0)]],
+	"plateau": [1.5, [Vector2(1588.1, 361.0), Vector2(1584.1, 345.0), Vector2(1590.1, 329.0)]],
 }
 ## Hameaux : [chemin, distance depuis son départ (m), côté (1 droite, -1 gauche), recul, maison, angle (deg), murs]
 ## murs : g granit gris, o granit plus chaud, b badigeon passé (rares) ; crépis : c crème, e ciment, r rose passé.
@@ -50,28 +50,28 @@ const HAMEAUX := [
 ]
 ## Écarts sans chemin : [x, z, maison, cap de la façade (deg, 0 = vers le nord), murs]
 const ECARTS := [
-	[396, 1182, "longere", 27, "g"], [375, 1190, "pecheur", 14, "g"], [413, 1176, "abri", 32, "g"],
-	[2030, 994, "penty", -9, "g"], [2050, 1003, "longere", -20, "g"], [2071, 1006, "pecheur", -4, "b"], [2053, 1022, "grange", 62, "g"],
-	[-404, 1236, "chateau_eau", 40, "e"],
+	[339.0, 1004.1, "longere", 27, "g"], [318.0, 1012.1, "pecheur", 14, "g"], [356.0, 998.1, "abri", 32, "g"],
+	[1721.75, 842.8, "penty", -9, "g"], [1741.75, 851.8, "longere", -20, "g"], [1762.75, 854.8, "pecheur", -4, "b"], [1744.75, 870.8, "grange", 62, "g"],
+	[-350.3, 1027.5, "chateau_eau", 40, "e"],
 ]
 ## Arbres et fourrés plantés : [x, z, rayon, chênes, fourrés]
 const BOSQUETS := [
-	[-616, 1024, 16, 2, 6], [-612, 962, 14, 1, 6], [-586, 1066, 12, 1, 3],
-	[-470, 1180, 24, 5, 9], [-398, 1178, 22, 5, 8], [-365, 1164, 16, 2, 6], [-462, 1138, 12, 2, 4], [-405, 1138, 12, 2, 4], [-505, 1165, 16, 3, 5], [-440, 1235, 16, 3, 6],
-	[-226, 1140, 16, 3, 7], [-180, 1140, 16, 4, 7], [-192, 1190, 18, 3, 6],
-	[1695, 438, 14, 0, 7], [1735, 440, 14, 0, 7], [1853, 530, 9, 0, 5], [1838, 410, 18, 3, 7], [1868, 428, 14, 2, 5], [1822, 445, 10, 1, 4],
-	[390, 1199, 16, 3, 5], [2064, 1024, 18, 3, 6],
+	[-562.3, 815.5, 16, 2, 6], [-558.3, 753.5, 14, 1, 6], [-532.3, 857.5, 12, 1, 3],
+	[-416.3, 971.5, 24, 5, 9], [-344.3, 969.5, 22, 5, 8], [-311.3, 955.5, 16, 2, 6], [-408.3, 929.5, 12, 2, 4], [-351.3, 929.5, 12, 2, 4], [-451.3, 956.5, 16, 3, 5], [-386.3, 1026.5, 16, 3, 6],
+	[-172.3, 931.5, 16, 3, 7], [-126.3, 931.5, 16, 4, 7], [-138.3, 981.5, 18, 3, 6],
+	[1433.1, 363.0, 14, 0, 7], [1473.1, 365.0, 14, 0, 7], [1591.1, 455.0, 9, 0, 5], [1576.1, 335.0, 18, 3, 7], [1606.1, 353.0, 14, 2, 5], [1560.1, 370.0, 10, 1, 4],
+	[333.0, 1021.1, 16, 3, 5], [1755.75, 872.8, 18, 3, 6],
 ]
 ## Murets de pierre sèche, courts, le long des enclos.
 const MURETS := [
-	[Vector2(-424, 1166), Vector2(-421, 1188), Vector2(-398, 1190)],
-	[Vector2(-612, 1050), Vector2(-616, 1034), Vector2(-613, 1020)], [Vector2(-213, 1140), Vector2(-216, 1158), Vector2(-206, 1174)],
-	[Vector2(1838, 440), Vector2(1822, 437), Vector2(1810, 428)],
+	[Vector2(-370.3, 957.5), Vector2(-367.3, 979.5), Vector2(-344.3, 981.5)],
+	[Vector2(-558.3, 841.5), Vector2(-562.3, 825.5), Vector2(-559.3, 811.5)], [Vector2(-159.3, 931.5), Vector2(-162.3, 949.5), Vector2(-152.3, 965.5)],
+	[Vector2(1576.1, 365.0), Vector2(1560.1, 362.0), Vector2(1548.1, 353.0)],
 ]
-const PUITS := [Vector2(-197, 1131), Vector2(1840, 429)]
+const PUITS := [Vector2(-143.3, 922.5), Vector2(1578.1, 354.0)]
 
 const PAS := 0.5                        # m par pixel du masque des chemins
-const VUES := [Rect2(-640, 910, 540, 430), Rect2(1650, 390, 240, 190)]   # zones couvertes par le masque
+const VUES := [Rect2(-586.3, 701.5, 540.0, 430.0), Rect2(1388.1, 315.0, 240.0, 190.0)]   # zones couvertes par le masque
 
 ## Lignes électriques : poteaux de béton tous les 30 m environ. [chemin, départ, fin (m), décalage]
 const LIGNES := [["port", 20.0, 122.0, -3.6], ["port", 205.0, 385.0, -3.7], ["montee", 45.0, 190.0, -3.4], ["quai", 15.0, 245.0, -3.0]]

@@ -15,18 +15,18 @@ const FORMES := {
 }
 ## [forme, position (x, z), cap de l'embrasure (deg, 0 = nord), enfoncement (m), tangage, roulis (deg), ensablement (m)]
 const PLAGE := [
-	["casemate", Vector2(1130, 1166), 8.0, 0.1, -2.0, 1.5, 1.2],
-	["ruine", Vector2(1016, 1138), -14.0, 0.0, 1.5, -3.0, 0.8],
-	["casemate", Vector2(1330, 1087), -28.0, 0.7, -8.0, 12.0, 0.4],
-	["tobrouk", Vector2(1192, 1122), 12.0, 0.1, 3.0, -4.0, 0.4],
-	["observatoire", Vector2(1580, 1139), -12.0, 0.1, 2.0, 2.0, 0.9],
-	["observatoire", Vector2(872, 1071), 35.0, 0.5, -11.0, -8.0, 0.4],
-	["tobrouk", Vector2(1484, 1094), -30.0, 0.0, -7.0, 10.0, 0.4],
+	["casemate", Vector2(960.5, 991.1), 8.0, 0.1, -2.0, 1.5, 1.2],
+	["ruine", Vector2(863.6, 967.3), -14.0, 0.0, 1.5, -3.0, 0.8],
+	["casemate", Vector2(1130.5, 923.95), -28.0, 0.7, -8.0, 12.0, 0.4],
+	["tobrouk", Vector2(1013.2, 953.7), 12.0, 0.1, 3.0, -4.0, 0.4],
+	["observatoire", Vector2(1343.0, 968.15), -12.0, 0.1, 2.0, 2.0, 0.9],
+	["observatoire", Vector2(741.2, 910.35), 35.0, 0.5, -11.0, -8.0, 0.4],
+	["tobrouk", Vector2(1261.4, 929.9), -30.0, 0.0, -7.0, 10.0, 0.4],
 ]
 const MER := [
-	["observatoire", Vector2(1140, 32), 20.0, -0.7, 4.0, -7.0, 0.0],
-	["casemate", Vector2(1056, -180), 75.0, 0.2, -3.0, 4.0, 0.0],
-	["ruine", Vector2(-1468, 264), 12.0, -0.4, 4.0, 5.0, 0.0],
+	["observatoire", Vector2(969.0, 27.2), 20.0, -0.7, 4.0, -7.0, 0.0],
+	["casemate", Vector2(897.6, -153.0), 75.0, 0.2, -3.0, 4.0, 0.0],
+	["ruine", Vector2(-1247.8, 224.4), 12.0, -0.4, 4.0, 5.0, 0.0],
 ]
 
 static var _mat: ShaderMaterial
