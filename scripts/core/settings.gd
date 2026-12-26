@@ -537,10 +537,9 @@ func _setup_inputs() -> void:
 	if not InputMap.has_action("derriere"):
 		_phys("derriere", [KEY_V])
 		_joy_btn("derriere", JOY_BUTTON_RIGHT_STICK)
-	# interface en jeu : I (complète / épurée / masquée), clic du stick gauche
+	# interface en jeu : I (complète / épurée / masquée). Pas de manette : le clic du stick gauche ouvre le mode photo
 	if not InputMap.has_action("interface"):
 		_phys("interface", [KEY_I])
-		_joy_btn("interface", JOY_BUTTON_LEFT_STICK)
 	if InputMap.has_action("saut") and not InputMap.action_get_events("saut").is_empty():
 		return
 	_phys("saut", [KEY_SPACE])
