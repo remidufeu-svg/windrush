@@ -3425,6 +3425,16 @@ func _ground(dt: float) -> void:
 			# retombé sur le sommet : réception ratée sur l'obstacle
 			pos.y = top + 0.05
 			_violent_hit(maxf(spd, absf(vy)), str(o[4]) if o.size() > 4 else "Réception ratée !", true, absf(vy))
+	if state == S.AIR and Terrain.is_bretagne():
+		# base sous-marine : la tête de mât cogne au plafond, ou le saut finit dans la façade
+		var bsm := Terrain.PG_BRETAGNE.BaseSousMarine
+		match bsm.choc_toit(pos):
+			1:
+				pos.y = bsm.PLAFOND - bsm.MAT
+				vy = minf(vy, 0.0)
+			2:
+				pos = bsm.devant(pos)
+				_violent_hit(spd, bsm.MSG, true, 0.0)
 
 ## Vraie collision contre un rocher, un ponton, un bateau (remi 14 déc. : « je veux pas juste un
 ## message de mort, faut qu'il y ait de la collision, avec une physique ») : la planche est

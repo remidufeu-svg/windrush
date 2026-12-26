@@ -116,6 +116,7 @@ func build(p_terrain: Terrain) -> void:
 		_wind_farm()
 		if Terrain.is_bretagne():
 			_bretagne()
+			_bretagne_ruines()
 		else:
 			TideBuoy.spots_override = []
 			_moored_boats()
@@ -249,6 +250,15 @@ func _update_moored(delta: float) -> void:
 		BoatFleet.swing(e, wf, _moored_clock, delta)
 		BoatFleet.roll(e, _moored_clock)
 		_sync_moored_obs(e)
+
+## Bretagne : base sous-marine à traverser et cimetière de bateaux.
+func _bretagne_ruines() -> void:
+	var bs := Terrain.PG_BRETAGNE.BaseSousMarine
+	add_child(bs.build())
+	obstacles.append_array(bs.obstacles())
+	var ep := Terrain.PG_BRETAGNE.EpavesBois
+	add_child(ep.build(terrain.height))
+	obstacles.append_array(ep.obstacles())
 
 ## Éoliennes offshore de Port Gwen (remi 17 déc.) : 4 machines au large, mât et fondation en obstacles.
 func _wind_farm() -> void:

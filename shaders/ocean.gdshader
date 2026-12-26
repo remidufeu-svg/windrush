@@ -291,6 +291,20 @@ float sd_tri(vec2 p, vec2 a, vec2 b, vec2 c) {
 	return -sqrt(d.x) * sign(d.y);
 }
 // ombre douce de la voile, de la planche et du corps sur l'eau (0..1)
+// base sous-marine : jour qui reste sur la mer au fond des alvéoles (1 dehors), comme penombre() de bake_base.py
+uniform vec4 abri_a = vec4(0.0, 0.0, 1.0, 0.0);   // centre x, z, cos et sin du cap
+uniform vec2 abri_b = vec2(0.0);                  // demi-largeur, demi-longueur ; 0 = pas d'abri
+uniform vec3 abri_c = vec3(0.0);                  // trou du toit : x, z locaux, rayon
+float abri(vec2 p) {
+	vec2 q = p - abri_a.xy;
+	q = vec2(q.x * abri_a.z + q.y * abri_a.w, q.y * abri_a.z - q.x * abri_a.w);
+	if (abs(q.x) >= abri_b.x || abs(q.y) >= abri_b.y) {
+		return 1.0;
+	}
+	float k = 0.05 + 0.95 * exp(-max(abri_b.y - abs(q.y) - 1.0, 0.0) / 8.0);
+	float trou = abs(q.x - abri_c.x) < 8.6 ? 0.75 * exp(-max(distance(q, abri_c.xy) - abri_c.z, 0.0) / 6.0) : 0.0;
+	return max(k, trou);
+}
 float rider_shadow(vec2 p) {
 	if (sh_on <= 0.0 || length(p - sh_board.xy) > 14.0) return 0.0;
 	float st = 1.0 - smoothstep(-0.7, 1.3, sd_tri(p, sh_tri[0], sh_tri[1], sh_tri[2]));
@@ -1739,4 +1753,10 @@ void fragment() {
 	SPECULAR *= 1.0 - 0.4 * gp * (1.0 - foam);
 	ROUGHNESS = mix(ROUGHNESS, 0.9, rl_mask);
 	METALLIC = 0.0;
+	float jour = abri(p);
+	if (jour < 1.0) {
+		ALBEDO *= jour;
+		EMISSION *= mix(jour, 1.0, ssr_hit);
+		SPECULAR *= jour;
+	}
 }
