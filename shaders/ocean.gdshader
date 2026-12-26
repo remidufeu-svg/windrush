@@ -43,7 +43,9 @@ uniform float wake_r0 = 0.0;   // rayon du disque de départ du sillage (80 % de
 uniform vec4 ai_tr[120];      // 12 IA x 10 points
 uniform vec4 ai_tr_box[12];
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
-uniform sampler2D depth_buf : hint_depth_texture, filter_linear;
+// filter_nearest : en linéaire, le bord d'une silhouette (rider, voile, planche) se mélange au ciel et
+// donne une profondeur qui n'existe pas, donc des points parasites autour du personnage (voir depth_far)
+uniform sampler2D depth_buf : hint_depth_texture, repeat_disable, filter_nearest;
 
 uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float wind_ms = 9.0;
@@ -139,6 +141,15 @@ vec2 rain_ripples(vec2 p, float t, float amount) {
 		q = q * 1.63 + 3.7;
 	}
 	return acc;
+}
+
+// Profondeur écran la plus lointaine parmi le pixel et ses 4 voisins (0 = ciel, 1 = objectif) : sur le
+// contour d'un objet, on garde le fond et jamais l'objet.
+float depth_far(vec2 uv) {
+	vec2 px = 1.0 / vec2(textureSize(depth_buf, 0));
+	float d = textureLod(depth_buf, uv, 0.0).r;
+	d = min(d, min(textureLod(depth_buf, uv + vec2(px.x, 0.0), 0.0).r, textureLod(depth_buf, uv - vec2(px.x, 0.0), 0.0).r));
+	return min(d, min(textureLod(depth_buf, uv + vec2(0.0, px.y), 0.0).r, textureLod(depth_buf, uv - vec2(0.0, px.y), 0.0).r));
 }
 
 varying vec2 base_xz;
@@ -1043,7 +1054,7 @@ void fragment() {
 	}
 
 	// épaisseur d'eau vue à travers (profondeur écran)
-	float scene_d = texture(depth_buf, SCREEN_UV).r;
+	float scene_d = depth_far(SCREEN_UV);
 	vec4 sv = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, scene_d, 1.0);
 	sv.xyz /= sv.w;
 	float thick = clamp(-sv.z - (-VERTEX.z), 0.0, 200.0);
@@ -1352,7 +1363,9 @@ void fragment() {
 	vec3 ssr_col = vec3(0.0);
 	float ssr_hit = 0.0;
 	// perf : reflets nets seulement à moins de 300 m, 16 pas de marche au lieu de 24
-	if (ssr_on > 0.5 && refr_on > 0.5 && v_dist < ssr_dist) {
+	// vent établi (calm = 0, dès ~20 nds) : la surface hachée ne renvoie plus d'image nette, chaque
+	// facette ne ramenait qu'un pixel isolé du rider -> nuage de points clairs autour de lui
+	if (ssr_on > 0.5 && refr_on > 0.5 && v_dist < ssr_dist && calm > 0.0) {
 		vec3 vv = normalize(VERTEX);
 		vec3 rv = reflect(vv, NORMAL);
 		{
@@ -1370,8 +1383,11 @@ void fragment() {
 				float scene_z = sv2.z / sv2.w;
 				float dz = scene_z - rp.z;   // > 0 : le rayon est passé derrière un objet
 				if (dz > 0.0 && dz < stp * 2.5 + 0.3 && sd < 0.9999 && sd > 0.0001) {
+					// contour d'un objet (saut de profondeur) : le reflet y ramènerait un pixel isolé, pas une image
+					vec4 svf = INV_PROJECTION_MATRIX * vec4(ruv * 2.0 - 1.0, max(depth_far(ruv), 1e-6), 1.0);
+					if (scene_z - svf.z / svf.w > 0.3 - scene_z * 0.05) break;
 					vec2 edge2 = smoothstep(vec2(0.0), vec2(0.08), ruv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - ruv);
-					ssr_col = textureLod(screen_tex, ruv, 0.0).rgb;
+					ssr_col = min(textureLod(screen_tex, ruv, 0.0).rgb, vec3(1.0));   // un reflet ne dépasse pas le blanc
 					ssr_hit = edge2.x * edge2.y * (1.0 - float(k) / 16.0);
 					break;
 				}
@@ -1379,7 +1395,7 @@ void fragment() {
 		}
 	}
 	float fres = 0.02 + 0.98 * pow(1.0 - clamp(dot(-normalize(VERTEX), NORMAL), 0.0, 1.0), 5.0);
-	ssr_hit *= mix(0.35, 1.0, calm) * (1.0 - foam) * (1.0 - smoothstep(ssr_dist * 0.75, ssr_dist, v_dist));
+	ssr_hit *= mix(0.35, 1.0, calm) * smoothstep(0.0, 0.2, calm) * (1.0 - foam) * (1.0 - smoothstep(ssr_dist * 0.75, ssr_dist, v_dist));
 	emit += ssr_col * fres * ssr_hit * 0.9;
 
 	// Reflet de la voile et du rider : le rayon réfléchi par la surface touche-t-il le
