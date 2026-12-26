@@ -335,6 +335,13 @@ func set_mist(m: float) -> void:
 ## nuages choisie par le joueur (jamais relevée par le vent).
 var fair := 0.0
 var nuages_fixes := false
+## Hauteur (m) des nuages bas donnée par la météo et la map, posée par CloudShadow (menu : « Auto »).
+var base_auto := 480.0
+## Applique tout de suite la hauteur des nuages (réglage changé, jeu en pause dans le menu).
+func refresh_layer() -> void:
+	var cs := get_node_or_null("CloudShadow")
+	if cs != null:
+		cs._apply_layer(false)
 ## Couche choisie par le joueur : opacités des nappes hautes (cirrus, altocumulus, voile),
 ## lues par CloudShadow ; couche_type pilote les nuages bas (uniform cloud_type), 0 = auto.
 var couche_type := 0

@@ -2040,6 +2040,11 @@ func _on_setting_changed(key: String) -> void:
 	if key == "nuages" and weather != null:
 		weather.snap()
 		hud.notify("Nuages : %d %%" % roundi(weather.nuages_pct()), "info")
+	if key in ["ciel", "couche", "nuages"]:
+		sky.refresh_layer()
+	if key == "nuages_h":
+		sky.refresh_layer()
+		hud.notify("Hauteur des nuages : %d m" % roundi(Settings.nuages_h), "info")
 	if key == "moment":
 		sky.set_moment(int(Settings.moment))
 		hud.notify("Moment : " + str(SkyEnv.MOMENTS[clampi(int(Settings.moment), 0, SkyEnv.MOMENTS.size() - 1)].name).to_lower(), "info")

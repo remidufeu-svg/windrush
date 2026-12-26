@@ -22,6 +22,7 @@ var sky: Node          # SkyEnv
 var _vp: SubViewport
 var _mat: ShaderMaterial
 var _last := Vector3(-1, -1, -1)
+var _last_h := -1.0            # hauteur choisie par le joueur déjà appliquée (m, -1 = auto)
 var _published := false
 var _shown := false             # ombres visibles à l'image précédente
 var _frame := 0
@@ -102,9 +103,11 @@ func _roll_high() -> void:
 ## Hauteur de la couche selon la météo : cover (nuages), dark (ciel bas), rain.
 func _apply_layer(force: bool) -> void:
 	var w: Vector3 = sky._last_w
-	if not force and w.is_equal_approx(_last):
+	var choix := -1.0 if sky.menu_mood else float(Settings.nuages_h)
+	if not force and w.is_equal_approx(_last) and is_equal_approx(choix, _last_h):
 		return
 	_last = w
+	_last_h = choix
 	var d := clampf(w.y, 0.0, 1.0)
 	var c := clampf(w.x, 0.0, 1.0)
 	# beau temps : cumulus, base 380 m, sommets 1,6 km ; couvert : stratocumulus plus bas ;
@@ -117,6 +120,11 @@ func _apply_layer(force: bool) -> void:
 	var lk: Dictionary = MapLook.of(Terrain.map_id)
 	base *= float(lk.cloud_base_k)
 	top *= float(lk.cloud_top_k)
+	sky.base_auto = base * 1000.0
+	# hauteur choisie par le joueur : toute la couche monte ou descend, son épaisseur ne change pas
+	if choix >= 0.0:
+		top += choix * 0.001 - base
+		base = choix * 0.001
 	var sm: ShaderMaterial = sky.sky_mat
 	for m in [sm, _mat]:
 		m.set_shader_parameter("cloud_base", base)

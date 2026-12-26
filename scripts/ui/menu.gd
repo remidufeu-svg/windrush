@@ -1661,6 +1661,17 @@ func _nuages_fmt(x: float) -> String:
 		return "Auto · %d %%" % roundi(x)
 	return "%d %%" % roundi(x)
 
+## Hauteur des nuages bas (m) donnée par le ciel choisi, calée sur le pas du curseur.
+func _nuages_h_auto() -> float:
+	var m := _main()
+	var sk: SkyEnv = m.get("sky") if m != null else null
+	return clampf(snappedf(sk.base_auto, 50.0), 150.0, 2000.0) if sk != null else 450.0
+
+func _nuages_h_fmt(x: float) -> String:
+	if float(UITheme.sget("nuages_h", -1.0)) < 0.0 and is_equal_approx(x, _nuages_h_auto()):
+		return "Auto · %d m" % roundi(x)
+	return "%d m" % roundi(x)
+
 ## Section météo : niveau de 0 à 8 et option « évolutive ».
 func _make_weather(v: VBoxContainer) -> void:
 	var levels := UITheme.weather_levels()
@@ -1695,6 +1706,8 @@ func _make_weather(v: VBoxContainer) -> void:
 	# quantité de nuages : suit le ciel (« Auto ») tant qu'on n'y touche pas
 	_slider(v, "Quantité de nuages", "nuages", 0.0, 100.0, 5.0, _nuages_fmt, Callable(),
 		func(raw: float) -> float: return raw if raw >= 0.0 else _nuages_auto())
+	_slider(v, "Hauteur des nuages", "nuages_h", 150.0, 2000.0, 50.0, _nuages_h_fmt, Callable(),
+		func(raw: float) -> float: return raw if raw >= 0.0 else _nuages_h_auto())
 	# moment de la journée (lever, coucher...) : soleil, couleurs du ciel et des nuages
 	v.add_child(_label("MOMENT DE LA JOURNÉE", "CapsLabel"))
 	var mom_ob := OptionButton.new()
