@@ -581,6 +581,8 @@ func update_pose(p: Dictionary) -> void:
 	_air_twist = float(p.get("air_twist", 0.0))
 	_air_ctr = p.get("ctr", Vector2.ZERO)
 	_land_abs = float(p.get("land_abs", 0.0))
+	_air_t = clampf(float(p.get("air", 0.0)), 0.0, 1.0)
+	_air_tuck = clampf(float(p.get("air_tuck", 0.0)), 0.0, 1.0)
 	_tune_base = bool(p.get("tune_base", true))
 	_tune_w = 1 if bool(p.get("tune_wing", false)) else 0
 	var now := Time.get_ticks_usec()
@@ -721,7 +723,7 @@ func _tb(pt: String) -> Dictionary:
 	var r := Vector3.ZERO
 	# tour du mât : les retouches de la pose de navigation s'effacent (réglées pour un bord, elles
 	# sauteraient de l'autre côté au changement de bord)
-	var bw := _tw_base * (1.0 - _tack_w)
+	var bw := _tw_base * (1.0 - _tack_w) * (1.0 - _air_w)   # en saut aussi : seules les étapes SAUT comptent
 	if bw > 0.0:
 		var b := Tuning.blended(pt, _tk, _tune_w)
 		t = b["t"] * bw
@@ -943,7 +945,7 @@ func _grip_wrist(k: int, c: Vector3, tn: Vector3, fa: Vector3, chest: Vector3, m
 	if _away[k] == Vector3.ZERO or (_tack_w > 0.0 and h_p.length() > 0.12):
 		_away[k] = -h_p.normalized() if h_p.length() > 1e-4 else -nose_dir_fallback()
 		_away_new[k] = Vector3.ZERO
-	elif h_p.length() > 0.12 and _away[k].dot(h_p) > 0.0:
+	elif h_p.length() > 0.12 and _away[k].dot(h_p) > 0.0 and _air_w <= 0.0:   # en saut le corps se balance sous le tube : la main ne se retourne pas
 		_away_new[k] = -h_p.normalized()   # appliqué une fois par image, après 0,35 s (_grip_update)
 	else:
 		_away_new[k] = Vector3.ZERO
@@ -1078,6 +1080,26 @@ var _bp := {}
 var _look_turn := 0.0
 var _air_ctr := Vector2.ZERO   # sauts_b : contre-roulis / contre-tangage du buste (x roulis, y tangage)
 var _land_abs := 0.0         # sauts_b : genoux qui encaissent la réception (contourne le lissage)
+## Pose de saut (26 déc., remi : « bras tendus vers le haut, jambes pliées, fesses rentrées ») : le corps
+## pend sous le wishbone. Elle remplace les règles et les retouches F4 de la navigation, seuls
+## les réglages des étapes SAUT 1 / 2 / 3 s'y ajoutent.
+const AIR_RATE := 4.0          # 1/s : entrée dans la pose
+const AIR_RATE_OUT := 2.5      # 1/s : retour à la navigation après la réception
+const AIR_LEG_OUT := 0.78      # jambes à l'appel et avant l'impact (1 = tendues)
+const AIR_LEG_IN := 0.5       # jambes groupées
+const AIR_LEG_MIN := 0.36      # jambe jamais plus pliée : au-delà le pied sortirait du strap
+const AIR_ARM := 0.985         # bras tendus
+const AIR_BACK := 6.0          # ° : buste en arrière (au vent) sous les mains
+const AIR_OUT := 0.07          # m : corps un peu au vent de l'aplomb des mains
+const AIR_LOW := -0.08           # m : hanches jamais plus bas que ça au-dessus des chevilles
+const AIR_FORE := 1.0
+const AIR_TAIL := 26.0         # ° : bassin basculé, fesses rentrées
+var _air_t := 0.0              # demandée par windsurfer (0..1)
+var _air_w := 0.0              # lissée
+var _air_tuck := 0.0           # genoux groupés (0..1)
+var _air_fix := 0.0            # m : ce qui manque aux bras pour être vraiment tendus (appris d'une image à l'autre)
+var _air_sh := 0.0             # rad : épaules inclinées pour que les deux bras soient tendus (appris)
+var _kfd := {}                 # écarts des keyframes F4 à cet instant
 var _air_twist := 0.0   # -1..1 : le buste se tord dans le sens de la rotation en l'air (hélico)
 var _peer := Vector3.INF
 var _gz := Vector2.ZERO        # (lacet, tangage) lissés
@@ -1321,6 +1343,14 @@ func _drive() -> void:
 			_xf_from = _g.duplicate()
 			_xf_t = XF_DUR * (1.0 if on_board else 0.55)
 	_xf_skip = false
+	if _air_w <= 0.0:
+		_air_fix = 0.0
+		_air_sh = 0.0
+	if not on_board:
+		_air_w = 0.0
+	elif _sm_dt > 0.0:
+		_air_w = move_toward(_air_w, _air_t, (AIR_RATE if _air_t > _air_w else AIR_RATE_OUT) * _sm_dt)
+	var air_k := smoothstep(0.0, 1.0, _air_w)
 	_tw_base = 1.0 if on_board and _tune_base else 0.0
 	# étapes de manœuvre : poids cibles selon la phase, lissés
 	PerfLog.b()
@@ -1372,8 +1402,10 @@ func _drive() -> void:
 	# par les poids lissés des keyframes ; le calcul de pose fait le reste
 	_kf_fwd = 0.0
 	_kf_lean = 0.0
+	_kfd = {}
 	if any_mw and _tune_w == 0:
 		var kd := Tuning.kf_blend(_mw)
+		_kfd = kd
 		for kk in kd:
 			var dv := float(kd[kk])
 			match kk:
@@ -1464,7 +1496,7 @@ func _drive() -> void:
 	# v2_man : les manœuvres (waterstart sorti de l'eau, virement, jibe) passent aussi par le
 	# nouveau calcul ; dans l'eau (corps qui pend sous le wishbone) l'ancien reste
 	var man_v2 := float(_bp.get("v2_man", 1.0)) > 0.5 and _man != "ws"
-	if free_b0 or (v2 and (_man == "" or man_v2)):
+	if free_b0 or (v2 and (_man == "" or man_v2)) or _air_w > 0.0:
 		hw_t = 0.0
 	if not _v2_init or _sm_dt <= 0.0:
 		_v2_init = true
@@ -1939,10 +1971,54 @@ func _drive() -> void:
 		tup = tup.slerp((Vector3.UP - tf * 0.06).normalized(), _tack_w).normalized()
 		lft = _yaw_lerp(lft, tl2, _tack_w)
 
+	# --- saut : pendu sous le wishbone -------------------------------------------------------------
+	# Les mains tiennent le corps : épaules à bras tendus sous les prises, bassin sous les épaules,
+	# à la longueur de jambes voulue des chevilles. Les curseurs F4 des étapes SAUT agissent ici.
+	if on_board and air_k > 0.0:
+		var a_wm := (wt[0] + wt[1]) * 0.5
+		a_wm.x += s * AIR_OUT
+		var a_hh := (wt[0] - wt[1]).length() * 0.5
+		var a_arm := arm * clampf(AIR_ARM + float(_kfd.get("arm_ext", 0.0)), 0.5, 0.99)
+		var a_r := sqrt(maxf(a_arm * a_arm - pow(a_hh - M_SHOULDER_HALF, 2.0), 0.04))
+		# les épaules du squelette ne tombent pas pile sur la ligne calculée : écart mesuré et rendu
+		if _sm_dt > 0.0 and _air_w > 0.3 and _g.size() > 0:
+			var a_el := _g[_idx["LeftArm"]].origin.distance_to(_g[_idx["LeftHand"]].origin)
+			var a_er := _g[_idx["RightArm"]].origin.distance_to(_g[_idx["RightHand"]].origin)
+			var a_ext := (a_el + a_er) * 0.5
+			# un bras plié, l'autre tendu : la ligne des épaules s'incline jusqu'à les tendre tous les deux
+			_air_sh = clampf(_air_sh + (a_el - a_er) / (2.0 * M_SHOULDER_HALF) * (1.0 - exp(-8.0 * _sm_dt)), -0.5, 0.5)
+			_air_fix = clampf(_air_fix + (a_arm - a_ext) * (1.0 - exp(-12.0 * _sm_dt)), -0.05, 0.15)
+		a_r += _air_fix
+		var a_leg := legs * clampf(lerpf(AIR_LEG_OUT, AIR_LEG_IN, _air_tuck) + float(_kfd.get("leg_ext", 0.0)), 0.36, 0.98)
+		var a_up := Vector3.UP.rotated(Vector3.BACK, -s * deg_to_rad(AIR_BACK + float(_kfd.get("torso_lean", 0.0)))).rotated(Vector3.RIGHT, -_kf_fwd)
+		var a_foot := (ank[0] + ank[1]) * 0.5
+		# bassin aussi bas que les bras tendus le laissent pendre ; les jambes pliées le poussent au vent,
+		# à côté de la planche, au lieu de le remonter
+		var a_p := a_wm - Vector3.UP * a_r - a_up * TORSO_LEN
+		var a_half := (ank[0] - ank[1]).length() * 0.5 - HIP_JOINT.x
+		var a_l := sqrt(maxf(a_leg * a_leg - a_half * a_half, 0.01))
+		var a_d := a_p + Vector3.UP * HIP_JOINT.y - a_foot
+		a_d.z *= AIR_FORE
+		a_d.y = clampf(a_d.y, AIR_LOW, a_l)
+		a_d.x = s * sqrt(maxf(a_l * a_l - a_d.y * a_d.y - a_d.z * a_d.z, 0.0))
+		a_p = a_foot + a_d - Vector3.UP * HIP_JOINT.y
+		a_p += Vector3(s * float(_kfd.get("hip_out", 0.0)), 0.0, float(_kfd.get("hip_back", 0.0)) * (ank[1].z - ank[0].z))
+		var a_to := a_wm - a_p
+		var a_t := a_up
+		if a_to.length() > 1e-4:
+			a_t = _torso_reach(a_to.normalized(), a_to.length(), a_r, a_up)
+		if _tw > 0.0:
+			a_p += _tune_t("bassin")
+			a_t = (a_t * TORSO_LEN + _tune_t("buste")).normalized()
+		pelvis = pelvis.lerp(a_p, air_k)
+		tup = tup.slerp(a_t, air_k).normalized()
+
 	# --- orientations (quaternions, bornées) ----------------------------------------------------
 	var r_hips: Basis
 	if on_board:
 		r_hips = _basis_lu(Vector3.UP.slerp(tup, 0.5), lft)
+		if air_k > 0.0:
+			r_hips = Basis(lft.normalized(), -deg_to_rad(AIR_TAIL) * air_k * (0.4 + 0.6 * _air_tuck)) * r_hips
 	else:
 		var pel := _rx(_pelvis_mi)
 		r_hips = _frame(pel.basis.y.slerp(tup, 0.3), -pel.basis.z)
@@ -1960,11 +2036,18 @@ func _drive() -> void:
 		lft_c = tup.cross(-tor.basis.z)
 		if lft_c.length_squared() < 1e-6:
 			lft_c = r_hips.x
-	var r_chest := _basis_lu(tup, lft_c)
+	var tup_c := tup
+	if on_board and air_k > 0.0:
+		# saut : pendu par les deux mains, la ligne des épaules suit la pente du wishbone
+		var a_ax := lft_c.normalized()
+		tup_c = (tup - a_ax * (tup.dot(a_ax) * 0.8 * air_k)).normalized()
+	var r_chest := _basis_lu(tup_c, lft_c)
+	if on_board and air_k > 0.0:
+		r_chest = Basis(r_chest.z.normalized(), _air_sh * air_k) * r_chest
 	if absf(_air_twist) > 0.01:
 		r_chest = Basis(Vector3.UP, 0.7 * _air_twist) * r_chest
 	if absf(_air_ctr.x) > 0.002 or absf(_air_ctr.y) > 0.002:
-		r_chest = Basis(Vector3.BACK, _air_ctr.x) * Basis(Vector3.RIGHT, _air_ctr.y) * r_chest
+		r_chest = Basis(Vector3.BACK, _air_ctr.x) * Basis(Vector3.RIGHT, _air_ctr.y * (1.0 - air_k)) * r_chest
 	if _tw > 0.0:
 		r_chest = _tune_r("buste") * r_chest
 	var q_c := _clamp_rel(q_h, _smooth_q(1, Quaternion(r_chest.orthonormalized())), CHEST_MAX_TWIST)
@@ -2000,8 +2083,8 @@ func _drive() -> void:
 	# 26 déc. : « corps détaché » aussi. Le corps reste où la retouche F4 le met tant que les bras
 	# atteignent le tube (la main y glisse d'abord) ; sinon il s'approche juste de ce qui manque.
 	var free_s := free_b and _tune_w == 0
-	if on_board and ((v2 and not free_b) or free_s) and hand_w < 1.0 and arms_on:
-		var gk2 := (1.0 if free_s else clampf(float(_bp.get("seat_reach", 1.0)), 0.0, 1.0)) * (1.0 - hand_w)
+	if on_board and ((v2 and not free_b) or free_s or air_k > 0.0) and hand_w < 1.0 and arms_on:
+		var gk2 := (1.0 if free_s else lerpf(clampf(float(_bp.get("seat_reach", 1.0)), 0.0, 1.0), 1.0, air_k)) * (1.0 - hand_w)
 		if gk2 > 0.0:
 			var fb2 := "Right" if s > 0.0 else "Left"
 			var bb2 := "Left" if s > 0.0 else "Right"
@@ -2035,8 +2118,8 @@ func _drive() -> void:
 					# courbe du jibe : poignet de l'image d'avant. L'estimation ci-dessus suppose le bras
 					# droit ; bras plié elle le voyait 10 cm trop loin et collait le corps au wishbone
 					var wr2: Vector3 = (gw2[0] as Vector3).lerp(grip2[k] + _wr_prev[k], _carve if _wr_prev[k] != Vector3.ZERO else 0.0)
-					if free_s and _wg_prev[k] != Vector3.ZERO:
-						wr2 = grip2[k] + _wg_prev[k]   # poignet réel : le corps ne bouge pas plus que nécessaire
+					if (free_s or air_k > 0.0) and _wg_prev[k] != Vector3.ZERO:
+						wr2 = wr2.lerp(grip2[k] + _wg_prev[k], 1.0 if free_s else air_k)   # poignet réel : le corps ne bouge pas plus que nécessaire
 					var d2 := wr2 - sh2
 					var dl2 := d2.length()
 					var over2 := dl2 + _reach_fix[k] - reach2
@@ -2157,6 +2240,13 @@ func _drive() -> void:
 
 	for i in 2:
 		ank[i] += foot_off[i]
+	if on_board and air_k > 0.0:
+		for _i in 3:
+			for i in 2:
+				var a_j := pelvis + r_hips * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var a_l := a_j.length()
+				if a_l < legs * AIR_LEG_MIN and a_l > 1e-4:
+					pelvis += a_j / a_l * (legs * AIR_LEG_MIN - a_l) * air_k
 	# planche écartée du rider (wingfoil, F4 > PLANCHE) : si une jambe est trop courte, c'est le
 	# bassin qui vient, les pieds ne quittent pas le pont
 	if on_board and _deck != Transform3D.IDENTITY:
@@ -2278,6 +2368,9 @@ func _drive() -> void:
 								var wk := 1.0 - exp(-lerpf(40.0, 7.0, damp) * _sm_dt)
 								var d_s := d_old.slerp(d_new, wk) if ang < 3.0 else d_new
 								knee = hip + d_s.normalized() * _m_thigh
+								if air_k > 0.0:
+									# saut : seul le côté du genou est amorti, la cheville reste dans le strap
+									knee = _ik(hip, ank[k], _m_thigh, _m_shin, knee - hip)
 					_kn_s[k] = knee
 					_kn_ok[k] = true
 					lim[sd + "Leg"] = _pole_of(hip, knee, ank[k])
