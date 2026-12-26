@@ -4,6 +4,7 @@ extends "res://tools/tack_bench.gd"
 ##   xvfb-run godot --path . res://tools/jump_pose_bench.tscn -- img=/dossier    + images (travers, arrière)
 ## Options : celles de tack_bench (foil, libre, vent=, bord=, pas= en secondes), appel=0.9 (jauge d'appel),
 ##   touche=border|gauche|manoeuvre|harnais : tenue pendant le vol (looping, hélico, table top, pied sorti),
+##   mains : avec img=, gros plan de chaque main en plus,
 ##   f4 : vérifie que chaque curseur des keyframes du saut change la pose, jeu en pause.
 ## Mesures : bras = extension (1 = tendu), leve = angle bras / verticale (0 = droit vers le haut),
 ##   mat = angle de profil entre le mât et l'arrière de la planche, nez = nez au-dessus de l'horizon,
@@ -177,3 +178,10 @@ func _views(n: String) -> void:
 		_ext.global_position = c + (v[1] as Vector3) + Vector3(0.0, 0.25, 0.0)
 		_ext.look_at(c, Vector3.UP)
 		await _save(n + "_" + v[0])
+	if "mains" in OS.get_cmdline_user_args():
+		var sk: Skeleton3D = (w.rider as MeshyRider)._sk
+		for sd: String in ["Left", "Right"]:
+			var gp := sk.global_transform * sk.get_bone_global_pose(sk.find_bone(sd + "Hand")).origin
+			_ext.global_position = gp + f * 0.2 + ww * 0.65 + Vector3(0.0, 0.1, 0.0)
+			_ext.look_at(gp, Vector3.UP)
+			await _save(n + "_main" + sd)
