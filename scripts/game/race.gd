@@ -17,7 +17,6 @@ signal sound(name: String)
 
 const BoatFleet := preload("res://scripts/world/boat_fleet.gd")   # lot bateaux_c
 const CommitteeRig := preload("res://scripts/world/committee_rig.gd")   # lot comite_a : portique et pavillons du bateau comité
-const RibZodiac := preload("res://scripts/world/rib_zodiac.gd")         # lot comite_a : zodiac de sécurité (modèle réutilisable : RibZodiac.build)
 
 const Bouchots := preload("res://scripts/world/bretagne/bouchots_huitres.gd")
 const TideBullPark := preload("res://scripts/world/bretagne/tide_bull_parcours.gd")
@@ -1210,7 +1209,6 @@ func _build_buoys() -> void:
 		var al := Vector2(-h0b.y, h0b.x)
 		var comite_pos := start_c + al * (LINE_HALF + 5.0)
 		_add_boat(comite_pos)
-		_add_rib(comite_pos + al * 12.5 + Vector2(_t.x, _t.y).normalized() * 4.0)
 	_show_buoys(vis)
 
 
@@ -1386,17 +1384,6 @@ func _add_boat(pos: Vector2) -> void:
 	_buoys.append({"node": root, "pos": pos, "draft": 0.0, "up": Vector3.UP, "boat": true,
 		"spin": atan2(_t.x, _t.y), "hw": 1.4, "hh": 0.7, "off": Vector2.ZERO, "vel": Vector2.ZERO,
 		"flags": flags})
-
-## Zodiac de sécurité du comité (lot comite_a), au mouillage à côté du bateau comité, nez au vent, pilote à la console.
-func _add_rib(pos: Vector2) -> void:
-	var root := Node3D.new()
-	root.name = "ZodiacSecurite"
-	root.top_level = true
-	var flags: Array = RibZodiac.build(root)
-	add_child(root)
-	_buoys.append({"node": root, "pos": pos, "draft": 0.07, "up": Vector3.UP, "boat": true,
-		"spin": atan2(_t.x, _t.y) + 0.35, "hw": 1.0, "hh": 0.5, "off": Vector2.ZERO, "vel": Vector2.ZERO,
-		"flags": flags, "hit_ks": [-1.6, 0.0, 1.6], "hit_r": 1.15, "hit_h": 1.0, "hit_msg": "Zodiac de sécurité percuté !"})
 
 const BOAT_L := 9.0
 const BOAT_B := 1.45      # demi-largeur au maître-bau
@@ -1623,8 +1610,8 @@ func _collide(dt: float) -> void:
 			# coque de 8 m : trois cercles le long de l'axe, le bateau ne bouge pas
 			var ax := Vector2(-sin(float(b.spin)), -cos(float(b.spin)))
 			var hit := false
-			for k: float in b.get("hit_ks", [-3.4, 0.0, 3.4]):
-				if _hit.check(b.pos + ax * k, float(b.get("hit_r", 1.9)), 0.0, false, b.node.position.y + float(b.get("hit_h", 1.8)), String(b.get("hit_msg", "Bateau comité percuté !"))) != Vector2.ZERO:
+			for k: float in [-3.4, 0.0, 3.4]:
+				if _hit.check(b.pos + ax * k, 1.9, 0.0, false, b.node.position.y + 1.8, "Bateau comité percuté !") != Vector2.ZERO:
 					hit = true
 					break
 			if hit:
