@@ -156,13 +156,14 @@ func _listen_step(dt: float) -> void:
 		return
 	_p3d.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED if SoundTune.SOUNDS[_listen_id][3] == "dir" \
 		else AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
-	# passage devant la caméra, à la distance où le son garde son niveau d'origine
+	# passage devant l'auditeur, à la distance où le son garde son niveau d'origine
 	_p3d.unit_size = 10.0 * SoundTune.value(_listen_id, "reach")
 	_p3d.panning_strength = 0.9 * SoundTune.value(_listen_id, "dir")
 	var cam := get_viewport().get_camera_3d()
 	if cam != null:
+		var ear: Transform3D = cam.heard_from() if cam is CameraRig else cam.global_transform
 		var a := lerpf(-1.4, 1.4, clampf(_listen_t / minf(LISTEN_S, maxf(_p3d.stream.get_length(), 0.2)), 0.0, 1.0))
-		_p3d.global_position = cam.global_transform * Vector3(sin(a) * 10.0, 0.0, -cos(a) * 10.0)
+		_p3d.global_position = ear * Vector3(sin(a) * 10.0, 0.0, -cos(a) * 10.0)
 
 
 func _stop_listen() -> void:
