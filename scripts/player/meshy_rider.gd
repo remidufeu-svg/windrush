@@ -565,6 +565,10 @@ var _jb_free := Vector3.BACK      # côté libre du corps pendant le passage (ho
 var _jb_hang := 0.0               # 0..1 : corps pendu aux prises (passage de la voile, puis fondu)
 const JIBE_SPEED := 2.6           # m/s : vitesse maxi du bassin pendant un jibe
 var _jb_soft := 0.0
+
+## Caméra POV : 0..1 pendant le passage de la voile d'un jibe (le rider fait face au gréement)
+func pov_jibe_weight() -> float:
+	return _jb_hang
 const JIBE_SMOOTH := 0.045         # s : temps de réponse du bassin pendant un jibe
 var _jb_vel := Vector3.ZERO
 var _jb_slow := false             # jibe lent (validé par remi le 26 déc. : son bassin garde l'ancien suivi)
