@@ -418,6 +418,7 @@ const RACES := [
 	["fig8", "FIGURE 8 SLALOM", "fig8", "Deux bouées en travers du vent : deux tours en huit, un jibe autour de chacune."],
 	["foil", "FOIL RACE", "foil", "Tout le monde en windfoil : longs bords au travers, plus serrés au vent, un jibe en vol à chaque bouée."],
 	["speed", "SPEED", "speed", "Ligne droite de 500 m sur eau plate, au largue : vitesse moyenne, pointe et records."],
+	["storm", "STORM DOWNWIND", "storm", "Le même slalom sous le vent en pleine tempête : grosse houle, rafales et petite voile."],
 ]
 
 ## Choix du format de course : mêmes vignettes, schéma du parcours dessiné sur l'aperçu.

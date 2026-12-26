@@ -43,13 +43,16 @@ func build(p_menu: Control, s: float) -> void:
 		add_child(l)
 		_lbl.append(l)
 	for m in GameMenu.SPORT_MODES["windsurf"]:
-		var c := _card(str(m[1]), "", 58.0)
+		# l'image de TIDE BULL contient déjà le logo : pas de titre par-dessus (remi 26 déc.)
+		var c := _card("" if str(m[0]) == "disc:tidebull" else str(m[1]), "", 58.0)
 		c.detail = str(GameMenu.MODE_TEXT[m[0]])
 		c.chosen.connect(_pick_mode.bind(str(m[0])))
+		if str(m[0]) == "disc:tidebull":
+			c.focus_y = 0.42   # logo entier
 		_modes[str(m[0])] = c
 	for r in GameMenu.RACES:
-		var img := {"speed": "speed", "foil": "race_foil"}
-		var c := _card(str(r[1]), "res://assets/ui/preview_%s.jpg" % img.get(r[0], "race"), 30.0)
+		var img := {"speed": "speed", "foil": "race_foil", "storm": "storm"}
+		var c := _card(str(r[1]), "res://assets/ui/preview_%s.jpg" % img.get(r[0], "race"), 24.0)
 		c.diagram = str(r[2])
 		c.chosen.connect(_pick_race.bind(str(r[0])))
 		_races[str(r[0])] = c

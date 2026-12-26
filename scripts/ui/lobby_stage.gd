@@ -4,6 +4,7 @@ extends SubViewportContainer
 ## Monde 3D propre (SubViewport transparent) posé sur le menu. Pas de class_name : preload.
 ##   set_players([{id, name, look, leader, ready, me}])
 
+const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const RiderLook := preload("res://scripts/player/rider_look.gd")
 const HARNESS := "res://assets/characters/harnais.glb"
 const SPACING := 0.92
@@ -29,24 +30,7 @@ func _ready() -> void:
 	_vp.handle_input_locally = false
 	_vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	add_child(_vp)
-	var env := Environment.new()
-	env.background_mode = Environment.BG_CLEAR_COLOR
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.72, 0.78, 0.9)
-	env.ambient_light_energy = 0.75
-	var we := WorldEnvironment.new()
-	we.environment = env
-	_vp.add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-32, -28, 0)
-	sun.light_energy = 1.25
-	sun.light_color = Color(1.0, 0.96, 0.9)
-	_vp.add_child(sun)
-	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-15, 155, 0)
-	rim.light_energy = 0.5
-	rim.light_color = Color(0.7, 0.8, 1.0)
-	_vp.add_child(rim)
+	StudioLight.add(_vp, Vector3(-32, -28, 0))
 	_cam = Camera3D.new()
 	_cam.fov = 30.0
 	_cam.position = Vector3(0, 1.25, 5.0)

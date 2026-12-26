@@ -70,6 +70,7 @@ const REEFS_FALLBACK := [[-330.0, -400.0, 55.0], [190.0, -470.0, 50.0], [650.0, 
 
 var main = null
 var format := "downwind"
+var storm := false         # STORM DOWNWIND : le Downwind Slalom dans la tempête (main._storm_race)
 var active := false
 var phase := ""
 var fin_t := 0.0           # temps depuis l'arrivée (écran de fin)
@@ -159,7 +160,7 @@ func start(fmt: String = "") -> void:
 		how = "au vent, porte, au vent, arrivée"
 	elif format == "foil":
 		how = "jibez en vol à chaque bouée"
-	var title := str(FORMATS[format])
+	var title := format_name()
 	if spot_name != "":
 		title += "  ·  " + spot_name
 	message.emit("%s  ·  départ dans %d s  ·  %s" % [title, int(PREP_S), how], "info")
@@ -976,9 +977,16 @@ static func _fmt_delta(d: float) -> String:
 	return ("%+.1f" % d).replace(".", ",")
 
 
+## Nom de la course en cours.
+func format_name() -> String:
+	return "Storm Downwind" if storm else str(FORMATS.get(format, "Course"))
+
+
 ## Clé de record : les temps ne se comparent que sur un parcours de même longueur.
 func _course_key() -> String:
 	var pre: String = {"fig8": "fig8", "classic": "banane", "foil": "foil"}.get(format, "slalom")
+	if storm:
+		pre = "storm"
 	return "%s_%d" % [pre, int(round(course_len / 10.0) * 10.0)]
 
 
