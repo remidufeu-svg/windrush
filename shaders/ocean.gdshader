@@ -105,10 +105,11 @@ uniform vec4 boat_box = vec4(0.0);
 uniform vec4 sh_body;        // segment pieds -> tête (x0, z0, x1, z1)
 uniform float sh_on = 0.0;   // intensité (0 : pas d'ombre)
 // ligne de départ / d'arrivée peinte sur l'eau (Race) : teinte en pointillés, pas de géométrie
-// sargasses (course_nature.gd) : nappes d'algues flottantes dessinées dans l'eau, elles suivent la houle
-uniform int weed_n = 0;
-uniform vec4 weed[7];               // centre x, z ; rayon ; graine
-uniform vec4 weed_box = vec4(0.0);  // rectangle de toutes les nappes : rien n'est calculé en dehors
+// sargasses (sargassum.gd) : petits tas d'algues dessinés dans l'eau, ils suivent la houle
+uniform bool weed_on = false;
+uniform vec3 weed_org = vec3(0.0, 0.0, 10.0);   // coin de la grille x, z ; côté d'une case
+uniform float weed_rmax = 4.0;
+uniform sampler2D weed_cells : filter_nearest, repeat_disable;   // un tas par case : place (r, g), rayon (b)
 uniform sampler2D weed_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;   // couleur, hauteur
 uniform sampler2D weed_nm : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 rl_geo = vec4(0.0);    // centre x, z ; direction de la ligne x, z
@@ -1883,21 +1884,29 @@ void fragment() {
 		emit = mix(emit, tint * rl_lum, ra);
 		rl_mask = ra;
 	}
-	// sargasses : tapis de brins bruns et dorés, troué, au bord déchiqueté et étiré par le vent
+	// sargasses : brins bruns et dorés, troués, au bord déchiqueté
 	float wdm = 0.0;
-	if (weed_n > 0 && p.x > weed_box.x && p.y > weed_box.y && p.x < weed_box.z && p.y < weed_box.w) {
+	if (weed_on && v_dist < 900.0) {
 		vec2 dxp = dFdx(base_xz);
 		vec2 dyp = dFdy(base_xz);
 		float dens = -1.0;
-		for (int i = 0; i < weed_n; i++) {
-			dens = max(dens, 1.0 - length(p - weed[i].xy) / weed[i].z);
+		// un tas ne déborde pas de plus d'une demi-case : quatre cases suffisent
+		ivec2 wc = ivec2(floor((p - weed_org.xy) / weed_org.z - 0.5));
+		for (int i = 0; i < 4; i++) {
+			ivec2 c = wc + ivec2(i & 1, i >> 1);
+			if (all(greaterThanEqual(c, ivec2(0))) && all(lessThan(c, textureSize(weed_cells, 0)))) {
+				vec3 k = texelFetch(weed_cells, c, 0).rgb;
+				if (k.b > 0.0) {
+					dens = max(dens, 1.0 - length(p - weed_org.xy - (vec2(c) + k.rg) * weed_org.z) / (k.b * weed_rmax));
+				}
+			}
 		}
 		if (dens > -0.35) {
 			vec2 wd1 = normalize(wind_dir);
 			vec2 sq = vec2(dot(p, wd1), dot(p, vec2(-wd1.y, wd1.x)));
-			float big = textureLod(smooth_tex, sq * vec2(0.021, 0.052), 0.0).r;
-			float mid = textureLod(smooth_tex, sq * vec2(0.09, 0.19) + 0.37, 0.0).r;
-			float cov = clamp(dens * 2.2 + 0.12 + (big - 0.5) * 2.3 + (mid - 0.5) * 1.5, 0.0, 1.0) * smoothstep(-0.35, 0.05, dens);
+			float big = textureLod(smooth_tex, sq * vec2(0.05, 0.085), 0.0).r;
+			float mid = textureLod(smooth_tex, sq * vec2(0.17, 0.27) + 0.37, 0.0).r;
+			float cov = clamp(dens * 1.7 + 0.18 + (big - 0.5) * 1.6 + (mid - 0.5) * 1.8, 0.0, 1.0) * smoothstep(-0.35, 0.05, dens);
 			if (cov > 0.01) {
 				// deux lectures tournées l'une par rapport à l'autre : le carreau ne se voit pas
 				const mat2 R = mat2(vec2(0.819, 0.574), vec2(-0.574, 0.819));
@@ -1952,8 +1961,8 @@ void fragment() {
 	SPECULAR *= 1.0 - 0.4 * gp * (1.0 - foam);
 	ROUGHNESS = mix(ROUGHNESS, 0.9, rl_mask);
 	// sargasses : mouillées, un peu luisantes, sans le miroir du ciel
-	ROUGHNESS = mix(ROUGHNESS, 0.5, wdm);
-	SPECULAR *= 1.0 - 0.45 * wdm;
+	ROUGHNESS = mix(ROUGHNESS, 0.75, wdm);
+	SPECULAR *= 1.0 - 0.8 * wdm;
 	METALLIC = 0.0;
 	float jour = abri(p);
 	if (jour < 1.0) {

@@ -1,7 +1,7 @@
 extends "res://tools/race_duel_test.gd"
 ## Tournoi complet joué tout seul (banc headless) : lieux, obstacles, classement, IA coincées dans les rochers.
 ##   godot --headless --fixed-fps 30 --path . res://tools/tournament_test.tscn -- [n=3] [sport=windsurf] [lvl=2] [pskill=0.6] [ai=5]
-##   Option « sargasses » : trois nappes posées devant le joueur, vitesse perdue à chaque traversée (30 s).
+##   Option « sargasses » : trois groupes de tas posés devant le joueur, vitesse perdue à chaque traversée (30 s).
 ##   Option « lieux » : pose seulement les trois parcours dans chaque lieu, sans courir (20 s).
 
 const MAX_S := 700.0          # une manche plus longue est abandonnée
@@ -75,6 +75,7 @@ var _weed_c := Vector2.INF
 var _weed_t := 0.0
 var _weed_v: Array = []
 var _weed_runs := 0
+var _weed_fell := false
 
 func _weed_run(dt: float) -> void:
 	var w: Windsurfer = main.player
@@ -85,17 +86,21 @@ func _weed_run(dt: float) -> void:
 	_pp.update(minf(dt, 0.05))
 	_weed_t += dt
 	if _weed_c == Vector2.INF:
-		main.race.nature.groups = []
 		if _weed_t > (11.0 if _weed_runs == 0 else 7.0):
 			_weed_c = p + v.normalized() * 45.0
-			main.race.nature.groups = [{"kind": "goemon", "c": _weed_c, "r": 13.0}]
+			main.sargasses.clear_groups()
+			var rng := RandomNumberGenerator.new()
+			rng.seed = _weed_runs
+			main.sargasses.add_group(_weed_c, 17.0, rng)
 			_weed_v = []
+			_weed_fell = false
 			_weed_t = 0.0
-	elif p.distance_to(_weed_c) < 12.0:
+	elif p.distance_to(_weed_c) < 17.0:
 		_weed_v.append(v.length())
+		_weed_fell = _weed_fell or w.state == Windsurfer.S.FALL
 	elif not _weed_v.is_empty() or _weed_t > 15.0:
 		if not _weed_v.is_empty():
-			print("SARGASSES : entrée %.1f m/s, minimum %.1f, perte %.0f %%, %.1f s" % [_weed_v[0], _weed_v.min(), 100.0 * (1.0 - _weed_v.min() / _weed_v[0]), _weed_v.size() * dt])
+			print("SARGASSES : entrée %.1f m/s, minimum %.1f, perte %.0f %%, %.1f s%s" % [_weed_v[0], _weed_v.min(), 100.0 * (1.0 - _weed_v.min() / _weed_v[0]), _weed_v.size() * dt, " (chute)" if _weed_fell else ""])
 		_weed_runs += 1
 		_weed_c = Vector2.INF
 		_weed_t = 0.0
