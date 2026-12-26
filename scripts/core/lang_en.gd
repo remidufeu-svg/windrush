@@ -8,6 +8,10 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# météo et heure des courses (26 déc.)
+	"Au hasard": "Random",
+	"Lever": "Sunrise",
+	"Coucher": "Sunset",
 	# TOURNOI (26 déc.)
 	"TOURNOI": "TOURNAMENT",
 	"Tournoi": "Tournament",

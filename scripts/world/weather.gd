@@ -35,6 +35,8 @@ var grain_t := -1.0               # temps écoulé dans le grain en cours (-1 : 
 var grain_len := 90.0
 var grain_k := 0.0                # 0..1 : force du grain
 var ciel_mode := {}               # ciel imposé par un mode (cover, dark, rain), vide : celui de la météo
+var ciel_tire := -1               # ciel tiré pour la course (comme Settings.ciel), -1 : aucun ; celui du joueur passe avant
+var tenue := false                # course : même temps du début à la fin, ni dérive ni grain
 var storm := 0.0                  # 0..1 : tempête forcée (grosse houle) : ciel bas, pluie, rafales
 var cur := {"kts": 18.0, "gust": 25.0, "swell": 1.1, "cover": 0.42, "dark": 0.1, "rain": 0.0}
 var wet := 0.0                    # eau sur l'objectif (pluie + gerbes)
@@ -81,6 +83,8 @@ func _lvl() -> int:
 
 ## Niveau choisi dans le menu : on y va tout de suite.
 func set_level(l: int) -> void:
+	ciel_tire = -1
+	tenue = false
 	min_level = 0
 	level = clampi(l, 0, LEVELS.size() - 1)
 	_offset = 0
@@ -176,6 +180,10 @@ func nuages_pct() -> float:
 func _nuages_fixes() -> bool:
 	return storm <= 0.0 and (Settings.nuages >= 0.0 or float(_couche().pct) >= 0.0)
 
+## Ciel choisi par le joueur, sinon celui tiré pour la course.
+func _ciel() -> int:
+	return ciel_tire if ciel_tire >= 0 and int(Settings.ciel) == 0 else int(Settings.ciel)
+
 ## 0..1 : beau temps, le vent fort ne charge plus le ciel, la brume ni la lumière (SkyEnv.fair).
 func _fair() -> float:
 	if storm > 0.0:
@@ -185,7 +193,7 @@ func _fair() -> float:
 		if int(_couche().type) < 0:
 			return 1.0 - 4.0 * float(_couche().dark) * u   # nappes hautes : le soleil reste là
 		return 1.0 - smoothstep(0.4, 0.8, u)
-	match int(Settings.ciel):
+	match _ciel():
 		0: return 1.0 - smoothstep(0.3, 0.55, float(cur.cover))
 		1: return 1.0
 	return 0.0
@@ -215,7 +223,7 @@ func _sky_base(L: Dictionary, gk: float) -> Vector3:
 		return Vector3(cover, dark, rn)
 	# ciel choisi dans les réglages : il remplace celui du niveau de vent (les grains restent,
 	# sauf par beau temps : ils n'apportent que du vent et quelques cumulus)
-	match int(Settings.ciel):
+	match _ciel():
 		1:
 			cover = lerpf(0.2, 0.36, gk)
 			dark = 0.0
@@ -266,7 +274,7 @@ func splash_wet(a: float) -> void:
 
 func tick(dt: float, cam: Camera3D) -> void:
 	# --- règles d'évolution ---
-	if Settings.meteo_auto:
+	if Settings.meteo_auto and not tenue:
 		_next_drift -= dt
 		if _next_drift <= 0.0:
 			_next_drift = _rng.randf_range(180.0, 360.0)
