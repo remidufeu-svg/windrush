@@ -5,8 +5,8 @@ extends Node
 ## (lancé depuis l'éditeur ; sinon user://perf_log.txt).
 ## F9 ou Ctrl+L (portable sans Fn) : banc d'essai, coupe chaque réglage graphique tour à tour et note le gain de temps GPU.
 ## Résolution dynamique (Settings.q "render_auto", vrai par défaut) : si le GPU dépasse le budget
-## de 60 images/s, l'échelle de rendu 3D descend par petits pas (jusqu'à RS_MIN, plus bas si le jeu rame encore), puis remonte
-## vers le réglage "render_scale" dès qu'il y a de la marge.
+## de 45 images/s, l'échelle de rendu 3D descend (jusqu'à RS_MIN, un peu plus bas s'il le faut pour tenir 45), puis remonte
+## vers le réglage "render_scale" dès qu'il y a de la marge. L'échelle trouvée est gardée d'une partie à l'autre.
 
 const EVERY := 2.0
 const BENCH_KEYS := ["shadows", "ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction",
@@ -22,10 +22,14 @@ const GPU_LOW := 15.0      # ms : en dessous, on remonte vers le réglage
 const RS_MIN := 0.62       # 20 déc. : à 0,67 le GPU restait à 20,6 ms en ultra (IA + SSAO + MSAA + TAA) : plancher un peu plus bas pour tenir 45
 const RS_DOWN := 0.06
 const RS_UP := 0.015
-# 26 déc. (PC faibles, écrans 4K) : si l'image reste sous ~33 images/s au plancher normal, on descend encore, jusqu'à
-# RS_SOS_LINES lignes calculées. Un PC qui tient la cadence n'y arrive jamais.
+const GPU_FAR := 24.0      # ms : loin du budget, on saute tout de suite à l'échelle estimée (avant : 5 à 6 s à 15-30 images/s à chaque lancement)
+# 26 déc. (remi : « 45 FPS constant ») : au plancher normal, si le GPU seul empêche 45 images/s, on descend encore jusqu'à
+# RS_45_LINES lignes calculées (0,54 sur un écran de 1600 lignes, rien de plus sur un écran 1080).
+const GPU_45 := 19.5       # ms
+const RS_45_LINES := 860.0
+# PC faibles, écrans 4K : si l'image reste sous ~33 images/s, jusqu'à RS_SOS_LINES.
 const GPU_SOS := 27.0      # ms
-const RS_SOS_WAIT := 3     # secondes d'affilée au-dessus de GPU_SOS avant chaque pas
+const RS_SOS_WAIT := 3     # secondes d'affilée au-dessus du budget avant chaque pas sous RS_MIN
 const RS_SOS_LINES := 540.0
 
 ## Chronométrage par bloc (main._process) : PerfLog.b() avant, PerfLog.e("nom") après.
@@ -58,7 +62,9 @@ var _rs_t := 0.0
 var _rs_g := 0.0
 var _rs_n := 0
 var _rs_max := -1.0
-var _rs_sos := 0        # secondes d'affilée au-dessus de GPU_SOS
+var _rs_over := 0       # secondes d'affilée au-dessus de GPU_45
+static var _found := -1.0      # échelle trouvée, gardée quand main réapplique les réglages ou relance une partie
+static var _found_want := -1.0
 var _gpu_sp := 0.0
 var _bscale := 1.0      # banc : échelle de rendu figée (main la remet au réglage à chaque changement, ce qui faussait les mesures)
 const SPLIT := preload("res://scripts/game/split_screen.gd")
@@ -136,11 +142,12 @@ func _process(delta: float) -> void:
 	var gtxt := "%.1f ms" % (_gpu / _n)
 	if _gpu_sp > 0.0:
 		gtxt = "%.1f ms (ecran partage, 2 vues)" % (_gpu_sp / _n)
-	var line := "fps %d | img %.1f ms | cpu %.1f ms | gpu %s | scripts %s | tris %d | draws %d | rendu %s x%.2f" % [
+	var line := "fps %d | img %.1f ms | cpu %.1f ms | gpu %s | scripts %s | tris %d | draws %d | rendu %s x%.2f | vram %d Mo%s" % [
 		Engine.get_frames_per_second(), _t * 1000.0 / _n, _cpu / _n, gtxt, " ".join(parts),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
-		str(vp.get_visible_rect().size), vp.scaling_3d_scale]
+		str(vp.get_visible_rect().size), vp.scaling_3d_scale,
+		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, "" if DisplayServer.window_is_focused() else " | fenetre en arriere-plan"]
 	_append([line])
 	_t = 0.0
 	_gpu = 0.0
@@ -161,7 +168,7 @@ func _auto_scale(delta: float, g: float) -> void:
 		_rs_t = 0.0
 		_rs_g = 0.0
 		_rs_n = 0
-		_rs_sos = 0
+		_rs_over = 0
 		return
 	if g <= 0.0:
 		return
@@ -178,24 +185,44 @@ func _auto_scale(delta: float, g: float) -> void:
 	_rs_g = 0.0
 	_rs_n = 0
 	var cur := vp.scaling_3d_scale
-	_rs_sos = _rs_sos + 1 if avg > GPU_SOS else 0
-	var nxt := next_scale(cur, want, avg, _rs_sos, vp.get_visible_rect().size.y)
+	_rs_over = _rs_over + 1 if avg > GPU_45 else 0
+	var nxt := next_scale(cur, want, avg, _rs_over, vp.get_visible_rect().size.y)
 	if nxt < cur:
-		_rs_sos = 0
+		_rs_over = 0
+	_found = nxt
+	_found_want = want
 	if not is_equal_approx(nxt, cur):
 		vp.scaling_3d_scale = nxt
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if nxt < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 
-## Échelle de rendu suivante. avg : temps GPU moyen (ms) ; sos : secondes d'affilée au-dessus de GPU_SOS ;
+## Échelle à appliquer pour le réglage want : celle déjà trouvée pour ce réglage, sinon want.
+static func start_scale(want: float) -> float:
+	if _found <= 0.0 or not is_equal_approx(want, _found_want) or not Settings.q.get("render_auto", true):
+		return want
+	return minf(_found, want)
+
+## Échelle de rendu suivante. avg : temps GPU moyen (ms) ; over : secondes d'affilée au-dessus de GPU_45 ;
 ## lines : hauteur de l'écran en pixels.
-static func next_scale(cur: float, want: float, avg: float, sos: int, lines: float) -> float:
+static func next_scale(cur: float, want: float, avg: float, over: int, lines: float) -> float:
 	var lo := minf(RS_MIN, want)
 	if avg > GPU_HIGH and cur > lo + 0.001:
+		if avg > GPU_FAR:
+			return clampf(cur * sqrt((GPU_HIGH - 1.0) / avg), lo, cur - RS_DOWN if cur - RS_DOWN > lo else lo)
 		return maxf(lo, cur - RS_DOWN)
-	if sos >= RS_SOS_WAIT:
-		var floor_sos := minf(lo, clampf(RS_SOS_LINES / maxf(lines, 1.0), 0.33, 0.5))
-		return maxf(floor_sos, cur - RS_DOWN)
-	if avg < GPU_LOW and cur < want - 0.001:
+	if over >= RS_SOS_WAIT:
+		var h := maxf(lines, 1.0)
+		var f45 := minf(lo, clampf(RS_45_LINES / h, 0.5, RS_MIN))
+		if avg > GPU_SOS:
+			var sos := minf(lo, clampf(RS_SOS_LINES / h, 0.33, 0.5))
+			return minf(cur, maxf(sos, maxf(cur * sqrt((GPU_HIGH - 1.0) / avg), cur - RS_DOWN * 2.0)))
+		if cur > f45 + 0.001:
+			return maxf(f45, cur - RS_UP * 2.0)
+	if cur < lo - 0.001:
+		# sous le plancher normal : on remonte dès que l'échelle visée tient dans le budget
+		var up := minf(lo, cur + RS_UP * 2.0)
+		if avg * (up * up) / (cur * cur) < GPU_HIGH - 0.5:
+			return up
+	elif avg < GPU_LOW and cur < want - 0.001:
 		return minf(want, cur + RS_UP)
 	return cur
 
