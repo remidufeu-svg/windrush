@@ -13,8 +13,8 @@ const SPOTS := [
 	{"id": "wave", "nom": "Spot vague", "c": Vector2(-1800, 170), "len": 0.0, "fond": 3.0, "r": 330.0, "vent": [11.0, 17.0, 60.0, 70.0]},
 	{"id": "mix", "nom": "Spot mixte", "c": Vector2(-1770, -840), "len": 340.0, "fond": 5.0, "r": 420.0, "vent": [6.0, 12.0, 60.0, 70.0]},
 	{"id": "foil", "nom": "Spot foil", "c": Vector2(1500, -780), "len": 380.0, "fond": 6.0, "r": 430.0, "vent": [7.0, 10.0, 24.0, 32.0]},
-	{"id": "wing", "nom": "Spot wing", "c": Vector2(1280, 800), "len": 300.0, "fond": 2.5, "r": 360.0, "vent": [10.0, 14.0, 28.0, 36.0]},
-	{"id": "rade", "nom": "", "c": Vector2(130, 310), "len": 400.0, "fond": 5.0, "r": 600.0, "vent": [6.0, 12.0, 60.0, 70.0]},
+	{"id": "wing", "nom": "Spot wing", "c": Vector2(1270, 870), "len": 300.0, "fond": 2.5, "r": 360.0, "vent": [10.0, 14.0, 28.0, 36.0]},
+	{"id": "rade", "nom": "", "c": Vector2(-20, 520), "len": 400.0, "fond": 5.0, "r": 600.0, "vent": [6.0, 12.0, 60.0, 70.0]},
 ]
 
 var crowd: Node
@@ -37,6 +37,15 @@ static func count(s: Dictionary, kts: float, n: int) -> int:
 	var v: Array = s.vent
 	var k := smoothstep(float(v[0]), float(v[1]), kts) * (1.0 - smoothstep(float(v[2]), float(v[3]), kts))
 	return clampi(roundi(k * n), 1 if k > 0.12 else 0, n)
+
+## Spot choisi au départ : toute la troupe y est dès qu'il y a de quoi naviguer, même par vent trop fort
+## pour le foil ou la wing (ils sortent alors en windsurf).
+const DEPART_KTS := 6.0
+static func _is_depart(s: Dictionary) -> bool:
+	return s.id == Terrain.PG_BRETAGNE.depart_info()[3]
+
+static func present(s: Dictionary, kts: float, n: int) -> int:
+	return n if _is_depart(s) and kts >= DEPART_KTS else count(s, kts, n)
 
 ## À chaque image du mode libre, avant les tâches des IA.
 func tick(dt: float) -> void:
@@ -86,14 +95,17 @@ func enter(k: int) -> void:
 	var s: Dictionary = SPOTS[k]
 	var m := _marks(s)
 	crowd.spot_marks(m[0], m[1], s.id != "wave")
-	for i in mini(count(s, Settings.wind_kts, crowd.count_wanted()), crowd.riders.size()):
+	for i in mini(present(s, Settings.wind_kts, crowd.count_wanted()), crowd.riders.size()):
 		_queue.append(i)
 	if s.nom != "" and crowd.main.hud != null and not _queue.is_empty():
 		crowd.main.hud.notify(s.nom, "info")
 
 ## Sport du rider i sur le spot courant : "wave", "foil", "wing", "speed", "jump" ou "free".
 func _sport(i: int) -> String:
-	match str(SPOTS[cur].id):
+	var s: Dictionary = SPOTS[cur]
+	if s.id in ["foil", "wing"] and Settings.wind_kts > float(s.vent[2]) and count(s, Settings.wind_kts, 5) == 0:
+		return ["speed", "jump", "free"][i % 3]
+	match str(s.id):
 		"wave": return "wave"
 		"foil": return "foil"
 		"wing": return "wing"

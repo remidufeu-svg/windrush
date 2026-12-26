@@ -662,14 +662,20 @@ func _make_free() -> Control:
 		grid.add_child(t)
 	if Terrain.is_bretagne():
 		var dep := HBoxContainer.new()
-		dep.custom_minimum_size.x = _p(760)
+		dep.custom_minimum_size.x = tw * cols + gap * (cols - 1)   # même grille que la météo
 		dep.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		v.add_child(_spacer(14))
 		v.add_child(dep)
 		var dopts: Array = []
 		for d in Terrain.PG_BRETAGNE.DEPARTS:
-			dopts.append([d[0], d[1], ""])
-		_tile_group(dep, "Départ", "depart", dopts, Terrain.PG_BRETAGNE.depart, func(x) -> void: Terrain.PG_BRETAGNE.depart = str(x), 1.0, _p(70))
+			dopts.append([d[0], d[1], d[2]])
+		var dts := _tile_group(dep, "Départ", "map", dopts, Terrain.PG_BRETAGNE.depart, func(x) -> void: Terrain.PG_BRETAGNE.depart = str(x), 1.0, tw * 0.56)
+		(dts[0].get_parent() as HBoxContainer).add_theme_constant_override("separation", roundi(gap))
+		for t in dts:
+			t.dim_off = 0.86
+			var img := "res://assets/ui/departs/%s.jpg" % str(t.val)
+			if ResourceLoader.exists(img):
+				t.texs = [load(img)]
 	_next_button(root, _emit.bind("start_free"))
 	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
 	return root
@@ -2276,6 +2282,7 @@ class _OptTile extends Button:
 	var sub := ""
 	var sc := 1.0
 	var texs: Array = []
+	var dim_off := 0.62   # clarté de l'image quand la tuile n'est pas choisie
 	var _hot := 0.0
 
 	func _ready() -> void:
@@ -2374,7 +2381,7 @@ class _OptTile extends Button:
 				var u := 0.5 + ((p.x - x0) / maxf(bw, 1.0) - 0.5) * span_u
 				var vv := 0.5 + (p.y / h - 0.5) * minf(1.0, (ts.x / ts.y) / maxf(bw / h, 0.01))
 				uvs.append(Vector2(u, vv))
-			var dim := 1.0 if on else 0.62 + 0.25 * _hot
+			var dim := 1.0 if on else lerpf(dim_off, 1.0, 0.66 * _hot)
 			if locked:
 				dim = 0.32
 			draw_colored_polygon(poly, Color(dim, dim, dim), uvs, tex)
