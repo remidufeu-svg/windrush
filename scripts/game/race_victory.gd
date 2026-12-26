@@ -37,6 +37,9 @@ const SHADE := Color(0.0, 0.03, 0.08, 0.62)
 const FINS_PLACE := [1000, 700, 500]
 const FINS_OTHER := 400            # 4e : 400, puis -50 par place, mini 150
 const FINS_SOLO := 400
+const TOUR_AT := 1.6                # classement du tournoi à l'écran (s)
+const TOUR_W := 430.0
+const TOUR_ROWS := 8               # lignes affichées ; au-delà, la dernière est celle du joueur
 const FINS_RECORD := 300           # record perso battu sur ce parcours
 
 var main: Node = null
@@ -168,6 +171,10 @@ func pre_tick(dt: float) -> void:
 	if not active or _pilot == null:
 		return
 	_drive(dt)
+	var nat = main.race.nature
+	if nat != null and not nat.groups.is_empty():   # tournoi : pas dans les rochers
+		var pl = main.player
+		_pilot.set_goal(nat.detour(Vector2(pl.pos.x, pl.pos.z), _pilot.goal, 1.0))
 	_pilot.update(dt)
 
 
@@ -199,6 +206,10 @@ func _compute_result() -> void:
 		gains.append({"label": lbl, "n": n})
 	if record:
 		gains.append({"label": _L("RECORD PERSO"), "n": FINS_RECORD})
+	if main.tour.active:
+		main.tour.record(crowd.race_ranking())
+		if main.tour.last() and main.tour.prize() > 0:
+			gains.append({"label": _L("PRIME DU TOURNOI"), "n": main.tour.prize()})
 	fins_before = Wallet.get_balance()
 	var tot := 0
 	for g: Dictionary in gains:
@@ -637,6 +648,8 @@ func _draw() -> void:
 	draw_rect(Rect2(0, 0, vp.x, bh), Color(0, 0, 0, 1))
 	draw_rect(Rect2(0, vp.y - bh, vp.x, bh), Color(0, 0, 0, 1))
 	_draw_result(vp)
+	if main.tour.active and main.tour.recorded:
+		_draw_tour(vp)
 	if t >= BUTTONS_AT:
 		_draw_buttons(vp)
 
@@ -748,6 +761,45 @@ func _draw_fins_col(o: Vector2, a: float) -> void:
 	_local(Vector2.ZERO)
 
 
+## Tournoi : classement général à droite (points de la manche, total) et lieu de la manche suivante.
+func _draw_tour(vp: Vector2) -> void:
+	var a := _ease_out((t - TOUR_AT) / 0.45)
+	if a <= 0.0:
+		return
+	var tour = main.tour
+	var order: Array = tour.ranking()
+	var rh := _p(34)
+	var w := _p(TOUR_W)
+	var x := vp.x * 0.925 - w + (1.0 - a) * _p(40)
+	var y := vp.y * BAR_K + _p(34)
+	var n := mini(order.size(), TOUR_ROWS)
+	var hh := _p(64)
+	var bg := Rect2(Vector2(x - _p(22), y), Vector2(w + _p(44), hh + rh * float(n) + _p(58)))
+	draw_rect(bg, Color(SHADE, 0.72 * a))
+	draw_rect(Rect2(bg.position, Vector2(bg.size.x, _p(4))), Color(BLUE, a))
+	_t(Vector2(x, y + _p(38)), "CLASSEMENT FINAL" if tour.last() else "CLASSEMENT", 22, Color(WHITE, a), -1, true, 2)
+	_t(Vector2(x + w, y + _p(37)), tour.label(), 14, Color(WHITE_DIM, WHITE_DIM.a * a), 1, false, 1)
+	var me := order.find(-1)
+	for k in n:
+		var i := me if k == n - 1 and me >= n else k
+		var id := int(order[i])
+		var ry := y + hh + rh * float(k)
+		if id == -1:
+			_para(Rect2(Vector2(x - _p(12), ry), Vector2(w + _p(24), rh - _p(3))), Color(BLUE, 0.85 * a))
+		var by := ry + _p(22)
+		_t(Vector2(x + _p(26), by), str(i + 1), 18, Color(WHITE, a), 1, true)
+		_t(Vector2(x + _p(46), by), "TOI" if id == -1 else str(main.crowd.pilots[id].nick), 17, Color(WHITE, a), -1, id == -1, 1)
+		if tour.gained.has(id):
+			_t(Vector2(x + w - _p(72), by), "+%d" % int(tour.gained[id]), 14, Color(WHITE_DIM, WHITE_DIM.a * a), 1)
+		_t(Vector2(x + w, by), str(tour.points[id]), 20, Color(WHITE, a), 1, true)
+	var foot: String
+	if tour.last():
+		foot = "Tu gagnes le tournoi" if me == 0 else "%s gagne le tournoi" % main.crowd.pilots[int(order[0])].nick
+	else:
+		foot = tr("Manche suivante") + " : " + tr(str(tour.venues[tour.heat + 1][0]))
+	_t(Vector2(x, y + hh + rh * float(n) + _p(32)), foot, 15, Color(WHITE, a), -1, false, 1)
+
+
 func _draw_buttons(vp: Vector2) -> void:
 	var k := _ease_out((t - BUTTONS_AT) / 0.45)
 	var bw := _p(300)
@@ -756,6 +808,8 @@ func _draw_buttons(vp: Vector2) -> void:
 	var y := vp.y * (1.0 - BAR_K) - bh - _p(26) + (1.0 - k) * _p(40)
 	var xr := vp.x - vp.x * 0.075
 	var labels := ["Menu principal", "Recommencer"]
+	if main.tour.active:
+		labels[1] = "Nouveau tournoi" if main.tour.last() else "Manche suivante"
 	for i in 2:
 		var x := xr - bw * float(2 - i) - gap * float(1 - i)
 		var r := Rect2(Vector2(x, y), Vector2(bw, bh))
@@ -789,7 +843,7 @@ static func _thousands(n: int) -> String:
 
 
 ## Libellés de l'écran (anglais local, sans toucher lang_en.gd).
-const _EN := {"ARRIVÉE": "FINISH", "RECORD PERSO": "PERSONAL BEST", "TEMPS": "TIME", "SUR": "OF"}
+const _EN := {"ARRIVÉE": "FINISH", "RECORD PERSO": "PERSONAL BEST", "TEMPS": "TIME", "SUR": "OF", "PRIME DU TOURNOI": "TOURNAMENT BONUS"}
 
 static func _L(fr: String) -> String:
 	return str(_EN.get(fr, fr)) if _is_en() else fr

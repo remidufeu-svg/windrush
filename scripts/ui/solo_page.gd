@@ -14,16 +14,18 @@ const ROW2_Y := 588.0
 const ROW2_H := 284.0
 const GROUP_GAP := 44.0        # entre les courses et les sports
 const FOIL := ["windfoil", "wingfoil"]
-## Les trois modes, chacun avec un but évident (remi 26 déc.).
-const KINDS := {"races": "RACE", "freestyle": "FREESTYLE", "free": "FREE RIDE"}
+## Les modes, chacun avec un but évident (remi 26 déc.).
+const KINDS := {"races": "RACE", "tournament": "TOURNOI", "freestyle": "FREESTYLE", "free": "FREE RIDE"}
 ## Épreuves de FREESTYLE : [action, titre, photo].
 const EVENTS := [
 	["disc:wave", "WAVES", "res://assets/ui/cards/waves.jpg"],
 	["disc:tidebull", "", "res://assets/ui/cards/tidebull.jpg"],   # le logo remplace le titre
 ]
 
+const HEATS: Array = preload("res://scripts/game/tournament.gd").LENGTHS     # manches d'un tournoi
+
 ## Gardé quand la scène est rechargée ; le sport et la course sont dans GameMenu.sport et GameMenu.race_fmt.
-static var mode := "races"        # action lancée : "races", "free", "disc:wave" ou "disc:tidebull"
+static var mode := "races"        # action lancée : "races", "tournament", "free", "disc:wave" ou "disc:tidebull"
 static var event := "disc:wave"   # dernière épreuve de FREESTYLE choisie
 
 var menu: Control
@@ -33,6 +35,8 @@ var _lbl: Array[Label] = []
 var _modes := {}
 var _races := {}
 var _events := {}
+var _heats := {}
+static var heats := 3            # manches choisies
 var _sports := {}
 
 
@@ -63,6 +67,10 @@ func build(p_menu: Control, s: float) -> void:
 			c.focus_y = 0.42
 			c.logo = load("res://assets/ui/cards/tidebull_logo.png")
 		_events[str(e[0])] = c
+	for n: int in HEATS:
+		var c := _card("%d MANCHES" % n, "res://assets/ui/cards/tournament_%d.jpg" % n, 68.0)
+		c.chosen.connect(_pick_heats.bind(n))
+		_heats[n] = c
 	for r in GameMenu.RACES:
 		var c := _card(str(r[1]), "res://assets/ui/cards/%s.jpg" % ("race_foil" if r[0] == "foil" else r[0]), 28.0)
 		c.diagram = str(r[2])
@@ -73,7 +81,7 @@ func build(p_menu: Control, s: float) -> void:
 		c.focus_x = {"windsurf": 0.8, "windfoil": 0.56, "wingfoil": 0.8}.get(str(sp[0]), 0.5)   # le planchiste reste sur la carte étroite
 		c.chosen.connect(_pick_sport.bind(str(sp[0])))
 		_sports[str(sp[0])] = c
-	for row in [_races.values(), _events.values(), _sports.values()]:
+	for row in [_races.values(), _events.values(), _heats.values(), _sports.values()]:
 		for c: ModeCard in row:
 			c.row_mates = row
 	menu.call("_next_button", self, _launch)
@@ -91,9 +99,12 @@ func refresh() -> void:
 	if _sports.is_empty():
 		return
 	_title.text = "ÉCRAN PARTAGÉ" if SplitScreen.want else "SOLO"
+	if mode == "tournament" and SplitScreen.want:
+		mode = "races"             # le classement général est à un seul joueur
+	_modes["tournament"].set_locked(SplitScreen.want)
 	_match_sport()
 	_lbl[0].text = "1   " + tr("MODE")
-	_lbl[1].text = "3   " + tr("PARCOURS" if mode == "races" else "ÉPREUVE")
+	_lbl[1].text = "3   " + tr({"races": "PARCOURS", "tournament": "MANCHES"}.get(mode, "ÉPREUVE"))
 	_lbl[2].text = "2   " + tr("SPORT")
 	for m in _modes:
 		_modes[m].selected = m == _kind()
@@ -105,17 +116,20 @@ func refresh() -> void:
 	for e in _events:
 		_events[e].selected = e == mode
 		_events[e].visible = _kind() == "freestyle"
+	for n in _heats:
+		_heats[n].selected = n == heats
+		_heats[n].visible = mode == "tournament"
 	for sp in _sports:
 		_sports[sp].selected = sp == GameMenu.sport
 		_sports[sp].set_locked(mode == "disc:tidebull" and sp != "windsurf")
-	for c in _modes.values() + _sports.values() + _races.values() + _events.values():
+	for c in _modes.values() + _sports.values() + _races.values() + _events.values() + _heats.values():
 		c.queue_redraw()
 	_layout()
 
 
 func open() -> void:
 	refresh()
-	ScreenTransition.stagger(_modes.values() + _sports.values() + _races.values() + _events.values())
+	ScreenTransition.stagger(_modes.values() + _sports.values() + _races.values() + _events.values() + _heats.values())
 
 
 func back() -> void:
@@ -132,6 +146,11 @@ func _pick_mode(id: String) -> void:
 	if id.begins_with("disc:"):
 		event = id
 	mode = event if id == "freestyle" else id
+	refresh()
+
+
+func _pick_heats(n: int) -> void:
+	heats = n
 	refresh()
 
 
@@ -161,8 +180,9 @@ func _match_sport() -> void:
 
 
 func _launch() -> void:
+	GameMenu.tour_n = heats if mode == "tournament" else 0
 	match mode:
-		"races":
+		"races", "tournament":
 			menu.call("_show", GameMenu.Page.RACES)
 		"free":
 			menu.call("_pick_map", Terrain.DEFAULT_MAP)
@@ -186,6 +206,8 @@ func _card(title: String, img: String, fs: float) -> ModeCard:
 
 ## Photo du mode dans le sport choisi.
 func _mode_image(id: String) -> Texture2D:
+	if id == "tournament":
+		return load("res://assets/ui/cards/tournament.jpg")
 	if id == "freestyle":
 		return load("res://assets/ui/cards/%s.jpg" % {"windfoil": "waves_foil", "wingfoil": "waves_wing"}.get(GameMenu.sport, "freestyle"))
 	for m in GameMenu.SPORT_MODES[GameMenu.sport]:
@@ -212,7 +234,7 @@ func _layout() -> void:
 	var w := size.x / _s - 2.0 * SIDE
 	_row(_modes.values(), SIDE, ROW1_Y, w, ROW1_H)
 	# le sport à gauche, puis la course ou l'épreuve à droite (remi 26 déc.)
-	var third: Array = {"races": _races.values(), "freestyle": _events.values()}.get(_kind(), [])
+	var third: Array = {"races": _races.values(), "tournament": _heats.values(), "freestyle": _events.values()}.get(_kind(), [])
 	var sw := w
 	if not third.is_empty():
 		var part := (w - GROUP_GAP) / float(third.size() + _sports.size())

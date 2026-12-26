@@ -35,21 +35,21 @@ const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gul
 	"beep", "land", "catapult", "flip", "planing_on", "takeoff", "waterstart", "pump",
 	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short", "success",
 	"hull_slap", "land_soft", "land_mid", "land_hard", "gust_whoosh",
-	"rock_crash", "rock_hit"]
+	"rock_crash", "rock_hit", "body_hit"]
 ## Sons sans générateur : seulement si le fichier existe.
 const FILE_ONLY := ["sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "sea_mid_loop",
 	"surf_zone_loop", "sea_wind_strong_loop", "storm_loop", "shore_near_loop", "coast_wind_loop",
 	"reef_loop", "sail_flap_burst", "breath", "breath_short", "success", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop",
-	"hull_slap", "land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit"]
+	"hull_slap", "land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "body_hit"]
 ## Sons joués en 3D au niveau de la planche (les autres : 2D, interface et corne).
 const WORLD := ["sail_flap", "splash_small", "splash_big", "land", "catapult", "flip",
 	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst", "hull_slap",
-	"land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit"]
+	"land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "body_hit"]
 const MAX_VARIANTS := 12
 ## Correction de niveau par son (dB), ajoutée au volume demandé (prises très fortes).
 const GAIN := {"horn": -6.0, "horn_long": -6.0, "beep": -4.0, "catapult": -1.0,
-	"sail_flap_burst": -2.0, "wave_break": -6.0, "rock_crash": 2.0, "rock_hit": -5.0}
+	"sail_flap_burst": -2.0, "wave_break": -6.0, "rock_crash": 2.0, "rock_hit": -5.0, "body_hit": 1.0}
 const POOL_SIZE := 4
 const POOL3D_SIZE := 12
 const SHORE_SPREAD := [-110.0, 0.0, 110.0]
@@ -59,7 +59,7 @@ const ROCK_DB := -7.0      # récifs et falaises
 const MENU_DUCK_DB := -16.0
 const AMB_BUS_DB := -5.0
 ## Respiration de l'ambiance sur les impacts (dB au plus fort, remontée en ~1,5 s).
-const DUCK := {"rock_crash": -9.0, "rock_hit": -4.0, "land": -6.0, "land_soft": -3.0, "land_mid": -6.0, "land_hard": -8.0, "splash_big": -6.0, "catapult": -7.0, "sail_flap_burst": -4.0,
+const DUCK := {"rock_crash": -9.0, "rock_hit": -4.0, "body_hit": -8.0, "land": -6.0, "land_soft": -3.0, "land_mid": -6.0, "land_hard": -8.0, "splash_big": -6.0, "catapult": -7.0, "sail_flap_burst": -4.0,
 	"waterstart": -4.0, "flip": -5.0}
 const DUCK_RECOVER_DB_S := 4.5
 ## Respiration du rider : baissée de 12 dB (remi 14 déc. « bruit respiration trop fort »).
@@ -593,6 +593,14 @@ func _duck_on(sound_name: String, volume_db: float) -> void:
 
 
 ## Joue un son en 3D à une position du monde.
+## Corps du rider contre du solide. kind : sable, roche, bois, metal ; k : force 0..1,3 (elle règle le volume).
+## Le jour où un son par matière existe, il suffit de le nommer ici.
+const BODY_HIT := {"sable": "body_hit", "roche": "body_hit", "bois": "body_hit", "metal": "body_hit"}
+
+func body_hit(kind: String, k: float, at: Vector3) -> void:
+	play_at(BODY_HIT.get(kind, "body_hit"), at, linear_to_db(clampf(k, 0.12, 1.2)))
+
+
 func play_at(sound_name: String, at: Vector3, volume_db := 0.0) -> void:
 	sound_name = ALIAS.get(sound_name, sound_name)
 	if sound_name in MUTED:

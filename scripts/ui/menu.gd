@@ -115,6 +115,8 @@ var race_format := "downwind"
 ## Survit au rechargement de la scène (changement de map) : format et map de course choisis,
 ## page d'où l'on a lancé une session (RETOUR de Matériel y ramène).
 static var race_fmt := "downwind"
+## Manches du tournoi à lancer (3, 5 ou 7) ; 0 : course simple.
+static var tour_n := 0
 static var sport := "windsurf"             # sport choisi : windsurf | windfoil | wingfoil (lu par main.gd)
 static var race_map := Terrain.DEFAULT_MAP   # id de map ("shuffle" = au hasard parmi les maps jouables)
 var launch_from: int = Page.SPORT
@@ -389,6 +391,7 @@ const MODE_TEXT := {
 	"races": "Arrive premier.",
 	"freestyle": "Marque des points avec tes sauts et tes figures.",
 	"free": "Navigue où tu veux, sans chrono.",
+	"tournament": "Une course par lieu, des points à chaque manche.",
 }
 const SPORT_MODES := {
 	"windsurf": [
@@ -453,6 +456,7 @@ func _make_races() -> Control:
 	w2.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_race_step2.add_child(w2)
 	# réglages de la course (remi 13 déc.) : tuiles dessinées plutôt que des boutons identiques.
+	# TOURNOI : pas de fantôme ni de course sans adversaire (_race_refresh cache ces tuiles).
 	# Rangée 1 : joueurs (silhouettes, écran coupé), type (drapeau / fantôme), nombre d'IA
 	# (petites voiles). Rangée 2 : niveau (jauge en escalier), map (vignettes de la map).
 	var sp = preload("res://scripts/game/split_screen.gd")
@@ -465,7 +469,7 @@ func _make_races() -> Control:
 	w2.add_child(r1)
 	var th1 := _p(100)
 	# etapes_b : joueurs choisis dans TYPE DE PARTIE (SOLO / MULTI LOCAL)
-	_tile_group(r1, "Type de course", "type", [[false, "Normale", "Contre les IA"], [true, "Fantôme", "Votre meilleur temps"]],
+	var ty := _tile_group(r1, "Type de course", "type", [[false, "Normale", "Contre les IA"], [true, "Fantôme", "Votre meilleur temps"]],
 		bool(gp.ghost_on), func(x) -> void: gp.set_ghost_on(bool(x)), 2.0, th1)
 	_tile_group(r1, "Nombre d'adversaires", "count", [[5, "5", ""], [7, "7", ""], [9, "9", ""]],
 		int(UITheme.qget("ai_n", 5)), func(x) -> void: UITheme.sset("ai_n", int(x)), 2.6, th1)
@@ -478,7 +482,7 @@ func _make_races() -> Control:
 	var lv_opts: Array = []
 	for o in OPPONENTS:
 		lv_opts.append([o[0], o[1], ""])
-	_tile_group(r2, "Niveau des adversaires", "level", lv_opts,
+	var lv := _tile_group(r2, "Niveau des adversaires", "level", lv_opts,
 		int(UITheme.qget("ai_race", 2)), func(x) -> void: UITheme.sset("ai_race", int(x)), 4.0, _p(100))
 	# remi 16 déc. : une seule map jouable (Port Gwen) -> plus de Shuffle ; Hookoka et Dakala
 	# restent affichées, grisées avec un cadenas (futures extensions)
@@ -509,19 +513,26 @@ func _make_races() -> Control:
 			for pth in paths:
 				if ResourceLoader.exists(pth):
 					(t as _OptTile).texs.append(load(pth))
-	_race_go = _next_button(root, func() -> void: _start_race_format(race_fmt))
+	_race_solo_only = [ty[0].get_parent().get_parent(), lv[0]]
+	_race_go = _next_button(root, func() -> void:
+		_start_race_format(race_fmt if tour_n == 0 else ("downwind" if sport == "windsurf" else "foil")))
 	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
 	return root
 
 var _race_head: Label
 var _race_step2: VBoxContainer
 var _race_go: Button
+var _race_solo_only: Array = []      # réglages sans effet en tournoi
 
 ## Titre des réglages de course : le format choisi sur la page SOLO.
 func _race_refresh() -> void:
 	for r in RACES:
 		if str(r[0]) == race_fmt:
 			_race_head.text = str(r[1]).to_upper()
+	if tour_n > 0:
+		_race_head.text = "TOURNOI  ·  %d MANCHES" % tour_n
+	for c: Control in _race_solo_only:
+		c.visible = tour_n == 0
 	ScreenTransition.stagger(_race_step2.get_children())
 	_race_go.grab_focus.call_deferred()
 
@@ -689,6 +700,7 @@ static func last_session() -> Dictionary:
 	if not Terrain.is_playable(lm):   # dernière session sur une map retirée
 		lm = Terrain.DEFAULT_MAP
 	return {"sig": sig, "map": lm,
+		"tour": int(cf.get_value("last", "tour", 0)),
 		"sport": str(cf.get_value("last", "sport", "windsurf")), "fmt": str(cf.get_value("last", "fmt", "downwind"))}
 
 func _remember(sig: String, map_id: String) -> void:
@@ -697,6 +709,7 @@ func _remember(sig: String, map_id: String) -> void:
 	cf.set_value("last", "map", map_id)
 	cf.set_value("last", "sport", sport)
 	cf.set_value("last", "fmt", race_fmt)
+	cf.set_value("last", "tour", tour_n if sig == "start_race" else 0)
 	cf.save(LAST_FILE)
 
 ## Texte sous CONTINUER : sport · map de la dernière session.
@@ -722,6 +735,7 @@ func _continue_last() -> void:
 		return
 	sport = str(d.sport)
 	race_fmt = str(d.fmt)
+	tour_n = int(d.tour)
 	race_format = race_fmt
 	_launch_on(str(d.sig), str(d.map))
 
