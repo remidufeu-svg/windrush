@@ -5,6 +5,7 @@ extends SubViewportContainer
 ## Glisser = tourner, molette = zoomer, double-clic = vue d'origine.
 ## Pas de class_name : const GearStage := preload("res://scripts/ui/gear_stage.gd").
 
+const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const WingRig := preload("res://scripts/player/wing_rig.gd")
 
 const FOV := 26.0              # longue focale : peu de perspective, comme une photo produit
@@ -86,8 +87,7 @@ func build(p_sport: String) -> void:
 	if sport != "wingfoil":
 		_rig = SailRig.new()
 		_obj.add_child(_rig)
-		# ici la toile est éclairée de face : moins de lumière à travers le tissu, couleurs franches
-		_rig._mat_sail.set_shader_parameter("trans_k", 0.8)
+		StudioLight.sail(_rig)
 	_cam = Camera3D.new()
 	_cam.fov = FOV
 	_cam.near = 0.1
@@ -96,37 +96,13 @@ func build(p_sport: String) -> void:
 	_cam.current = true
 
 
-## Lumière de studio, partagée avec les vignettes. Peu de sources : la toile (sail.gdshader) laisse
-## passer chaque lumière, en ajouter délave ses couleurs.
-static func add_studio(vp: SubViewport, shadows: bool = true) -> void:
-	var ps := ProceduralSkyMaterial.new()
-	ps.sky_top_color = Color(0.95, 0.97, 1.0)
-	ps.sky_horizon_color = Color(0.30, 0.38, 0.5)
-	ps.ground_horizon_color = Color(0.25, 0.33, 0.45)
-	ps.ground_bottom_color = Color(0.06, 0.09, 0.15)
-	var sky := Sky.new()
-	sky.sky_material = ps
-	var e := Environment.new()
-	e.background_mode = Environment.BG_CLEAR_COLOR
-	e.sky = sky
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_sky_contribution = 1.0
-	e.ambient_light_energy = 0.75
-	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	e.tonemap_white = 2.0
-	var we := WorldEnvironment.new()
-	we.environment = e
-	vp.add_child(we)
-	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-42, 48, 0)
-	key.light_energy = 1.05
-	key.light_color = Color(1.0, 0.97, 0.92)
-	key.shadow_enabled = shadows
+## Lumière de studio et ombre portée.
+static func add_studio(vp: SubViewport) -> void:
+	var key := StudioLight.add(vp, Vector3(-42, 48, 0))
+	key.shadow_enabled = true
 	key.shadow_blur = 2.5
 	key.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	key.directional_shadow_max_distance = 30.0
-	vp.add_child(key)
 
 
 ## Sol : une flaque de lumière et l'ombre portée du matériel, le reste laisse voir le fond de la page.

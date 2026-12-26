@@ -10,6 +10,7 @@ extends Control
 signal closed
 signal customize
 
+const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const Shop := preload("res://scripts/core/shop.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
@@ -257,32 +258,9 @@ func _free_view() -> void:
 	_rig = null
 
 
-## Monde 3D de l'aperçu : ciel clair, soleil et contre-jour (même ambiance que l'aperçu de CUSTOM).
+## Monde 3D de l'aperçu : lumière neutre, la même que TON MATÉRIEL et CUSTOM.
 func _stage(vp: SubViewport) -> void:
-	var env := WorldEnvironment.new()
-	var e := Environment.new()
-	var sky := Sky.new()
-	var ps := ProceduralSkyMaterial.new()
-	ps.sky_top_color = Color(0.22, 0.45, 0.82)
-	ps.sky_horizon_color = Color(0.7, 0.8, 0.9)
-	ps.ground_bottom_color = Color(0.1, 0.25, 0.35)
-	ps.ground_horizon_color = Color(0.6, 0.72, 0.82)
-	sky.sky_material = ps
-	e.background_mode = Environment.BG_CLEAR_COLOR
-	e.sky = sky
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.environment = e
-	vp.add_child(env)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-38, -35, 0)
-	sun.light_energy = 1.25
-	vp.add_child(sun)
-	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-20, 150, 0)
-	fill.light_energy = 0.45
-	vp.add_child(fill)
+	StudioLight.add(vp, Vector3(-38, -35, 0))
 
 
 ## Construit l'objet de l'item : planche (Gear.build_board) ou voile (SailRig).
@@ -299,6 +277,7 @@ func _build_item(id: String, holder: Node3D, info: Dictionary) -> Node3D:
 		rig.call("configure", float(info.get("area", 6.5)), 0.5, str(info.get("sail_model", "slalom")), 0.5)
 		if not mine:
 			rig.call("set_design", SailDesignS.preset(int(info.get("preset", 0))), false)
+		StudioLight.sail(rig as SailRig)
 		rig.rotation_degrees = Vector3(0, -90, 0)
 		rig.call("set_state", 1.0, 0.25, 0.6, 0.3, 0.0, 0.0)
 		return rig

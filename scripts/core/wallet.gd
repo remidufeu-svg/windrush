@@ -10,6 +10,7 @@ extends RefCounted
 ##   passage en saut entre les pales d'une éolienne : 400, pale frôlée (< 1,5 m) : 600
 ##   combo (figures enchaînées) : +50 % par cran, jusqu'à x3
 ##   chute ordinaire : -50 (Windsurfer.FALL_FINS)
+##   réglage conseillé de TON MATÉRIEL : -500 (gear_page.gd ADVICE_FINS)
 
 const SAVE_PATH := "user://wallet.cfg"
 const BASE := 150

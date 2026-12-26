@@ -18,7 +18,7 @@ func _ready() -> void:
 	vp.msaa_3d = Viewport.MSAA_4X
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	add_child(vp)
-	GearStage.add_studio(vp, false)
+	preload("res://scripts/ui/studio_light.gd").add(vp, Vector3(-30, 25, 0))
 	var cam := Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.position = Vector3(0, 0, 10)
