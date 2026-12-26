@@ -103,6 +103,34 @@ static func draw_slant(ci: CanvasItem, r: Rect2, fill: Color, outline: Color = C
 		draw_outline(ci, r, k, outline, width)
 
 
+## Reflet des boutons bleus au survol (remi 26 déc. : fin et rapide) : un trait de lumière à bords fondus, parallèle
+## aux côtés du bouton, qui passe une fois. pts = haut gauche, haut droit, bas droit, bas gauche ; u = avancement 0..1.
+const SHEEN_S := 0.26
+const SHEEN_W := 30.0
+const SHEEN_A := 0.26
+
+static func draw_sheen(ci: CanvasItem, pts: PackedVector2Array, u: float, sc: float) -> void:
+	if u <= 0.0 or u >= 1.0:
+		return
+	var half := SHEEN_W * 0.5 * sc
+	var side := pts[3] - pts[0]
+	var c := lerpf(-half, pts[1].x - pts[0].x + half, u)
+	var lit := Color(1, 1, 1, SHEEN_A * minf(1.0, (1.0 - u) * 4.0))
+	var off := Color(1, 1, 1, 0.0)
+	for d in [-half, half]:
+		# du centre éclairé vers un bord transparent, arrêté aux côtés du bouton
+		var w: float = pts[1].x - pts[0].x
+		var xa := clampf(c, 0.0, w)
+		var xb := clampf(c + d, 0.0, w)
+		if absf(xb - xa) < 0.5:
+			continue
+		var ca := lit.lerp(off, absf(xa - c) / half)
+		var cb := lit.lerp(off, absf(xb - c) / half)
+		var a := pts[0] + Vector2(xa, 0.0)
+		var b := pts[0] + Vector2(xb, 0.0)
+		ci.draw_polygon(PackedVector2Array([a, b, b + side, a + side]), PackedColorArray([ca, cb, cb, ca]))
+
+
 ## Cadenas brutal, sans fond : anse carrée épaisse, bloc massif, trou de serrure carré, penché.
 ## c = centre, sz = échelle (1 = 60 px de large).
 static func draw_lock(ci: CanvasItem, c: Vector2, sz: float, col: Color = LOCK_ICON) -> void:
