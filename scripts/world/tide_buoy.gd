@@ -233,7 +233,7 @@ func update(delta: float, main: Node, waves, t: float, cam_p: Vector3) -> void:
 		b.acc = float(b.acc) + delta
 		var p: Vector2 = b.pos
 		var d2 := Vector2(p.x - cam_p.x, p.y - cam_p.z).length_squared()
-		var every := 1 if d2 < 40000.0 else (3 if d2 < 250000.0 else 8)
+		var every := 1 if d2 < 3600.0 else (2 if d2 < 40000.0 else (4 if d2 < 250000.0 else 12))
 		if b.init and (_frame + i) % every != 0:
 			continue
 		var dt := minf(float(b.acc), 0.2)

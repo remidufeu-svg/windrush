@@ -1053,23 +1053,43 @@ static func load_pbr(slot: String) -> Dictionary:
 	if _pbr_cache.has(slot):
 		return _pbr_cache[slot]
 	var out := {}
-	var dir := ProjectSettings.globalize_path("res://assets/textures/" + slot)
-	if DirAccess.dir_exists_absolute(dir):
-		var keys := {"albedo": ["_Color", "albedo", "diff"], "normal": ["_NormalGL", "nor_gl"], "rough": ["_Roughness", "rough"]}
-		for k in keys:
-			var f := _find(dir, keys[k])
-			if f == "":
-				continue
-			var img := Image.load_from_file(f)
-			if img == null:
-				continue
-			img.generate_mipmaps()
-			out[k] = ImageTexture.create_from_image(img)
+	var dir := "res://assets/textures/" + slot
+	var keys := {"albedo": ["_Color", "albedo", "diff"], "normal": ["_NormalGL", "nor_gl"], "rough": ["_Roughness", "rough"]}
+	for k in keys:
+		var f := _find(dir, keys[k])
+		if f == "":
+			continue
+		var img := raw_image(f)
+		if img == null:
+			continue
+		img.generate_mipmaps()
+		out[k] = ImageTexture.create_from_image(img)
 	_pbr_cache[slot] = out
 	return out
 
+## Image d'une photo du projet. Dans l'éditeur : le fichier lui-même. Dans le jeu exporté, les .jpg et
+## .png d'origine ne sont pas livrés, seule l'image importée l'est : on la relit (mêmes pixels, import
+## sans perte). null si elle manque.
+static func raw_image(path: String) -> Image:
+	if FileAccess.file_exists(path):
+		var raw := Image.new()
+		if raw.load(ProjectSettings.globalize_path(path)) == OK:
+			return raw
+	if not ResourceLoader.exists(path):
+		return null
+	var tex := load(path) as Texture2D
+	var img: Image = tex.get_image() if tex != null else null
+	if img == null or img.is_empty():
+		return null
+	if img.is_compressed():
+		img.decompress()
+	img.clear_mipmaps()
+	return img
+
+## Première photo du dossier dont le nom contient une des clés. ResourceLoader.list_directory donne les
+## noms d'origine, aussi dans le jeu exporté (DirAccess n'y voit que des .import).
 static func _find(dir: String, keys: Array) -> String:
-	for f in DirAccess.get_files_at(dir):
+	for f in ResourceLoader.list_directory(dir):
 		var low := f.to_lower()
 		if not (low.ends_with(".jpg") or low.ends_with(".png") or low.ends_with(".jpeg")):
 			continue

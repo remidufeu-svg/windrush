@@ -8,6 +8,7 @@ extends "res://tools/cam_bench.gd"
 
 var _img := ""
 var _foil := false
+var _board := ""   # planche= : slalom (par défaut), rocket, wave
 var _free := false
 var _step := 0.1
 var _bords := [1.0, -1.0]
@@ -25,6 +26,8 @@ func _ready() -> void:
 			_foil = true
 		elif a == "libre":
 			_free = true
+		elif a.begins_with("planche="):
+			_board = a.substr(8)
 		elif a.begins_with("vent="):
 			_kts = float(a.substr(5))
 		elif a.begins_with("bord="):
@@ -35,8 +38,8 @@ func _ready() -> void:
 		elif a.begins_with("pas="):
 			_step = float(a.substr(4))
 	_build()
-	if _foil:
-		Settings.board_model = "foil"
+	if _foil or _board != "":
+		Settings.board_model = "foil" if _foil else _board
 		w.apply_gear()
 	if _img != "":
 		_decor()
@@ -159,7 +162,7 @@ func _hand_gap() -> float:
 	var worst := 0.0
 	for sd: String in ["Left", "Right"]:
 		if r._air_hand > 0.0 and sd == ("Left" if w.side > 0.0 else "Right"):
-			continue   # main lâchée exprès en saut
+			continue   # main au footstrap en saut
 		var h := sk.get_bone_global_pose(sk.find_bone(sd + "Hand"))
 		var c := sk.get_bone_global_pose(sk.find_bone(sd + "HandMiddle1")).origin
 		var x := (c - h.origin).normalized()

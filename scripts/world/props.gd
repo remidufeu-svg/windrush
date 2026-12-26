@@ -241,13 +241,31 @@ func _hide_baked_boats() -> void:
 	if n is Node3D:
 		(n as Node3D).visible = false
 
+var _moored_frame := 0
 func _update_moored(delta: float) -> void:
 	if _moored.is_empty() or not visible:
 		return
+	_moored_frame += 1
 	_moored_clock += delta
 	var wf := Settings.wind_from_dir()
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var cam_p := cam.global_position if cam != null else Vector3.INF
+	var n := 0
 	for e in _moored:
-		BoatFleet.swing(e, wf, _moored_clock, delta)
+		# perfs (26 déc.) : roulis lent, une image sur 3 au-delà de 60 m, sur 8 au-delà de 250 m ou derrière la caméra
+		n += 1
+		var acc: float = float(e.get("lod_acc", 0.0)) + delta
+		if cam != null:
+			var bp: Vector3 = (e.root as Node3D).position
+			var d2 := bp.distance_squared_to(cam_p)
+			var every := 1
+			if d2 > 3600.0:
+				every = 8 if d2 > 62500.0 or cam.is_position_behind(bp) else 3
+			if every > 1 and (_moored_frame + n) % every != 0:
+				e["lod_acc"] = acc
+				continue
+		e["lod_acc"] = 0.0
+		BoatFleet.swing(e, wf, _moored_clock, acc)
 		BoatFleet.roll(e, _moored_clock)
 		_sync_moored_obs(e)
 
@@ -1368,12 +1386,22 @@ func _part(parent: Node3D, kind, pos: Vector3, r_top: float, r_bot: float, h: fl
 	parent.add_child(mi)
 
 func _process(delta: float) -> void:
+	PerfLog.b()
+	_animate(delta)
+	PerfLog.e("decor")
+
+func _animate(delta: float) -> void:
 	_update_moored(delta)
 	if (_danger.is_empty() and _swim.is_empty() and _barge.is_empty()) or not visible:
 		return
 	_clock += delta
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var odd := Engine.get_process_frames() % 2
 	for b in _danger:
+		# perfs (26 déc.) : une balise sur deux à chaque image (éclats de 0,35 s et plus)
+		odd = 1 - odd
+		if odd == 1:
+			continue
 		# perfs : une balise derrière la caméra garde son dernier état, repris dès qu'elle est en vue
 		if cam != null:
 			var hp := (b.halo_node as Node3D).global_position
@@ -1432,18 +1460,19 @@ func _process(delta: float) -> void:
 	_collide_buoys(delta, main)
 
 ## Perfs : objets flottants loin de la caméra recalés sur la houle une image sur N (décalées
-## entre elles). Renvoie le temps écoulé depuis la dernière mise à jour, ou -1 pour sauter.
+## entre elles). _clock avance à chaque image avant l'appel. Renvoie le temps écoulé depuis la dernière mise à jour, ou -1 pour sauter.
 var _lod_frame := 0
 func _lod_dt(b: Dictionary, cam_p: Vector3, idx: int, delta: float) -> float:
-	var acc: float = float(b.get("lod_acc", 0.0)) + delta
+	# perfs (26 déc.) : prochaine image utile notée dans l'objet, rien d'autre à calculer d'ici là
+	if _lod_frame < int(b.get("lod_next", 0)):
+		return -1.0
 	var p: Vector2 = b.pos
 	var d2 := Vector2(p.x - cam_p.x, p.y - cam_p.z).length_squared()
-	var every := 1 if d2 < 22500.0 else (3 if d2 < 160000.0 else 8)
-	if every > 1 and (_lod_frame + idx) % every != 0:
-		b["lod_acc"] = acc
-		return -1.0
-	b["lod_acc"] = 0.0
-	return minf(acc, 0.25)
+	var every := 1 if d2 < 3600.0 else (2 if d2 < 22500.0 else (4 if d2 < 160000.0 else 12))
+	b["lod_next"] = _lod_frame + every - (_lod_frame + idx) % every
+	var last: float = b.get("lod_t", _clock - delta)
+	b["lod_t"] = _clock
+	return minf(_clock - last, 0.25)
 
 ## Balisage et bouées de baignade : collision balayée avec la planche (BuoyHit).
 var _hit := BuoyHit.new()
