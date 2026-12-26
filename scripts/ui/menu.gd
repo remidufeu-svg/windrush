@@ -1981,9 +1981,10 @@ func _open_settings() -> void:
 
 ## Page.CUSTOM : personnalisation d'un seul objet, choisi dans l'atelier de CUSTOM (setup_panel.gd). RETOUR y revient.
 func _open_custom_space(tab: int, title: String) -> void:
-	_ensure_custom()
-	_custom_box.call("set_space", tab, title)
-	_show(Page.CUSTOM)
+	# la page se construit (1re ouverture) à couvert, dans la transition, et directement sur le bon objet
+	ScreenTransition.run(func() -> void:
+		_custom_box.call("set_space", tab, title)
+		_show_now(Page.CUSTOM), {"light": true})
 
 func _custom_back() -> void:
 	_open_home_setup()

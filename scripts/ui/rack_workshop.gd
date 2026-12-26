@@ -17,6 +17,7 @@ const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 const ShopModels := preload("res://scripts/ui/shop_models.gd")
 const WingRig := preload("res://scripts/player/wing_rig.gd")
+const SailDesign := preload("res://scripts/player/sail_design.gd")
 
 ## Onglet de CUSTOMISER par modèle (ids de CustomPage : 0 voile, 2 foil, 3 planche de vague, 6 à 8
 ## planches de slalom et freeride, voir CustomPage.DECK_TABS ; 4 wing, 12 planche de wingfoil).
@@ -57,6 +58,7 @@ var _cam: Camera3D
 var _stage: Node3D
 var _tiles: Array = []         # [{kind, model, name, spec, root, pivot, base, rig, tab, tag, btn}]
 var _rails: Array = []
+var _todo: Array = []          # [kind, model] : objets pas encore construits, un par image (la page s'ouvre tout de suite)
 var _t := 0.0
 var _layout_dirty := true
 var _shop_btn: Button
@@ -72,6 +74,7 @@ func build(s: float, sp: String) -> void:
 		c.queue_free()
 	_tiles.clear()
 	_rails.clear()
+	_todo.clear()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cont = SubViewportContainer.new()
 	_cont.stretch = true
@@ -141,8 +144,8 @@ func refresh() -> void:
 		t.tag.selected = sel
 		t.tag.spec = _spec(t.kind, t.model, sel)
 		t.tag.queue_redraw()
-		if t.kind == "sail" and sel and t.rig != null:
-			_configure_sail(t.rig, t.model, true)
+		if t.rig != null:
+			_configure_sail(t, sel)
 	for c in get_children():
 		if c is _Tag:
 			c.queue_redraw()
@@ -212,13 +215,62 @@ func _build_world() -> void:
 	_cam.current = true
 
 
-## Matériel possédé du sport : planches et ailerons d'une rangée, voiles et wishbones de l'autre.
-func _populate() -> void:
-	if sport == "wingfoil":
-		_add_owned("wboard")
-		_add_owned("wing")
+## Matériel possédé du sport, dans l'ordre de construction : [[sorte, modèle]]. Une sorte à la suite de l'autre.
+static func _owned(sp: String) -> Array:
+	var out: Array = []
+	if sp == "wingfoil":
+		return _owned_ids("wboard") + _owned_ids("wing")
+	if sp == "windfoil":
+		out.append(["board", "foil"])   # prêtée d'office dans ce sport : là même si elle n'est pas achetée
 	else:
-		_populate_sail()
+		for m in Shop.owned_models("board_model"):
+			if str(m) != "foil" and str(m) != "wingfoil":
+				out.append(["board", str(m)])
+	for m in Shop.owned_models("sail_model"):
+		out.append(["sail", str(m)])
+	for m in Shop.owned_models("boom_model"):
+		out.append(["boom", str(m)])
+	if sp != "windfoil":
+		out.append_array(_owned_ids("fin"))
+	return out
+
+
+## Objets possédés d'une sorte rangée par id (BY_ID).
+static func _owned_ids(kind: String) -> Array:
+	var out: Array = []
+	for it in Shop.items():
+		if str(it.get("kind", "")) == kind and Shop.owned(str(it.id)):
+			out.append([kind, str(it.id)])
+	return out
+
+
+## Ce dont dépendent les objets construits : tant que c'est pareil, l'atelier resservira tel quel. Les couleurs
+## n'y sont pas (elles suivent Custom en direct), sauf celles prises à la construction : planche de vague,
+## wishbones et wings.
+static func signature(sp: String) -> String:
+	var wb: Script = load("res://scripts/player/wave_board.gd")
+	var own := _owned(sp)
+	var looks: Array = []
+	for o in own:
+		if o[0] == "boom":
+			looks.append(SailDesign.boom(str(o[1])))
+	if sp == "wingfoil":
+		looks.append(WingRig.saved_palette())
+	return str([sp, own, looks, Gear.wave_strap_offsets(), wb.call("signature")])
+
+
+## Atelier déjà construit qu'on montre à nouveau : comme à la première ouverture, sans rien refaire.
+func reopen() -> void:
+	_pop.visible = false
+	_t = 0.0
+	for t in _tiles:
+		t["fitted"] = false
+	_layout_dirty = true
+	refresh()
+
+
+func _populate() -> void:
+	_todo = _owned(sport)
 	for r in 2:
 		var bar := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -233,32 +285,22 @@ func _populate() -> void:
 		_rails.append(bar)
 
 
-## Objets possédés d'une sorte rangée par id (BY_ID).
-func _add_owned(kind: String) -> void:
-	for it in Shop.items():
-		if str(it.get("kind", "")) == kind and Shop.owned(str(it.id)):
-			_add_tile(kind, str(it.id))
-
-
-func _populate_sail() -> void:
-	var boards: Array = []
-	if sport == "windfoil":
-		boards.append("foil")   # prêtée d'office dans ce sport : là même si elle n'est pas achetée
-	for m in Shop.owned_models("board_model"):
-		var mm := str(m)
-		if sport != "windfoil" and mm != "foil" and mm != "wingfoil":
-			boards.append(mm)
-	var sails: Array = []
-	for m in Shop.owned_models("sail_model"):
-		sails.append(str(m))
-	for m in boards:
-		_add_tile("board", str(m))
-	for m in sails:
-		_add_tile("sail", str(m))
-	for m in Shop.owned_models("boom_model"):
-		_add_tile("boom", str(m))
-	if sport != "windfoil":
-		_add_owned("fin")
+## Construit l'objet suivant ; une sorte d'objets apparaît d'un coup, quand son dernier objet est prêt (même échelle pour tous).
+func _build_next() -> void:
+	var it: Array = _todo.pop_front()
+	var kind := str(it[0])
+	_add_tile(kind, str(it[1]))
+	move_child(_pop, -1)
+	var last: bool = _todo.is_empty() or _todo[0][0] != kind
+	for t in _kind_tiles(kind):
+		(t.root as Node3D).visible = last
+		(t.tag as Control).visible = last
+		if t.btn != null:
+			(t.btn as Control).modulate.a = 1.0 if last else 0.0
+	if last:
+		_apply_buttons()
+		refresh()
+		_layout_dirty = true
 
 
 func _item_name(kind: String, model: String) -> String:
@@ -346,9 +388,9 @@ func _add_tile(kind: String, model: String) -> void:
 		var rig := SailRig.new()
 		pivot.add_child(rig)
 		rig.rotation_degrees = Vector3(0, -90, 0)
-		_configure_sail(rig, model, false)
-		rig.set_state(1.0, 0.25, 0.6, 0.3, 0.0, 0.0)
 		t["rig"] = rig
+		_configure_sail(t, model == str(UITheme.sget("sail_model", "slalom")))
+		rig.set_state(1.0, 0.25, 0.6, 0.3, 0.0, 0.0)
 		t["body"] = rig
 		tab = SAIL_TAB
 	t["tab"] = tab
@@ -372,8 +414,13 @@ func _add_tile(kind: String, model: String) -> void:
 	t["fitted"] = false
 
 
-func _configure_sail(rig: SailRig, model: String, sel: bool) -> void:
-	rig.configure(_sail_area(model, sel), float(UITheme.sget("outhaul", 0.5)), model, float(UITheme.sget("boom_h", 0.5)))
+## Taille et réglages d'une voile, seulement s'ils ont changé.
+func _configure_sail(t: Dictionary, sel: bool) -> void:
+	var cfg := [_sail_area(t.model, sel), float(UITheme.sget("outhaul", 0.5)), float(UITheme.sget("boom_h", 0.5))]
+	if t.get("cfg") == cfg:
+		return
+	t["cfg"] = cfg
+	(t.rig as SailRig).configure(cfg[0], cfg[1], t.model, cfg[2])
 
 
 ## Boîte englobante d'un objet 3D, dans le repère de son parent (maillages visibles).
@@ -544,6 +591,9 @@ func _place_tag(t: Dictionary) -> void:
 func _process(dt: float) -> void:
 	if not is_visible_in_tree() or _cam == null:
 		return
+	if not _todo.is_empty():
+		_build_next()
+		_t = 0.0
 	_t += dt
 	if _layout_dirty or _cont.size != _last_size:
 		_last_size = _cont.size

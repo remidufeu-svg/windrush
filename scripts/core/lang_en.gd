@@ -53,6 +53,7 @@ const D := {
 	"Gilet d'impact : réduit d'un quart la perte de FINS après une catapulte, et flotte.": "Impact vest: cuts the FINS lost after a catapult by a quarter, and floats.",
 	"Casquette trucker collector, écusson brodé WINDRUSH lovers. Purement pour le style.": "Collector trucker cap with an embroidered WINDRUSH lovers patch. Purely for style.",
 	"Lunettes de soleil PAOLO : monture acétate, verres miroir. Cinq montures, cinq verres.": "PAOLO sunglasses: acetate frame, mirrored lenses. Five frames, five lenses.",
+	"Ton matériel, à personnaliser": "Your gear, ready to customize",
 	"Debug": "Debug",
 	# passe du 19 déc. (Ciné Studio v2, SURF SHOP, succès, descriptions)
 	"Joueurs": "Players",

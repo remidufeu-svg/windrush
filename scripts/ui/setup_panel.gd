@@ -37,6 +37,7 @@ var _page: GearPage           # TON MATÉRIEL, null dans CUSTOM
 var _workshop: Control        # atelier de CUSTOM, sinon null
 var _rack_sport := "windsurf" # onglet ouvert dans CUSTOM, gardé en revenant de la personnalisation d'un objet
 var _fins: Control
+var _rack_key := ""           # ce que montre l'atelier construit (RackWorkshop.signature et taille d'écran)
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -93,9 +94,17 @@ func set_sport(sp: String) -> void:
 		_sport = sp
 		_built_h = -1.0
 
-## Ouvre l'écran. La page est refaite à chaque fois : achats et couleurs ont pu changer entre-temps.
+## Ouvre l'écran. TON MATÉRIEL est refait à chaque fois : achats et couleurs ont pu changer entre-temps.
+## CUSTOM est resservi tel quel si le matériel possédé est le même (ses objets suivent les couleurs en direct).
 func open() -> void:
-	_build()
+	if _workshop != null and _rack and _rack_key == _rack_state():
+		_built_h = size.y
+		ShopData.fix_selection()
+		_fins.call("refresh")
+		_workshop.call("set_shop_visible", _show_shop)
+		_workshop.call("reopen")
+	else:
+		_build()
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -110,7 +119,8 @@ func _on_visibility() -> void:
 	if not is_inside_tree():
 		return
 	if not visible:
-		_clear()
+		if _workshop == null:   # CUSTOM reste prêt pour la prochaine ouverture
+			_clear()
 	elif _built_h < 0.0:
 		_build()
 	get_viewport().disable_3d = visible and _page != null
@@ -125,6 +135,7 @@ func _clear() -> void:
 	_page = null
 	_workshop = null
 	_fins = null
+	_rack_key = ""
 	_built_h = -1.0
 
 func _p(v: float) -> float:
@@ -157,7 +168,11 @@ func _build() -> void:
 	if visible:
 		get_viewport().disable_3d = _page != null
 
+func _rack_state() -> String:
+	return "%s|%s|%s" % [RackWorkshop.signature(_rack_sport), size, UITheme.ui_scale(self)]
+
 func _build_rack() -> void:
+	_rack_key = _rack_state()
 	if not GameMenu.ALL_BLUE:
 		add_child(GameMenu.make_blur())
 	ShopData.fix_selection()   # un modèle non possédé repasse sur un modèle possédé
