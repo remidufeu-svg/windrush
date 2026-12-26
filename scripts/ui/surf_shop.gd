@@ -1,6 +1,6 @@
 extends Control
 ## SURF SHOP : page boutique plein écran (maquette de remi, 18 déc.). Une page à part de CUSTOM.
-## SÉLECTION (4 cartes jamais verrouillées), onglets de catégories, grille de cartes qui défile.
+## Onglets par type de support, SÉLECTION (jusqu'à 3 cartes en gros plan, jamais verrouillées), grille de cartes qui défile.
 ## Chaque carte : objet détouré qui peut dépasser en haut, stats à gauche, nom et prix sur un dégradé
 ## (pas de plaque). ÉQUIPER pour ce qu'on possède, ACHETER en deux clics (CONFIRMER), cadenas + NIV. X
 ## quand le niveau manque, message quand les FINS manquent. Niveau et FINS : bloc de l'accueil.
@@ -31,9 +31,15 @@ const IMAGES := {
 		"boom_alu": "boom_alu", "boom_carbon": "boom_carbon", "boom_pro": "boom_pro",
 		"fin_babou": "fin_babou", "fin_brise": "fin_brise", "fin_large": "fin_large",
 }
-## Onglets de catégories : clé, texte. Les catégories sans objet affichent BIENTÔT.
-const TABS := [["all", "Tout"], ["board", "Planches"], ["fin", "Ailerons"], ["sail", "Voiles"], ["boom", "Wishbones"], ["foil", "Foils"], ["wing", "Wings"],
-	["acc", "Accessoires"], ["sticker", "Stickers"]]
+## TOUT, puis une catégorie par type de support (remi 26 déc.). Les accessoires servent à tous : à la fin de chaque onglet.
+const SPORTS := ["WINDSURF", "WINDFOIL", "WINGFOIL"]
+const TAB_ALL := "TOUT"
+const TABS := [TAB_ALL, "WINDSURF", "WINDFOIL", "WINGFOIL"]
+const ALL_SPORTS := "TOUS SPORTS"
+## Ordre des articles dans un onglet.
+const ORDER := ["board", "sail", "wing", "foil", "fin", "boom", "acc", "sticker"]
+## Gros plans de la SÉLECTION, un angle différent par objet : tools/shop_closeups.gd.
+const CLOSE_DIR := "res://assets/ui/shop/gros/"
 
 # Mise en page en pixels de conception (1920 x 1080), mise à l'échelle au dessin.
 const DW := 1920.0
@@ -44,23 +50,24 @@ const COL_MAX := 520.0
 ## Marge autour : tout le contenu est réduit de ce facteur et centré (remi 18 déc. : "aucune marge").
 const K := 0.88
 const VIS := DH / K              # hauteur visible en pixels de conception
-const HEAD_H := 190.0
-## Flèche RETOUR à gauche du titre (remi 21 déc.)
-const BACK_Y := 82.0
-const FEAT_TOP := 225.0
+const HEAD_H := 115.0
+const TAB_TOP := 150.0
+const FEAT_TOP := 232.0
 const FEAT_ART := 330.0
 const FEAT_PLATE := 76.0
 ## SÉLECTION : une grande carte (2 colonnes de la grille) + 2 cartes normales, sur la même rangée de 4 colonnes
-const TAB_GAP := 69.0
-const TAB_H := 42.0
-const CAT_GAP := 36.0
+const TAB_H := 46.0
+const CAT_GAP := 68.0
 const CAT_ART := 214.0
 const CAT_PLATE := 68.0
 const CAT_ROW_GAP := 84.0
 
+const TAB_ICON := 28.0
+
 var _s := 1.0
 var _sc := 1.0
 var _off := Vector2.ZERO
+var _title: Label
 var _x0 := 100.0               # bord gauche du contenu (pixels de conception)
 var _x1 := 1820.0              # bord droit
 var _cw := 400.0               # largeur d'une colonne
@@ -68,7 +75,7 @@ var _yo := 0.0                 # défilement appliqué au dessin du contenu (pix
 var _scroll := 0.0
 var _scroll_t := 0.0
 var _max_scroll := 0.0
-var _cat := "all"
+var _cat := TAB_ALL
 var _cards: Array = []          # {id, r (Rect2 de conception, contenu), kind}
 var _tabs: Array = []           # {key, label, r}
 var _focus := 0
@@ -76,7 +83,6 @@ var _hover := -1
 var _armed := ""
 var _msg := ""
 var _msg_t := 0.0
-var _empty_cat := false
 var _tex: Dictionary = {}
 var _fins: Control
 var _pop: Control
@@ -105,6 +111,10 @@ func build(s: float) -> void:
 	_back.focus_mode = Control.FOCUS_NONE   # clavier et manette : la page gère son propre focus, Échap pour sortir
 	_back.pressed.connect(func() -> void: back.emit())
 	add_child(_back)
+	_title = Label.new()
+	_title.text = "SURF SHOP"
+	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_title)
 	_pop = ShopPopup.new()
 	_pop.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_pop.visible = false
@@ -134,7 +144,7 @@ func _on_changed() -> void:
 
 ## Appelé à chaque ouverture de la page.
 func refresh() -> void:
-	_cat = "all"             # on rouvre toujours sur TOUT
+	_cat = TAB_ALL             # on rouvre toujours sur TOUT
 	_scroll = 0.0
 	_scroll_t = 0.0
 	_armed = ""
@@ -155,14 +165,14 @@ func refresh() -> void:
 
 # --- Données -------------------------------------------------------------------
 
-## Les 4 objets de la SÉLECTION : jamais verrouillés par le niveau, de préférence pas encore possédés,
-## tournent chaque jour.
+## Les objets de la SÉLECTION du support affiché : jamais verrouillés par le niveau, de préférence pas encore
+## possédés, tournent chaque jour. Du matériel phare seulement (il a un gros plan).
 func _featured() -> Array:
 	var open: Array = []
 	var mine: Array = []
 	for it in Shop.ITEMS:
 		var id := str(it.id)
-		if not Shop.level_ok(id):
+		if not Shop.level_ok(id) or (_cat != TAB_ALL and _sport_tag(id) != _cat) or not str(it.cat) in ["board", "sail", "foil", "wing"]:
 			continue
 		if Shop.owned(id):
 			mine.append(id)
@@ -172,7 +182,6 @@ func _featured() -> Array:
 	if not open.is_empty():
 		var r := day % open.size()
 		open = open.slice(r) + open.slice(0, r)
-	open = _flagship_first(open)
 	var out: Array = []
 	for id in open:
 		if out.size() < 3:
@@ -180,27 +189,7 @@ func _featured() -> Array:
 	for id in mine:
 		if out.size() < 3:
 			out.append(id)
-	# remi 22 déc. : jamais un accessoire (lunettes...) en première carte : le matériel phare d'abord
-	var big: Array = []
-	var small: Array = []
-	for id in out:
-		if str(Shop.item(id).cat) in ["acc", "sticker", "boom", "fin"]:
-			small.append(id)
-		else:
-			big.append(id)
-	return big + small
-
-
-## Matériel phare (planche, voile, foil, wing) avant les wishbones, ailerons, accessoires et stickers, ordre du jour conservé.
-func _flagship_first(ids: Array) -> Array:
-	var big: Array = []
-	var small: Array = []
-	for id in ids:
-		if str(Shop.item(id).cat) in ["acc", "sticker", "boom", "fin"]:
-			small.append(id)
-		else:
-			big.append(id)
-	return big + small
+	return out
 
 
 ## Échelle, décalage et colonnes selon la taille de la page. Rend vrai si les colonnes ont bougé.
@@ -227,39 +216,34 @@ func _layout() -> void:
 	_metrics()
 	_cards.clear()
 	_tabs.clear()
-	# TOUT : sélection puis tous les articles restants. Une catégorie = simple filtre : on ne montre que
-	# ses articles (la sélection disparaît, pour ne jamais afficher deux fois le même article).
-	var feat: Array = _featured() if _cat == "all" else []
-	var y := FEAT_TOP
+	# onglet, sélection du support, puis ses autres articles (jamais deux fois le même)
+	var feat: Array = _featured()
+	var cy := FEAT_TOP
+	var n_w := {0: [], 1: [4], 2: [2, 2], 3: [2, 1, 1]}[feat.size()] as Array   # largeur de chaque carte en colonnes
+	var c0 := 0
 	for i in feat.size():
-		var r := Rect2(_col_x(0 if i == 0 else i + 1), FEAT_TOP, _cw * 2.0 + COL_GAP if i == 0 else _cw, FEAT_ART + FEAT_PLATE)
-		_cards.append({"id": feat[i], "r": r, "kind": "feat", "first": i == 0})
+		var n := int(n_w[i])
+		var r := Rect2(_col_x(c0), FEAT_TOP, _cw * float(n) + COL_GAP * float(n - 1), FEAT_ART + FEAT_PLATE)
+		_cards.append({"id": feat[i], "r": r, "kind": "feat", "first": i == 0, "wide": n > 1})
+		c0 += n
 	if not feat.is_empty():
-		y = FEAT_TOP + FEAT_ART + FEAT_PLATE + TAB_GAP
+		cy = FEAT_TOP + FEAT_ART + FEAT_PLATE + CAT_GAP
 	# onglets
 	var f := UITheme.font_num()
 	var x := _x0
 	for t in TABS:
-		var label := tr(str(t[1])).to_upper()
-		var w := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x + 68.0
-		_tabs.append({"key": str(t[0]), "label": label, "r": Rect2(x, y, w, TAB_H)})
+		var label := tr(str(t)).to_upper()
+		var w := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x + 72.0 + (0.0 if str(t) == TAB_ALL else TAB_ICON + 6.0)
+		_tabs.append({"key": str(t), "label": label, "r": Rect2(x, TAB_TOP, w, TAB_H)})
 		x += w + 12.0
-	var cy := y + TAB_H + CAT_GAP + 32.0
 	var ids: Array = []
-	for t in TABS:
-		var key := str(t[0])
-		if key == "all" or (_cat != "all" and key != _cat):
-			continue
-		for it in Shop.items(key):
-			var iid := str(it.id)
-			if not feat.has(iid) and not ids.has(iid):
-				ids.append(iid)
-	var order: Array = []
-	for t in TABS:
-		order.append(str(t[0]))
+	for it in Shop.ITEMS:
+		var iid := str(it.id)
+		if (_cat == TAB_ALL or _sport_tag(iid) in [_cat, ALL_SPORTS]) and not feat.has(iid):
+			ids.append(iid)
 	ids.sort_custom(func(a: String, b: String) -> bool:
-		var ca := order.find(str(Shop.item(a).cat))
-		var cb := order.find(str(Shop.item(b).cat))
+		var ca := ORDER.find(str(Shop.item(a).cat))
+		var cb := ORDER.find(str(Shop.item(b).cat))
 		if ca != cb:
 			return ca < cb
 		var fa := str(Shop.item(a).family)
@@ -271,7 +255,6 @@ func _layout() -> void:
 		if ra != rb:
 			return ra < rb
 		return int(Shop.item(a).level) < int(Shop.item(b).level))
-	_empty_cat = ids.is_empty() and feat.is_empty()
 	var rows := 0
 	for i in ids.size():
 		var col := i % 4
@@ -291,15 +274,14 @@ func _sport_tag(id: String) -> String:
 	if id.begins_with("foil_") or id == "board_foil" or id == "sail_foil":
 		return "WINDFOIL"
 	if id.begins_with("acc_"):
-		return "TOUS SPORTS"
+		return ALL_SPORTS
 	return "WINDSURF"
 
 
 ## Pictos de sport d'une carte (dessins de remi) : un seul, ou les trois pour les accessoires.
-func _sport_icons(id: String) -> Array:
-	var t := _sport_tag(id)
+func _sport_icons(t: String) -> Array:
 	var out: Array = []
-	for n in (["WINDSURF", "WINDFOIL", "WINGFOIL"] if t == "TOUS SPORTS" else [t]):
+	for n in ([] if t == TAB_ALL else (SPORTS if t == ALL_SPORTS else [t])):
 		var path: String = "res://assets/ui/sports/" + str(n).to_lower() + ".png"
 		if not _tex.has(path):
 			_tex[path] = load(path) as Texture2D if ResourceLoader.exists(path) else null
@@ -528,6 +510,33 @@ func _tex_of(id: String, locked: bool) -> Texture2D:
 	return t
 
 
+func _closeup(id: String) -> Texture2D:
+	var path := CLOSE_DIR + id + ".webp"
+	if not _tex.has(path):
+		_tex[path] = load(path) as Texture2D if ResourceLoader.exists(path) else null
+	return _tex[path]
+
+
+## Gros plan découpé à la forme de la carte : rien ne dépasse. Carte étroite : la partie droite de l'image, où est le sujet.
+func _draw_closeup(t: Texture2D, pr: Rect2, k: float, wide: bool, tint: Color) -> void:
+	var pts := ShopStyle.para(pr, k)
+	var ta := float(t.get_width()) / float(t.get_height())
+	var ca := pr.size.x / pr.size.y
+	var su := minf(1.0, ca / ta)
+	var sv := minf(1.0, ta / ca)
+	var u0 := (1.0 - su) * (1.0 if wide else 0.86)
+	var uvs := PackedVector2Array()
+	for p in pts:
+		var q := (p - pr.position) / pr.size
+		uvs.append(Vector2(u0 + q.x * su, (1.0 - sv) * 0.5 + q.y * sv))
+	draw_polygon(pts, PackedColorArray([Color.WHITE]), uvs, t)
+	# voile du côté gauche, dans la couleur de la carte : support, description et notes restent lisibles
+	var a := Color(tint.darkened(0.45), 0.86 if wide else 0.72)
+	var b := Color(a, 0.0)
+	var m := 0.56 if wide else 0.6
+	draw_polygon(PackedVector2Array([pts[0], pts[0].lerp(pts[1], m), pts[3].lerp(pts[2], m), pts[3]]), PackedColorArray([a, b, b, a]))
+
+
 ## Fond de la page (remi 22 déc. : illustration shop.png, planches vues de dessus) : assets/ui/shop_bg.*,
 ## plein cadre en "cover", assombri et bleuté pour que les cartes restent lisibles. Sans l'image : rien.
 const SHOP_BG_BASE := "res://assets/ui/shop_bg"
@@ -578,15 +587,13 @@ func _draw() -> void:
 		_draw_card(i)
 	for i in _tabs.size():
 		_draw_tab(i)
-	if _empty_cat:
-		_txt(UITheme.font_num(), Vector2(_x0, _tabs[0].r.end.y + CAT_GAP + 120.0), "BIENTÔT", 56.0, Color(1, 1, 1, 0.35))
 	# en-tête fixe : fondu sombre sous le titre, le contenu passe dessous
 	_yo = 0.0
 	# voile bleu foncé derrière le titre et le bloc FINS : opaque jusqu'au bas du titre, puis fondu très progressif
 	# (courbe douce, 28 bandes) vers la scène floutée ; le contenu qui défile passe dessous
 	var vc := Color(0.03, 0.07, 0.17)
-	var hy0 := 96.0 * _sc + _off.y
-	var hy1 := (HEAD_H + 190.0) * _sc + _off.y
+	var hy0 := 64.0 * _sc + _off.y
+	var hy1 := (HEAD_H + 160.0) * _sc + _off.y
 	draw_rect(Rect2(0, 0, size.x, hy0), Color(vc.r, vc.g, vc.b, 0.92))
 	var nst := 28
 	for i in nst:
@@ -600,13 +607,10 @@ func _draw() -> void:
 		var cb := Color(vc.r, vc.g, vc.b, ab)
 		draw_polygon(PackedVector2Array([Vector2(0, ya), Vector2(size.x, ya), Vector2(size.x, yb), Vector2(0, yb)]),
 			PackedColorArray([ca, ca, cb, cb]))
-	var tx := _x0 + (BackArrow.TITLE_X - BackArrow.MARGIN) / K
-	UITheme.text(self, UITheme.font_title(1), _pt(Vector2(tx, 108.0)), "SURF SHOP", int(84.0 * _sc), Color.WHITE)
-	ShopStyle.draw_slant(self, _pr(Rect2(tx + 4.0, 124.0, 150.0, 8.0)), Color.WHITE)
 	# barre de défilement
 	if _max_scroll > 1.0:
-		var tr_y := 230.0
-		var tr_h := 700.0
+		var tr_y := FEAT_TOP + 5.0
+		var tr_h := 775.0
 		var th := maxf(60.0, tr_h * VIS / (VIS + _max_scroll))
 		var ty := tr_y + (tr_h - th) * (_scroll / _max_scroll)
 		var x := _x1 + 26.0
@@ -631,7 +635,16 @@ func _draw_tab(i: int) -> void:
 	else:
 		DarkCard.paint(self, ShopStyle.para(r, r.size.y * ShopStyle.SKEW), 0.0, 1.5)   # fond photo : plus dense
 	var col := Color(0.04, 0.07, 0.12) if on else Color.WHITE
-	UITheme.text_mid(self, UITheme.font_num(), r.get_center(), str(t.label), maxi(int(23.0 * _sc), 6), col, 0)
+	_sport_label(str(t.key), (t.r as Rect2).position + Vector2(36.0, TAB_H * 0.5), 25.0, TAB_ICON, col)
+
+
+## Type de support : petit picto (sans ombre, remi 26 déc.) à gauche de son nom. p = milieu gauche.
+func _sport_label(tag: String, p: Vector2, px: float, ico: float, col: Color) -> void:
+	var x := p.x
+	for t: Texture2D in _sport_icons(tag):
+		draw_texture_rect(t, _pr(Rect2(x, p.y - ico * 0.5, ico, ico)), false, col)
+		x += ico + 6.0
+	_txt(UITheme.font_num(), Vector2(x + 2.0, p.y), tr(tag).to_upper(), px, col)
 
 
 func _draw_card(i: int) -> void:
@@ -653,34 +666,20 @@ func _draw_card(i: int) -> void:
 		c2 = Color(0.03, 0.06, 0.11)
 	var pr := _pr(r)
 	ShopStyle.draw_card(self, pr, k * _sc, c1, c2, 0.0, false)
-	# SÉLECTION : mise en scène dans la carte (bandes de lumière penchées derrière l'objet, famille et description)
-	if feat:
-		var bx := r.position.x + r.size.x * (0.72 if bool(c.first) else 0.66)
-		var wide := bool(c.first)
-		for bnd in ([[-170.0, 150.0, 0.07], [-20.0, 60.0, 0.05]] if wide else [[-120.0, 110.0, 0.07]]):
-			var x0: float = bx + float(bnd[0])
-			var x1: float = x0 + float(bnd[1])
-			var ty := r.position.y + 28.0
-			var by2 := r.position.y + art + 20.0
-			var sh := 70.0
-			draw_colored_polygon(PackedVector2Array([_pt(Vector2(x0 + sh, ty)), _pt(Vector2(x1 + sh, ty)), _pt(Vector2(x1 - sh, by2)), _pt(Vector2(x0 - sh, by2))]),
-				Color(1, 1, 1, float(bnd[2]) * (0.5 if locked else 1.0)))
-		var ff := UITheme.font_num()
-		var fam := tr(str(it.family)).to_upper()
-		var fw := ff.get_string_size(fam, HORIZONTAL_ALIGNMENT_LEFT, -1, int(20.0 * _sc)).x / _sc + 34.0
-		var fr := Rect2(r.position.x + 34.0 + k, r.position.y + 18.0 + (46.0 if (not Shop.owned(id) and wide) else 0.0), fw, 32.0)
-		ShopStyle.draw_slant(self, _pr(fr), Color(1, 1, 1, 0.16))
-		UITheme.text_mid(self, ff, _pr(fr).get_center(), fam, maxi(int(20.0 * _sc), 6), Color.WHITE, 0)
-		if wide:
-			var df := UITheme.font_num()
-			var dtxt := tr(str(it.desc))
-			var lines := df.get_multiline_string_size(dtxt, HORIZONTAL_ALIGNMENT_LEFT, 330.0, 21, -1).y
-			df.draw_multiline_string(get_canvas_item(), _pt(Vector2(r.position.x + 36.0, r.position.y + 96.0 + (46.0 if not Shop.owned(id) else 0.0))),
-				dtxt, HORIZONTAL_ALIGNMENT_LEFT, 330.0 * _sc, maxi(int(21.0 * _sc), 6), -1, Color(1, 1, 1, 0.78))
+	var wide := feat and bool(c.wide)
+	var gros: Texture2D = _closeup(id) if feat else null
+	if gros != null:
+		_draw_closeup(gros, pr, k * _sc, wide, c1)
+	if wide:
+		var df := UITheme.font_num()
+		df.draw_multiline_string(get_canvas_item(), _pt(Vector2(r.position.x + 36.0, r.position.y + 94.0)),
+			tr(str(it.desc)), HORIZONTAL_ALIGNMENT_LEFT, 330.0 * _sc, maxi(int(21.0 * _sc), 6), -1, Color(1, 1, 1, 0.86))
 	# objet détouré : peut dépasser en haut, le bas est coupé sous le dégradé du nom
 	var is_sail := id.begins_with("sail")
 	var tex := _tex_of(id, locked)
-	if tex != null and _flat(id):
+	if gros != null:
+		pass
+	elif tex != null and _flat(id):
 		# ailes de foil, wings, casque, gilet : rendu large, entier dans la carte, légèrement penché
 		var ftw := float(tex.get_width())
 		var fth := float(tex.get_height())
@@ -690,6 +689,8 @@ func _draw_card(i: int) -> void:
 		var fcx := r.position.x + r.size.x * ((0.72 if bool(c.first) else 0.58) if feat else 0.56)
 		var fcy := r.position.y + (r.size.y * 0.46 if feat else art * 0.5 + 4.0)
 		var frot := -6.0
+		if id.begins_with("acc_"):   # à droite du nom du support
+			fcx = r.position.x + r.size.x * 0.665
 		if id.begins_with("boom_"):   # long : penché vers le bas à droite, sous le picto du sport
 			fs *= 0.9
 			fcx = r.position.x + r.size.x * (0.7 if (feat and bool(c.first)) else 0.5)
@@ -727,22 +728,8 @@ func _draw_card(i: int) -> void:
 		var ac := Vector2(r.position.x + r.size.x * (0.72 if (feat and bool(c.first)) else 0.68), r.position.y + (r.size.y * 0.46 if feat else art * 0.5 + 6.0))
 		ShopArt.draw(self, it, ac, ah, Transform2D(0.0, Vector2(_sc, _sc), 0.0, _off + Vector2(0.0, -_yo * _sc)), locked)
 	ShopStyle.draw_card_fade(self, pr, k * _sc, 0.42 if feat else 0.34)
-	# pictos du sport : carré opaque en haut à droite de la carte (lisible par-dessus l'objet)
-	var icos := _sport_icons(id)
-	if not icos.is_empty():
-		# accessoires de la grille : colonne de petits pictos, pour ne pas cacher l'objet
-		var col := icos.size() > 1 and not feat
-		var qs := 78.0 if feat else (50.0 if col else 66.0)
-		var stp := Vector2(0.0, qs) if col else Vector2(qs, 0.0)
-		var qsz := Vector2(qs, qs) + stp * float(icos.size() - 1)
-		var qr := Rect2(Vector2(r.end.x - 18.0 - qsz.x, r.position.y + 16.0), qsz)
-		# remi 22 déc. : pas de fond noir derrière les pictos, une ombre portée légère à la place
-		for n in icos.size():
-			var ip := qs * 0.07
-			draw_texture_rect(icos[n], _pr(Rect2(qr.position + stp * float(n) + Vector2(ip, ip) + Vector2(2.5, 3.0), Vector2(qs - ip * 2.0, qs - ip * 2.0))), false,
-				Color(0.0, 0.02, 0.06, 0.55))
-			draw_texture_rect(icos[n], _pr(Rect2(qr.position + stp * float(n) + Vector2(ip, ip), Vector2(qs - ip * 2.0, qs - ip * 2.0))), false,
-				ShopStyle.TEXT_LOCKED if locked else Color.WHITE)
+	_sport_label(_sport_tag(id), r.position + (Vector2(48.0, 38.0) if feat else Vector2(34.0, 26.0)), 23.0 if feat else 19.0,
+		30.0 if feat else 24.0, ShopStyle.TEXT_LOCKED if locked else Color.WHITE)
 	# stats à gauche
 	var stats: Array = it.stats
 	var labels := ["VIT", "PLAN", "VIR", "SAUT"]
@@ -763,7 +750,7 @@ func _draw_card(i: int) -> void:
 		var tf := UITheme.font_num()
 		var label := tr("NOUVEAU")
 		var w := tf.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, int(22.0 * _sc)).x / _sc + 34.0
-		var tr_ := Rect2(r.position.x + 30.0 + k, r.position.y + 16.0, w, 34.0)
+		var tr_ := Rect2(r.end.x - 26.0 - w, r.position.y + 20.0, w, 34.0)
 		ShopStyle.draw_slant(self, _pr(tr_), Color.WHITE)
 		UITheme.text_mid(self, tf, _pr(tr_).get_center(), label, int(22.0 * _sc), Color(0.04, 0.07, 0.12), 0)
 	# nom et prix sur le dégradé
@@ -799,20 +786,23 @@ func _draw_card(i: int) -> void:
 		ShopStyle.draw_outline(self, pr, k * _sc, Color(1, 1, 1, 0.9), 2.0)
 
 
-## Bloc FINS et niveau : calé sur le bord droit du contenu et sur la ligne du titre.
+## Flèche et titre : même taille et même place que sur les autres pages.
 func _place_back() -> void:
 	var s := _sc / K
-	if not is_equal_approx(_back.sc, s):
+	if not is_equal_approx(_back.sc, s) or _title.offset_left <= 0.0:
 		_back.sc = s
+		BackArrow.place_title(_title, s)
 	_back.size = BackArrow.BOX * s
-	_back.position = Vector2(BackArrow.MARGIN * s, _off.y + BACK_Y * _sc - _back.size.y * 0.5)
+	_back.position = BackArrow.POS * s
 
 
+## Bloc FINS et niveau : même place que sur les autres pages, calé sur le bord droit du contenu.
 func _place_fins() -> void:
 	if _fins == null:
 		return
-	_fins.set("sc", _sc)
+	var s := _sc / K
+	_fins.set("sc", s)
 	_fins.offset_right = -(size.x - (_off.x + _x1 * _sc))
-	_fins.offset_left = _fins.offset_right - 640.0 * _sc
-	_fins.offset_top = _off.y + 50.0 * _sc
-	_fins.offset_bottom = _fins.offset_top + 70.0 * _sc
+	_fins.offset_left = _fins.offset_right - 640.0 * s
+	_fins.offset_top = 44.0 * s
+	_fins.offset_bottom = _fins.offset_top + 70.0 * s

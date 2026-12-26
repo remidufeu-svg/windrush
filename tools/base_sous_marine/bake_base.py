@@ -24,9 +24,10 @@ TRAVEE = 20.0            # d'axe en axe des murs
 MUR = 1.5                # demi-épaisseur
 QUAI = 1.4               # largeur du quai le long de chaque mur
 QUAI_Y = 1.3
-DEMI_L = 40.0            # demi-longueur (z)
+DEMI_L = 52.0            # demi-longueur (z)
 PLAFOND = 12.0
-TOIT = 16.6
+TOIT = 17.2
+ETAGE = 18.4             # dessus du second étage du toit
 FOND = -12.0
 PUITS = (10.0, 6.0, 4.2)  # trou de bombe dans le toit : x, z, rayon
 MURS = [TRAVEE * (i - ALVEOLES / 2) for i in range(ALVEOLES + 1)]
@@ -34,44 +35,47 @@ MURS = [TRAVEE * (i - ALVEOLES / 2) for i in range(ALVEOLES + 1)]
 
 def volume():
     lx = MURS[-1] + MUR
-    m = bk.Volume((-lx - 2.5, -3.0, -DEMI_L - 3.0), (lx + 2.5, 21.5, DEMI_L + 3.0), 71)
+    m = bk.Volume((-lx - 2.5, -3.0, -DEMI_L - 4.0), (lx + 2.5, 35.0, DEMI_L + 4.0), 71)
     for x in MURS:
         m.plus(m.boite((x - MUR, -9, -DEMI_L), (x + MUR, PLAFOND + 1, DEMI_L)))
         g = 0 if x == MURS[0] else QUAI
         d = 0 if x == MURS[-1] else QUAI
         m.plus(m.boite((x - MUR - g, -9, -DEMI_L + 1.0), (x + MUR + d, QUAI_Y, DEMI_L - 1.0)))
-        # contreforts des façades
+        # contreforts des façades, en deux ressauts, jusque sous la corniche
         for s in (-1, 1):
-            m.plus(m.boite((x - MUR - 0.4, -9, min(s * 38.6, s * 41.0)), (x + MUR + 0.4, PLAFOND + 2.5, max(s * 38.6, s * 41.0))))
+            for large, avance, y in ((0.9, 2.6, 6.5), (0.5, 1.7, TOIT - 1.5)):
+                a, b = sorted((s * (DEMI_L - 1.4), s * (DEMI_L + avance)))
+                m.plus(m.boite((x - MUR - large, -9, a), (x + MUR + large, y, b)))
     m.plus(m.boite((-lx, PLAFOND, -DEMI_L), (lx, TOIT, DEMI_L)))
-    m.plus(m.boite((-lx - 0.8, 14.4, -DEMI_L - 1.4), (lx + 0.8, 15.8, DEMI_L + 1.4)))
+    # linteau puis corniche en surplomb, second étage de dalle en retrait
+    m.plus(m.boite((-lx - 0.6, PLAFOND + 1.2, -DEMI_L - 0.9), (lx + 0.6, PLAFOND + 2.4, DEMI_L + 0.9)))
+    m.plus(m.boite((-lx - 1.6, TOIT - 1.9, -DEMI_L - 2.0), (lx + 1.6, TOIT, DEMI_L + 2.0)))
+    m.plus(m.boite((-36, TOIT - 0.3, -38), (36, ETAGE, 38)))
     # poutres de plafond
-    for z in np.arange(-34, 35, 8.5):
+    for z in np.arange(-46, 47, 9.2):
         m.plus(m.boite((-lx, PLAFOND - 0.55, z - 0.6), (lx, PLAFOND + 0.5, z + 0.6)))
-    # dalles pare-bombes : longrines puis poutres espacées
-    for x in np.arange(-36, 37, 12.0):
-        m.plus(m.boite((x - 0.7, TOIT - 0.3, -30), (x + 0.7, 17.7, 24)))
-    for z in np.arange(-29.4, 24, 2.6):
-        m.plus(m.boite((-38, 17.5, z - 0.75), (38, 18.8, z + 0.75)))
-    # poste de tir sur le toit
-    m.plus(m.boite((-34, TOIT - 0.3, 28), (-24, 20.0, 37)))
-    m.moins(m.boite((-32.8, 17.2, 29.2), (-25.2, 19.0, 35.8)), m.boite((-35, 18.0, 30.5), (-23, 18.7, 34.5)))
+    # dalle pare-bombes : poutres espacées
+    for z in np.arange(-36.4, 32, 2.9):
+        m.plus(m.boite((-34, ETAGE - 0.3, z - 0.8), (34, ETAGE + 0.8, z + 0.8)))
+    # poste de tir bas, à un angle
+    m.plus(m.boite((-35, TOIT - 0.3, -47), (-26, 20.0, -39)))
+    m.moins(m.boite((-34, 18.0, -46), (-27, 19.2, -40)), m.boite((-36, 18.4, -45.5), (-25, 19.0, -40.5)), m.boite((-33.5, 18.4, -48), (-27.5, 19.0, -43)))
     # portes et saignées des vannes, dans les murs, des deux côtés
     for x in MURS[1:-1]:
         for z in (-22.0, 20.0):
             m.moins(m.boite((x - 3, QUAI_Y, z - 1.1), (x + 3, QUAI_Y + 2.6, z + 1.1)))
-    for z in (-33.0, -8.0, 14.0):
+    for z in (-41.0, -14.0, 14.0, 41.0):
         for s in (-1, 1):
             a, b = sorted((s * (lx - 0.6), s * (lx + 2)))
-            m.moins(m.boite((a, 4.5, z - 2.2), (b, 8.5, z + 2.2)))
+            m.moins(m.boite((a, 12.4, z - 2.0), (b, 14.6, z + 2.0)))
     # ruine : trou de bombe, angle emporté, linteau ébréché, poutres du toit tombées
     x, z, r = PUITS
-    m.casser(m.tube(x, z, r, 9, 30), 0.9)
-    m.casser(m.tube(x + 1.5, z - 1.0, r + 2.8, 17.3, 30), 1.2)
-    m.casser(m.plan((-0.72, -0.62, 0.55), -50.5), 1.4)
-    m.casser(m.plan((0.80, -0.55, -0.42), -50.0), 1.3)
-    m.casser(m.tube(-27, 22, 7, 17.2, 19.5), 1.3)
-    for cx, cz, cr in ((-13, -42, 2.4), (24, -42.3, 3.0), (6, 42.4, 2.8), (-30, 42.2, 2.2)):
+    m.casser(m.tube(x, z, r, 9, 40), 0.9)
+    m.casser(m.tube(x + 1.5, z - 1.0, r + 2.8, ETAGE + 0.6, 40), 1.2)
+    m.casser(m.plan((-0.72, -0.62, 0.55), -59.6), 1.4)
+    m.casser(m.plan((0.80, -0.55, -0.42), -56.6), 1.3)
+    m.casser(m.tube(-24, 24, 7, ETAGE - 0.4, 30), 1.3)
+    for cx, cz, cr in ((-13, -54, 2.6), (24, -54.3, 3.2), (6, 54.4, 3.0), (-30, 54.2, 2.4)):
         m.casser(np.sqrt((m.x - cx) ** 2 + (m.y - PLAFOND - 0.6) ** 2 + (m.z - cz) ** 2) - cr, 0.8)
     m.user(0.8)
     return m
@@ -103,7 +107,7 @@ def socle(x0, x1, z0, z1):
 if __name__ == "__main__":
     dossier = Path(sys.argv[1] if len(sys.argv) > 1 else "assets/bretagne/base_sous_marine")
     dossier.mkdir(parents=True, exist_ok=True)
-    v, n, c, ix = bk.finir(volume(), 62000, 170)
+    v, n, c, ix = bk.finir(volume(), 80000, 190)
     c[:, 0] *= penombre(v)
     for x in MURS:
         a, b, i = socle(x - MUR, x + MUR, -DEMI_L, DEMI_L)

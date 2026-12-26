@@ -97,7 +97,6 @@ var _cam_z := 0.5              # pixels par mètre
 var _tc := Vector2.ZERO
 var _tz := 0.5
 var _dragging := false
-var _ping_t := 0.0              # depuis l'ouverture ou le recentrage : ondes autour du joueur
 var _press_pos := Vector2.INF   # appui souris sur la carte (clic sans glisser = téléportation)
 var _tp_marks: Array = []       # {p: Vector2 monde, t: float, ok: bool} retours visuels de téléportation
 var _last_click_ms := 0
@@ -214,7 +213,6 @@ func open() -> void:
 	_grab_world()
 	if not visible or _t <= 0.01:
 		_t = 0.0
-		_ping_t = 0.0
 		_reset_view()
 	_closing = false
 	visible = true
@@ -582,8 +580,7 @@ func _soft_box(ci: CanvasItem, r: Rect2, a: float) -> void:
 
 ## Dézoom maximal (remi 25 déc.) : l'écran montre au plus cette part de la carte, jamais toute la
 ## baie d'un coup, pour garder la sensation de taille. En part de carte, pas en mètres : suit l'échelle du monde.
-const VIEW_MAX := 0.5
-const OPEN_ZOOM := 1.25        # ouverture un peu plus près que le dézoom maximal, centrée sur le joueur
+const VIEW_MAX := 0.3          # 0.5 le 25 déc., encore trop large pour remi le 26
 
 func _zoom_min() -> float:
 	if _mq_on():
@@ -612,7 +609,7 @@ func _reset_view() -> void:
 		_cam_c = _tc
 		_cam_z = _tz
 		return
-	_tz = clampf(_zoom_min() * OPEN_ZOOM, _zoom_min(), _zoom_max())
+	_tz = _zoom_min()
 	var c := Vector2(0.0, -1000.0 if _chart_on() else -560.0)
 	var pp := _player_pos()
 	if pp != Vector2.INF:
@@ -622,7 +619,6 @@ func _reset_view() -> void:
 	_cam_z = _tz
 
 func _recenter() -> void:
-	_ping_t = 0.0
 	var pp := _player_pos()
 	if _mq_on():
 		_tz = clampf(maxf(_tz, _zoom_min() * 1.4), _zoom_min(), _zoom_max())
@@ -685,7 +681,6 @@ func _process(delta: float) -> void:
 		return
 	var dt := minf(delta, 0.05)
 	_time += dt
-	_ping_t += dt
 	for m in _tp_marks:
 		m.t += dt
 	_s = UITheme.ui_scale(self)
@@ -1159,12 +1154,17 @@ func _course_line(path: Array) -> PackedVector2Array:
 		out.append_array(arcs[i + 1])
 	return out
 
-## Le joueur (remi 25 déc. : « je sais jamais où je suis ») : grande flèche orange cerclée de blanc sur
-## un disque sombre, cône de cap, ondes à l'ouverture et au recentrage, étiquette avec le lieu proche.
-const PING_S := 1.3
-const PING_N := 3
-const NEAR_M := 700.0           # au-delà, aucun lieu n'est cité
-const NEAR_HERE_M := 120.0      # en dessous, le nom seul, sans distance
+## Le joueur : petite flèche orange orientée, fin contour sombre, et « TOI » à côté. Rien d'autre
+## (remi 26 déc. : le disque, les ondes et le cône étaient trop visibles).
+const PLAYER_ARROW := 17.0
+
+func _player_arrow(ci: CanvasItem, c: Vector2, d: Vector2, a: float) -> void:
+	var sz := PLAYER_ARROW * _s
+	var n := d.orthogonal()
+	var tri := PackedVector2Array([c + d * sz, c - d * sz * 0.75 + n * sz * 0.72, c - d * sz * 0.35, c - d * sz * 0.75 - n * sz * 0.72])
+	ci.draw_colored_polygon(tri, Color(ACCENT, a))
+	tri.append(tri[0])
+	ci.draw_polyline(tri, Color(NIGHT, 0.9 * a), maxf(1.0, 1.5 * _s), true)
 
 func _paint_player(ci: CanvasItem) -> void:
 	var p := _player()
@@ -1174,66 +1174,12 @@ func _paint_player(ci: CanvasItem) -> void:
 	var pp := _to_px(wp)
 	var yaw := float(p.get("yaw")) if p.get("yaw") != null else p.rotation.y
 	var fwd := _mq_dir(wp, Vector2(-sin(yaw), -cos(yaw)))
-	var nrm := fwd.orthogonal()
-	var sz := 21.0 * _s
-	# cône de cap, fondu vers le large
-	var cone := PackedVector2Array([pp])
-	var cols := PackedColorArray([Color(ACCENT, 0.55)])
-	for i in 9:
-		cone.append(pp + fwd.rotated(lerpf(-0.42, 0.42, i / 8.0)) * 105.0 * _s)
-		cols.append(Color(ACCENT, 0.0))
-	ci.draw_polygon(cone, cols)
-	# ondes : trois grandes à l'ouverture, puis un souffle discret
-	for i in PING_N:
-		var u := (_ping_t - 0.25 - 0.45 * i) / PING_S
-		if u > 0.0 and u < 1.0:
-			ci.draw_arc(pp, lerpf(30.0, 170.0, _ease(u)) * _s, 0.0, TAU, 72, Color(ACCENT, 0.95 * (1.0 - u)), 4.0 * _s, true)
-	var br := fposmod(_time, 2.4) / 2.4
-	ci.draw_arc(pp, lerpf(30.0, 48.0, br) * _s, 0.0, TAU, 48, Color(1, 1, 1, 0.5 * (1.0 - br)), 2.0 * _s, true)
-	ci.draw_circle(pp, 30.0 * _s, Color(NIGHT, 0.75), true, -1.0, true)
-	ci.draw_arc(pp, 30.0 * _s, 0.0, TAU, 48, Color.WHITE, 2.5 * _s, true)
-	var o := pp - fwd * sz * 0.12
-	ci.draw_colored_polygon(PackedVector2Array([o + fwd * sz, o - fwd * sz * 0.75 + nrm * sz * 0.72, o - fwd * sz * 0.35, o - fwd * sz * 0.75 - nrm * sz * 0.72]), ACCENT)
-	# étiquette du côté opposé au cap, pour ne pas couvrir la route (et jamais sous les prévisions)
-	var up := fwd.y > 0.0 or _wp_r.has_point(pp + Vector2(0.0, 74.0 * _s))
-	_player_tag(ci, pp + Vector2(0.0, (-58.0 if up else 58.0) * _s), wp)
+	_player_arrow(ci, pp, fwd, 1.0)
+	# nom du côté opposé au cap, pour ne pas couvrir la route (et jamais sous les prévisions)
+	var up := fwd.y > 0.0 or _wp_r.has_point(pp + Vector2(0.0, 40.0 * _s))
+	_caps_text(ci, pp + Vector2(0.0, (-24.0 if up else 36.0) * _s), "TOI", 15.0, Color(ICE, 1.0), 0)
 
-## Étiquette « TOI », et dessous le lieu le plus proche ; q = centre.
-func _player_tag(ci: CanvasItem, q: Vector2, wp: Vector2) -> void:
-	var you := str(TranslationServer.translate("TOI"))
-	var near := _near_place(wp)
-	var fb := UITheme.font_bold()
-	var fn := UITheme.font()
-	var w1 := fb.get_string_size(you, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(20)).x
-	var w2 := fn.get_string_size(near, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(16)).x
-	var gap := 9.0 * _s if near != "" else 0.0
-	var box := Rect2(q - Vector2((w1 + gap + w2) * 0.5 + 11.0 * _s, 16.0 * _s), Vector2(w1 + gap + w2 + 22.0 * _s, 32.0 * _s))
-	ci.draw_rect(box, Color(NIGHT, 0.85))
-	UITheme.text_mid(ci, fb, Vector2(box.position.x + 11.0 * _s, q.y), you, _fs(20), ACCENT)
-	if near != "":
-		UITheme.text_mid(ci, fn, Vector2(box.position.x + 11.0 * _s + w1 + gap, q.y), near, _fs(16), Color.WHITE)
-
-## Lieu ou spot nommé le plus proche, avec sa distance s'il n'est pas tout près ; "" si rien à moins de NEAR_M.
-func _near_place(wp: Vector2) -> String:
-	var best := NEAR_M
-	var out := ""
-	var spots: Array = Terrain.places()
-	if Terrain.is_bretagne():
-		for sp in preload("res://scripts/ai/ai_spots.gd").SPOTS:
-			spots.append([sp.nom, sp.c])
-	for pl in spots:
-		if str(pl[0]) in ["", "au large"]:
-			continue
-		var d := wp.distance_to(pl[1])
-		if d < best:
-			best = d
-			out = str(pl[0])
-	if out == "":
-		return ""
-	out = str(TranslationServer.translate(out.to_upper()))
-	return out if best < NEAR_HERE_M else "%s · %d m" % [out, roundi(best / 10.0) * 10]
-
-## Joueur hors de la vue ou caché par les prévisions : pastille au bord, flèche vers lui et distance.
+## Joueur hors de la vue ou caché par les prévisions : la même flèche au bord, tournée vers lui et distance.
 func _paint_player_edge(ci: CanvasItem, a: float) -> void:
 	var p := _player()
 	if p == null or not p.visible:
@@ -1254,18 +1200,10 @@ func _paint_player_edge(ci: CanvasItem, a: float) -> void:
 			break
 		q = t
 	var d := (pp - q).normalized()
-	var n := d.orthogonal()
-	var rr := 26.0 * _s
-	ci.draw_circle(q, rr, Color(NIGHT, 0.88 * a), true, -1.0, true)
-	ci.draw_arc(q, rr, 0.0, TAU, 48, Color(1, 1, 1, a), 2.5 * _s, true)
-	var sz := 15.0 * _s
-	ci.draw_colored_polygon(PackedVector2Array([q + d * sz, q - d * sz * 0.7 + n * sz * 0.8, q - d * sz * 0.7 - n * sz * 0.8]), Color(ACCENT, a))
+	_player_arrow(ci, q, d, a)
 	var m := _to_world(q).distance_to(wp)
 	var txt := "%s  %d m" % [TranslationServer.translate("TOI"), roundi(m / 10.0) * 10]
-	var w := UITheme.font_bold().get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(18)).x
-	var tc := Vector2(clampf(q.x, w * 0.5 + 24.0 * _s, size.x - w * 0.5 - 24.0 * _s), q.y - 42.0 * _s)
-	ci.draw_rect(Rect2(tc - Vector2(w * 0.5 + 9.0 * _s, 14.0 * _s), Vector2(w + 18.0 * _s, 28.0 * _s)), Color(NIGHT, 0.85 * a))
-	UITheme.text_mid(ci, UITheme.font_bold(), tc, txt, _fs(18), Color(1, 1, 1, a), 0)
+	UITheme.text_mid(ci, UITheme.font(), Vector2(q.x, q.y - 30.0 * _s), txt, _fs(16), Color(1, 1, 1, a), 0)
 
 ## Bas droite : rappel de la touche qui ramène la carte sur le joueur (voir _input).
 func _paint_hint(ci: CanvasItem, a: float) -> void:

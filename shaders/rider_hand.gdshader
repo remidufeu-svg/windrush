@@ -11,7 +11,7 @@ uniform float skin_lum = 0.0;
 uniform vec3 skin_warm = vec3(1.03, 1.0, 0.965);
 uniform float albedo_k = 0.88;
 uniform float wet_x = 0.0;
-uniform float sss = 0.55;
+uniform float sss = 0.2;   // plus fort, la diffusion floute les plis et le grain
 uniform vec4 back_col : source_color = vec4(0.85, 0.25, 0.15, 1.0);
 uniform float back_k = 0.22;
 

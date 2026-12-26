@@ -47,9 +47,13 @@ const HomeDebugScript := preload("res://scripts/ui/home_debug.gd")
 var home_dbg: CanvasLayer
 ## Réglage des matériaux de la map (Ctrl+M, ou Réglages > Debug) : voir scripts/ui/map_tune.gd
 const MapTuneScript := preload("res://scripts/ui/map_tune.gd")
+## Réglage de chaque son (Ctrl+N, ou Réglages > Debug) : voir scripts/ui/sound_panel.gd
+const SoundPanelScript := preload("res://scripts/ui/sound_panel.gd")
 const FreeCamScript := preload("res://scripts/player/free_cam.gd")
 var mapt: CanvasLayer
 var _maptune_from_pause := false
+var sound_panel: CanvasLayer
+var _sound_from_pause := false
 var home_dbg_k := -1.0   # >= 0 : le debug impose l'avancement du travelling de l'accueil (0 = page 1, 1 = page 2)
 var studio: Control   # Ciné Studio (F6) : keypoints, orbite, caméra libre, flou, export TikTok
 var _studio_from_pause := false
@@ -489,7 +493,6 @@ func _build() -> void:
 	setup_panel.back.connect(_setup_back)
 	setup_panel.shop.connect(_setup_to_shop)
 	setup_panel.customize.connect(_setup_to_custom)
-	setup_panel.studio.connect(_open_photo_studio)
 	debug_menu = DebugMenu.new()
 	debug_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(debug_menu)
@@ -534,6 +537,11 @@ func _build() -> void:
 	add_child(mapt)
 	mapt.closed.connect(_on_maptune_closed)
 	mapt.apply_saved()
+	# réglage des sons : inactif il ne tourne pas
+	sound_panel = SoundPanelScript.new()
+	sound_panel.main = self
+	add_child(sound_panel)
+	sound_panel.closed.connect(_on_sound_panel_closed)
 	# enregistrement vidéo : calque au-dessus de tout, inactif il ne tourne pas
 	VideoRecScript.ensure_action()
 	var rec_layer := CanvasLayer.new()
@@ -777,8 +785,64 @@ func start_wing(level: int = -1) -> void:
 	split.on_mode_started()
 	hud.notify("Wingfoil  ·  %s m²  ·  %s" % [str(player.area), weather.label()], "info")
 
+## Départ du tutoriel : le point d'eau le plus loin de toute terre, avec de la place devant (au travers).
+const TUTO_RUN := 900.0        # m d'eau libre devant le départ
+const TUTO_NORD := 1000.0      # m au-delà de la limite nord : la mer y est libre, et « Trop au large » se tait
+static var _tuto_spots := {}   # map et vent -> départ (cherché une seule fois)
+func _tuto_spawn() -> Dictionary:
+	var to := Settings.wind_to_dir()
+	var key := "%s|%d" % [Terrain.map_id, roundi(rad_to_deg(to.angle()))]
+	if _tuto_spots.has(key):
+		return _tuto_spots[key]
+	var pb := Terrain.play_bounds()
+	var land := PackedVector2Array()
+	var x := pb.position.x
+	while x <= pb.end.x:
+		var z := pb.position.y
+		while z <= pb.end.y:
+			if terrain.height_fast(x, z) > -3.0:
+				land.append(Vector2(x, z))
+			z += 60.0
+		x += 60.0
+	for o: Array in props.obstacles:
+		land.append_array([o[0], o[1]])   # segment : ses deux bouts
+	var inner := pb.grow_side(SIDE_TOP, TUTO_NORD)
+	var best := -1.0
+	var out := free_spawn()
+	for sg: float in [1.0, -1.0]:
+		var dv := (-to).rotated(deg_to_rad(100.0) * sg)
+		x = inner.position.x
+		while x <= inner.end.x:
+			var z := inner.position.y
+			while z <= inner.end.y:
+				var s := Vector2(x, z)
+				z += 150.0
+				var e := s + dv * TUTO_RUN
+				if not inner.has_point(e):
+					continue
+				var near := INF
+				for l in land:
+					near = minf(near, l.distance_squared_to(Geometry2D.get_closest_point_to_segment(l, s, e)))
+					if near <= best:
+						break
+				if near > best:
+					best = near
+					out = {"pos": Vector3(s.x, 0.0, s.y), "yaw": atan2(-dv.x, -dv.y)}
+			x += 150.0
+	_tuto_spots[key] = out
+	return out
+
+## Eau plate du tutoriel : ni houle ni zone de vagues, juste des rides. Rendue par _tuto_stop.
+func _tuto_sea(on: bool) -> void:
+	waves.swell_boost = 0.0 if on else 1.0
+	waves.swell_zone = 0.0 if on else 1.0
+	waves.chop = 0.15 if on else 1.0
+	waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
+	if ocean:
+		ocean.update_waves()
+
 ## TUTORIEL : Brise régulière (pas de dérive de la météo), voile conseillée imposée, pas
-## d'autres planchistes, départ à l'eau pour commencer par le waterstart.
+## d'autres planchistes, très au large sur eau plate, départ à l'eau pour commencer par le waterstart.
 func start_tutorial() -> void:
 	_foil_restore()
 	split.stop()
@@ -798,19 +862,20 @@ func start_tutorial() -> void:
 	var sail: float = Settings.SailSizes.nearest(Settings.sail_model, want, AiGear.SIZES)
 	player.area = sail
 	player.rig.configure(sail, Settings.outhaul, Settings.sail_model)
-	player.respawn(free_spawn())
+	_tuto_sea(true)
+	tuto.auto_exit = _onboarding
+	tuto.start()
+	player.respawn(_tuto_spawn())
 	player._safe_hist.clear()
 	# à l'eau, voile à plat de son côté : comme après une chute
 	player.state = Windsurfer.S.FALL
 	player._fall_reset()
 	# respawn() ne change que pos : sans ce recalage le noeud (donc la caméra et le rider) restait
-	# à l'ancien endroit tant que la simulation était figée par le premier arrêt sur image
+	# à l'ancien endroit tant que la simulation attend (écran de lancement)
 	player.global_position = player.pos
 	player.tick(0.016)
 	camera.reset()
 	camera.follow(0.016)
-	tuto.auto_exit = _onboarding
-	tuto.start()
 
 ## Mode Nazaré : mode libre sur une houle géante qui arrive en séries.
 func start_nazare() -> void:
@@ -842,6 +907,10 @@ func start_race() -> void:
 	_map_wind()
 	if menu and "race_format" in menu:
 		race.format = menu.race_format
+	# STORM DOWNWIND : le parcours du Downwind Slalom, dans la mer et le vent du Storm
+	race.storm = race.format == "storm" and _sport() == "windsurf"
+	if race.format == "storm":
+		race.format = "downwind"
 	# windfoil et wingfoil : une seule course, le Foil Race (le wingfoil part contre des IA en windfoil)
 	if _sport() != "windsurf":
 		race.format = "foil"
@@ -857,6 +926,9 @@ func start_race() -> void:
 	weather.set_level(int(Settings.meteo))
 	mode = "race"
 	_enter_game()
+	if race.storm:   # après _enter_game, qui remet la mer du joueur à la place de celle des menus
+		_storm_race = true
+		_storm_env(true)
 	race.start()
 	player.respawn(race.get_spawn())
 	crowd.start_race(int(Settings.q.get("ai_race", 2)))
@@ -910,7 +982,13 @@ func start_discipline(id: String) -> void:
 func _storm_level() -> int:
 	return int(Settings.meteo) if Settings.meteo_custom else 6
 
+## STORM DOWNWIND en cours : la tempête sans le défi de figures. Coupée par _set_storm(false), comme le Storm.
+var _storm_race := false
+
 func _set_storm(on: bool) -> void:
+	if _storm_race and not on:
+		_storm_race = false
+		_storm_env(false)
 	if storm == on:
 		return
 	storm = on
@@ -919,6 +997,10 @@ func _set_storm(on: bool) -> void:
 	# remi 16h50 : plus de sticker du logo sur la voile (on le revoyait en petit après l'intro)
 	if player and player.rig:
 		player.rig.set_sticker(null)
+	_storm_env(on)
+
+## Mer, ciel, vent et petite voile de la tempête (on), ou ceux du joueur.
+func _storm_env(on: bool) -> void:
 	waves.shore_on = true if on else Settings.get_q("shore_waves")
 	# remi 16h22 : vagues bien plus grosses, tempête plus forte, plus de brume
 	# remi 20h58 : le Storm était trop gentil -> houle et shorebreak bien plus gros, clapot fort
@@ -1042,6 +1124,7 @@ func _tuto_stop() -> void:
 	if tuto == null or not tuto.active:
 		return
 	tuto.stop()
+	_tuto_sea(false)
 	weather._next_drift = 240.0
 	player.apply_gear()
 
@@ -1067,7 +1150,7 @@ func to_menu() -> void:
 
 func _bilan_title() -> String:
 	if mode == "race":
-		return str(Race.FORMATS.get(str(race.format), "Course")) if race != null else "Course"
+		return race.format_name() if race != null else "Course"
 	if disc != null and disc.is_active():
 		match str(disc.id):
 			"speed": return "Vitesse"
@@ -1229,6 +1312,10 @@ func open_launch(sig: String) -> void:
 		"start_race":
 			weather.set_level(int(Settings.meteo))
 			title = "RACE"
+			if menu.race_format == "storm" and _sport() == "windsurf":
+				weather.storm = 0.85
+				weather.set_level(_storm_level())
+				_launch_sail = STORM_SAIL_M2
 		"start_storm":
 			weather.storm = 0.85
 			weather.set_level(_storm_level())
@@ -1660,22 +1747,6 @@ func _setup_to_custom(tab: int, title: String) -> void:
 		_setup_back_now()
 		menu._open_custom_space(tab, title))
 
-## STUDIO PHOTO (remi 20 déc.) : par dessus CUSTOM, le panneau est remis en place à la fermeture.
-var _studio_photo: Control
-
-func _open_photo_studio() -> void:
-	if _studio_photo == null:
-		_studio_photo = preload("res://scripts/ui/photo_studio.gd").new()
-		_studio_photo.set_anchors_preset(Control.PRESET_FULL_RECT)
-		_ui_layer.add_child(_studio_photo)
-		_studio_photo.call("build", UITheme.ui_scale(_studio_photo))
-		_studio_photo.connect("closed", func() -> void:
-			setup_panel.visible = true
-			if home != null:
-				home.call("set_actors_visible", true))
-	setup_panel.visible = false
-	_studio_photo.call("open")
-
 func _setup_back() -> void:
 	ScreenTransition.run(_setup_back_now)
 
@@ -1818,6 +1889,21 @@ func open_map_tune(from_pause: bool) -> void:
 	paused = true
 	menu.hide_all()
 	mapt.open()
+
+## Réglage de chaque son : le jeu continue de tourner derrière le panneau, pour entendre ce qu'on règle.
+func open_sound_panel(from_pause: bool) -> void:
+	if sound_panel == null or sound_panel.active or photo.active or tune.active or studio.active or mapt.active or free_cam.active \
+			or _respawn_t >= 0.0 or mode == "setup" or split.active or ScreenTransition.busy():
+		return
+	_sound_from_pause = from_pause and mode != "menu"
+	if _sound_from_pause:
+		_resume_now()
+	sound_panel.open()
+
+func _on_sound_panel_closed() -> void:
+	if _sound_from_pause and mode != "menu" and mode != "setup":
+		paused = true
+		menu.show_pause()
 
 func _on_maptune_closed() -> void:
 	if _maptune_from_pause:
@@ -2040,6 +2126,11 @@ func _on_setting_changed(key: String) -> void:
 	if key == "nuages" and weather != null:
 		weather.snap()
 		hud.notify("Nuages : %d %%" % roundi(weather.nuages_pct()), "info")
+	if key in ["ciel", "couche", "nuages"]:
+		sky.refresh_layer()
+	if key == "nuages_h":
+		sky.refresh_layer()
+		hud.notify("Hauteur des nuages : %d m" % roundi(Settings.nuages_h), "info")
 	if key == "moment":
 		sky.set_moment(int(Settings.moment))
 		hud.notify("Moment : " + str(SkyEnv.MOMENTS[clampi(int(Settings.moment), 0, SkyEnv.MOMENTS.size() - 1)].name).to_lower(), "info")
@@ -2251,6 +2342,18 @@ func _input(e: InputEvent) -> void:
 		return
 	if free_cam.active:
 		return   # les autres modes de caméra attendent qu'on en sorte
+	# Ctrl+N : réglage des sons (ouvre / ferme), en jeu, en pause et sur l'accueil
+	if ke.ctrl_pressed and ke.physical_keycode == KEY_N:
+		if sound_panel.active:
+			sound_panel.close()
+		else:
+			if forecast.visible:
+				forecast.close()
+			open_sound_panel(paused)
+		get_viewport().set_input_as_handled()
+		return
+	if sound_panel.active:
+		return   # les autres modes attendent qu'on ferme le panneau
 	# Ctrl+M : réglage des matériaux de la map (ouvre / ferme), en jeu comme en pause
 	if ke.ctrl_pressed and ke.physical_keycode == KEY_M:
 		if mapt != null and mode != "menu" and mode != "setup":
@@ -2332,6 +2435,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if studio and studio.active:
 		return
 	if free_cam and free_cam.active:
+		return
+	# réglage des sons ouvert : on joue et on change de vue, rien d'autre
+	if sound_panel and sound_panel.active and not e.is_action_pressed("vue"):
 		return
 	# (17 déc. : plus de raccourci F8 pour les effets photoréalistes, l'interrupteur est dans
 	# Réglages > Graphismes > Image et dans le menu F3)
@@ -2499,7 +2605,7 @@ func _process(delta: float) -> void:
 	post_mat.set_shader_parameter("flash", _fade)
 	post_mat.set_shader_parameter("death", _death)
 	post_mat.set_shader_parameter("gopro", 1.0 if (camera.mode == 3 and (mode == "free" or mode == "race")) else 0.0)
-	_murk = move_toward(_murk, 1.0 if storm and mode != "setup" else 0.0, dt * 0.5)
+	_murk = move_toward(_murk, 1.0 if (storm or _storm_race) and mode != "setup" else 0.0, dt * 0.5)
 	post_mat.set_shader_parameter("murk", _murk)
 	if not paused:
 		PerfLog.b()

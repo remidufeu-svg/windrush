@@ -2,7 +2,7 @@ extends Node
 ## Banc (remi 16 déc.) : Port Gwen map par défaut, Hookoka/Dakala verrouillées, Frénétrat retirée.
 ##   godot --path . --resolution 1600x900 res://tools/porz_launch_test.tscn -- [dossier]
 ## 1) sauvegarde map.cfg périmée (frenetrat, hookoka, dakala, vide) -> Terrain.load_choice = Port Gwen
-## 2) captures : accueil, page MAPS (cadenas), page RACES (tuiles map)
+## 2) captures : accueil, page RACES
 ## 3) lance chaque mode par le même chemin que le menu (écran Matériel puis NAVIGUER) et
 ##    photographie la session : FREE, RACE downwind, RACE fig8, SPEED, WAVES, STORM, WINGFOIL,
 ##    TUTORIEL. Imprime map, mode, position du joueur et fond sous lui.
@@ -13,7 +13,7 @@ var _i := -1
 var _phase := ""
 var _fails: Array = []
 const RUNS := [
-	["maps", ""], ["races", ""],
+	["races", ""],
 	["free", "start_free"], ["downwind", "start_race"], ["fig8", "start_race"],
 	["speed", "disc:speed"], ["waves", "disc:wave"], ["storm", "start_storm"],
 	["wing", "start_wing"], ["tuto", "tuto"],
@@ -90,9 +90,6 @@ func _next() -> void:
 		return
 	var r: Array = RUNS[_i]
 	match r[0]:
-		"maps":
-			main.menu._show_now(GameMenu.Page.MAPS)
-			_phase = "page"
 		"races":
 			main.menu._show_now(GameMenu.Page.RACES)
 			main.menu._race_set_step("downwind")

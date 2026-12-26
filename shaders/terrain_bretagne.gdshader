@@ -9,6 +9,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 #include "res://shaders/porz_common.gdshaderinc"
 #include "res://shaders/porz_shore.gdshaderinc"
+#include "res://shaders/bretagne_roche.gdshaderinc"
 #include "res://shaders/map_tune.gdshaderinc"
 
 uniform sampler2D splat_tex : filter_linear_mipmap, repeat_disable;
@@ -28,6 +29,17 @@ uniform vec3 hedge_col : source_color = vec3(0.16, 0.20, 0.11);
 uniform vec3 algae_a : source_color = vec3(0.10, 0.085, 0.04);
 uniform vec3 algae_b : source_color = vec3(0.05, 0.07, 0.045);
 uniform vec3 soil_col : source_color = vec3(0.36, 0.31, 0.25);
+
+uniform vec3 sec_col : source_color = vec3(0.60, 0.54, 0.34);     // herbe sèche, fétuque
+uniform vec3 foug_col : source_color = vec3(0.30, 0.36, 0.15);    // fougères
+uniform vec3 roux_col : source_color = vec3(0.45, 0.33, 0.19);    // fougères roussies
+uniform vec3 arene_col : source_color = vec3(0.56, 0.45, 0.33);   // terre et arène à nu au bord de l'eau
+uniform sampler2D cote_carte : filter_linear_mipmap, repeat_disable;
+uniform sampler2D cote_detail : filter_linear_mipmap_anisotropic, repeat_enable;
+// photos (tools/bretagne_matieres_tex.py) : r clarté, g teinte (vert -> paille, herbe -> caillou), b et a relief
+uniform sampler2D herbe_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D sol_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec3 paille_col : source_color = vec3(0.62, 0.55, 0.36);
 
 uniform bool use_sand = false;
 uniform bool use_gal = false;
@@ -104,24 +116,6 @@ void vertex() {
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
-// valeur en paliers (transitions étroites) : une taille de bloc qui varierait en continu le long
-// de la paroi ferait glisser la phase du motif (chevrons) ; en paliers, chaque tronçon est net
-float cliff_lv(float c) {
-	float l = c * 4.0;
-	return (floor(l) + smoothstep(0.42, 0.58, fract(l))) * 0.25;
-}
-
-// assises de blocs de falaise le long d'une coordonnée horizontale u : x = bombé du bloc
-// (0 dans les joints), y = nuance du bloc
-vec3 cliff_pat(float u, float y, vec2 sz, float shear) {
-	vec2 bq = vec2(u / sz.x, y / sz.y);
-	bq.x += pz_hash(vec2(floor(bq.y), 3.0)) * 0.8 + bq.y * shear;
-	bq += (vec2(pz_fbm(vec2(u, y) * 0.09), pz_fbm(vec2(u, y) * 0.07 + 5.0)) - 0.5) * 0.7;
-	vec2 bf = fract(bq) - 0.5;
-	float pil = (1.0 - pow(abs(bf.x) * 2.0, 4.0)) * (1.0 - pow(abs(bf.y) * 2.0, 2.5));
-	return vec3(pil, pz_hash(floor(bq)), 0.0);
-}
-
 void fragment() {
 	if (wp.y < deep_drop && CAMERA_POSITION_WORLD.y > 0.5) {
 		discard;
@@ -170,17 +164,14 @@ void fragment() {
 	float grough = 0.9;
 	float gcav = 1.0;
 	vec3 gran = granite_col;
-	// 23 déc. : le granit (1 fbm + 9 bruits + photo triplanaire) ne sert que si gk > 0 ou sous la surface (algues)
+	// 23 déc. : le granit ne sert que si gk > 0 ou sous la surface (algues)
 	if (gk > 0.0 || h < 0.0 || vol > 0.5) {
-		gran = pz_granite(wp, wn, near, n2, gn, grough, gcav);
-		// teinte du paysage : le granit commun est ramené à la couleur du lieu, sauf la frange mouillée
 		vec4 bt4 = texture(bio_tex, suv);
 		vec3 bc = roc_beige * max(1.0 - dot(bt4, vec4(1.0)), 0.0) + roc_rose * bt4.r + roc_penhir * bt4.g + roc_raz * bt4.b + roc_gris * bt4.a;
-		float dryk = smoothstep(0.7, 2.6, h + (n2 - 0.5) * 1.2);
 		// nuance lente dans un même paysage : pans plus chauds, plus froids, plus sombres
 		float ton = pz_fbm(wp.xz * 0.008 + 40.0);
 		bc *= mix(vec3(0.84, 0.90, 1.0), vec3(1.14, 1.02, 0.88), smoothstep(0.32, 0.68, ton));
-		gran *= mix(vec3(1.0), bc / granite_col, dryk);
+		gran = br_granite(wp, wn, bc, n2, cdist, gn, grough, gcav);
 		// ceinture de lichen orange au-dessus de la frange noire (Raz, Pen-Hir), plaques rouille
 		float ora = smoothstep(2.0, 3.6, h + n * 2.0) * (1.0 - smoothstep(6.0, 15.0, h + n * 6.0)) * smoothstep(0.5, 0.66, pz_vn(wp.xz * 0.35 + wp.y * 0.5) * 0.6 + n2 * 0.5);
 		gran = mix(gran, vec3(0.40, 0.26, 0.13) * (0.7 + 0.6 * n2), ora * 0.35 * (bt4.b + 0.35 * bt4.g + 0.15));
@@ -241,44 +232,64 @@ void fragment() {
 		fleurs = 1.0 - max(smoothstep(0.0, 50.0, min(bq0.x, bq0.y)), smoothstep(0.0, 25.0, min(bq1.x, bq1.y)));
 	}
 
-	// --- lande : herbe rase olive, bruyère, touffes d'ajonc fleuri ; bocage sur le plateau
-	vec3 lande = lande_col * (0.85 + 0.3 * n2);
-	vec2 lnd = vec2(0.0);
-	// 23 déc. : bruyère, ajonc et fleurs ne comptent que là où le canal lande du splat est présent (sp.b)
-	if (sp.b > 0.002) {
-		float heath = smoothstep(0.45, 0.7, pz_fbm(wp.xz * 0.012 + 5.0));
-		lande = mix(lande_col, heather_col, heath * 0.7) * (0.85 + 0.3 * n2);
-		if (use_gal && near > 0.0) lnd = (texture(nrm_gal, uv * 0.8 + 0.5).xy * 2.0 - 1.0) * lande_nk * near;
-		float gorse = smoothstep(0.58, 0.72, pz_vn(wp.xz * 0.11) * 0.7 + pz_vn(wp.xz * 0.5) * 0.3);
-		lande = mix(lande, gorse_col * (0.8 + 0.4 * n2), gorse * 0.85);
-		lande = mix(lande, bloom_col, gorse * smoothstep(0.7, 0.85, pz_vn(wp.xz * 2.3)) * 0.5 * fleurs);
+	// --- lande (26 déc., remi : « ce type de côte n'est pas assez beau et détaillé vu du board ») : le détail vient
+	// de deux textures à mipmaps (tools/bretagne_cotes_tex.py), donc visible de loin sans grésiller. Prairie rase et
+	// herbe sèche, fougères, fourrés d'ajonc et de ronce sous les buissons en volume de cotes.gd, parcelles et talus.
+	vec4 cm = vec4(0.5, 1.0, 0.0, 0.0);
+	vec4 dt = vec4(0.5);
+	vec4 dl = vec4(0.5);
+	bool herbu = h > 1.2 && wn.y > 0.5;      // rien à lire sur l'estran ni sur les parois
+	if (herbu) {
+		cm = texture(cote_carte, suv);
+		dt = texture(cote_detail, wp.xz / 48.0);
+		dl = texture(cote_detail, wp.zx / 230.0 + 0.37);
 	}
-	// champs : parcelles irrégulières (cellules de Voronoï étirées), talus plantés entre elles
-	vec2 fq = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94)) * wp.xz / vec2(105.0, 70.0);
-	fq += vec2(pz_fbm(wp.xz * 0.004), pz_fbm(wp.xz * 0.004 + 7.0)) * 0.9;
-	vec2 fi = floor(fq);
-	vec2 ff = fract(fq);
-	float d1 = 8.0;
-	float d2 = 8.0;
-	vec2 best = vec2(0.0);
-	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * smoothstep(0.5, 0.62, pz_fbm(wp.xz * 0.003 + 2.0)) * (1.0 - vol);
-	if (fieldk > 0.0) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-		vec2 g = vec2(float(x), float(y));
-		vec2 o = vec2(pz_hash(fi + g), pz_hash(fi + g + 17.1)) * 0.8 + 0.1;
-		float dd = length(g + o - ff);
-		if (dd < d1) { d2 = d1; d1 = dd; best = fi + g; } else if (dd < d2) { d2 = dd; }
+	vec2 lnd = ((dt.gb * 2.0 - 1.0) * vec2(1.0, -1.0) + (dl.bg * 2.0 - 1.0) * vec2(1.0, -1.0) * 0.8) * 0.55;
+	// pente du terrain -> embroussaillement (même règle que cotes.gd : pente 0,10 à 0,30)
+	float brous = cm.b + 0.20 * smoothstep(0.005, 0.045, slope) * (1.0 - vol);
+	float four = smoothstep(0.42, 0.55, brous + (dt.a - 0.5) * 0.12) * smoothstep(3.0, 5.5, h + dl.a * 2.0);
+	float sec = smoothstep(0.38, 0.72, dl.a * 0.65 + dt.a * 0.35);
+	float foug = smoothstep(0.30, 0.44, brous + (dt.a - 0.5) * 0.25) * (1.0 - four);
+	vec3 lande = mix(lande_col * vec3(0.96, 1.0, 0.80), sec_col, sec * 0.75);
+	lande = mix(lande, mix(foug_col, roux_col, smoothstep(0.45, 0.8, 1.0 - dl.a + (dt.a - 0.5) * 0.5)), foug * 0.8);
+	lande = mix(lande, heather_col, smoothstep(0.62, 0.8, dt.a) * smoothstep(0.5, 0.75, bs.b + bs.a + dl.a * 0.5) * 0.45);
+	lande *= (0.5 + 0.95 * dt.r) * (0.82 + 0.36 * dl.r);
+	vec3 fourc = mix(gorse_col, foug_col * 0.6, dl.a * 0.5) * (0.4 + 1.0 * dt.r);
+	fourc = mix(fourc, bloom_col, smoothstep(0.62, 0.8, dt.r) * smoothstep(0.55, 0.7, dl.a) * 0.4 * fleurs);
+	lande = mix(lande, fourc, four);
+	// gazon photographié : cailloux et terre nue vus d'en haut (19 m), brins de près (2,4 m, puis 7 m tourné) ;
+	// brin sert aussi aux champs, aux cours et au milieu des chemins
+	float brin = 1.0;
+	float paille = 0.5;
+	if (herbu) {
+		vec4 so = texture(sol_tex, wp.xz / 19.0);
+		vec2 q2 = vec2(wp.x * 0.8 - wp.z * 0.6, wp.x * 0.6 + wp.z * 0.8);
+		vec4 h2 = texture(herbe_tex, q2 / 7.3);
+		brin = 1.14 * (0.45 + 1.1 * so.r) * (0.35 + 1.3 * h2.r);
+		paille = h2.g;
+		vec2 hg = (so.ba * 2.0 - 1.0) * 0.9 + (h2.ba * 2.0 - 1.0) * 0.7;
+		if (near > 0.0) {
+			vec4 h1 = texture(herbe_tex, wp.xz / 2.4);
+			brin *= mix(1.0, 0.08 + 1.84 * h1.r, near);
+			paille = mix(paille, h1.g, 0.6 * near);
+			hg += (h1.ba * 2.0 - 1.0) * near;
+		}
+		// terre et cailloux à nu dans l'herbe rase, par plaques
+		float nu = smoothstep(0.55, 0.85, so.g + (dl.a - 0.5) * 0.7) * (1.0 - four) * (1.0 - foug * 0.6);
+		lande = mix(lande, paille_col * (0.55 + 0.6 * dt.r), smoothstep(0.45, 0.95, paille) * 0.32 * (1.0 - four));
+		lande = mix(lande, mix(soil_col, bs.r * roc_rose + bs.g * roc_penhir + bs.b * roc_raz + bs.a * roc_gris + b0 * roc_beige, 0.55), nu * 0.42);
+		lande *= mix(brin, 1.0, four * 0.4);
+		lnd += hg * lande_nk * 1.5;
 	}
-	float edge = (d2 - d1) * 80.0;
-	float fh = pz_hash(best);
-	vec3 field = mix(field_a, field_b, fh) * (0.92 + 0.12 * n2);
-	field = mix(field, soil_col, step(0.82, fh) * 0.7);
-	field = mix(lande, field, 0.75);
-	field *= 0.95 + 0.05 * sin(dot(wp.xz, vec2(cos(fh * 6.28), sin(fh * 6.28))) * 1.6) * near;
-	// talus : fins de près, fondus en simple assombrissement de loin (pas de quadrillage noir)
-	float flod = 1.0 - smoothstep(0.004, 0.02, length(fwidth(fq)));
-	float hedge = (1.0 - smoothstep(1.5, 3.5, edge)) * fieldk * mix(0.25, 1.0, flod);
-	lande = mix(lande, field, fieldk);
-	lande = mix(lande, hedge_col * (0.8 + 0.4 * n2), hedge);
+	// champs : une nuance par parcelle, talus plantés entre elles
+	float fieldk = smoothstep(7.0, 10.0, h) * (1.0 - smoothstep(0.1, 0.2, slope)) * cm.a * (1.0 - vol);
+	vec3 field = mix(field_a, field_b, smoothstep(0.15, 0.8, cm.r)) * (0.86 + 0.24 * dt.r) * brin;
+	field = mix(field, paille_col * brin, smoothstep(0.5, 1.0, paille) * 0.3);
+	field = mix(field, soil_col * brin, smoothstep(0.86, 0.9, cm.r) * 0.6);
+	float hedge = (1.0 - smoothstep(0.12, 0.34, cm.g + (dt.r - 0.5) * 0.2)) * fieldk;
+	lande = mix(lande, field, fieldk * 0.88);
+	lande = mix(lande, hedge_col * (0.6 + 0.7 * dt.r), hedge);
+	lnd *= 1.0 - 0.6 * fieldk * (1.0 - hedge);
 
 	lande *= lan_t;
 	gal *= mix(vec3(1.0), sab_t, 0.6);
@@ -288,6 +299,19 @@ void fragment() {
 		vec3 algae = mix(algae_a, algae_b, pz_fbm(wp.xz * 0.05 + 4.0)) * (0.7 + 0.6 * n2);
 		algae = mix(algae, gran * 0.55, smoothstep(0.62, 0.76, pz_fbm(wp.xz * 0.02 + 8.0)) * 0.6);
 		lande = mix(lande, algae, under_b);
+	}
+
+	// --- la lande gagne sur les replats de granit et de galets au-dessus des embruns (le roc reste en affleurements),
+	// et le bord de l'eau est rongé : petite falaise de terre claire entre l'estran et l'herbe
+	if (h > 1.5) {
+		float roc = smoothstep(0.60, 0.72, dl.a * 0.5 + dt.a * 0.5 + slope * 0.9);
+		float gazon = smoothstep(3.2, 5.0, h + (dt.a - 0.5) * 3.0) * (1.0 - smoothstep(0.16, 0.34, slope)) * (1.0 - roc);
+		gk *= 1.0 - gazon * 0.9;
+		sp.b = max(sp.b, gazon);
+		sp.g *= 1.0 - gazon;
+		float ronge = smoothstep(1.8, 2.6, h + (dt.a - 0.5) * 1.6) * (1.0 - smoothstep(3.4, 5.0, h + (dt.r - 0.5) * 2.5 + (dl.a - 0.5) * 2.0));
+		ronge *= mix(0.2, 1.0, smoothstep(0.015, 0.09, slope));
+		lande = mix(lande, arene_col * (0.6 + 0.6 * dt.r) * mix(1.0, brin, 0.8), ronge * 0.8);
 	}
 
 	// --- mélange
@@ -326,8 +350,9 @@ void fragment() {
 		float grain = pz_vn(wp.xz * 1.3) * 0.6 + pz_vn(wp.xz * 4.1) * 0.4;
 		float ch_k = smoothstep(0.40, 0.56, ch.r + (grain - 0.5) * 0.26);
 		float cour = smoothstep(0.12, 0.6, ch.g + (n2 - 0.5) * 0.5) * (1.0 - ch_k);
-		vec3 herbe_c = mix(lande_col, field_a, 0.6) * lan_t * (0.82 + 0.3 * grain);
-		soft = mix(soft, mix(herbe_c, soil_col * 0.95, smoothstep(0.55, 0.75, n2 * 0.5 + grain * 0.4 + ch.g * 0.25) * 0.6), cour * 0.75);
+		vec3 herbe_c = mix(lande_col, field_a, 0.6) * lan_t * (0.82 + 0.3 * grain) * brin;
+		herbe_c = mix(herbe_c, paille_col * brin, smoothstep(0.45, 1.0, paille) * 0.4);
+		soft = mix(soft, mix(herbe_c, soil_col * 0.95 * mix(1.0, brin, 0.6), smoothstep(0.55, 0.75, n2 * 0.5 + grain * 0.4 + ch.g * 0.25) * 0.6), cour * 0.75);
 		vec3 terre = mix(soil_col, vec3(0.44, 0.39, 0.31), 0.4) * (0.62 + 0.36 * grain) * (0.88 + 0.24 * n);
 		float milieu = smoothstep(0.86, 0.95, ch.r + (grain - 0.5) * 0.12) * 0.55;
 		soft = mix(soft, mix(terre, herbe_c, milieu), ch_k);
@@ -339,7 +364,7 @@ void fragment() {
 	// --- flaques de marée basse sur les replats de granit : eau sombre qui reflète le ciel
 	float pool_k = 0.0;
 	float rim_k = 0.0;
-	if (gk > 0.4 && wn.y > 0.88 && h > 0.15 && h < 3.9 && cdist < 520.0) {
+	if (gk > 0.4 && wn.y > 0.88 && h > 0.15 && h < 2.6 && cdist < 520.0) {
 		vec3 pcol;
 		float prim;
 		float pk = sh_pool(wp, wn, col, pcol, prim);
@@ -361,73 +386,33 @@ void fragment() {
 		vec3 cc = gran * (0.84 + 0.5 * vc.g);
 		float su = wp.x * 0.7 + wp.z * 0.72;
 		float streak = smoothstep(0.56, 0.78, pz_vn(vec2(su * 0.42, wp.y * 0.045 + 3.0)) * 0.7 + pz_vn(vec2(su * 1.3, wp.y * 0.09)) * 0.3) * smoothstep(3.0, 9.0, h) * steep;
-		cc *= mix(1.0, 0.55, streak * (0.5 + 0.5 * b4.a + 0.4 * b4.g));
+		cc *= mix(1.0, 0.68, streak * (0.5 + 0.5 * b4.a + 0.4 * b4.g));
 		float pale = smoothstep(0.55, 0.8, pz_fbm(wp.xz * 0.16 + wp.y * 0.21)) * (0.35 + 0.65 * b4.g);
 		cc = mix(cc, vec3(0.52, 0.52, 0.45), pale * 0.38 * hf);
-		cc *= mix(1.0, 0.42, jt * hf);
-		occl = mix(1.0, vc.b, 0.8) * mix(1.0, 0.55, jt);
+		cc *= mix(1.0, 0.62, jt * hf);
+		occl = mix(1.0, vc.b, 0.7) * mix(1.0, 0.7, jt);
 		// vires herbeuses et armérie en haut des parois
 		float vire = smoothstep(0.66, 0.8, wn.y) * smoothstep(5.0, 11.0, h + n * 5.0) * smoothstep(0.30, 0.46, n2 * 0.6 + n * 0.5 + 0.06 * bt5.b) * (1.0 - jt);
 		vire = max(vire, smoothstep(0.8, 0.9, wn.y) * smoothstep(9.0, 14.0, h) * (0.45 + 0.5 * n2));
-		vec3 herbe = mix(lande_col, vec3(0.2, 0.2, 0.09), n2) * (0.8 + 0.4 * n);
+		vec3 herbe = mix(lande, vec3(0.2, 0.2, 0.09), n2 * 0.4);
 		cc = mix(cc, herbe, vire * 0.85 * (1.0 - 0.6 * b4.g));
 		float gg = clamp(max(gk, smoothstep(0.24, 0.42, slope)), 0.0, 1.0);
 		col = mix(soft * mix(0.8, 1.0, vc.b), cc, gg);
 		// arêtes vives : part de la facette du maillage, sauf sur le granit rose arrondi
 		vec3 fn = normalize(cross(dFdy(wp), dFdx(wp)));
 		fn *= sign(dot(fn, wn));
-		nrm = normalize(mix(nrm, gn, gg) + (fn - wn) * gg * mix(0.75, 0.15, b4.r));
+		vec3 hn = normalize(wn + vec3(lnd.x, 0.0, -lnd.y) * 0.8);       // herbe des vires : relief de la lande
+		nrm = normalize(mix(nrm, mix(gn, hn, vire * 0.85), gg) + (1.0 - vire * 0.8) * (fn - wn) * gg * mix(0.40, 0.10, b4.r));
 		occl = mix(mix(1.0, vc.b, 0.5), occl, gg);
 		gk = gg;
 	}
 	float ck = (1.0 - vol) * smoothstep(0.38, 0.68, slope) * gk * smoothstep(-0.6, 1.5, h);
 	if (ck > 0.01) {
-		// motif calculé sur les deux axes horizontaux (x et z) et fondu selon l'orientation de la
-		// paroi : une coordonnée tangente unique sautait d'un coup aux arêtes (rayures zébrées)
-		vec2 hz = abs(wn.xz) + 1e-3;
-		float wx = smoothstep(0.4, 0.6, hz.y / (hz.x + hz.y));
-		float wq = abs(wx * 2.0 - 1.0);                          // 0 sur les arêtes diagonales
-		// caractère du tronçon (très lent) : gros blocs massifs, dalles minces, colonnes
-		// verticales ou éboulis ; teinte rose, grise ou ocre ; coulures plus ou moins marquées
-		float cA = pz_fbm(wp.xz * 0.0045 + 21.0);
-		float cB = pz_fbm(wp.xz * 0.006 + 57.0);
+		// parois du relief : les blocs viennent des photos (br_granite) ; ici coulures sombres et teinte du tronçon
 		float cC = pz_fbm(wp.xz * 0.0035 + 90.0);
-		float qA = cliff_lv(cA);
-		float qB = cliff_lv(cB);
-		float qC = cliff_lv(cC);
-		vec2 bsz = vec2(mix(5.5, 15.0, smoothstep(0.3, 0.7, qA)), mix(2.2, 6.0, smoothstep(0.3, 0.7, qB)));
-		bsz.x *= mix(1.0, 0.65, smoothstep(0.62, 0.8, qC));      // colonnes étroites
-		bsz.y *= mix(1.0, 2.2, smoothstep(0.62, 0.8, qC));
-		float shear = 0.0;                          // assises inclinées
-		vec3 pa = cliff_pat(wp.x, wp.y, bsz, shear);
-		vec3 pb = cliff_pat(wp.z + 31.0, wp.y, bsz, shear);
-		float pil = mix(pb.x, pa.x, wx);
-		float bh = mix(pb.y, pa.y, wx);
-		float u = mix(wp.z, wp.x, wx);
-		float lodk = 1.0 - smoothstep(0.12, 0.35, length(fwidth(wp.xz)) / bsz.x + fwidth(wp.y) / bsz.y);
-		float bt = sin(u * mix(0.07, 0.17, qA) + pz_fbm(wp.xz * 0.02) * 4.0) * 0.5 + 0.5;
-		float hb = (pil * lodk * 1.2 * mix(0.25, 1.0, wq) + bt * 2.2 + pz_fbm(vec2(u, wp.y) * 0.35) * 0.6) * ck;
-		vec3 dpx = dFdx(wp);
-		vec3 dpy = dFdy(wp);
-		vec3 r1 = cross(dpy, nrm);
-		vec3 r2 = cross(nrm, dpx);
-		float det = dot(dpx, r1);
-		vec3 sg = sign(det) * (dFdx(hb) * r1 + dFdy(hb) * r2);
-		sg /= max(1.0, length(sg) * 1.6 / (abs(det) * 1.2 + 1e-6));
-		nrm = normalize(abs(det) * nrm - sg * 1.6);
-		float joint = 1.0 - smoothstep(0.0, 0.3, pil);
-		occl = mix(1.0, mix(1.0, 0.3, joint * lodk) * mix(0.62, 1.0, bt), ck);
-		float streak = smoothstep(mix(0.62, 0.42, cC), mix(0.85, 0.7, cC), pz_vn(vec2(u * 0.11, wp.y * 0.012 + 3.0))) * smoothstep(1.5, 5.0, h);
-		vec3 cc = col * (0.78 + 0.36 * bh) * mix(1.0, 0.5, streak);
-		// teinte du tronçon : granit rose, gris froid ou ocre rouillé
-		vec3 tint = mix(vec3(1.06, 0.95, 0.92), vec3(0.88, 0.94, 1.02), smoothstep(0.35, 0.6, cB));
-		tint = mix(tint, vec3(1.14, 0.98, 0.78), smoothstep(0.6, 0.8, cA) * 0.4);
-		cc *= mix(vec3(1.0), tint, 0.65);
-		cc *= mix(0.95, 1.2, smoothstep(0.3, 0.7, cC));
-		// replats : touffes d'herbe rase et d'armérie sur les vires hautes
-		float ledge = smoothstep(0.62, 0.8, pz_vn(vec2(u * 0.05, wp.y * 0.35 + cA * 9.0))) * smoothstep(6.0, 14.0, h) * (1.0 - smoothstep(0.5, 0.62, slope));
-		cc = mix(cc, lande_col * 0.9, ledge * 0.55);
-		col = mix(col, cc * occl, ck);
+		float u = wp.x * 0.7 + wp.z * 0.72;
+		float streak = smoothstep(mix(0.62, 0.42, cC), mix(0.85, 0.7, cC), pz_vn(vec2(u * 0.3, wp.y * 0.03 + 3.0))) * smoothstep(1.5, 5.0, h);
+		col = mix(col, col * mix(1.0, 0.65, streak) * mix(0.95, 1.15, smoothstep(0.3, 0.7, cC)), ck);
 	}
 
 	// 22 déc. (remi : « enlève la texture PBR au fond de l'eau ») : sous la surface, plus aucune matière
