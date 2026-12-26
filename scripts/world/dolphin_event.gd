@@ -2,8 +2,9 @@ extends Node3D
 ## Événement DAUPHINS (23 déc., demande de remi) : 2 à 4 dauphins arrivent, nagent près du joueur,
 ## sautent autour de lui puis repartent (24 à 36 s). Rare, au large seulement (eau profonde).
 ##
-## Coût : rien n'existe hors événement. Au lancement, le modèle (assets/fx/dolphin/LPP.fbx) est
-## chargé et nettoyé dans un thread ; à la fin tout est libéré (dauphins, émetteurs, modèle).
+## Coût : modèle (assets/fx/dolphin/LPP.fbx), dauphins et émetteurs sont préparés derrière l'écran
+## de chargement (prepare) et réutilisés d'un événement à l'autre ; hors événement tout est caché.
+## Avant le 26 déc. ils étaient construits en pleine partie : chute de FPS à l'apparition (remi).
 ##   - nage en surface : le centre du corps ondule autour de la mer (dos qui sort, souffle), tangage
 ##     donné par la vitesse verticale, animation du squelette (queue) à la vitesse de nage ;
 ##   - saut : arc balistique (g = 9,8) à la vitesse du planchiste, le corps suit la trajectoire, vrille
@@ -56,6 +57,7 @@ const FINS_MAX := 250
 const SESSION_CAP := 750
 # Les gerbes suivent « effets photoréalistes » (Settings.fx), pas la clé « spray » : celle-ci coupe les
 # gerbes de la planche, elle est éteinte par défaut et rendait les dauphins sans aucune éclaboussure.
+const MAX_DOLPHINS := 4
 const POOL := 10                # groupes de particules : 2 par réception (couronne, colonne), 1 par sortie
 enum { K_EXIT, K_CROWN, K_COLUMN }
 
@@ -110,6 +112,7 @@ var _mat: StandardMaterial3D
 var _task := -1
 var _pending := false
 var _pending_manual := false
+var _nodes: Array = []           # dauphins construits, cachés hors événement
 var _pool: Array = []
 var _pi := 0
 var _arm := 0.0
@@ -126,6 +129,15 @@ func setup(p_main: Node) -> void:
 	main = p_main
 	top_level = true
 	_rng.randomize()
+	visible = false
+
+func _exit_tree() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+	if _tpl != null and is_instance_valid(_tpl):
+		_tpl.free()
+	_tpl = null
 
 # --- API ---------------------------------------------------------------------
 
@@ -152,6 +164,39 @@ func stop() -> void:
 
 func is_running() -> bool:
 	return active or _pending
+
+## Construit un morceau (un dauphin ou un groupe de particules). Renvoie false quand tout est prêt :
+## main l'appelle entre deux images du chargement.
+func prepare() -> bool:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+	if _tpl == null:
+		_prep()      # sur le fil principal : pas de tâche de plus pendant la compilation des shaders
+		return _tpl != null
+	if _nodes.size() < MAX_DOLPHINS:
+		_nodes.append(_build_node())
+		return true
+	if _pool.size() < POOL:
+		_pool.append(_make_group())
+		return true
+	return false
+
+## Montre tout devant la caméra, gerbes lancées, sous l'écran de chargement : les shaders se compilent
+## et les textures montent dans la carte graphique à ce moment-là. on = false : tout est caché.
+func warm_up(cam: Transform3D, on: bool) -> void:
+	visible = on
+	for i in _nodes.size():
+		var root: Node3D = _nodes[i].root
+		root.visible = on
+		if on:
+			root.global_transform = Transform3D(cam.basis, cam * Vector3((i - 1.5) * 1.5, 1.0, -9.0))
+	for i in _pool.size():
+		if on:
+			_burst(cam * Vector3(0.0, -1.0, -9.0), Vector2(0.0, 1.0), 1.0, K_CROWN)
+		else:
+			for e: GPUParticles3D in _pool[i]:
+				e.emitting = false
 
 # --- Préparation du modèle (thread) ---------------------------------------------
 
@@ -276,6 +321,7 @@ func _begin(manual: bool) -> void:
 		return
 	var n := 2 + _rng.randi() % 3        # 2 à 4
 	active = true
+	visible = true
 	_tt = 0.0
 	_dur = _rng.randf_range(26.0, 36.0)
 	_near_t = 0.0
@@ -316,22 +362,40 @@ func _deep(p: Vector2, depth: float) -> bool:
 			return false
 	return true
 
-func _spawn_node(d: Dol) -> void:
-	d.root = Node3D.new()
-	d.root.scale = Vector3.ONE * d.scl
-	add_child(d.root)
-	d.model = _tpl.duplicate() as Node3D
-	d.model.position = MODEL_OFFSET
-	d.root.add_child(d.model)
-	d.ap = d.model.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
-	d.ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-	d.ap.play("Scene")
-	d.ap.seek(_rng.randf() * 2.24, true)
-	for m in d.model.find_children("*", "MeshInstance3D", true, false):
+func _build_node() -> Dictionary:
+	var root := Node3D.new()
+	root.visible = false
+	add_child(root)
+	var model := _tpl.duplicate() as Node3D
+	model.position = MODEL_OFFSET
+	root.add_child(model)
+	var ap := model.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+	ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	ap.play("Scene")
+	var o := {"root": root, "model": model, "ap": ap, "body": null, "eyes": []}
+	for m in model.find_children("*", "MeshInstance3D", true, false):
 		if str(m.name) == "untitled1_002":
-			d.body = m
+			o.body = m
 		else:
-			d.eyes.append(m)
+			o.eyes.append(m)
+	return o
+
+func _spawn_node(d: Dol) -> void:
+	while _nodes.size() <= d.id:
+		_nodes.append(_build_node())
+	var o: Dictionary = _nodes[d.id]
+	d.root = o.root
+	d.model = o.model
+	d.ap = o.ap
+	d.body = o.body
+	d.eyes = o.eyes
+	# état d'un dauphin neuf (niveau de détail 0)
+	d.root.visible = true
+	for e in d.eyes:
+		e.visible = true
+	if d.body != null:
+		d.body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	d.ap.seek(_rng.randf() * 2.24, true)
 	_apply(d, 0.0)
 
 func _make_group() -> Array:
@@ -398,20 +462,14 @@ func _end(reward: bool) -> void:
 	if reward:
 		_pay()
 	for d: Dol in dolphins:
-		if is_instance_valid(d.root):
-			d.root.queue_free()
+		d.root.visible = false
 	dolphins.clear()
 	for g: Array in _pool:
-		for e in g:
-			if is_instance_valid(e):
-				e.queue_free()
-	_pool.clear()
+		for e: GPUParticles3D in g:
+			e.emitting = false
 	_late.clear()
 	_pi = 0
-	if _tpl != null and is_instance_valid(_tpl):
-		_tpl.free()
-	_tpl = null
-	_mat = null
+	visible = false
 	_cool = COOLDOWN
 	_roll = ROLL_EVERY
 
@@ -631,9 +689,8 @@ func _splash(p: Vector3, fwd: Vector2, force: float, exit: bool) -> void:
 ## Un groupe de particules : K_EXIT = gerbe vers l'avant ; K_CROWN = couronne qui s'ouvre autour du
 ## point d'entrée ; K_COLUMN = eau qui rejaillit au centre quand le cratère se referme.
 func _burst(p: Vector3, fwd: Vector2, force: float, kind: int) -> void:
-	if _pool.is_empty():
-		for i in POOL:
-			_pool.append(_make_group())
+	while _pool.size() < POOL:
+		_pool.append(_make_group())
 	var g: Array = _pool[_pi]
 	_pi = (_pi + 1) % POOL
 	var b := Basis.looking_at(Vector3(fwd.x, 0.0, fwd.y), Vector3.UP)

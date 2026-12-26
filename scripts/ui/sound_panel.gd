@@ -174,6 +174,8 @@ func _stop_listen() -> void:
 
 
 func _stream_of(id: String) -> AudioStream:
+	if id == "music_radio":
+		return MusicList.stream(MusicList.TITLES.keys().pick_random(), false)
 	if id.begins_with("music_"):
 		return MusicList.next(id.trim_prefix("music_"), false).get("stream")
 	if id.begins_with("ui_"):

@@ -38,6 +38,7 @@ const BoatWake := preload("res://scripts/world/boat_wake.gd")
 
 const MAX_TOTAL := 5
 const MAX_NATURAL := 2
+const RESERVE := 3               # bateaux construits pendant le chargement, puis réutilisés (voir prepare)
 const CRUISE := 15.0            # m/s (~29 nds) : à fond
 const R_MIN := 24.0             # rayon de virage mini (m)
 const Z_BOW := -2.2
@@ -121,6 +122,7 @@ class ZBoat extends RefCounted:
 # --- état du gestionnaire ---------------------------------------------------------------------------------------------
 var main = null
 var boats: Array = []
+var _reserve: Array = []         # ZBoat rangés : construits, cachés, prêts à servir
 var _spawn_t := 12.0
 var _rng := RandomNumberGenerator.new()
 var _fx: Node3D = null            # fabrique de particules (SprayFX)
@@ -198,9 +200,7 @@ func _make_boat(pos: Vector2, yaw: float, natural: bool) -> ZBoat:
 		if victim == null:
 			victim = boats[0]
 		_remove(victim)
-	var b := ZBoat.new()
-	b.id = _next_id
-	_next_id += 1
+	var b := _take_kit()
 	b.natural = natural
 	b.p = pos
 	b.yaw = yaw
@@ -209,9 +209,6 @@ func _make_boat(pos: Vector2, yaw: float, natural: bool) -> ZBoat:
 	b.slot = _free_slot()
 	b.y = _sea_h(pos.x, pos.y, b.slot) + SEA_RIDE
 	b.hc_prev = b.y
-	_build_visual(b)
-	_build_audio(b)
-	_build_spray(b)
 	boats.append(b)
 	b.obs = [Vector2.ZERO, Vector2.ZERO, b.obs_half, b.y + b.obs_top, "Zodiac percuté !"]
 	if main != null and main.get("props") != null:
@@ -233,11 +230,76 @@ func _free_boat(b: ZBoat) -> void:
 	BoatWake.clear(b.slot)
 	if main != null and main.get("props") != null:
 		main.props.dyn_obstacles.erase(b.obs)
-	if b.root != null and is_instance_valid(b.root):
-		b.root.queue_free()
-	for e in b.burst + b.nose_burst[0] + b.nose_burst[1]:
-		if is_instance_valid(e):
-			e.queue_free()
+	_park(b)
+
+# --- réserve ------------------------------------------------------------------------------------------------------------
+# remi, 26 déc. : chute de FPS à chaque apparition. Coque, pilote, drapeau, son et une vingtaine d'émetteurs étaient
+# construits d'un coup au milieu de la partie, puis jetés. Ils le sont maintenant derrière l'écran de chargement.
+
+func _build_kit() -> ZBoat:
+	var b := ZBoat.new()
+	b.id = _next_id
+	_next_id += 1
+	_build_visual(b)
+	_build_audio(b)
+	_build_spray(b)
+	return b
+
+## Construit un bateau de la réserve. Renvoie false quand elle est pleine (main l'appelle entre deux images du chargement).
+func prepare() -> bool:
+	if _reserve.size() >= RESERVE:
+		return false
+	ZodiacSound.preload_all()
+	_park(_build_kit())
+	return true
+
+## Bateau neuf (état remis à zéro) sur un visuel de la réserve ; réserve vide : construit sur place.
+func _take_kit() -> ZBoat:
+	if _reserve.is_empty():
+		return _build_kit()
+	var k: ZBoat = _reserve.pop_front()
+	var b := ZBoat.new()
+	for f in ["id", "root", "hb", "obs_half", "obs_hl", "pilot", "flag", "snd", "em_sheet", "em_drop", "em_mist", "burst", "nose_burst"]:
+		b.set(f, k.get(f))
+	for e: GPUParticles3D in _emitters(b):
+		e.restart()          # oublie les gouttes du passage précédent
+		e.emitting = false
+		e.visible = true
+	b.root.visible = true
+	return b
+
+## Range un bateau : caché et muet, à la fin de la file (les bateaux tournent).
+func _park(b: ZBoat) -> void:
+	b.root.visible = false
+	for e: GPUParticles3D in _emitters(b):
+		e.emitting = false
+		if e.top_level:
+			e.visible = false
+	b.snd.rearm()
+	_reserve.append(b)
+
+func _emitters(b: ZBoat) -> Array:
+	return b.em_sheet + b.em_drop + [b.em_mist] + b.burst + b.nose_burst[0] + b.nose_burst[1]
+
+## Montre la réserve devant la caméra, embruns lancés, sous l'écran de chargement : les shaders se compilent et les
+## textures montent dans la carte graphique à ce moment-là. on = false : tout est rangé.
+func warm_up(cam: Transform3D, on: bool) -> void:
+	visible = on or _shown
+	for i in _reserve.size():
+		var b: ZBoat = _reserve[i]
+		b.root.visible = on
+		if on:
+			b.root.global_transform = Transform3D(cam.basis, cam * Vector3((i - 1) * 4.0, -1.0, -12.0))
+		for e: GPUParticles3D in _emitters(b):
+			if e.top_level:
+				e.visible = on
+				if on:
+					e.global_position = b.root.global_position
+			if on:
+				e.amount_ratio = 1.0
+				e.restart()
+			else:
+				e.emitting = false
 
 func _sea_h(x: float, z: float, slot: int) -> float:
 	BoatWake.skip = slot

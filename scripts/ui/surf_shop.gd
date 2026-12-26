@@ -18,6 +18,7 @@ const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
 const ShopArt := preload("res://scripts/ui/shop_art.gd")
 const ShopModels := preload("res://scripts/ui/shop_models.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
+const SetupBg := preload("res://scripts/ui/setup_bg.gd")
 
 const IMG_DIR := "res://assets/ui/shop/"
 ## Image détourée d'un objet (les modèles sans rendu propre empruntent celui d'un autre).
@@ -51,6 +52,9 @@ const COL_MAX := 520.0
 const K := 0.88
 const VIS := DH / K              # hauteur visible en pixels de conception
 const HEAD_H := 115.0
+## En-tête (pixels à 1080p) : le contenu qui défile disparaît entre ces deux hauteurs.
+const HEAD_SOLID := 140.0
+const HEAD_FADE := 190.0
 const TAB_TOP := 150.0
 const FEAT_TOP := 232.0
 const FEAT_ART := 330.0
@@ -537,43 +541,9 @@ func _draw_closeup(t: Texture2D, pr: Rect2, k: float, wide: bool, tint: Color) -
 	draw_polygon(PackedVector2Array([pts[0], pts[0].lerp(pts[1], m), pts[3].lerp(pts[2], m), pts[3]]), PackedColorArray([a, b, b, a]))
 
 
-## Fond de la page (remi 22 déc. : illustration shop.png, planches vues de dessus) : assets/ui/shop_bg.*,
-## plein cadre en "cover", assombri et bleuté pour que les cartes restent lisibles. Sans l'image : rien.
-const SHOP_BG_BASE := "res://assets/ui/shop_bg"
-var _bg_tex: Texture2D = null
-var _bg_tried := false
-
-func _draw_bg() -> void:
-	if not _bg_tried:
-		_bg_tried = true
-		for e in ["png", "jpg", "jpeg", "webp"]:
-			var path := "%s.%s" % [SHOP_BG_BASE, e]
-			if ResourceLoader.exists(path):
-				var t = load(path)
-				if t is Texture2D:
-					_bg_tex = t
-					break
-		if _bg_tex == null:
-			for e in ["png", "jpg", "jpeg", "webp"]:
-				var gp := ProjectSettings.globalize_path("%s.%s" % [SHOP_BG_BASE, e])
-				if FileAccess.file_exists(gp):
-					var img := Image.load_from_file(gp)
-					if img != null and not img.is_empty():
-						_bg_tex = ImageTexture.create_from_image(img)
-						break
-	if _bg_tex == null:
-		return
-	var ts := _bg_tex.get_size()
-	var cs := maxf(size.x / ts.x, size.y / ts.y)
-	var rs := ts * cs
-	draw_texture_rect(_bg_tex, Rect2((size - rs) * 0.5, rs), false, Color(0.55, 0.62, 0.78, 0.5))
-	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.05, 0.12, 0.42))
-
-
 func _draw() -> void:
 	if size.y < 50.0:
 		return
-	_draw_bg()
 	if _metrics():
 		_layout()
 	_place_fins()
@@ -587,26 +557,16 @@ func _draw() -> void:
 		_draw_card(i)
 	for i in _tabs.size():
 		_draw_tab(i)
-	# en-tête fixe : fondu sombre sous le titre, le contenu passe dessous
+	# en-tête fixe : le fond de la page repeint par-dessus les cartes, opaque sous le titre puis fondu avant les onglets
 	_yo = 0.0
-	# voile bleu foncé derrière le titre et le bloc FINS : opaque jusqu'au bas du titre, puis fondu très progressif
-	# (courbe douce, 28 bandes) vers la scène floutée ; le contenu qui défile passe dessous
-	var vc := Color(0.03, 0.07, 0.17)
-	var hy0 := 64.0 * _sc + _off.y
-	var hy1 := (HEAD_H + 160.0) * _sc + _off.y
-	draw_rect(Rect2(0, 0, size.x, hy0), Color(vc.r, vc.g, vc.b, 0.92))
-	var nst := 28
+	var u := size.y / DH
+	SetupBg.draw_home_band(self, size, 0.0, HEAD_SOLID * u, 1.0, 1.0)
+	var nst := 10
 	for i in nst:
 		var ta := float(i) / float(nst)
 		var tb := float(i + 1) / float(nst)
-		var aa := 0.92 * pow(1.0 - smoothstep(0.0, 1.0, ta), 1.35)
-		var ab := 0.92 * pow(1.0 - smoothstep(0.0, 1.0, tb), 1.35)
-		var ya := lerpf(hy0, hy1, ta)
-		var yb := lerpf(hy0, hy1, tb)
-		var ca := Color(vc.r, vc.g, vc.b, aa)
-		var cb := Color(vc.r, vc.g, vc.b, ab)
-		draw_polygon(PackedVector2Array([Vector2(0, ya), Vector2(size.x, ya), Vector2(size.x, yb), Vector2(0, yb)]),
-			PackedColorArray([ca, ca, cb, cb]))
+		SetupBg.draw_home_band(self, size, lerpf(HEAD_SOLID, HEAD_FADE, ta) * u, lerpf(HEAD_SOLID, HEAD_FADE, tb) * u,
+			1.0 - smoothstep(0.0, 1.0, ta), 1.0 - smoothstep(0.0, 1.0, tb))
 	# barre de défilement
 	if _max_scroll > 1.0:
 		var tr_y := FEAT_TOP + 5.0
@@ -633,7 +593,7 @@ func _draw_tab(i: int) -> void:
 	if on:
 		ShopStyle.draw_slant(self, r, Color.WHITE)
 	else:
-		DarkCard.paint(self, ShopStyle.para(r, r.size.y * ShopStyle.SKEW), 0.0, 1.5)   # fond photo : plus dense
+		DarkCard.paint(self, ShopStyle.para(r, r.size.y * ShopStyle.SKEW), 0.0, 1.5)
 	var col := Color(0.04, 0.07, 0.12) if on else Color.WHITE
 	_sport_label(str(t.key), (t.r as Rect2).position + Vector2(36.0, TAB_H * 0.5), 25.0, TAB_ICON, col)
 
@@ -796,7 +756,7 @@ func _place_back() -> void:
 	_back.position = BackArrow.POS * s
 
 
-## Bloc FINS et niveau : même place que sur les autres pages, calé sur le bord droit du contenu.
+## Bloc FINS et niveau : sur la ligne du titre, calé sur le bord droit du contenu.
 func _place_fins() -> void:
 	if _fins == null:
 		return
@@ -804,5 +764,5 @@ func _place_fins() -> void:
 	_fins.set("sc", s)
 	_fins.offset_right = -(size.x - (_off.x + _x1 * _sc))
 	_fins.offset_left = _fins.offset_right - 640.0 * s
-	_fins.offset_top = 44.0 * s
+	_fins.offset_top = (BackArrow.MID_Y - 35.0) * s
 	_fins.offset_bottom = _fins.offset_top + 70.0 * s

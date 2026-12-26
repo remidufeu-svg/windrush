@@ -2925,7 +2925,14 @@ func _crash_update(dt: float) -> void:
 	if ai == null or lod == 0:
 		wh = main.waves.sample(_fb.p.x, _fb.p.z, main.time_s).x
 	var hx := hull.global_transform
-	_fb.step(dt, wh, main.terrain.height_fast(_fb.p.x, _fb.p.z), hx * rig.transform, hx, -hx.basis.z)
+	_crash_solids()
+	_fb.step(dt, wh, hx * rig.transform, hx, -hx.basis.z)
+	if _fb.landed:
+		_fly_landed = true
+	_bang_cd -= dt
+	if _fb.bang > 1.2 and _bang_cd <= 0.0:
+		_solid_hit(_fb.bang, _fb.bang_p, _fb.bang_n, _fb.bang_hard, _fb.bang_what)
+	_fb.bang = 0.0
 	if _fb.hit > 0.0:
 		_fly_landed = true
 		_fall_vib_impact(_fb.hit)
@@ -2935,16 +2942,74 @@ func _crash_update(dt: float) -> void:
 	rider.global_transform = _fb.rider_xf()
 	rider.fall_limbs = _fb.limbs()
 
+## Sol et obstacles autour du corps pour cette image : la roche, le béton, un ponton ou un bateau l'arrêtent
+## pour de vrai (avant, il passait à travers).
+func _crash_solids() -> void:
+	const E := 0.5
+	var q := _fb.p
+	var gh: float = main.terrain.height_fast(q.x, q.z)
+	_fb.ground_p = Vector3(q.x, gh, q.z)
+	_fb.ground_n = Vector3.UP
+	_fb.ground_hard = false
+	if q.y - gh < 4.0:
+		var n := Vector3(main.terrain.height_fast(q.x - E, q.z) - main.terrain.height_fast(q.x + E, q.z), 2.0 * E,
+				main.terrain.height_fast(q.x, q.z - E) - main.terrain.height_fast(q.x, q.z + E)).normalized()
+		_fb.ground_n = n
+		_fb.ground_hard = n.y < 0.958 or _rock_snd      # pente de plus de 0,3 : roche, sinon sable
+	_fb.solids = []
+	for o: Array in main.props.obstacles_near(q.x, q.z) + main.props.dyn_obstacles:
+		if q.y - float(o[3]) > 3.0:
+			continue
+		var c := Geometry2D.get_closest_point_to_segment(Vector2(q.x, q.z), o[0], o[1])
+		if c.distance_to(Vector2(q.x, q.z)) < float(o[2]) + 3.0:
+			_fb.solids.append(o)
+
+var _bang_cd := 0.0
+
+## Matière d'un obstacle d'après son message : roche (et béton), bois ou métal (coques comprises).
+static func solid_kind(what: String) -> String:
+	for m: String in ["ponton", "épave", "rampe", "bouchots", "tables"]:
+		if what.contains(m):
+			return "bois"
+	for m: String in ["bateau", "chaland", "conteneur", "pylône", "pales", "anneau", "mât"]:
+		if what.contains(m):
+			return "metal"
+	return "roche"
+
+## Le corps tape du solide : bruit sourd à l'endroit du choc, caméra et manette selon la force, et on laisse le
+## temps de voir la suite avant le fondu.
+func _solid_hit(v: float, at: Vector3, n: Vector3, hard: bool, what: String) -> void:
+	_bang_cd = 0.14
+	var k := clampf(v / 9.0, 0.0, 1.3) * (1.0 if hard else 0.6)
+	if v > 4.0:
+		_cr_wait = maxf(_cr_wait, lerpf(1.7, 2.3, minf(k, 1.0)))
+	if ai != null:
+		return
+	var sx = main.get("sfx")
+	if sx != null:
+		sx.body_hit(solid_kind(what) if hard else "sable", k, at)
+	if v > 2.0:
+		_fall_vib_impact(v * (1.3 if hard else 0.8))
+		var cm := _cam()
+		if cm != null and cm.has_method("body_hit"):
+			cm.body_hit(k, n)
+
 ## Gréement en chute : pendule dans le monde, ramené au repère de la coque.
 func _rig_fall(dt: float) -> void:
 	var hx := hull.global_transform
-	_fb.rig_step(dt, hx * rig.transform.origin, vh - _cr_vh, true_wind - vh, water_h, hx.basis.y.normalized())
+	# la voile se couche sur l'eau, ou sur la terre si elle dépasse
+	var tp := hx * rig.transform.origin + _fb.rig_b.y * 3.0
+	var gt: float = main.terrain.height_fast(tp.x, tp.z)
+	_fb.rig_step(dt, hx * rig.transform.origin, vh - _cr_vh, true_wind - vh, maxf(water_h, gt), hx.basis.y.normalized())
 	_cr_vh = vh
 	rig.transform.basis = hx.basis.orthonormalized().inverse() * _fb.rig_b
 	if _fb.rig_slap > 0.0:
 		var tip := hx * rig.transform * Vector3(0.0, 3.0, 0.0)
 		sound.emit("sail_flap")
-		_splash_at(tip, clampf(0.3 + _fb.rig_slap / 14.0, 0.4, 0.9))
+		if gt < water_h:
+			_splash_at(tip, clampf(0.3 + _fb.rig_slap / 14.0, 0.4, 0.9))
+		elif _rock_snd:
+			sound.emit("rock_hit")
 		_fb.rig_slap = 0.0
 
 func _tumble_update(dt: float) -> void:
@@ -3169,16 +3234,16 @@ func _take_off() -> void:
 ## Pas pendant une figure lancée par le joueur.
 func _air_hand_step(dt: float) -> void:
 	var on := false
-	if state == S.AIR and air_time > 0.35:
+	if state == S.AIR and air_time > 0.25:
 		var h := maxf(pos.y - water_h, 0.0)
 		var g := G * maxf(air_grav, 1.0)
 		var top := maxf(h + pow(maxf(vy, 0.0), 2.0) / (2.0 * g), max_height)
 		var left := (vy + sqrt(vy * vy + 2.0 * g * h)) / g   # temps avant l'eau
-		on = top > float(Tuning.sail_of().get("air_hand_h", AIR_HAND_H)) and vy < 5.0 and left > 0.5 \
+		on = top > float(Tuning.sail_of().get("air_hand_h", AIR_HAND_H)) and vy < 5.0 and left > 0.42 \
 				and maxf(maxf(_tt, _tw), maxf(_fo1, _fo2)) < 0.05 and absf(air_rot) < 1.0 and absf(air_spin) < 1.0
 		if on and _grab_roll < 0:
 			# tiré au sort une fois par saut ; trop près de l'eau pour aller et revenir : pas cette fois
-			_grab_roll = 1 if left > 1.1 and randf() < float(Tuning.sail_of().get("air_grab_p", AIR_GRAB_P)) else 0
+			_grab_roll = 1 if left > 0.88 and randf() < float(Tuning.sail_of().get("air_grab_p", AIR_GRAB_P)) else 0
 		on = on and _grab_roll == 1
 	_air_hand = move_toward(_air_hand, 1.0 if on else 0.0, (2.4 if on else 2.6) * dt)
 
@@ -3641,6 +3706,11 @@ func _violent_hit(spd: float, msg: String, rocky: bool, vdown: float, dir := Vec
 	_tb_w = Vector3(-randf_range(1.6, 2.4 + 1.2 * k), randf_range(-1.2, 1.2), randf_range(-1.0, 1.0) * k) * lerpf(0.4, 1.0, m)
 	vf = 0.0
 	vh = Vector3.ZERO
+	if dir.length() > 0.5:
+		# choc de face : la planche, légère et rigide, est renvoyée en arrière
+		vh = -d * e * 0.2
+		vf = vh.dot(Vector3(-sin(yaw), 0.0, -cos(yaw)))
+		_tb_w *= 1.3
 	vy = 0.0
 	yaw_rate += randf_range(-1.0, 1.0) * (1.0 + 3.0 * k)
 	pitch_v -= 3.0 + 4.0 * k

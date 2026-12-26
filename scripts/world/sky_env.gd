@@ -16,6 +16,7 @@ var sun: DirectionalLight3D
 var sky_mat: ShaderMaterial
 
 const SH_SKY := preload("res://shaders/sky.gdshader")
+const TEX_CARTE := preload("res://assets/textures/sky/carte_nuages.png")   # tools/carte_nuages.py
 const SH_SKY_HQ := preload("res://shaders/sky_hq.gdshader")
 const CloudShadow := preload("res://scripts/world/cloud_shadow.gd")
 const Contrails := preload("res://scripts/world/contrails.gd")
@@ -71,17 +72,7 @@ func build() -> void:
 	_hq = false
 	sky_mat.set_shader_parameter("cloud_shape", _noise3d(64, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 7, 1.0 / 18.0, 4))
 	sky_mat.set_shader_parameter("cloud_detail", _noise3d(32, FastNoiseLite.TYPE_CELLULAR, 11, 1.0 / 7.0, 2))
-	var n := FastNoiseLite.new()
-	n.seed = 3
-	n.frequency = 0.008
-	n.fractal_octaves = 5
-	var nt := NoiseTexture2D.new()
-	nt.width = 512
-	nt.height = 512
-	nt.seamless = true
-	nt.generate_mipmaps = true
-	nt.noise = n
-	sky_mat.set_shader_parameter("cloud_noise", nt)
+	sky_mat.set_shader_parameter("cloud_noise", TEX_CARTE)
 	sky_mat.set_shader_parameter("zenith", Color(0.33, 0.42, 0.52))
 	sky_mat.set_shader_parameter("horizon", Color(0.64, 0.68, 0.71))
 	sky_mat.set_shader_parameter("below", Color(0.3, 0.35, 0.38))

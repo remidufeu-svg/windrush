@@ -241,6 +241,23 @@ func hull_slap(k: float) -> void:
 		_wet_cd = randf_range(6.0, 12.0)
 		main.weather.splash_wet(0.16 + 0.1 * (k - 0.85))
 
+## Le corps du rider tape du dur (k 0..1,3, n : normale du choc) : même secousse sèche qu'à l'atterrissage, plus
+## forte. En vue subjective, la caméra arrachée rebondit sur l'obstacle au lieu de continuer tout droit.
+func body_hit(k: float, n: Vector3) -> void:
+	if not Settings.get_q("camera_shake"):
+		return
+	impulse(k)
+	var a := 1.7 * k
+	if a > _land_k * exp(-_land_t / _land_tau()):
+		_land_k = a
+		_land_t = 0.0
+		_land_ph = randf() * TAU
+	if _tumble_t >= 0.0 and _tumble_t < 1.2:
+		var vn := _tumble_v.dot(n)
+		if vn < 0.0:
+			_tumble_v -= n * vn * 1.3
+		_tumble_w += Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * 5.0 * k
+
 func impulse(a: float) -> void:
 	_impulse = maxf(_impulse, a)
 	# la caméra encaisse : elle plonge puis remonte

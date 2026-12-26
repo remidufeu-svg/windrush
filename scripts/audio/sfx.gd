@@ -35,21 +35,21 @@ const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gul
 	"beep", "land", "catapult", "flip", "planing_on", "takeoff", "waterstart", "pump",
 	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short", "success",
 	"hull_slap", "land_soft", "land_mid", "land_hard", "gust_whoosh",
-	"rock_crash", "rock_hit"]
+	"rock_crash", "rock_hit", "body_hit"]
 ## Sons sans générateur : seulement si le fichier existe.
 const FILE_ONLY := ["sea_open_loop", "sea_wind_loop", "rocks_loop", "planing_hiss_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "sea_mid_loop",
 	"surf_zone_loop", "sea_wind_strong_loop", "storm_loop", "shore_near_loop", "coast_wind_loop",
 	"reef_loop", "sail_flap_burst", "breath", "breath_short", "success", "gurgle_loop", "shore_sunset_loop", "storm_surge_loop",
-	"hull_slap", "land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit"]
+	"hull_slap", "land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "body_hit"]
 ## Sons joués en 3D au niveau de la planche (les autres : 2D, interface et corne).
 const WORLD := ["sail_flap", "splash_small", "splash_big", "land", "catapult", "flip",
 	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst", "hull_slap",
-	"land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit"]
+	"land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "body_hit"]
 const MAX_VARIANTS := 12
 ## Correction de niveau par son (dB), ajoutée au volume demandé (prises très fortes).
 const GAIN := {"horn": -6.0, "horn_long": -6.0, "beep": -4.0, "catapult": -1.0,
-	"sail_flap_burst": -2.0, "wave_break": -6.0, "rock_crash": 2.0, "rock_hit": -5.0}
+	"sail_flap_burst": -2.0, "wave_break": -6.0, "rock_crash": 2.0, "rock_hit": -5.0, "body_hit": 1.0}
 const POOL_SIZE := 4
 const POOL3D_SIZE := 12
 const SHORE_SPREAD := [-110.0, 0.0, 110.0]
@@ -59,7 +59,7 @@ const ROCK_DB := -7.0      # récifs et falaises
 const MENU_DUCK_DB := -16.0
 const AMB_BUS_DB := -5.0
 ## Respiration de l'ambiance sur les impacts (dB au plus fort, remontée en ~1,5 s).
-const DUCK := {"rock_crash": -9.0, "rock_hit": -4.0, "land": -6.0, "land_soft": -3.0, "land_mid": -6.0, "land_hard": -8.0, "splash_big": -6.0, "catapult": -7.0, "sail_flap_burst": -4.0,
+const DUCK := {"rock_crash": -9.0, "rock_hit": -4.0, "body_hit": -8.0, "land": -6.0, "land_soft": -3.0, "land_mid": -6.0, "land_hard": -8.0, "splash_big": -6.0, "catapult": -7.0, "sail_flap_burst": -4.0,
 	"waterstart": -4.0, "flip": -5.0}
 const DUCK_RECOVER_DB_S := 4.5
 ## Respiration du rider : baissée de 12 dB (remi 14 déc. « bruit respiration trop fort »).
@@ -593,6 +593,14 @@ func _duck_on(sound_name: String, volume_db: float) -> void:
 
 
 ## Joue un son en 3D à une position du monde.
+## Corps du rider contre du solide. kind : sable, roche, bois, metal ; k : force 0..1,3 (elle règle le volume).
+## Le jour où un son par matière existe, il suffit de le nommer ici.
+const BODY_HIT := {"sable": "body_hit", "roche": "body_hit", "bois": "body_hit", "metal": "body_hit"}
+
+func body_hit(kind: String, k: float, at: Vector3) -> void:
+	play_at(BODY_HIT.get(kind, "body_hit"), at, linear_to_db(clampf(k, 0.12, 1.2)))
+
+
 func play_at(sound_name: String, at: Vector3, volume_db := 0.0) -> void:
 	sound_name = ALIAS.get(sound_name, sound_name)
 	if sound_name in MUTED:
@@ -666,6 +674,9 @@ var _wave_gain := 0.0
 const TIDE_MUSIC_DB := -6.0
 var _tide_mus: AudioStreamPlayer = null
 var _tide_gain := 0.0
+## Radio en navigation : un morceau choisi remplace la musique du mode.
+const Radio := preload("res://scripts/audio/radio.gd")
+var radio: Radio = null
 var _music_lp: AudioEffectLowPassFilter = null
 var _music_cut := 20000.0
 var _music_gain := 0.0
@@ -707,6 +718,8 @@ func _build_music() -> void:
 	_race_mus = _track_player("race", "MusiqueCourse")
 	_wave_mus = _track_player("wave", "MusiqueVague")
 	_tide_mus = _track_player("tide", "MusiqueTideBull")
+	radio = Radio.new()
+	add_child(radio)
 
 
 func _menu_next() -> void:
@@ -862,8 +875,18 @@ func _music_update(dt: float) -> void:
 	var tb = dc.get("tidebull") if did == "tidebull" else null
 	var tide_on := tb != null and is_instance_valid(tb) and not bool(tb.get("done")) \
 		and not storm_on and not race_on
-	if storm_on or race_on or wave_on or tide_on:
+	# radio : un morceau choisi prend la place de la musique du mode, « off » la coupe
+	# (menus et cinématique de victoire gardent leur musique)
+	var sailing := mode != "menu" and mode != "setup" and not vic_on
+	var radio_on := sailing and Radio.tuned()
+	if sailing and not Radio.auto():
+		storm_on = false
+		race_on = false
+		wave_on = false
+		tide_on = false
+	if storm_on or race_on or wave_on or tide_on or radio_on:
 		gain = 0.0
+	radio.update(radio_on, dt)
 	_storm_gain = _track_fade(_storm, _storm_gain, storm_on, STORM_MUSIC_DB, dt)
 	_race_gain = _track_fade(_race_mus, _race_gain, race_on, RACE_MUSIC_DB, dt)
 	_wave_gain = _track_fade(_wave_mus, _wave_gain, wave_on, WAVE_MUSIC_DB, dt)
@@ -893,7 +916,7 @@ func _music_update(dt: float) -> void:
 	if ai != -1:
 		_duck = move_toward(_duck, 0.0, DUCK_RECOVER_DB_S * dt)
 		_amb_in = move_toward(_amb_in, 0.0 if _amb_hold else 1.0, dt / AMB_FADE_S)
-		AudioServer.set_bus_volume_db(ai, lerpf(AMB_HOLD_DB, 0.0, _amb_in) + AMB_BUS_DB + MENU_DUCK_DB * _music_gain * lerpf(1.0, HOME_DUCK_KEEP, _home_k) - 3.0 * maxf(maxf(_storm_gain, _race_gain), maxf(_wave_gain, _tide_gain)) + _duck)
+		AudioServer.set_bus_volume_db(ai, lerpf(AMB_HOLD_DB, 0.0, _amb_in) + AMB_BUS_DB + MENU_DUCK_DB * _music_gain * lerpf(1.0, HOME_DUCK_KEEP, _home_k) - 3.0 * maxf(maxf(maxf(_storm_gain, _race_gain), maxf(_wave_gain, _tide_gain)), radio.gain) + _duck)
 	if _music_gain <= 0.001 and _music.playing and gain == 0.0:
 		_music.stop()
 

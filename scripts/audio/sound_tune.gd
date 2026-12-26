@@ -60,6 +60,7 @@ const SOUNDS := {
 	"catapult": ["Catapulte", "choc", "Effets", "3d", -1.0],
 	"rock_hit": ["Choc sur un rocher", "choc", "Effets", "3d", -5.0],
 	"rock_crash": ["Crash sur un rocher", "choc", "Effets", "3d", 2.0],
+	"body_hit": ["Corps contre du dur", "choc", "Effets", "3d", 1.0],
 	"swim_loop": ["Nage", "autres", "Ambiance", "3d", -18.0],
 	"waterstart": ["Waterstart", "autres", "Effets", "3d", -3.0],
 	"breath": ["Respiration haletante", "autres", "Effets", "2d", -16.0],
@@ -89,6 +90,7 @@ const SOUNDS := {
 	"music_wave": ["Musique Vague et Freestyle", "musique", "Musique", "2d", -8.0],
 	"music_storm": ["Musique Storm Challenge", "musique", "Musique", "2d", -7.0],
 	"music_tide": ["Musique Tide Bull", "musique", "Musique", "2d", -8.0],
+	"music_radio": ["Radio en navigation", "musique", "Musique", "2d", -8.0],
 }
 
 ## Son joué par les lecteurs partagés mais absent du panneau : bus normal, sans réglage.

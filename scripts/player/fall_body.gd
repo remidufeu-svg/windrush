@@ -11,6 +11,14 @@ const ARM := 0.6
 const LEG := 0.86
 const RIG_L := 2.6            # longueur de pendule équivalente du gréement (m)
 const MAX_W := 9.0
+const MAX_W_HARD := 13.0      # après un choc sur du dur : le corps roule plus vite
+## Choc sur du solide : [rebond, frottement]. Un corps rebondit peu ; le sable l'accroche, la roche le laisse glisser.
+const HARD := [0.26, 0.5]
+const SOFT := [0.05, 0.85]
+const INERTIA := 0.18         # inertie du corps par kilo (m²)
+## Points du corps qui cognent : [hauteur sur l'axe du corps, rayon] (genoux, bassin, buste, tête).
+const BONES := [[-0.45, 0.12], [0.0, 0.16], [0.46, 0.17], [0.78, 0.12]]
+const STUN_T := 1.5           # s, retour des muscles après un choc
 
 # --- rider
 var on := false
@@ -22,6 +30,19 @@ var piv := Vector3(0.0, 0.95, 0.0)   # bassin dans le repère du rider
 var s := 0.0                  # part du corps sous l'eau 0..1
 var hit := 0.0                # vitesse du dernier impact sur l'eau (lue puis remise à 0 par Windsurfer)
 var landed := false
+# solides autour du rider, donnés par Windsurfer à chaque image
+var ground_p := Vector3(0.0, -1e6, 0.0)   # un point du sol, et sa normale
+var ground_n := Vector3.UP
+var ground_hard := false
+var solids: Array = []        # [bout a, bout b, rayon, sommet, message] : mêmes obstacles que la planche
+var bang := 0.0               # plus gros choc sur du solide, m/s contre la surface (lu puis remis à 0)
+var bang_p := Vector3.ZERO
+var bang_n := Vector3.UP
+var bang_hard := false
+var bang_what := ""           # message de l'obstacle touché ("" = le sol)
+var stun := 0.0               # 1 = sonné : bras et jambes ballants, revient à 0 en STUN_T
+var _wet := false
+var _wmax := MAX_W
 var _side := 1.0
 var _t := 0.0
 var _chest := Vector2.ZERO    # inclinaison du buste (repère du rider)
@@ -43,7 +64,11 @@ var _slapped := false
 func start(xf: Transform3D, pelvis: Vector3, up: Vector3, hands: Array, feet: Array, side: float, vel: Vector3, spin: Vector3) -> void:
 	on = true
 	landed = false
+	_wet = false
 	hit = 0.0
+	bang = 0.0
+	stun = 0.0
+	_wmax = MAX_W
 	s = 0.0
 	_t = 0.0
 	_side = side
@@ -104,19 +129,20 @@ func _muscle(i: int) -> Vector3:
 	var k := _t * lerpf(6.0, 4.6, wet) + float(i) * PI
 	return Vector3(-_side * (0.22 + 0.2 * sin(k)), -0.68 + 0.06 * cos(k), z * 0.16)
 
-## wh : hauteur d'eau, gh : hauteur du sol sous le rider. board_c, board_f : centre et avant de la planche.
-func step(dt: float, wh: float, gh: float, rig_xf: Transform3D, board_xf: Transform3D, board_f: Vector3) -> void:
+## wh : hauteur d'eau (le sol et les obstacles sont dans ground_* et solids). board_c, board_f : centre et avant de la planche.
+func step(dt: float, wh: float, rig_xf: Transform3D, board_xf: Transform3D, board_f: Vector3) -> void:
 	var n := maxi(1, ceili(dt / STEP))
 	var h := dt / float(n)
 	for _i in n:
-		_sub(h, wh, gh, rig_xf, board_xf, board_f)
+		_sub(h, wh, rig_xf, board_xf, board_f)
 	b = b.orthonormalized()
 
-func _sub(h: float, wh: float, gh: float, rig_xf: Transform3D, board_xf: Transform3D, board_f: Vector3) -> void:
+func _sub(h: float, wh: float, rig_xf: Transform3D, board_xf: Transform3D, board_f: Vector3) -> void:
 	_t += h
 	var v0 := v
 	s = clampf((wh + 0.1 - p.y) / 0.9, 0.0, 1.0)
-	if not landed and s > 0.12:
+	if not _wet and s > 0.12:
+		_wet = true
 		landed = true
 		hit = v.length()
 	v.y += (-G + G * 2.0 * s) * h
@@ -132,17 +158,6 @@ func _sub(h: float, wh: float, gh: float, rig_xf: Transform3D, board_xf: Transfo
 	# l'eau freine le bas du corps, le haut continue : la culbute vient de là
 	if sp > 0.5:
 		w += Vector3.UP.cross(hv / sp) * minf(kd * sp, 30.0) * (1.0 - s) * 0.75 * h
-	# sol (plage, rocher) : rebond amorti et frottement
-	if p.y < gh + 0.22 and gh > wh - 0.6:
-		p.y = lerpf(p.y, gh + 0.22, minf(h * 25.0, 1.0))
-		if v.y < 0.0:
-			if not landed:
-				landed = true
-				hit = v.length()
-			v.y *= -0.2
-		v.x *= exp(-5.0 * h)
-		v.z *= exp(-5.0 * h)
-		w *= exp(-4.0 * h)
 	# la planche ne le traverse pas : elle l'écarte
 	var a0 := board_xf.origin - board_f * 1.2
 	var c := Geometry3D.get_closest_point_to_segment(p, a0, board_xf.origin + board_f * 1.2)
@@ -153,7 +168,9 @@ func _sub(h: float, wh: float, gh: float, rig_xf: Transform3D, board_xf: Transfo
 	# le gilet remet le corps à la verticale une fois l'élan passé
 	w += b.y.cross(Vector3.UP) * 7.0 * s * h
 	w *= exp(-(0.25 + 4.0 * s * smoothstep(0.2, 0.6, s)) * h)
-	w = w.limit_length(MAX_W)
+	stun = maxf(stun - h / STUN_T, 0.0)
+	_collide(h)
+	w = w.limit_length(_wmax)
 	p += v * h
 	var a := w.length() * h
 	if a > 0.00001:
@@ -161,13 +178,86 @@ func _sub(h: float, wh: float, gh: float, rig_xf: Transform3D, board_xf: Transfo
 	# buste : il continue sur sa lancée quand le bassin est freiné
 	var acc := b.inverse() * ((v - v0) / h + Vector3(0.0, G, 0.0))
 	var pull := Vector2(acc.x, acc.z).limit_length(45.0)
-	_chest_v += (-pull * 1.1 - _chest * 70.0 - _chest_v * 9.0) * h
+	_chest_v += (-pull * 1.1 - _chest * lerpf(70.0, 32.0, stun) - _chest_v * lerpf(9.0, 5.0, stun)) * h
 	_chest += _chest_v * h
 	if _chest.length() > 0.8:
 		_chest = _chest.limit_length(0.8)
 		_chest_v *= 0.5
 	for i in 4:
 		_limb(i, h, wh, rig_xf, board_xf)
+
+## Solide touché par une boule (centre q, rayon rad) : [normale, enfoncement, dur, obstacle], ou [] si rien.
+func _touch(q: Vector3, rad: float) -> Array:
+	var best := []
+	var pen := rad - (q - ground_p).dot(ground_n)
+	if pen > 0.0:
+		best = [ground_n, pen, ground_hard, ""]
+	for o: Array in solids:
+		var top: float = o[3]
+		var up := top - (q.y - rad)
+		if up <= 0.0:
+			continue
+		var c := Geometry2D.get_closest_point_to_segment(Vector2(q.x, q.z), o[0], o[1])
+		var d := Vector2(q.x, q.z) - c
+		var l := d.length()
+		var out := float(o[2]) + rad - l
+		if out <= 0.0:
+			continue
+		# par-dessus ou par le côté, au plus court
+		if up < out or l < 0.01:
+			if best.is_empty() or up > float(best[1]):
+				best = [Vector3.UP, up, true, str(o[4]) if o.size() > 4 else "ponton"]
+		elif best.is_empty() or out > float(best[1]):
+			best = [Vector3(d.x / l, 0.0, d.y / l), out, true, str(o[4]) if o.size() > 4 else "ponton"]
+	return best
+
+## Choc du corps contre le sol, la roche, un ponton... : l'impulsion est appliquée au point touché (tête, buste,
+## bassin, genoux), c'est elle qui le fait rebondir, rouler et glisser.
+func _collide(h: float) -> void:
+	var touched := false
+	for e: Array in BONES:
+		var y: float = e[0]
+		var arm := b * (chest_up() * y if y > 0.0 else Vector3(0.0, y, 0.0))
+		var t := _touch(p + arm, e[1])
+		if t.is_empty():
+			continue
+		touched = true
+		var n: Vector3 = t[0]
+		var mat: Array = HARD if t[2] else SOFT
+		p += n * minf(float(t[1]) * minf(h * 25.0, 1.0), 0.05)
+		var at := arm - n * float(e[1])
+		if t[2] and str(t[3]) == "" and (v + w.cross(at)).dot(n) < -1.5:
+			# la roche n'est jamais plate : chaque choc dévie et fait rouler autrement
+			n = (n + Vector3(randf_range(-0.25, 0.25), 0.0, randf_range(-0.25, 0.25))).normalized()
+		var vc := v + w.cross(at)
+		var vn := vc.dot(n)
+		if vn >= 0.0:
+			continue
+		var rn := at.cross(n)
+		var jn := -(1.0 + (float(mat[0]) if vn < -1.0 else 0.0)) * vn / (1.0 + rn.length_squared() / INERTIA)
+		var dv := n * jn
+		var vt := vc - n * vn
+		var sl := vt.length()
+		if sl > 0.01:
+			var tg := vt / sl
+			dv -= tg * minf(float(mat[1]) * jn, sl / (1.0 + at.cross(tg).length_squared() / INERTIA))
+		v += dv
+		w += at.cross(dv) / INERTIA
+		if -vn > bang:
+			bang = -vn
+			bang_p = p + at
+			bang_n = n
+			bang_hard = t[2]
+			bang_what = t[3]
+		if vn < -1.5:
+			_wmax = MAX_W_HARD if t[2] else MAX_W
+			stun = maxf(stun, smoothstep(1.5, 7.0, -vn) * (1.0 if t[2] else 0.6))
+			# coup du lapin : le buste continue quand le bassin s'arrête
+			var dl := b.inverse() * dv
+			_chest_v -= Vector2(dl.x, dl.z).limit_length(9.0) * 0.8
+	if touched:
+		landed = true
+		w *= exp(-2.5 * h)
 
 func _limb(i: int, h: float, wh: float, rig_xf: Transform3D, board_xf: Transform3D) -> void:
 	var j := b * _joint(i)
@@ -183,7 +273,7 @@ func _limb(i: int, h: float, wh: float, rig_xf: Transform3D, board_xf: Transform
 	var t := b * _muscle(i)
 	var sl := clampf((wh + 0.1 - _lp[i].y) / 0.3, 0.0, 1.0)
 	var vt := v + w.cross(t)
-	var acc := (p + t - _lp[i]) * lerpf(38.0, 26.0, sl) + (vt - _lv[i]) * 4.5
+	var acc := (p + t - _lp[i]) * lerpf(38.0, 26.0, sl) * (1.0 - 0.85 * stun) + (vt - _lv[i]) * lerpf(4.5, 1.2, stun)
 	acc.y += -G + G * 1.05 * sl
 	_lv[i] += acc * h
 	_lv[i] *= exp(-4.0 * sl * h)
@@ -206,6 +296,13 @@ func _limb(i: int, h: float, wh: float, rig_xf: Transform3D, board_xf: Transform
 		if loc.y > -0.2:
 			loc.y = lerpf(loc.y, -0.2, minf(h * 30.0, 1.0))
 			_lp[i] = p + b * loc
+	# mains et pieds traînent sur le sol au lieu de passer à travers
+	var c := _touch(_lp[i], 0.05)
+	if not c.is_empty():
+		var cn: Vector3 = c[0]
+		_lp[i] += cn * minf(float(c[1]), 0.08)
+		_lv[i] -= cn * minf(_lv[i].dot(cn), 0.0) * 1.15
+		_lv[i] *= exp(-5.0 * h)
 
 # --- Gréement ---------------------------------------------------------------------------------------------
 
