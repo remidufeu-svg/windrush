@@ -144,15 +144,44 @@ static func places() -> Array:
 static func stage_spot() -> Vector2:
 	return Vector2(1240.0, 1085.0)
 
-## Départs du mode libre, choisis dans la page des conditions : [id, nom, position].
-const DEPARTS := [["grande_plage", "Grande plage", Vector2(960.0, 940.0)], ["port", "Port", Vector2(-192.0, 792.0)], ["ile_du_port", "Île du Port", Vector2(1552.0, 764.0)]]
+## Départs du mode libre, choisis dans la page des conditions : [id, nom, ambiance, spot IA, position].
+## Un départ par spot d'IA (AiSpots.SPOTS), au plus près de la côte ; le cap de départ (vent d'ONO) mène
+## vers les riders. Images : assets/ui/departs/<id>.jpg, refaites par tools/depart_previews.tscn.
+const DEPARTS := [
+	["grande_plage", "Grande plage", "Au bord du sable", "wing", Vector2(1160.0, 940.0)],
+	["port", "Port", "À la sortie des quais", "rade", Vector2(-150.0, 660.0)],
+	["recif", "Le récif", "Vagues au ras des rochers", "wave", Vector2(-1840.0, 190.0)],
+	["large", "Au large", "Grosse houle, près du phare carré", "mix", Vector2(-1840.0, -770.0)],
+	["eoliennes", "Parc éolien", "Eau profonde, entre les îlots", "foil", Vector2(1400.0, -640.0)],
+]
+const DEPART_FOND := 2.0      # m d'eau au moins sous la planche
 static var depart := "grande_plage"
 
-static func free_spawn() -> Vector3:
+## Départ choisi (le premier si l'identifiant n'existe plus).
+static func depart_info() -> Array:
 	for d in DEPARTS:
 		if d[0] == depart:
-			return Vector3(d[2].x, 0.0, d[2].y)
-	return Vector3(960.0, 0.0, 940.0)
+			return d
+	return DEPARTS[0]
+
+static func free_spawn() -> Vector3:
+	var p: Vector2 = depart_info()[4]
+	# relief retouché ou carte réduite : on glisse vers l'eau libre la plus proche
+	for r in range(0, 200, 10):
+		for k in (1 if r == 0 else 16):
+			var q := p + Vector2(float(r), 0.0).rotated(TAU * k / 16.0)
+			if _eau_libre(q):
+				return Vector3(q.x, 0.0, q.y)
+	return Vector3(p.x, 0.0, p.y)
+
+static func _eau_libre(p: Vector2) -> bool:
+	if height(p.x, p.y) > -DEPART_FOND:
+		return false
+	for k in 8:
+		var q := p + Vector2(12.0, 0.0).rotated(TAU * k / 8.0)
+		if height(q.x, q.y) > -DEPART_FOND * 0.5:
+			return false
+	return true
 
 ## Course Storm : au large de l'île ouest, dans les séries qui lèvent sur la basse du large.
 static func storm_spawn() -> Vector3:

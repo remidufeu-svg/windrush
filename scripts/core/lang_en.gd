@@ -753,6 +753,11 @@ const D := {
 	"40 ANS": "AGE 40",
 	# map Bretagne
 	"BRETAGNE": "BRITTANY", "Bretagne": "Brittany", "Départ": "Start", "Grande plage": "Long beach", "Port": "Harbour", "Île du Port": "Harbour island",
+	"Au bord du sable": "Right off the sand", "À la sortie des quais": "Just outside the docks",
+	"Le récif": "The reef", "LE RÉCIF": "THE REEF", "Vagues au ras des rochers": "Waves right by the rocks",
+	"Au large": "Offshore", "AU LARGE": "OFFSHORE", "Grosse houle, près du phare carré": "Big swell, near the square lighthouse",
+	"Parc éolien": "Wind farm", "PARC ÉOLIEN": "WIND FARM", "Eau profonde, entre les îlots": "Deep water between the islets",
+	"GRANDE PLAGE": "LONG BEACH", "PORT": "HARBOUR",
 	"Spot vague": "Wave spot", "Spot mixte": "Mixed spot", "Spot foil": "Foil spot", "Spot wing": "Wing spot",
 	"Quatre kilomètres et demi de côte : falaises et arches, fort en mer, cinq phares, épave, parc à huîtres, bancs de sable et parcours TIDE BULL.": "Four and a half kilometres of coast: cliffs and arches, a sea fort, five lighthouses, a wreck, oyster beds, sandbanks and the TIDE BULL course.",
 	# choix de la map (Port Gwen ; Hookoka et Dakala verrouillées)
