@@ -7,7 +7,7 @@ extends Control
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const SplitScreen := preload("res://scripts/game/split_screen.gd")
 
-const SIDE := 110.0            # marges et rangées, en pixels à 1080p
+const SIDE := BackArrow.MARGIN            # marges et rangées, en pixels à 1080p
 const ROW1_Y := 212.0
 const ROW1_H := 312.0
 const ROW2_Y := 588.0
