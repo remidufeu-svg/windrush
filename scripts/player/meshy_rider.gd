@@ -1126,6 +1126,9 @@ const AIR_SIDE := 0.2          # m : bassin au moins à cette distance au vent d
 const AIR_ARM_FWD := 0.9      # bras vers l'avant : 0 = à la verticale des épaules
 const AIR_AFT := 42.0          # ° : buste en arrière de la vraie verticale
 const AIR_FREE := Vector3(0.4, -0.9, -0.25)   # direction du bras lâché : au vent, haut, arrière (négatif : vers l'avant, main près de la hanche)
+const AIR_FREE_TURN := -95.0     # ° : main lâchée tournée autour de l'avant-bras
+const AIR_FREE_BEND := 0.05    # poignet un peu plié côté paume
+const AIR_FREE_OPEN := 0.7     # doigts ouverts (0 = poing, 1 = main plate)
 const AIR_TAIL := 26.0         # ° : bassin basculé, fesses rentrées
 var _air_t := 0.0              # demandée par windsurfer (0..1)
 var _air_w := 0.0              # lissée
@@ -2561,8 +2564,7 @@ func _drive() -> void:
 							elbow = _ik(sh, wt[k], _m_uarm, _m_farm, (epole[k] as Vector3).lerp(Vector3(s * 0.3, -0.2, 1.0), fr))
 							arm_o[sd + "ForeArm"] = elbow
 							arm_o[sd + "Hand"] = wt[k]
-							hdir[k] = hdir[k].slerp((wt[k] - elbow).normalized(), fr).normalized()
-							hpalm[k] = hpalm[k].slerp((-_air_up + Vector3(0.0, 0.0, -0.4)).normalized(), fr).normalized()
+							hdir[k] = hdir[k].slerp((wt[k] - elbow).normalized(), fr).normalized()   # paume : voir l'os « Hand »
 							_off_w[k] = maxf(_off_w[k], fr)
 					for _r in (0 if (on_board and tn != Vector3.ZERO) else 2):
 						var pn := tube.cross(fa)
@@ -2590,6 +2592,16 @@ func _drive() -> void:
 					reach_error = maxf(reach_error, (xf.origin - wt[k]).length() if not arm_o.has(bn) else _g[_idx[sd + "Arm"]].origin.distance_to(wt[k]) - (_m_uarm + _m_farm))
 					xf.origin = xf.origin.lerp(arm_o.get(bn, xf.origin), g_snap[k])
 					var dh := hdir[k]
+					if k == 1 and _air_hand > 0.0 and on_board:
+						# main lâchée : dans le prolongement de l'avant-bras, sans torsion (le poignet s'affinait),
+						# juste un peu tournée et pliée comme une main qui pend
+						var i_fa := int(_idx[sd + "ForeArm"])
+						var fb := (_g[i_fa].basis * _rest[i_fa].basis.inverse()).orthonormalized()
+						var n0 := (fb * _palm(sd)).normalized()
+						n0 = n0.rotated(dh, deg_to_rad(AIR_FREE_TURN) * s)
+						var ah := smoothstep(0.0, 1.0, _air_hand)
+						hpalm[k] = hpalm[k].slerp(n0, ah).normalized()
+						dh = (dh + n0 * AIR_FREE_BEND * ah).normalized()
 					var pn := hpalm[k] - dh * hpalm[k].dot(dh)
 					pn = pn.normalized() if pn.length_squared() > 1e-6 else Vector3.DOWN
 					xf.basis = _aim_frame(_rp(sd + "HandMiddle1") - _rp(sd + "Hand"), _palm(sd), dh, pn) * _rest[i].basis
@@ -2640,12 +2652,14 @@ func _drive() -> void:
 							xf.basis = (hb * dl * hb.inverse()) * xf.basis
 							if _off_w[hk] > 0.001:
 								# fondu vers les doigts relâchés (main hors de portée), jamais d'un coup
-								var a_rel := (0.4 if thumb else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))) * (1.0 - 0.8 * _air_hand if hk == 1 else 1.0)
+								var a_rel := (0.4 if thumb else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))) * (1.0 - AIR_FREE_OPEN * _air_hand if hk == 1 else 1.0)
 								b_rel = Basis(curl[sd], a_rel) * b_rel
 								var sc_b := xf.basis.get_scale()
 								xf.basis = Basis(Quaternion(xf.basis.orthonormalized()).slerp(Quaternion(b_rel.orthonormalized()), smoothstep(0.0, 1.0, _off_w[hk]))).scaled(sc_b)
 						else:
 							var ang := 0.4 if thumb else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))
+							if int(fing[sd][2]) == 1 and on_board:
+								ang *= 1.0 - AIR_FREE_OPEN * _air_hand   # main lâchée en saut : doigts à peine pliés
 							if hand_off[int(fing[sd][2])]:
 								pass             # 22 déc. : plus de main ouverte (remi : « quelle horreur »), le poing reste fermé
 							xf.basis = Basis(curl[sd], ang) * xf.basis
