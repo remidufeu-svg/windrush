@@ -30,6 +30,8 @@ static func signature() -> String:
 			return ""
 		_split(sc.source_code, blocks)
 	var word := RegEx.create_from_string("[A-Za-z_]\\w*")
+	# un chemin n'est pas un appel : « res://scripts/player/... » ne désigne pas la fonction player()
+	var path := RegEx.create_from_string("\"res://[^\"]*\"")
 	var seen := {}
 	var todo: Array = ROOTS.duplicate()
 	while not todo.is_empty():
@@ -37,7 +39,7 @@ static func signature() -> String:
 		if seen.has(n) or not blocks.has(n):
 			continue
 		seen[n] = true
-		for m in word.search_all(blocks[n]):
+		for m in word.search_all(path.sub(blocks[n], "", true)):
 			todo.append(m.get_string())
 	var names := seen.keys()
 	names.sort()
