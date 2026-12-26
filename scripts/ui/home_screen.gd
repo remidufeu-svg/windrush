@@ -12,6 +12,8 @@ const Progress := preload("res://scripts/game/progress.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const BLUE := ShopStyle.BLUE
 const INK := Color(0.0, 0.03, 0.08)
+## Épaisseur du chevron des boutons, en part de sa demi-hauteur : proche des fûts du titre (remi 26 déc.).
+const CHEVRON_W := 0.6
 
 var menu: Control
 var _s := 1.0
@@ -359,7 +361,7 @@ func _build_mosaic(s: float) -> void:
 		# colonnes fractionnaires : SOLO prend 2,5 colonnes et MULTI, le bouton principal, 3,5 (remi 26 déc.)
 		["play", "Solo", "", 0.0, 1.5, 3, 3, ""],
 		["play", "Multi", "", 2.5, 5.0, 3, 3, ""],
-		["art", "Surf Shop", "Voiles, planches, foils, accessoires", 0, 3, 0, 2, "home_tile_shop"],
+		["art", "Surf Shop", "", 0, 3, 0, 2, "home_tile_shop"],
 		["art", "Custom", "", 4, 5, 0, 1, "home_tile_custom"],
 		["settings", "Réglages", "", 4, 5, 2, 2, ""],
 	]
@@ -378,7 +380,6 @@ func _build_mosaic(s: float) -> void:
 		t.kind = str(d[0])
 		t.label = str(d[1])
 		t.kicker = str(d[2])
-		t.badge = "Nouveautés" if str(d[1]) == "Surf Shop" else ""
 		t.body = Vector2(_p(w), _p(h))
 		t.pad = _p(pad)
 		t.k = MOS_SKEW
@@ -389,7 +390,7 @@ func _build_mosaic(s: float) -> void:
 			if t.tex == null:
 				t.tex = _MosaicTile.load_tex("res://assets/ui/" + str(d[7]))
 			if str(d[1]) == "Custom":
-				t.focus_y = 0.6   # voile en 6 coloris de remi (26 déc.) : SHOTSAIL reste au-dessus du titre
+				t.focus_y = 0.65   # voile en 6 coloris de remi (26 déc.) : SHOTSAIL reste au-dessus du titre
 		t.anchor_left = 1.0
 		t.anchor_right = 1.0
 		t.anchor_top = 0.5
@@ -537,7 +538,6 @@ class _MosaicTile extends Button:
 	var kind := "art"
 	var label := ""
 	var kicker := ""
-	var badge := ""
 	var tex: Texture2D = null
 	var focus_y := 0.5              # hauteur de l'image placée au centre de la tuile (0 haut, 1 bas)
 	var body := Vector2(100, 100)   # largeur / hauteur de la tuile (sans le débord de la pente)
@@ -622,7 +622,7 @@ class _MosaicTile extends Button:
 			var ax := _edge(h * 0.5) + w - 44.0 * sc + 8.0 * sc * _hot
 			var ay := h * 0.5
 			var a := 14.0 * sc
-			draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), Color.WHITE, 4.0 * sc, true)
+			draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), Color.WHITE, a * CHEVRON_W, true)
 			return
 		if kind == "settings":
 			preload("res://scripts/ui/dark_card.gd").paint(self, pts, _hot)
@@ -661,28 +661,17 @@ class _MosaicTile extends Button:
 		draw_polygon(PackedVector2Array([Vector2(_edge(y0), y0), Vector2(_edge(y0) + w, y0), Vector2(_edge(h) + w, h), Vector2(_edge(h), h)]), PackedColorArray([sh0, sh0, sh1, sh1]))
 		var big := h > body.x * 0.6
 		var fs2 := int(64.0 * sc) if big else int(minf(h * 0.2, 32.0 * sc))
-		var base_y := h - 16.0 * sc
-		var tx := _edge(base_y) + (44.0 if big else 30.0) * sc
+		# même marge sous le titre que sur le côté (remi 26 déc.)
+		var side := (44.0 if big else 30.0) * sc
+		var base_y := h - side
+		var tx := _edge(base_y) + side
 		if kicker != "":
 			UITheme.text(self, UITheme.font_caps(2), Vector2(tx, base_y - float(fs2) - 10.0 * sc), tr(kicker).to_upper(), int(17.0 * sc), Color(0.61, 0.77, 1.0))
 		UITheme.text(self, UITheme.font_title(2), Vector2(tx, base_y), tr(label).to_upper(), fs2, Color.WHITE)
-		if badge != "":
-			# pastille orange penchée en haut à droite
-			var bf := UITheme.font_title(2)
-			var bs := int(22.0 * sc)
-			var bt := tr(badge).to_upper()
-			var btw := bf.get_string_size(bt, HORIZONTAL_ALIGNMENT_LEFT, -1, bs).x
-			var bh := 34.0 * sc
-			var by := 22.0 * sc
-			var br := _edge(by + bh * 0.5) + w - 40.0 * sc
-			var bl := br - btw - 32.0 * sc
-			var sk := bh * 0.12
-			draw_colored_polygon(PackedVector2Array([Vector2(bl + sk, by), Vector2(br + sk, by), Vector2(br - sk, by + bh), Vector2(bl - sk, by + bh)]), Color(1.0, 0.54, 0.12))
-			UITheme.text_mid(self, bf, Vector2(bl + 16.0 * sc, by + bh * 0.5 - float(bs) * CAPS_UP), bt, bs, Color(0.04, 0.1, 0.19))
 
 
 ## Bouton JOUER (remi 13 déc. : plus sobre) : aplat bleu penché sans liseré, texte blanc,
-## chevron fin à droite ; au survol il s'éclaircit, un reflet le traverse, le chevron avance.
+## chevron épais à droite (remi 26 déc.) ; au survol il s'éclaircit, un reflet le traverse, le chevron avance.
 class _PlayButton extends Button:
 	var sc := 1.0
 	var label := "Jouer"
@@ -738,11 +727,11 @@ class _PlayButton extends Button:
 		UITheme.text_mid(self, UITheme.font_title(3), Vector2(k + 30.0 * sc, cy), txt, fs, ink)
 		if light and sub != "":
 			UITheme.text_mid(self, UITheme.font(), Vector2(k + 30.0 * sc, h * 0.74), tr(sub), maxi(int(h * 0.19), 6), Color(0.04, 0.07, 0.12, 0.7))
-		# chevron fin
+		# chevron
 		var ax := w - k - 40.0 * sc + 6.0 * sc * _hot
 		var ay := h * 0.5
 		var a := 11.0 * sc
-		draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), ink, 3.0 * sc, true)
+		draw_polyline(PackedVector2Array([Vector2(ax - a * 0.55, ay - a), Vector2(ax + a * 0.45, ay), Vector2(ax - a * 0.55, ay + a)]), ink, a * CHEVRON_W, true)
 
 
 ## Entrée du menu de gauche : grand texte penché sans fond, gris au repos, blanc quand elle est
