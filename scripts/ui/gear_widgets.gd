@@ -38,116 +38,59 @@ class Art:
 		return fs
 
 
-	## Molette de réglage : graduations autour, allumées jusqu'au repère.
-	static func dial(ci: CanvasItem, c: Vector2, rad: float, sc: float) -> void:
-		const N := 11
-		const AT := 7                # graduation montrée par le repère
-		var a0 := deg_to_rad(135.0)
-		var da := deg_to_rad(270.0) / (N - 1)
-		for i in N:
-			var d := Vector2.from_angle(a0 + da * i)
-			ci.draw_line(c + d * rad * 0.84, c + d * rad * 1.1, ADVICE if i <= AT else Color(SOFT, 0.35), 2.4 * sc, true)
-		ci.draw_circle(c, rad * 0.64, SOFT, true, -1.0, true)
-		var p := Vector2.from_angle(a0 + da * AT)
-		ci.draw_line(c + p * rad * 0.16, c + p * rad * 0.48, INK, 3.4 * sc, true)
-
-
 	static func draw_tex(ci: CanvasItem, t: Texture2D, box: Rect2, sc: float, mod: Color = Color.WHITE) -> void:
 		var ts := t.get_size()
 		var ds := ts * minf(box.size.x / ts.x, box.size.y / ts.y)
 		draw_lit(ci, t, Rect2(box.get_center() - ds * 0.5, ds), sc, mod)
 
 
-	const HALO := 13.0           # portée de la lueur, en pixels de maquette
-	const GLOW := 0.42           # opacité de la lueur au plus fort (au ras d'un grand objet : environ la moitié)
-	const DARK := 0.28           # luminosité moyenne sous laquelle un objet se perd sur le fond bleu
-	static var _dark := {}       # texture -> silhouette (niveaux d'alpha), ou null si l'objet est assez clair
-	static var _glows := {}      # texture et taille -> [lueur floue, marge relative]
+	const DARK := 0.32           # luminosité moyenne sous laquelle un objet se perd sur le fond bleu
+	const LIFT := 1.75           # éclaircissement de ces objets
+	const RIM := 0.9             # leur bord clair, fin et net, en pixels de maquette
+	static var _lit := {}        # texture -> [image éclaircie, silhouette blanche], vide si l'objet est assez clair
 
-	## Image, avec une lueur blanche diffuse derrière si l'objet est trop sombre pour le fond.
+	## Image ; un objet trop sombre pour le fond est éclairci et cerné d'un bord fin (remi : ni halo ni flou).
 	static func draw_lit(ci: CanvasItem, t: Texture2D, r: Rect2, sc: float, mod: Color = Color.WHITE) -> void:
 		var id := t.get_instance_id()
-		if not _dark.has(id):
-			_dark[id] = _silhouette(t)
-		if _dark[id] != null and r.size.x > 1.0 and r.size.y > 1.0:
-			var side := maxf(r.size.x, r.size.y)
-			var key := "%d/%d" % [id, roundi(side / 24.0)]   # le grossissement au survol garde la même lueur
-			if not _glows.has(key):
-				_glows[key] = _glow(_dark[id], HALO * sc / side)
-			var g: Array = _glows[key]
-			ci.draw_texture_rect(g[0], Rect2(r.position - r.size * g[1], r.size * (Vector2.ONE + 2.0 * g[1])), false, Color(1, 1, 1, GLOW * mod.a))
-			if mod.a > 0.5:
-				mod.a = 1.0          # opaque : sinon la lueur se voit à travers et grise l'objet
-		ci.draw_texture_rect(t, r, false, mod)
+		if not _lit.has(id):
+			_lit[id] = _lighten(t)
+		var l: Array = _lit[id]
+		if l.is_empty():
+			ci.draw_texture_rect(t, r, false, mod)
+			return
+		if mod.a > 0.5:
+			mod.a = 1.0              # opaque : sinon le bord se voit à travers et grise l'objet
+		for i in 8:
+			ci.draw_texture_rect(l[1], Rect2(r.position + Vector2.from_angle(TAU * i / 8.0) * RIM * sc, r.size), false, Color(SOFT, 0.16 * mod.a))
+		ci.draw_texture_rect(l[0], r, false, mod)
 
 
-	static func _silhouette(t: Texture2D) -> Image:
+	static func _lighten(t: Texture2D) -> Array:
 		var img := t.get_image()
 		if img == null or img.is_empty():
-			return null
+			return []
 		if img.is_compressed():
 			img.decompress()
 		img.clear_mipmaps()
 		img.convert(Image.FORMAT_RGBA8)
-		var k := minf(1.0, 96.0 / maxf(img.get_width(), img.get_height()))
-		img.resize(maxi(1, roundi(img.get_width() * k)), maxi(1, roundi(img.get_height() * k)), Image.INTERPOLATE_TRILINEAR)
-		var px := img.get_data()
+		var small := img.duplicate() as Image
+		small.resize(48, 48, Image.INTERPOLATE_TRILINEAR)
 		var sum := 0.0
 		var n := 0.0
-		for i in range(0, px.size(), 4):
-			var a := px[i + 3] / 255.0
-			sum += a * (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255.0
-			n += a
-		return null if n <= 0.0 or sum / n > DARK else img
-
-
-	## Silhouette blanche floutée ; reach : portée du flou par rapport au grand côté de l'objet.
-	static func _glow(sil: Image, reach: float) -> Array:
-		var w := sil.get_width()
-		var h := sil.get_height()
-		var rad := maxi(1, roundi(reach * maxf(w, h) / 3.0))   # trois passes : portée totale de 3 x rad
-		var pad := rad * 3 + 1
-		var bw := w + pad * 2
-		var bh := h + pad * 2
-		var a := PackedFloat32Array()
-		a.resize(bw * bh)
-		var src := sil.get_data()
-		for y in h:
-			for x in w:
-				a[(y + pad) * bw + x + pad] = src[(y * w + x) * 4 + 3]
-		for i in 3:
-			a = _box(a, bw, bh, rad, 1, bw)
-			a = _box(a, bh, bw, rad, bw, 1)
-		var top := 1.0
-		for v in a:
-			top = maxf(top, v)
-		var gain := clampf(0.6 * 255.0 / top, 1.0, 5.0)   # un objet fin (wishbone) s'efface au flou : on le remonte
-		var px := PackedByteArray()
-		px.resize(bw * bh * 4)
-		px.fill(255)
-		for i in a.size():
-			px[i * 4 + 3] = clampi(roundi(a[i] * gain), 0, 255)
-		return [ImageTexture.create_from_image(Image.create_from_data(bw, bh, false, Image.FORMAT_RGBA8, px)),
-			Vector2(float(pad) / w, float(pad) / h)]
-
-
-	## Moyenne glissante sur des lignes de n points (pas step), une ligne tous les stride.
-	static func _box(a: PackedFloat32Array, n: int, lines: int, rad: int, step: int, stride: int) -> PackedFloat32Array:
-		var out := PackedFloat32Array()
-		out.resize(a.size())
-		var k := 1.0 / (rad * 2 + 1)
-		for l in lines:
-			var o := l * stride
-			var sum := 0.0
-			for i in mini(rad, n):
-				sum += a[o + i * step]
-			for i in n:
-				if i + rad < n:
-					sum += a[o + (i + rad) * step]
-				if i - rad - 1 >= 0:
-					sum -= a[o + (i - rad - 1) * step]
-				out[o + i * step] = sum * k
-		return out
+		for y in 48:
+			for x in 48:
+				var c := small.get_pixel(x, y)
+				sum += maxf(c.r, maxf(c.g, c.b)) * c.a   # une planche rouge ou bleue foncée garde ses couleurs
+				n += c.a
+		if n <= 0.0 or sum / n > DARK:
+			return []
+		var sil := img.duplicate() as Image
+		sil.adjust_bcs(1.0, 0.0, 1.0)      # contraste nul : tout gris moyen, l'alpha reste
+		sil.adjust_bcs(2.5, 1.0, 1.0)      # puis blanc
+		img.adjust_bcs(LIFT, 1.0, 1.0)
+		img.generate_mipmaps()
+		sil.generate_mipmaps()
+		return [ImageTexture.create_from_image(img), ImageTexture.create_from_image(sil)]
 
 
 # ==========================================================================================
@@ -202,14 +145,13 @@ class PartTab extends FlatButton:
 				draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			else:
 				Art.draw_tex(self, thumb, box.grow((-1.0 if kind in ["fin", "foil", "w_foil"] else 3.0) * sc), sc)
-		elif kind == "fine":
-			Art.dial(self, box.get_center() + Vector2(0, 2.0 * sc), 21.0 * sc, sc)
+		var up := 23.0 if kind == "fine" else 0.0   # réglages fins : pas d'image, texte au milieu
 		var f := UITheme.font_caps(1)
 		var t := tr(title)
-		UITheme.text(self, f, Vector2(size.x * 0.5, 72.0 * sc), t, Art.fit(f, t, UITheme.px(14, sc), size.x - 8.0 * sc), Color(ink, 0.75), 0)
+		UITheme.text(self, f, Vector2(size.x * 0.5, (72.0 - up) * sc), t, Art.fit(f, t, UITheme.px(14, sc), size.x - 8.0 * sc), Color(ink, 0.75), 0)
 		var n := UITheme.font_num()
 		var v := tr(value)
-		UITheme.text(self, n, Vector2(size.x * 0.5, 94.0 * sc), v, Art.fit(n, v, UITheme.px(20, sc), size.x - 10.0 * sc), ink, 0)
+		UITheme.text(self, n, Vector2(size.x * 0.5, (94.0 - up) * sc), v, Art.fit(n, v, UITheme.px(20, sc), size.x - 10.0 * sc), ink, 0)
 
 
 # ==========================================================================================
