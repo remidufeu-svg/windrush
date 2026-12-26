@@ -81,6 +81,14 @@ static func obstacles() -> Array:
 		out.append([vers_monde(Vector2(x, -e)), vers_monde(Vector2(x, e)), r, TOIT, MSG])
 	return out
 
+## Bouées de danger devant les deux façades (remi, 26 déc.) : dans l'axe des murs, les couloirs restent libres.
+static func bouees_danger() -> Array:
+	var out: Array = []
+	for z: float in [-DEMI_L - 45.0, DEMI_L + 45.0]:
+		for x: float in [-TRAVEE, TRAVEE]:
+			out.append(vers_monde(Vector2(x, z)))
+	return out
+
 ## Écume au pied des murs, côté large et côté plage : Vector4(x, z, rayon, sommet), voir rock_surf.gd.
 static func foam_rocks() -> Array:
 	var out: Array = []
