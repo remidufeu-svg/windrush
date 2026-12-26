@@ -666,7 +666,7 @@ var _wave_gain := 0.0
 const TIDE_MUSIC_DB := -6.0
 var _tide_mus: AudioStreamPlayer = null
 var _tide_gain := 0.0
-## Radio en navigation : une station choisie remplace la musique du mode.
+## Radio en navigation : un morceau choisi remplace la musique du mode.
 const Radio := preload("res://scripts/audio/radio.gd")
 var radio: Radio = null
 var _music_lp: AudioEffectLowPassFilter = null
@@ -867,11 +867,11 @@ func _music_update(dt: float) -> void:
 	var tb = dc.get("tidebull") if did == "tidebull" else null
 	var tide_on := tb != null and is_instance_valid(tb) and not bool(tb.get("done")) \
 		and not storm_on and not race_on
-	# radio : une station prend la place de la musique du mode, « off » la coupe
+	# radio : un morceau choisi prend la place de la musique du mode, « off » la coupe
 	# (menus et cinématique de victoire gardent leur musique)
 	var sailing := mode != "menu" and mode != "setup" and not vic_on
 	var radio_on := sailing and Radio.tuned()
-	if sailing and Radio.id() != "auto":
+	if sailing and not Radio.auto():
 		storm_on = false
 		race_on = false
 		wave_on = false

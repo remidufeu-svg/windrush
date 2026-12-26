@@ -69,8 +69,8 @@ const SessionBilanScript := preload("res://scripts/game/session_bilan.gd")
 const LevelUpFxScript := preload("res://scripts/game/level_up_fx.gd")
 const AchievementsScript := preload("res://scripts/game/achievements.gd")
 var levelfx: CanvasLayer   # annonces de niveau et de succès (scripts/game/level_up_fx.gd)
-const RadioBannerScript := preload("res://scripts/ui/radio_banner.gd")
-var radio_banner: RadioBannerScript   # station de radio affichée quand on en change
+const RadioWheelScript := preload("res://scripts/ui/radio_wheel.gd")
+var radio_wheel: RadioWheelScript   # roue de la radio, affichée quand on change de musique
 var achievements: Node     # succès et badges (scripts/game/achievements.gd)
 var bilan: CanvasLayer   # bilan de fin de session : FINS et XP gagnés animés (scripts/game/session_bilan.gd)
 var victory: Control   # fin de course : écran de victoire + cinématique (scripts/game/race_victory.gd)
@@ -564,9 +564,9 @@ func _build() -> void:
 	add_child(bilan)
 	levelfx = LevelUpFxScript.new()
 	add_child(levelfx)
-	radio_banner = RadioBannerScript.new()
-	radio_banner.main = self
-	add_child(radio_banner)
+	radio_wheel = RadioWheelScript.new()
+	radio_wheel.main = self
+	add_child(radio_wheel)
 	achievements = AchievementsScript.new()
 	add_child(achievements)
 	achievements.setup(self, levelfx)
@@ -2478,7 +2478,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			# vue CINÉ : image propre pour la vidéo, sans HUD (il revient en quittant la vue)
 			hud.visible = camera.mode != 5 and Settings.q.get("dbg_hud", true)
 		elif e.is_action_pressed("radio_suiv") or e.is_action_pressed("radio_prec"):
-			radio_banner.switch(1 if e.is_action_pressed("radio_suiv") else -1)
+			radio_wheel.turn(1 if e.is_action_pressed("radio_suiv") else -1)
 			get_viewport().set_input_as_handled()
 		elif e.is_action_pressed("photo"):
 			_open_photo(false)

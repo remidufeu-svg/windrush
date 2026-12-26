@@ -1508,13 +1508,14 @@ func _tab_son(c: VBoxContainer) -> void:
 	_check(c, "Sifflement de l'aileron", "fin_whistle")
 	_sec(c, "Radio en navigation")
 	var ob := OptionButton.new()
-	for s: Dictionary in Radio.STATIONS:
-		ob.add_item(s.name)
+	ob.add_item("Musique du mode")
+	for f: String in Radio.WHEEL:
+		ob.add_item(Radio.title(f) if f != "off" else "Radio coupée")
 	ob.custom_minimum_size = Vector2(0, _p(40))
-	ob.item_selected.connect(func(i: int) -> void: UITheme.sset("radio", Radio.STATIONS[i].id))
+	ob.item_selected.connect(func(i: int) -> void: UITheme.sset("radio", Radio.WHEEL[i - 1] if i > 0 else "auto"))
 	var sync := func() -> void:
 		if is_instance_valid(ob):
-			ob.select(Radio.index())
+			ob.select(Radio.index() + 1)
 	sync.call()
 	_syncers.append(sync)
 	c.add_child(ob)

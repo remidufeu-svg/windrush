@@ -55,7 +55,7 @@ var jibe_exit := 0.5          # cap de sortie : 0 = vers le vent, 1 = vent arri�
 ## Son : musique des menus et sons du jeu (ambiance, effets, interface), coupables dans Réglages.
 var music_on := true
 var sound_on := true
-## Station de radio en navigation (Radio.STATIONS) : "auto" = musique du mode, "off" = aucune musique.
+## Radio en navigation (Radio.WHEEL) : fichier du morceau, "auto" = musique du mode, "off" = aucune musique.
 var radio := "auto"
 ## Langue de l'interface : "fr" ou "en" (Réglages). Premier lancement : français si le système est en français.
 var lang := "fr" if OS.get_locale_language() == "fr" else "en"
