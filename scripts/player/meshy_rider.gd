@@ -1321,6 +1321,7 @@ const AIR_GRAB_U := 0.045      # m : prise sur la sangle, vers l'arrière depuis
 const AIR_GRAB_HIP := Vector3(0.51, 0.12, -0.12)    # m : bassin compté depuis la prise sur la sangle
 const AIR_GRAB_UP := Vector3(-0.30, 0.85, 0.43)     # axe du buste
 const AIR_GRAB_SHL := Vector3(0.40, 0.52, -0.76)    # de l'épaule arrière vers l'épaule avant
+const AIR_GRAB_ARC := 0.06      # m : écart vers l'arrière à mi-chemin
 const AIR_GRAB_CURL := 0.75    # doigts refermés sur la sangle (1 = poing)
 const AIR_GRAB_PALM := Vector2(0.075, 0.028)   # m : du poignet au creux de la paume, le long de la main et dessous
 const AIR_TAIL := 26.0         # ° : bassin basculé, fesses rentrées
@@ -3147,13 +3148,11 @@ func _drive() -> void:
 						_ch_lp[k] = _ch_k(k, ch).lerp(ch, lk)
 						_grip_update(k)
 						if k == 1 and _air_hand > 0.0:
-							# main au footstrap : elle passe au large du genou, puis se pose sur la sangle
+							# main au footstrap : elle descend tout droit du wishbone à la sangle, derrière le genou
 							var fr := smoothstep(0.0, 1.0, _air_hand)
 							var gs := _strap_wrist(sh)
-							var f0 := wt[k] - sh
-							var f1: Vector3 = (gs[0] as Vector3) - sh
-							var fv := f0.normalized().slerp(Vector3(s * 0.85, 0.1, 0.4).normalized(), minf(fr * 2.0, 1.0)).slerp(f1.normalized(), maxf(fr * 2.0 - 1.0, 0.0))
-							wt[k] = sh + fv * minf(lerpf(f0.length(), f1.length(), fr), _m_uarm + _m_farm - 0.001)
+							var f1 := wt[k].lerp(gs[0], fr) + Vector3(0.0, 0.0, AIR_GRAB_ARC * sin(PI * fr)) - sh
+							wt[k] = sh + f1.limit_length(_m_uarm + _m_farm - 0.001)
 							elbow = _ik(sh, wt[k], _m_uarm, _m_farm, (epole[k] as Vector3).lerp(Vector3(s * 0.6, 0.0, 0.8), fr))
 							arm_o[sd + "ForeArm"] = elbow
 							arm_o[sd + "Hand"] = wt[k]
