@@ -7,6 +7,7 @@ extends "res://tools/cam_bench.gd"
 ##   vues=pov,avant,arriere,dessus (défaut), ext et int (de côté)
 ## Mesures par image : regard = angle entre la tête et la route suivie (0 = il regarde où il va),
 ##   main = écart entre chaque paume et sa prise (bras trop court ou en retard),
+##   corps / gréement = distance entre l'axe du buste et le wishbone ou le mât (jamais collé),
 ##   en l'air = temps où la prise visée est à plus de 6 cm du wishbone et du mât (main en route), vitesses du bassin, du buste, de la tête.
 
 var _img := ""
@@ -19,6 +20,7 @@ var _sea: MeshInstance3D
 var _film := false
 var _detail := false
 var _side0 := 1.0
+var _room_what := ""
 var _vues := ["pov", "avant", "arriere", "dessus"]
 
 func _ready() -> void:
@@ -132,8 +134,13 @@ func _jibe(kd: String, side: float) -> void:
 	print("JIBE %s bord %+d : variante du jeu %s, %.1f nds, durée prévue %.1f s" % [kd, int(side), kn, w.vh.length() * 1.944, w._jb_dur])
 	var next := 0.0
 	var prev := {}
-	var worst := {"regard": 0.0, "bassin m/s": 0.0, "corps deg/s": 0.0, "tete deg/s": 0.0, "main g cm": 0.0, "main d cm": 0.0, "pied cm": 0.0, "mat deg/s": 0.0}
+	var trail: Array[Vector3] = []
+	var trem_t := 0.0
+	var worst := {"tremblement cm": 0.0, "regard": 0.0, "bassin m/s": 0.0, "corps deg/s": 0.0, "tete deg/s": 0.0, "main g cm": 0.0, "main d cm": 0.0, "pied cm": 0.0, "mat deg/s": 0.0}
 	var loose := [0.0, 0.0]          # temps main gauche / droite loin de tout appui
+	var near_what := ""
+	var near := INF                  # plus petite distance entre le buste et le gréement (m)
+	var glued := 0.0                 # temps passé à moins de 25 cm
 	var both := 0.0                  # temps avec les deux mains lâchées
 	var t_flip := -1.0
 	var t_end := -1.0
@@ -167,6 +174,7 @@ func _jibe(kd: String, side: float) -> void:
 		var road := Vector3(0.0, 0.0, -1.0).rotated(Vector3.UP, w.yaw_rate * 1.0)
 		var look := rad_to_deg(gz.signed_angle_to(road, Vector3.UP))
 		var gaps := _hand_gaps()
+		var room := _body_room()
 		var mast_top: Vector3 = inv * w.rig.to_global(Vector3(0.0, 4.0, w.rig.mast_z(4.0)))
 		if active and not prev.is_empty():
 			worst["bassin m/s"] = maxf(worst["bassin m/s"], hips.origin.distance_to(prev["p"]) * 60.0)
@@ -174,6 +182,11 @@ func _jibe(kd: String, side: float) -> void:
 			worst["tete deg/s"] = maxf(worst["tete deg/s"], rad_to_deg(Quaternion(head.basis.orthonormalized()).angle_to(prev["t"])) * 60.0)
 			worst["mat deg/s"] = maxf(worst["mat deg/s"], rad_to_deg((mast_top - Vector3(prev["m"])).length() / 4.0) * 60.0)
 			worst["regard"] = maxf(worst["regard"], absf(look))
+			if room < near:
+				near = room
+				near_what = "%s, à %.2f s" % [_room_what, t]
+			if room < 0.25:
+				glued += DT
 			worst["main g cm"] = maxf(worst["main g cm"], gaps[0].x)
 			worst["main d cm"] = maxf(worst["main d cm"], gaps[1].x)
 			worst["pied cm"] = maxf(worst["pied cm"], (w.rider as MeshyRider).foot_error * 100.0)
@@ -182,22 +195,39 @@ func _jibe(kd: String, side: float) -> void:
 					loose[k] += DT
 			if gaps[0].y > 6.0 and gaps[1].y > 6.0:
 				both += DT
+			if _detail and rad_to_deg(Quaternion(head.basis.orthonormalized()).angle_to(prev["t"])) * 60.0 > 200.0:
+				print("  tête rapide à %.2f s (passage %.2f) : %.0f deg/s, cap de la tête %.0f°, du buste %.0f°" % [t, 1.0 - w.flip_anim, rad_to_deg(Quaternion(head.basis.orthonormalized()).angle_to(prev["t"])) * 60.0, rad_to_deg(atan2(-gz.x, -gz.z)), rad_to_deg(atan2(-cf.x, -cf.z))])
 			if hips.origin.distance_to(prev["p"]) * 60.0 > 2.5:
 				print("  à-coup du bassin à %.2f s : %.1f m/s" % [t, hips.origin.distance_to(prev["p"]) * 60.0])
+		# tremblement : chemin parcouru par le bassin en 0,1 s, moins son déplacement net
+		trail.append(hips.origin)
+		if trail.size() > 7:
+			trail.pop_front()
+		if active and trail.size() == 7:
+			var path := 0.0
+			for tq in 6:
+				path += trail[tq].distance_to(trail[tq + 1])
+			if (path - trail[0].distance_to(trail[6])) * 100.0 > worst["tremblement cm"]:
+				worst["tremblement cm"] = (path - trail[0].distance_to(trail[6])) * 100.0
+				trem_t = t
+			if _detail and (path - trail[0].distance_to(trail[6])) * 100.0 > 4.0:
+				print("  tremble %.2f s : %.1f cm  %s" % [t, (path - trail[0].distance_to(trail[6])) * 100.0, str(trail.map(func(v): return (v as Vector3).snappedf(0.01)))])
 		prev = {"p": hips.origin, "h": hf, "t": Quaternion(head.basis.orthonormalized()), "m": mast_top}
 		if t >= next and (active or t < 0.2):
 			next += _step
 			if _detail:
-				print("  %.2f %-7s phi %5.2f flip %.2f bord %+d | bassin %5.2f %5.2f %5.2f | buste %4.0f° tête %4.0f° regard/route %4.0f° | mât tilt %5.1f° sa %5.1f° | mains %4.1f %4.1f cm en l'air %2.0f %2.0f pied %.0f cm | pieds av %5.2f %5.2f ar %5.2f %5.2f | prises av %5.2f %5.2f %5.2f ar %5.2f %5.2f %5.2f" % [t, w.state_name(), w.jibe_phi, w.flip_anim, int(w.side),
+				print("  %.2f %-7s phi %5.2f flip %.2f bord %+d | bassin %5.2f %5.2f %5.2f | buste %4.0f° tête %4.0f° regard/route %4.0f° | mât tilt %5.1f° sa %5.1f° | corps/gréement %3.0f cm | mains %4.1f %4.1f cm en l'air %2.0f %2.0f pied %.0f cm | pieds av %5.2f %5.2f ar %5.2f %5.2f | prises av %5.2f %5.2f %5.2f ar %5.2f %5.2f %5.2f" % [t, w.state_name(), w.jibe_phi, w.flip_anim, int(w.side),
 					hips.origin.x, hips.origin.y, hips.origin.z, rad_to_deg(atan2(-cf.x, -cf.z)), rad_to_deg(atan2(-gz.x, -gz.z)), look,
-					rad_to_deg(w._rig_tilt), rad_to_deg(w._sa_vis), gaps[0].x, gaps[1].x, gaps[0].y, gaps[1].y, (w.rider as MeshyRider).foot_error * 100.0, w._vff.x, w._vff.z, w._vbf.x, w._vbf.z, w._vfh.x, w._vfh.y, w._vfh.z, w._vbh.x, w._vbh.y, w._vbh.z])
+					rad_to_deg(w._rig_tilt), rad_to_deg(w._sa_vis), room * 100.0, gaps[0].x, gaps[1].x, gaps[0].y, gaps[1].y, (w.rider as MeshyRider).foot_error * 100.0, w._vff.x, w._vff.z, w._vbf.x, w._vbf.z, w._vfh.x, w._vfh.y, w._vfh.z, w._vbh.x, w._vbh.y, w._vbh.z])
 			if _img != "":
 				await _views("%s_%s%s_%03d" % [kd, "tri" if side > 0.0 else "bab", "_libre" if _free else "", roundi(t * (30.0 if _film else 100.0))])
-		if t_end >= 0.0 and t > t_end + 1.2:
+		if t_end >= 0.0 and t > t_end + 2.0:
 			break
 	var o := "BILAN %s bord %+d : voile passée à %.2f s, fin à %.2f s, main gauche en l'air %.2f s, droite %.2f s, les deux %.2f s" % [kd, int(side), t_flip, t_end, loose[0], loose[1], both]
 	for q: String in worst:
 		o += ", %s %.1f" % [q, worst[q]]
+	o += " (tremblement à %.2f s)" % trem_t
+	o += ", corps / gréement mini %.0f cm (%s), à moins de 25 cm pendant %.2f s" % [near * 100.0, near_what, glued]
 	print(o)
 
 ## Pour chaque main (gauche, droite) : x = écart (cm) entre la paume et sa prise (la prise visée, ou le
@@ -231,6 +261,34 @@ func _hand_gaps() -> Array:
 		bq = minf(bq, maxf(q.distance_to(Geometry3D.get_closest_point_to_segment(q, m0, m1)) - 0.06, 0.0))
 		out.append(Vector2(minf(maxf(q.distance_to(t) - 0.045, 0.0), bq) * 100.0, b * 100.0))
 	return out
+
+## Distance (m) entre l'axe du buste (du bassin au cou) et le gréement : tube du wishbone des deux
+## côtés et mât. remi 26 déc. : le corps ne doit jamais être collé au wishbone.
+func _body_room() -> float:
+	var sk: Skeleton3D = (w.rider as MeshyRider)._sk
+	var a := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("Hips")).origin
+	var b := sk.global_transform * sk.get_bone_global_pose(sk.find_bone("Head")).origin
+	var best := INF
+	var se := w.rig.boom_end_s()
+	var m0: Vector3 = w.rig.to_global(Vector3(0.0, 0.3, w.rig.mast_z(0.3)))
+	var m1: Vector3 = w.rig.to_global(Vector3(0.0, 2.4, w.rig.mast_z(2.4)))
+	# points le long du buste (deux segments presque parallèles : la fonction de Godot se trompe)
+	for i in 7:
+		var c := a.lerp(b, float(i) / 6.0)
+		var d := c.distance_to(Geometry3D.get_closest_point_to_segment(c, m0, m1))
+		if d < best:
+			best = d
+			_room_what = "mât, à %.0f %% du bassin vers la tête" % (100.0 * float(i) / 6.0)
+		for sg: float in [-1.0, 1.0]:
+			var p0: Vector3 = w.rig.boom_grip(0.0)
+			for k in range(1, 25):
+				var p1: Vector3 = w.rig.boom_grip(sg * se * float(k) / 24.0)
+				d = c.distance_to(Geometry3D.get_closest_point_to_segment(c, p0, p1))
+				if d < best:
+					best = d
+					_room_what = "wishbone à %.2f m de la tête, à %.0f %% du bassin vers la tête" % [se * float(k) / 24.0, 100.0 * float(i) / 6.0]
+				p0 = p1
+	return best
 
 func _views(n: String) -> void:
 	_sea.position.y = w.global_position.y - 0.05

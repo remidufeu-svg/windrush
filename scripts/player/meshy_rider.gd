@@ -533,17 +533,28 @@ static func tack_weight(k: float) -> float:
 ## Jibe : le même demi-tour, mais par l'arrière du mât et face à l'étrave (« tack » avec jibe = true,
 ## k = avancement du passage de la voile). Le corps tourne pendant que les pieds changent, avant que
 ## la voile ne tire sur le nouveau bord.
-const JIBE_AFT := 0.02            # au milieu du passage, le bassin avance d'autant vers le mât (m)
-const JIBE_R := 0.20              # écart latéral du bassin au début et à la fin du demi-tour (m)
-const JIBE_LEG := 0.92            # extension des jambes pendant le changement de pieds (genoux fléchis)
+const JIBE_AFT := 0.0            # au milieu du passage, le bassin avance d'autant vers le mât (m)
+const JIBE_R := 0.25              # écart latéral du bassin au début et à la fin du demi-tour (m)
+const JIBE_LEAN := -0.10            # buste penché vers le mât pendant le demi-tour (pente)
+const JIBE_D := 0.46              # distance du bassin derrière le mât pendant le demi-tour (m)
+const JIBE_LEG := 0.97            # extension des jambes pendant le changement de pieds (genoux fléchis)
 
-const JIBE_SPEED := 2.2           # m/s : vitesse maxi du bassin pendant un jibe
+const JIBE_ARM := 0.93            # bras presque tendus : part de leur longueur entre épaules et prises
+const JIBE_HANG_MAX := 0.50       # rad : corps penché au plus à l'opposé du gréement, pendu aux prises
+var _rig_lines := PackedVector3Array()   # jibe : segments du mât et du wishbone (repère de la planche)
+const JIBE_CLEAR_HEAD := 0.32     # m : distance mini de la tête au mât et au wishbone pendant un jibe
+const JIBE_CLEAR_BODY := 0.27     # m : distance mini du buste
+var _jb_free := Vector3.BACK      # côté libre du corps pendant le passage (horizontal, repère de la planche)
+var _jb_hang := 0.0               # 0..1 : corps pendu aux prises (passage de la voile, puis fondu)
+const JIBE_SPEED := 2.6           # m/s : vitesse maxi du bassin pendant un jibe
 var _jb_soft := 0.0
 var _jb_pel := Vector3.ZERO
 var _jb_pel_ok := false
 
 static func jibe_angle(k: float) -> float:
-	return PI * smoothstep(0.10, 0.72, k)
+	# face au gréement pendant tout le passage : un quart de tour au début, l'autre à la fin. En un seul
+	# demi-tour régulier il se tenait de profil, mains devant lui : le bras du fond n'atteignait rien
+	return 0.5 * PI * (smoothstep(0.0, 0.26, k) + smoothstep(0.64, 0.97, k))
 
 static func jibe_weight(k: float) -> float:
 	return smoothstep(0.0, 0.16, k) * (1.0 - smoothstep(0.76, 1.0, k))
@@ -571,6 +582,8 @@ func _tack_step(s: float) -> void:
 		if _tack_on:
 			w_t = jibe_weight(float(_tack["k"])) if _turn_jibe() else tack_weight(float(_tack["k"]))
 		_tack_w = move_toward(_tack_w, w_t, TACK_RATE * _sm_dt)
+	var hang_on := _fall_kind == "" and not _tack.is_empty() and _tack_on and _turn_jibe()
+	_jb_hang = move_toward(_jb_hang, 1.0 if hang_on else 0.0, (3.0 if hang_on else 2.2) * _sm_dt) if _fall_kind == "" else 0.0
 	_tack_out = 1.0 if _tack_w > 0.0 else (move_toward(_tack_out, 0.0, TACK_OUT_RATE * _sm_dt) if _fall_kind == "" else 0.0)
 	# changement de bord en plein tour : la main avant devient la main arrière (pieds pareil), mais
 	# c'est le même membre ; les valeurs lissées suivent le membre et non le rang
@@ -591,6 +604,7 @@ func update_pose(p: Dictionary) -> void:
 	_plane = clampf(float(p.get("plane", 1.0)), 0.0, 1.0)
 	_stand_t = clampf(float(p.get("stand", 0.0)), 0.0, 1.0)
 	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
+	_rig_lines = p.get("rig_lines", PackedVector3Array())
 	_lay = clampf(float(p.get("lay", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_kf = String(p.get("kf", _man))
 	_kf_k = float(p.get("kf_k", _man_k))
@@ -2121,9 +2135,10 @@ func _drive() -> void:
 		var tp := _tack_mast(0.95) - tf * TACK_R
 		if jb_turn:
 			# jibe : demi-tour derrière le mât, au-dessus des pieds qui changent, à portée du mât
-			# (le bassin reste au-dessus de ses pieds ; les bras tendus vers le mât penchent le buste)
-			var fm := (ank[0] + ank[1]) * 0.5
-			tp = Vector3(fm.x * 0.5 - tf.x * JIBE_R, tp.y, fm.z - JIBE_AFT * sin(ta))
+			# à longueur de bras du mât, jamais collé à lui (remi 26 déc.) : le bassin suit le mât de côté
+			# (la planche gîte, le mât penche dans son repère) et reste JIBE_D derrière lui
+			var mm := _tack_mast(1.2)
+			tp = Vector3(mm.x - tf.x * JIBE_R, tp.y, mm.z + JIBE_D - JIBE_AFT * sin(ta))
 		var ty := INF
 		for i in 2:
 			var jh := tp + tl2 * (HIP_JOINT.x if (i == 0) == (s < 0.0) else -HIP_JOINT.x)
@@ -2131,8 +2146,61 @@ func _drive() -> void:
 			ty = minf(ty, ank[i].y + sqrt(maxf(pow((JIBE_LEG if jb_turn else TACK_LEG) * legs, 2.0) - dh * dh, pow(0.5 * legs, 2.0))) - HIP_JOINT.y)
 		tp.y = ty
 		pelvis = pelvis.lerp(tp, _tack_w)
-		tup = tup.slerp((Vector3.UP + tf * (0.14 if jb_turn else -0.06)).normalized(), _tack_w).normalized()
+		tup = tup.slerp((Vector3.UP + tf * (JIBE_LEAN if jb_turn else -0.06)).normalized(), _tack_w).normalized()
 		lft = _yaw_lerp(lft, tl2, _tack_w)
+
+	# --- jibe : jamais collé au gréement (remi 26 déc.) ---------------------------------------------
+	# Pendant le passage de la voile et jusqu'à ce qu'elle soit bordée, le corps pend à ses deux
+	# prises : épaules à longueur de bras, buste droit, du côté libre (derrière le mât tant que les
+	# mains y sont, puis en travers du wishbone, au vent). Le corps recule donc en même temps que la
+	# voile vient : avant, il visait une place fixe, les bras trop courts le ramenaient contre le mât
+	# puis le wishbone lui passait au ras du visage.
+	if _jb_hang > 0.0 and on_board and arms_on and not _tack.is_empty():
+		var tfj := _tack_left(_turn_angle()).cross(Vector3.UP)
+		var wmj := (wt[0] + wt[1]) * 0.5
+		var mj := _tack_mast(wmj.y)
+		# côté libre : derrière le mât quand le wishbone pointe vers l'avant, sinon en travers de lui,
+		# du côté où sont les pieds (jamais le long du tube)
+		var dj := Vector3(-tfj.x * JIBE_R, 0.0, JIBE_D).normalized()
+		var bmj: Vector3 = _tack.get("boom", Vector3.ZERO)
+		bmj.y = 0.0
+		if bmj.length_squared() > 1e-4:
+			bmj = bmj.normalized()
+			var nj := Vector3(bmj.z, 0.0, -bmj.x)
+			if (nj.x * -tfj.x if absf(tfj.x) > 0.05 else nj.z) < 0.0:
+				nj = -nj
+			dj = dj.lerp(nj, smoothstep(-0.2, 0.5, bmj.z)).normalized()
+		var hhj := (wt[0] - wt[1]).length() * 0.5
+		var rj := sqrt(maxf(pow(arm * JIBE_ARM, 2.0) - pow(maxf(hhj - M_SHOULDER_HALF, 0.0), 2.0), 0.04))
+		# le corps est une ligne droite des pieds aux épaules, penchée à l'opposé du gréement juste
+		# assez pour tendre les bras : il se pend au wishbone au lieu de se glisser dessous
+		var fmj := (ank[0] + ank[1]) * 0.5
+		var hpj := sqrt(maxf(pow(JIBE_LEG * legs, 2.0) - pow(Vector2(ank[0].x - ank[1].x, ank[0].z - ank[1].z).length() * 0.5, 2.0), pow(0.5 * legs, 2.0))) - HIP_JOINT.y
+		# épaules à la fois au bout des jambes (sphère autour des pieds) et au bout des bras (sphère
+		# autour des prises) : sur le cercle commun, le point le plus loin du côté libre
+		var lj := hpj + TORSO_LEN
+		var nfj := wmj - fmj
+		var dfm := nfj.length()
+		nfj /= maxf(dfm, 0.01)
+		var upj := Vector3.UP
+		if dfm >= lj + rj:
+			upj = nfj                       # prises trop loin : penché droit vers elles
+		elif dfm > absf(lj - rj):
+			var aj := (lj * lj - rj * rj + dfm * dfm) / (2.0 * dfm)
+			var ej := dj - nfj * dj.dot(nfj)
+			if ej.length_squared() < 1e-6:
+				ej = Vector3.BACK - nfj * nfj.z
+			upj = (nfj * aj + ej.normalized() * sqrt(maxf(lj * lj - aj * aj, 0.0))).normalized()
+		else:
+			upj = (Vector3.UP + dj * tan(JIBE_HANG_MAX)).normalized()
+		# jamais plus penché que JIBE_HANG_MAX par rapport au pont
+		var tlj := upj.angle_to(Vector3.UP)
+		if tlj > JIBE_HANG_MAX:
+			upj = Vector3.UP.slerp(upj, JIBE_HANG_MAX / tlj).normalized()
+		var pj := fmj + upj * hpj
+		_jb_free = dj
+		pelvis = pelvis.lerp(pj, _jb_hang)
+		tup = tup.slerp(upj, _jb_hang).normalized()
 
 	# --- saut : pendu sous le wishbone -------------------------------------------------------------
 	# Les mains tiennent le corps : épaules à bras tendus sous les prises, bassin sous les épaules,
@@ -2317,11 +2385,47 @@ func _drive() -> void:
 			# bassin borné en vitesse : la correction s'allumait et s'éteignait d'une image à l'autre, et le
 			# corps sautait de 20 à 40 cm (réceptions de travers)
 			if _reach_on and _sm_dt > 0.0:
-				pelvis = _reach_pel.move_toward(pelvis, lerpf(REACH_SPEED, TACK_SPEED, _tack_out) * _sm_dt)
+				pelvis = _reach_pel.move_toward(pelvis, lerpf(REACH_SPEED, JIBE_SPEED if _jb_soft > 0.0 else TACK_SPEED, _tack_out) * _sm_dt)
 			_reach_pel = pelvis
 			reach_now = true
 
 	_reach_on = reach_now
+
+	# jibe : jamais collé au gréement (remi 26 déc.). Dernier garde-fou, après tout le reste : si la
+	# tête ou le buste sont à moins de la distance voulue du mât ou d'un bras du wishbone, le corps
+	# entier s'en écarte (ou se baisse), tant que les jambes suivent.
+	if _jb_soft > 0.0 and on_board and _rig_lines.size() >= 2 and _idx.has("Head"):
+		var free_d := _jb_free if _jb_hang > 0.5 else Vector3(s * 0.8, 0.0, 0.6).slerp(_jb_free, _jb_hang * 2.0)
+		for _c in 3:
+			var push := Vector3.ZERO
+			var hd := _fk_origin(_idx["Head"], pelvis, r_hips, rot)
+			var pts: Array[Vector3] = [hd, pelvis.lerp(hd, 0.72), pelvis.lerp(hd, 0.4)]
+			for n in 3:
+				var cl := JIBE_CLEAR_HEAD if n == 0 else JIBE_CLEAR_BODY
+				var best := INF
+				var bq := Vector3.ZERO
+				for i in range(0, _rig_lines.size() - 1, 2):
+					var q := Geometry3D.get_closest_point_to_segment(pts[n], _rig_lines[i], _rig_lines[i + 1])
+					var dq := pts[n].distance_to(q)
+					if dq < best:
+						best = dq
+						bq = q
+				if best < cl:
+					# toujours vers le côté libre : un tube qui passe au-dessus de lui ne le pousse jamais
+					# de l'autre côté du gréement
+					var dv := pts[n] - bq
+					dv.y = minf(dv.y, 0.0)
+					if dv.dot(free_d) <= 0.0 or dv.length_squared() < 1e-6:
+						dv = free_d
+					push += (dv.normalized() + free_d).normalized() * (cl - best)
+			if push == Vector3.ZERO:
+				break
+			pelvis += push.limit_length(0.25) * _jb_soft
+			for i in 2:
+				var jt3 := pelvis + r_hips * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var jl3 := jt3.length()
+				if jl3 > legs * 0.995:
+					pelvis -= jt3 / jl3 * (jl3 - legs * 0.995)
 
 	# jibe : de l'entrée à une seconde après la sortie, le bassin est borné en vitesse. Les règles du
 	# corps changent d'un coup à l'entrée, au passage de la voile et à la sortie (posture de courbe,
