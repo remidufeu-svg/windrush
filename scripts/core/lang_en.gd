@@ -8,6 +8,27 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# TOURNOI (26 déc.)
+	"TOURNOI": "TOURNAMENT",
+	"Tournoi": "Tournament",
+	"MANCHES": "HEATS",
+	"%d MANCHES": "%d HEATS",
+	"manche %d / %d": "heat %d / %d",
+	"MANCHE %d / %d": "HEAT %d / %d",
+	"Une course par lieu, des points à chaque manche.": "One race per place, points in every heat.",
+	"Manche suivante": "Next heat",
+	"Nouveau tournoi": "New tournament",
+	"CLASSEMENT": "STANDINGS",
+	"Phare carré": "Square lighthouse",
+	"Phare à damier": "Chequered lighthouse",
+	"Phare de pierre": "Stone lighthouse",
+	"Phare rouge": "Red lighthouse",
+	"le manoir": "the manor",
+	"CLASSEMENT FINAL": "FINAL STANDINGS",
+	"Tu gagnes le tournoi": "You win the tournament",
+	"%s gagne le tournoi": "%s wins the tournament",
+	"Aileron dans le goémon": "Fin caught in kelp",
+	"Dans un tronc !": "Hit a log!",
 	# carte : position du joueur (25 déc.)
 	"TOI": "YOU",
 	"Revenir sur toi": "Back to you",

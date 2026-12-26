@@ -64,6 +64,8 @@ var rec: Control   # enregistrement vidéo (touche B), scripts/player/video_rec.
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 const WalletScript := preload("res://scripts/core/wallet.gd")
 var _onboarding := false   # tutoriel du tout premier lancement : sortie vers l'accueil, FINS à 0
+const TournamentScript := preload("res://scripts/game/tournament.gd")
+var tour := TournamentScript.new()   # mode TOURNOI : manches et classement général
 const RaceVictoryScript := preload("res://scripts/game/race_victory.gd")
 const SessionBilanScript := preload("res://scripts/game/session_bilan.gd")
 const LevelUpFxScript := preload("res://scripts/game/level_up_fx.gd")
@@ -904,8 +906,12 @@ func _set_nazare(on: bool) -> void:
 		ocean.update_waves()
 
 func start_race() -> void:
+	race.venue = {}
+	race.heat = ""
+	if tour.active:   # avant _map_wind : le tirage de la manche fixe aussi le vent
+		tour.setup_race(race, _sport())
 	_map_wind()
-	if menu and "race_format" in menu:
+	if menu and "race_format" in menu and not tour.active:
 		race.format = menu.race_format
 	# STORM DOWNWIND : le parcours du Downwind Slalom, dans la mer et le vent du Storm
 	race.storm = race.format == "storm" and _sport() == "windsurf"
@@ -931,7 +937,8 @@ func start_race() -> void:
 		_storm_env(true)
 	race.start()
 	player.respawn(race.get_spawn())
-	crowd.start_race(int(Settings.q.get("ai_race", 2)))
+	var lvl := int(Settings.q.get("ai_race", 2))
+	crowd.start_race(maxi(lvl, 1) if tour.active else lvl)   # un tournoi se court toujours contre des IA
 	camera.reset()
 	split.on_mode_started()
 
@@ -1150,6 +1157,8 @@ func to_menu() -> void:
 
 func _bilan_title() -> String:
 	if mode == "race":
+		if tour.active:
+			return "Tournoi"
 		return race.format_name() if race != null else "Course"
 	if disc != null and disc.is_active():
 		match str(disc.id):
@@ -1232,6 +1241,7 @@ func _to_menu_now() -> void:
 		_onboarding_finish()   # fin ou « Quitter le tutoriel » du premier lancement
 	_tuto_stop()
 	race.stop()
+	tour.stop()
 	crowd.stop()
 	disc.stop()
 	_set_storm(false)
@@ -1336,6 +1346,8 @@ func open_launch(sig: String) -> void:
 			if r[0] == menu.race_format:
 				title = "RACE  ·  " + str(r[1])
 		foil_race = menu.race_format == "foil"
+		if GameMenu.tour_n > 0:
+			title = "TOURNOI  ·  %d MANCHES" % GameMenu.tour_n
 	# Foil Race et tout le windfoil : la planche BABOU SKYFISH est imposée
 	if foil_race or _sport() == "windfoil":
 		_foil_take()
@@ -1356,6 +1368,10 @@ func _run_launch() -> void:
 		"start_free":
 			start_free(_launch_level)
 		"start_race":
+			if GameMenu.tour_n > 0:
+				tour.begin(GameMenu.tour_n)
+			else:
+				tour.stop()
 			start_race()
 		"start_storm":
 			start_storm()
@@ -1788,6 +1804,8 @@ func _restart_now() -> void:
 	if tuto.active:
 		start_tutorial()
 	elif mode == "race":
+		if tour.active:
+			tour.advance()   # manche déjà courue : la suivante ; sinon la même
 		start_race()
 	elif disc.is_active():
 		start_discipline(disc.id)
@@ -2079,6 +2097,11 @@ func _after_death() -> void:
 		_death_screen = null
 	_dying = false
 	player._dead = false
+	# tournoi : la manche se recourt, le classement est gardé (choc pendant la cinématique d'arrivée : on passe à la suite)
+	if tour.active and mode == "race" and not (tour.recorded and tour.last()):
+		tour.advance()
+		start_race()
+		return
 	_to_menu_now_main()
 
 func _to_menu_now_main() -> void:

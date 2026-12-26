@@ -1104,6 +1104,9 @@ class _LastCard extends Control:
 				mode_name = str(m[1])
 				if ResourceLoader.exists(str(m[3])):
 					_tex = load(str(m[3]))
+		if mode_id == "races" and int(d.get("tour", 0)) > 0:
+			mode_name = "TOURNOI"
+			_tex = load("res://assets/ui/cards/tournament.jpg")
 		_l1 = sp_name + " · " + mode_name
 		queue_redraw()
 

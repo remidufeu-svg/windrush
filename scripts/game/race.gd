@@ -22,6 +22,8 @@ const RibZodiac := preload("res://scripts/world/rib_zodiac.gd")         # lot co
 const Bouchots := preload("res://scripts/world/bretagne/bouchots_huitres.gd")
 const TideBullPark := preload("res://scripts/world/bretagne/tide_bull_parcours.gd")
 
+const CourseNature := preload("res://scripts/world/course_nature.gd")
+
 const PREP_S := 20.0
 ## Mise à l'eau loin derrière la ligne (remi 12 déc.) : ~150 m, réduite si le fond manque.
 const START_BACK := 150.0
@@ -98,6 +100,10 @@ var spawn_back := START_BACK          # recul réel de la mise à l'eau (m)
 ## Tirage du lieu de course : -1 = au hasard ; en réseau, net_game pose la même graine sur tous
 ## les postes avant start_race (elle ne sert qu'une fois).
 var spot_seed := -1
+## Manche de tournoi (scripts/game/tournament.gd) : lieu imposé {name, pos, r, nature}, vide sinon.
+var venue := {}
+var heat := ""                        # « manche 2 / 5 », affiché en tête du message et dans le HUD
+var nature: Node3D = null             # obstacles naturels de la manche (course_nature.gd)
 var spot_name := ""                   # lieu de la carte le plus proche du parcours ("" = aucun)
 ## Milieux des derniers parcours : on ne recourt pas tout de suite au même endroit.
 static var _recent: Array = []
@@ -127,6 +133,9 @@ func setup(m) -> void:
 	main = m
 	_build_buoys()
 	_show_buoys(false)
+	nature = CourseNature.new()
+	nature.name = "ObstaclesNaturels"
+	add_child(nature)
 
 
 func start(fmt: String = "") -> void:
@@ -134,6 +143,8 @@ func start(fmt: String = "") -> void:
 		format = fmt
 	_placed = false
 	_place_course()
+	nature.main = main
+	nature.build(self, venue.get("nature", []), maxi(spot_seed, 0))
 	spot_seed = -1
 	_load_best()
 	active = true
@@ -163,6 +174,8 @@ func start(fmt: String = "") -> void:
 	var title := format_name()
 	if spot_name != "":
 		title += "  ·  " + spot_name
+	if heat != "":
+		title = heat.to_upper() + "  ·  " + title
 	message.emit("%s  ·  départ dans %d s  ·  %s" % [title, int(PREP_S), how], "info")
 
 
@@ -171,12 +184,17 @@ func stop() -> void:
 	phase = ""
 	_show_buoys(false)
 	_show_line(false)
+	venue = {}
+	heat = ""
+	if nature != null:
+		nature.clear()
 
 
 func update(dt: float, player_pos: Vector3) -> void:
 	if not active:
 		return
 	_update_buoys(dt, false)
+	nature.update(dt)
 	_update_xray(dt)
 	_collide(dt)
 	var pp := Vector2(player_pos.x, player_pos.z)
@@ -312,6 +330,8 @@ func hud_data() -> Dictionary:
 		"finish_xz": finish_c,
 		"fin_t": fin_t,
 		"format_name": format_name(),
+		"heat": heat,
+		"nature": nature.groups if nature != null else [],
 		"active": active,
 		"phase": phase,
 		"countdown_s": countdown,
@@ -393,7 +413,14 @@ func _place_course() -> void:
 	var places := _spot_places(rng)
 	spot_name = ""
 	var pick: Array = []
+	if not venue.is_empty():
+		for sc in SCALES:
+			pick = _pick_spot([[venue.name, venue.pos, venue.r]], [_shape(sc, 1.0), _shape(sc, -1.0)], reefs, rng, [])
+			if not pick.is_empty():
+				break
 	for sc in SCALES:
+		if not pick.is_empty():
+			break
 		var shapes: Array = [_shape(sc, 1.0), _shape(sc, -1.0)]
 		pick = _pick_spot(places, shapes, reefs, rng, recent)
 		if pick.is_empty() and not recent.is_empty():
@@ -444,6 +471,8 @@ func _pick_spot(places: Array, shapes: Array, reefs: Array, rng: RandomNumberGen
 				if m.distance_to(c) <= r and not _near_any(recent, m, SPOT_GAP):
 					mids.append(m)
 		_shuffle(mids, rng)
+		if not venue.is_empty():      # manche de tournoi : au plus près du décor du lieu, à 80 m près
+			mids.sort_custom(func(a: Vector2, b: Vector2) -> bool: return floori(a.distance_to(c) / 80.0) < floori(b.distance_to(c) / 80.0))
 		var first := rng.randi() % 2
 		for m: Vector2 in mids:
 			for k in 2:
