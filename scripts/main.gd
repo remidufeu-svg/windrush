@@ -256,7 +256,7 @@ func _load_lowres(on: bool) -> void:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		vp.scaling_3d_scale = 0.25
 	else:
-		var rs: float = Settings.get_q("render_scale")
+		var rs := PerfLog.start_scale(float(Settings.get_q("render_scale")))
 		vp.scaling_3d_scale = rs
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 		vp.fsr_sharpness = FSR_SHARPNESS
@@ -589,7 +589,8 @@ func _build() -> void:
 	await _home_warmup()
 	_load_lowres(false)
 	_pmark("accueil pret")
-	add_child(preload("res://scripts/core/perf_log.gd").new())
+	perf = PerfLog.new()
+	add_child(perf)
 
 # --- Modes ------------------------------------------------------------------
 
@@ -1052,6 +1053,7 @@ func _enter_game(intro: bool = true) -> void:
 	_hold_pipes = -1
 	_hold_calm = 0
 	_hold_n = 0
+	_hold_fit = false
 
 ## remi 25 déc. (3 à 4 s de freeze au début d'un mode) : le spot de départ se remplissait en pleine partie,
 ## un rider à la fois, et les shaders de la session se compilaient à la première image visible. Tout se
@@ -1062,6 +1064,8 @@ var _hold_ms := -1           # -1 : rien à préparer
 var _hold_total := 0
 var _hold_pipes := -1
 var _hold_calm := 0
+var perf: PerfLog            # résolution dynamique, réglée à couvert avant de découvrir la map
+var _hold_fit := false       # shaders prêts, résolution en cours d'ajustement
 var _hold_n := 0             # images passées à attendre les shaders
 func _launch_hold() -> float:
 	if _hold_ms < 0:
@@ -1075,6 +1079,11 @@ func _launch_hold() -> float:
 		if left > 0:
 			return 0.7 * (1.0 - float(left) / float(_hold_total))
 		_hold_ms = Time.get_ticks_msec()
+	if _hold_fit:
+		if perf != null and not perf.fit():
+			return 0.97
+		_hold_ms = -1
+		return 1.0
 	var n := 0
 	for m in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH,
 			Performance.PIPELINE_COMPILATIONS_SURFACE, Performance.PIPELINE_COMPILATIONS_DRAW,
@@ -1084,8 +1093,10 @@ func _launch_hold() -> float:
 	_hold_pipes = n
 	_hold_n += 1
 	if _hold_calm >= HOLD_CALM or (_hold_n > HOLD_CALM and Time.get_ticks_msec() - _hold_ms > HOLD_MAX_MS):
-		_hold_ms = -1
-		return 1.0
+		_hold_fit = true
+		if perf != null:
+			perf.fit_begin()
+		return 0.96
 	return 0.7 + 0.05 * float(_hold_calm)
 
 ## Pendant cette attente la partie ne tourne pas : rider, IA et caméra sont seulement mis à leur place de
@@ -2287,8 +2298,10 @@ func _apply_quality() -> void:
 	post_mat.set_shader_parameter("lift_k", float(lk.lift))
 	var vp := get_viewport()
 	var rs: float = Settings.get_q("render_scale")
-	vp.scaling_3d_scale = rs
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	# échelle déjà trouvée par la résolution dynamique : un réglage touché ne fait plus repartir à 100 %
+	var rs0 := PerfLog.start_scale(rs)
+	vp.scaling_3d_scale = rs0
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs0 < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.fsr_sharpness = FSR_SHARPNESS
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if Settings.get_q("fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.use_taa = Settings.get_q("taa")
