@@ -6,6 +6,7 @@ extends "res://tools/tack_bench.gd"
 ##   touche=border|gauche|manoeuvre|harnais : tenue pendant le vol (looping, hélico, table top, pied sorti),
 ##   f4 : vérifie que chaque curseur des keyframes du saut change la pose, jeu en pause.
 ## Mesures : bras = extension (1 = tendu), leve = angle bras / verticale (0 = droit vers le haut),
+##   mat = angle de profil entre le mât et l'arrière de la planche, nez = nez au-dessus de l'horizon,
 ##   genou = angle (180 = jambe tendue), fesses = bassin au-dessus des chevilles (cm) et recul derrière
 ##   elles (cm, au vent), buste = angle / verticale, main = écart paume / tube, pied = écart au strap.
 
@@ -123,12 +124,15 @@ func _pose() -> Dictionary:
 	var up := (_bone("LeftArm").origin + _bone("RightArm").origin) * 0.5 - hp
 	out["buste"] = rad_to_deg(up.angle_to(Vector3.UP))
 	out["wish"] = (((r._fh + r._bh) * 0.5).y - am.y) * 100.0
+	var ma := w.rig.transform.basis.y.normalized()   # mât dans le repère de la planche
+	out["mat"] = rad_to_deg(atan2(ma.y, ma.z))
+	out["nez"] = rad_to_deg(asin(clampf((w.hull.global_transform.basis * Vector3.FORWARD).normalized().y, -1.0, 1.0)))
 	return out
 
 func _line(n: String, t: float) -> void:
 	var p := _pose()
-	print("  %.2f %-7s h %4.1f | bras %.2f %.2f leve %3.0f %3.0f | genou %3.0f %3.0f | fesses haut %3.0f vent %3.0f avant %3.0f | buste %2.0f | wish %3.0f | main %.1f pied %.1f" % [t, n, w.pos.y - w.water_h,
-		p["bras"][0], p["bras"][1], p["leve"][0], p["leve"][1], p["genou"][0], p["genou"][1], p["haut"], p["recul"], p["avant"], p["buste"], p["wish"], _hand_gap(), (w.rider as MeshyRider).foot_error * 100.0])
+	print("  %.2f %-7s h %4.1f | bras %.2f %.2f leve %3.0f %3.0f | genou %3.0f %3.0f | fesses haut %3.0f vent %3.0f avant %3.0f | buste %2.0f | wish %3.0f | mat %2.0f nez %2.0f | main %.1f pied %.1f" % [t, n, w.pos.y - w.water_h,
+		p["bras"][0], p["bras"][1], p["leve"][0], p["leve"][1], p["genou"][0], p["genou"][1], p["haut"], p["recul"], p["avant"], p["buste"], p["wish"], p["mat"], p["nez"], _hand_gap(), (w.rider as MeshyRider).foot_error * 100.0])
 
 ## Jeu en pause : chaque curseur poussé dans les deux sens, plus grand déplacement d'un os (cm).
 func _check_f4() -> void:

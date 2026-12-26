@@ -337,14 +337,17 @@ var _dunk_out := false        # gerbe à faire quand la carène ressort
 const RIDE_UP := 0.07         # cible du ressort de flottaison au-dessus de la ligne d'eau
 const WET_RATE := 6.0         # 1/s : relevé de la voile qui touche l'eau après un saut
 const TUCK_LIFT := 0.62       # remontée de la planche quand le rider groupe les jambes
-const AIR_TILT := deg_to_rad(33.0)   # saut : gréement penché au-dessus du rider ; plus penché = wishbone et corps plus bas
-const AIR_RAKE := deg_to_rad(-7.0)   # saut : mât vers l'arrière, avant le réglage F4 « En plus en saut »
+const AIR_TILT := deg_to_rad(18.0)   # saut : gréement penché au-dessus du rider ; plus penché = wishbone et corps plus bas
+const AIR_RAKE := deg_to_rad(20.0)   # saut : mât vers l'arrière, avant le réglage F4 « En plus en saut »
 const LOOP_PIVOT := Vector3(0.0, 1.6, 0.25)   # centre de rotation des loopings (repère planche)
 var _tuck := 0.0
 var _wet_soft := false        # après un saut : la voile se relève de l'eau en souplesse, pas d'un coup
 var _wet_c := Vector2.ZERO    # ce relevé, lissé (inclinaison, tirage)
 var _air_hand := 0.0          # main arrière lâchée en plein vol (0..1)
-var _air_up_l := Vector3.UP   # vraie verticale dans le repère de la planche
+const AIR_RAKE_LOW := deg_to_rad(10.0)   # le mât se redresse un peu avant l'eau, genoux qui se détendent
+var _air_up_l := Vector3.UP   # vraie verticale dans le repère de la planche, lissée
+var _air_up_u := Vector3.UP   # la même, brute, à l'image d'avant
+var _air_up_w := 0.0          # vitesse de rotation de la planche par rapport à elle (rad/s)
 const AIR_HAND_H := 2.2       # m : hauteur de saut à partir de laquelle la main se lâche
 const AIR_OPEN := 38.0        # ° : ouverture de la voile en saut
 var _air_pose := 0.0          # saut : 0..1, rider pendu au wishbone (voir MeshyRider, pose de saut)
@@ -3121,13 +3124,20 @@ func _air_hand_step(dt: float) -> void:
 	_air_hand = move_toward(_air_hand, 1.0 if on else 0.0, (3.2 if on else 3.6) * dt)
 
 ## Vraie verticale vue de la planche : le corps pend selon elle, jusqu'à 50° d'écart. Planche presque
-## à l'envers (looping), il reste dans l'axe de la planche, tenu par les straps.
-func _air_up_step(hb: Basis) -> void:
+## à l'envers ou qui tourne vite (looping), il reste dans l'axe de la planche, tenu par les straps.
+func _air_up_step(hb: Basis, dt: float) -> void:
 	var u := (hb.inverse() * Vector3.UP).normalized()
+	if state != S.AIR or dt <= 0.0:
+		_air_up_u = u
+		_air_up_w = 0.0
+	else:
+		_air_up_w = lerpf(_air_up_w, u.angle_to(_air_up_u) / dt, 1.0 - exp(-10.0 * dt))
+		_air_up_u = u
 	var a := u.angle_to(Vector3.UP)
-	var k := minf(a, deg_to_rad(50.0)) * (1.0 - smoothstep(deg_to_rad(75.0), deg_to_rad(130.0), a))
+	var k := minf(a, deg_to_rad(50.0)) * (1.0 - smoothstep(deg_to_rad(60.0), deg_to_rad(130.0), a)) * (1.0 - smoothstep(1.0, 2.8, _air_up_w))
 	var ax := Vector3.UP.cross(u)
-	_air_up_l = Vector3.UP.rotated(ax.normalized(), k) if ax.length_squared() > 1e-6 else Vector3.UP
+	var up := Vector3.UP.rotated(ax.normalized(), k) if ax.length_squared() > 1e-6 else Vector3.UP
+	_air_up_l = _air_up_l.lerp(up, 1.0 - exp(-7.0 * dt)).normalized()   # aussi après la réception : pas de saut de pose
 
 ## Remet à zéro les figures en l'air (au décollage et à la réception).
 func _style_reset() -> void:
@@ -3992,7 +4002,7 @@ func _update_visuals(dt: float) -> void:
 	if _loop_k > 0.001:
 		h_org += (LOOP_PIVOT - hb * LOOP_PIVOT) * _loop_k
 	hull.transform = Transform3D(hb, h_org)
-	_air_up_step(hb)
+	_air_up_step(hb, dt)
 
 	# pieds dans les footstraps dès qu'on approche du planing (vitesse qui monte), en reculant
 	# progressivement : pied avant puis pied arrière glissent vers l'arrière de la planche
@@ -4148,7 +4158,7 @@ func _update_visuals(dt: float) -> void:
 		# en l'air le gréement se redresse au-dessus du rider (26 déc.) : couché et reculé, le wishbone
 		# descendait à la taille et le rider ne pouvait pas s'y pendre bras tendus vers le haut
 		tilt_target = lerpf(tilt_target, AIR_TILT, _air_pose) + lerpf(0.09, 0.03, _air_pose) * sin(air_time * 4.7 + _air_drift.x * 3.0) * smoothstep(0.1, 0.4, air_time) * clampf(true_wind.length() / 10.0, 0.3, 1.2)
-		rake = lerpf(rake, AIR_RAKE + deg_to_rad(float(tv["rake_air"])) * air_back, _air_pose)
+		rake = lerpf(rake, lerpf(AIR_RAKE_LOW, AIR_RAKE, _tuck) + deg_to_rad(float(tv["rake_air"])) * air_back, _air_pose)
 	# jibe : le rider manie le gréement à bras (plus vif que le réglage de navigation)
 	var jb_k := maxf(_jb_rig, _jb_up) if state == S.JIBE else 0.0
 	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-float(tv["tilt_smooth"]) * (2.0 if state == S.WATER else 1.0) * (1.0 + 1.2 * jb_k) * (1.0 + 1.2 * (_air_pose if state == S.AIR else 0.0)) * (2.2 if (state == S.JIBE and jibe_flipped) else 1.0) * dt))
@@ -4618,13 +4628,13 @@ func _pose_rider(vis_side: float) -> void:
 		"front_hand": _vfh,
 		"back_hand": _vbh,
 		# tangente du vrai tube tenu (mains procédurales 21 déc.) : les doigts s'enroulent sur lui
-		"front_tan": global_basis.inverse() * rig.tube_tangent_at(to_global(_vfh)),
-		"back_tan": global_basis.inverse() * rig.tube_tangent_at(to_global(_vbh)),
-		"front_crv": global_basis.inverse() * rig.tube_curve_at(to_global(_vfh)),
+		"front_tan": hull.global_basis.inverse() * rig.tube_tangent_at(hull.to_global(_vfh)),
+		"back_tan": hull.global_basis.inverse() * rig.tube_tangent_at(hull.to_global(_vbh)),
+		"front_crv": hull.global_basis.inverse() * rig.tube_curve_at(hull.to_global(_vfh)),
 		# tracé du vrai tube sous chaque main : les doigts suivent l'arrondi du wishbone (22 déc.)
 		"front_tube": _tube_local(_vfh),
 		"back_tube": _tube_local(_vbh),
-		"back_crv": global_basis.inverse() * rig.tube_curve_at(to_global(_vbh)),
+		"back_crv": hull.global_basis.inverse() * rig.tube_curve_at(hull.to_global(_vbh)),
 		# remi : à l'arrêt debout bien droit ; au près buste plus droit, bassin moins bas
 		# remi 12 déc. : en bordant, le buste part vers la pose planing autant que la voile recule
 		# étapes de manœuvre réglables dans F4 (scripts/core/tuning.gd MAN_STEPS)

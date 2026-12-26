@@ -1094,15 +1094,15 @@ var _land_abs := 0.0         # sauts_b : genoux qui encaissent la réception (co
 const AIR_RATE := 4.0          # 1/s : entrée dans la pose
 const AIR_RATE_OUT := 2.5      # 1/s : retour à la navigation après la réception
 const AIR_LEG_OUT := 0.78      # jambes à l'appel et avant l'impact (1 = tendues)
-const AIR_LEG_IN := 0.6        # jambes groupées (moyenne : l'avant plus tendue, l'arrière plus pliée)
+const AIR_LEG_IN := 0.8        # jambes groupées (moyenne : l'avant plus tendue, l'arrière plus pliée)
 const AIR_LEG_MIN := 0.36      # jambe jamais plus pliée : au-delà le pied sortirait du strap
 const AIR_ARM := 0.985         # bras tendus
 const AIR_BACK := 6.0          # ° : buste en arrière (au vent) sous les mains
 const AIR_OUT := 0.12          # corps un peu au vent de l'aplomb des mains
-const AIR_LOW := 0.03         # m : hanches jamais plus bas que ça par rapport aux chevilles (repère planche)
+const AIR_LOW := -0.3         # m : hanches jamais plus bas que ça par rapport aux chevilles (repère planche)
 const AIR_SIDE := 0.2          # m : bassin au moins à cette distance au vent des pieds quand il est bas
-const AIR_ARM_FWD := 0.6      # bras vers l'avant : 0 = à la verticale des épaules
-const AIR_AFT := 10.0          # ° : buste en arrière de la vraie verticale
+const AIR_ARM_FWD := 0.9      # bras vers l'avant : 0 = à la verticale des épaules
+const AIR_AFT := 42.0          # ° : buste en arrière de la vraie verticale
 const AIR_FREE := Vector3(0.45, -0.75, 0.6)   # direction du bras lâché : au vent, haut, arrière
 const AIR_TAIL := 26.0         # ° : bassin basculé, fesses rentrées
 var _air_t := 0.0              # demandée par windsurfer (0..1)
@@ -2012,10 +2012,17 @@ func _drive() -> void:
 		var a_l := sqrt(maxf(a_leg * a_leg - a_half * a_half, 0.01))
 		var a_d := a_p + Vector3.UP * HIP_JOINT.y - a_foot
 		a_d.y = maxf(a_d.y, AIR_LOW)
-		# les jambes décident de la distance ; assis à côté du bord, jamais dans la planche
-		a_d = a_d.normalized() * clampf(a_d.length(), a_l * 0.9, a_l * 1.1)
-		if a_d.y < AIR_SIDE:
-			a_d.x = s * maxf(a_d.x * s, AIR_SIDE)
+		# assis à côté du bord, jamais dans la planche : l'écart vient peu à peu quand le bassin descend
+		var a_sd := AIR_SIDE * (1.0 - smoothstep(AIR_SIDE * 0.5, AIR_SIDE * 2.0, a_d.y))
+		a_d.x = s * maxf(a_d.x * s, a_sd)
+		# les jambes décident de la distance. Trop près des pieds, le bassin s'écarte toujours du même côté
+		# (au vent, vers l'arrière) : en suivant sa propre direction, il passait d'un bout à l'autre en une image
+		if a_d.length() < a_l * 0.9:
+			var a_b := Vector3(s * 0.55, 0.35, 0.75).normalized()
+			var a_bd := a_d.dot(a_b)
+			a_d += a_b * (-a_bd + sqrt(maxf(a_bd * a_bd + pow(a_l * 0.9, 2.0) - a_d.length_squared(), 0.0)))
+		else:
+			a_d = a_d.limit_length(a_l * 1.1)
 		a_p = a_foot + a_d - Vector3.UP * HIP_JOINT.y
 		a_p += Vector3(s * float(_kfd.get("hip_out", 0.0)), 0.0, float(_kfd.get("hip_back", 0.0)) * (ank[1].z - ank[0].z))
 		for _i in 4:
