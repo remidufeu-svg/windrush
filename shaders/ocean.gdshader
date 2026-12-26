@@ -1,9 +1,9 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_always, cull_back, diffuse_burley, specular_schlick_ggx, shadows_disabled;
 #include "res://shaders/cloud_shadow.gdshaderinc"
-// perfs : la mer ne lit plus la carte d'ombre du soleil (ombres douces PCSS sur toute l'eau à
-// moins de 60 m : coûteux, et invisible sur l'eau). L'ombre du planchiste reste dessinée par
-// rider_shadow() (ombre portée analytique).
+// perfs : la mer ne lit pas la carte d'ombre du soleil (ombres douces PCSS sur toute l'eau à
+// moins de 60 m : coûteux). Les ombres sur l'eau sont calculées ici : planchistes (gear_shadow),
+// phares, bouées, bateaux, rochers et éoliennes (sea_shadow), choisis par sea_shadows.gd.
 
 // Vagues de Gerstner (mêmes formules que scripts/world/wave_field.gd)
 uniform vec4 wave_a[16];   // dir.x, dir.z, longueur d'onde, amplitude
@@ -104,6 +104,19 @@ uniform int boat_n = 0;
 uniform vec4 boat_box = vec4(0.0);
 uniform vec4 sh_body;        // segment pieds -> tête (x0, z0, x1, z1)
 uniform float sh_on = 0.0;   // intensité (0 : pas d'ombre)
+uniform float sh_y = 0.0;    // hauteur de l'eau sous la planche : plan de projection de son ombre
+// ombres des autres planchistes, mêmes formes que ci-dessus (scripts/world/sea_shadows.gd)
+uniform vec2 gr_tri[12];
+uniform vec4 gr_board[4];
+uniform vec4 gr_body[4];
+uniform vec2 gr_par[4];      // intensité, hauteur de l'eau
+uniform int gr_n = 0;
+// ombres des objets posés sur l'eau : base = segment (centre +- demi-axe), poussée le long du soleil
+uniform vec4 oc_a[16];       // centre x, z, rayon englobant, intensité
+uniform vec4 oc_b[16];       // demi-axe x, z, rayon en bas, rayon en haut
+uniform vec4 oc_c[16];       // longueur de l'ombre x, z
+uniform int oc_n = 0;
+uniform float oc_soft = 0.02;   // flou par mètre d'ombre (soleil voilé : plus grand)
 // ligne de départ / d'arrivée peinte sur l'eau (Race) : teinte en pointillés, pas de géométrie
 // sargasses (sargassum.gd) : amas d'algues dessinés dans l'eau, ils suivent la houle
 uniform bool weed_on = false;
@@ -323,18 +336,66 @@ float abri(vec2 p) {
 	float trou = abs(q.x - abri_c.x) < 8.6 ? 0.75 * exp(-max(distance(q, abri_c.xy) - abri_c.z, 0.0) / 6.0) : 0.0;
 	return max(k, trou);
 }
-float rider_shadow(vec2 p) {
-	if (sh_on <= 0.0 || length(p - sh_board.xy) > 14.0) return 0.0;
-	float st = 1.0 - smoothstep(-0.7, 1.3, sd_tri(p, sh_tri[0], sh_tri[1], sh_tri[2]));
-	vec2 ax = sh_board.zw;
-	vec2 d = p - sh_board.xy;
+// ombre d'un planchiste ; q : point de l'eau ramené le long du soleil dans le plan de projection.
+// Voile (translucide, un peu plus claire), planche et corps ; de plus en plus floue loin de la planche.
+float gear_shadow(vec2 q, vec2 t0, vec2 t1, vec2 t2, vec4 board, vec4 body) {
+	vec2 d = q - board.xy;
+	float far2 = max(max(dot(t0 - board.xy, t0 - board.xy), dot(t1 - board.xy, t1 - board.xy)), dot(t2 - board.xy, t2 - board.xy));
+	float r = sqrt(far2) + 2.0;
+	float d2 = dot(d, d);
+	if (d2 > r * r) return 0.0;
+	float pen = 0.10 + sqrt(d2) * (0.02 + oc_soft) + v_dist * 0.0015;
+	float st = 1.0 - smoothstep(-pen, pen, sd_tri(q, t0, t1, t2));
+	vec2 ax = board.zw;
 	vec2 l = vec2(dot(d, ax), dot(d, vec2(-ax.y, ax.x)));
-	float sb = 1.0 - smoothstep(0.4, 1.5, length(l / vec2(1.25, 0.36)));
-	vec2 a = sh_body.xy, b = sh_body.zw;
-	vec2 ab = b - a;
-	float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
-	float sc = 1.0 - smoothstep(0.05, 0.7, length(p - a - ab * t));
-	return max(max(st * 0.85, sb), sc * 0.9) * sh_on;
+	float sb = 1.0 - smoothstep(0.75, 1.25, length(l / vec2(1.25, 0.38)));
+	vec2 ab = body.zw - body.xy;
+	float t = clamp(dot(q - body.xy, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+	float sc = 1.0 - smoothstep(0.24 - pen, 0.24 + pen, length(q - body.xy - ab * t));
+	return max(max(st * 0.8, sb), sc);
+}
+float seg_dist(vec2 p, vec2 a, vec2 b) {
+	vec2 e = b - a;
+	return length(p - a - e * clamp(dot(p - a, e) / max(dot(e, e), 1e-5), 0.0, 1.0));
+}
+// planchistes et objets : 0 (plein soleil) à 1 (ombre pleine) au point de l'eau w, à la hauteur y
+float sea_shadow(vec2 w, float y) {
+	vec2 sd = -sun_dir.xz / max(sun_dir.y, 0.08);
+	float s = 0.0;
+	if (sh_on > 0.0) {
+		s = gear_shadow(w + sd * (y - sh_y), sh_tri[0], sh_tri[1], sh_tri[2], sh_board, sh_body) * sh_on;
+	}
+	for (int i = 0; i < gr_n; i++) {
+		int k = i * 3;
+		s = max(s, gear_shadow(w + sd * (y - gr_par[i].y), gr_tri[k], gr_tri[k + 1], gr_tri[k + 2], gr_board[i], gr_body[i]) * gr_par[i].x);
+	}
+	vec2 q = w + sd * y;
+	for (int i = 0; i < oc_n; i++) {
+		vec4 a = oc_a[i];
+		vec2 d = q - a.xy;
+		if (dot(d, d) > a.z * a.z) continue;
+		vec4 b = oc_b[i];
+		vec2 S = oc_c[i].xy;
+		vec2 U = b.xy;
+		float t = clamp(dot(d, S) / max(dot(S, S), 1e-4), 0.0, 1.0);
+		float dist;
+		if (dot(U, U) < 0.01) {
+			dist = length(d - S * t);          // mât, tour, bouée
+		} else {
+			// coque, digue : parallélogramme balayé par la base le long du soleil
+			float det = U.x * S.y - U.y * S.x;
+			dist = min(min(seg_dist(d, -U, U), seg_dist(d, S - U, S + U)), min(seg_dist(d, U, U + S), seg_dist(d, -U, S - U)));
+			if (abs(det) > 1e-3) {
+				float u = (d.x * S.y - d.y * S.x) / det;
+				float v = (U.x * d.y - U.y * d.x) / det;
+				if (abs(u) < 1.0 && v > 0.0 && v < 1.0) dist = 0.0;
+			}
+		}
+		dist -= mix(b.z, b.w, t);
+		float pen = 0.12 + t * length(S) * oc_soft + v_dist * 0.002;
+		s = max(s, (1.0 - smoothstep(-pen, pen, dist)) * a.w);
+	}
+	return s;
 }
 
 // ombre des bateaux au mouillage : coque (ellipse décalée du franc-bord) et mât
@@ -1813,10 +1874,10 @@ void fragment() {
 	ALBEDO = mix(water * (1.0 - transp * mix(0.85, 0.97, lg.x)), foam_c, foam * 0.88);
 	ALBEDO *= mix(1.0, csun, 0.8);
 	// ombre portée : l'eau, l'écume et la lumière qui traverse les vagues s'assombrissent,
-	// le reflet du soleil disparaît
-	float rshad = max(rider_shadow(p), boat_shadow(p) * 0.85);
-	ALBEDO *= 1.0 - 0.3 * rshad;
-	emit *= 1.0 - 0.28 * rshad;
+	// le reflet du soleil disparaît ; celui du ciel baisse aussi, sinon il noie l'ombre vue de côté (remi, 26 déc.)
+	float rshad = max(sea_shadow(v_world, v_height), boat_shadow(p) * 0.6);
+	ALBEDO *= 1.0 - 0.62 * rshad;
+	emit *= 1.0 - 0.5 * rshad;
 	// ligne de course : bande de tirets arrondis avec halo doux (rouge/bleu), ou damier à l'arrivée
 	// (rl_par.w = 1) ; elle devient continue au loin pour ne pas crépiter. Avant le départ,
 	// hachures légères côté parcours (zone interdite) qui s'estompent au loin.
@@ -1942,7 +2003,7 @@ void fragment() {
 	base_r += 0.06 * smoothstep(0.4, 5.0, length(fwidth(base_xz)));
 	ROUGHNESS = mix(base_r, 0.8, foam);
 	// là où un objet se reflète, il masque le ciel
-	SPECULAR = mix(0.5, 0.25, foam) * (1.0 - 0.3 * wd_k) * (1.0 - 0.8 * ssr_hit) * (1.0 - 0.2 * rshad) * (1.0 - 0.85 * rig_hit);
+	SPECULAR = mix(0.5, 0.25, foam) * (1.0 - 0.3 * wd_k) * (1.0 - 0.8 * ssr_hit) * (1.0 - 0.5 * rshad) * (1.0 - 0.85 * rig_hit);
 	// ligne de course : peinture mate, le reflet du ciel ne la noie plus à incidence rasante
 	SPECULAR *= 1.0 - 0.9 * rl_mask;
 	// rafale : la surface hachée renvoie moins le ciel clair de l'horizon -> plaque sombre

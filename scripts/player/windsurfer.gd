@@ -4584,17 +4584,18 @@ func _update_fin() -> void:
 		_fin_hide_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_fin_mi.set_surface_override_material(_fin_idx, _fin_hide_mat if fin_hide else null)
 
-## Ombre portée sur l'eau (shader de la mer) : voile, planche et corps projetés le long du soleil.
+## Ombre portée du joueur sur l'eau (shader de la mer) ; les autres planchistes : sea_shadows.gd.
+const SeaShadows := preload("res://scripts/world/sea_shadows.gd")
 func _cast_shadow() -> void:
 	if ai != null:
-		return   # l'ombre portée analytique de la mer est réservée au joueur
+		return   # les autres planchistes passent par sea_shadows.gd
 	var oc: Ocean = (ocean_over if ocean_over != null else main.get("ocean")) as Ocean
 	var sk: SkyEnv = main.get("sky")
 	if oc == null or oc.mat == null or sk == null or sk.sun == null:
 		return
 	var on := 0.0
 	if Settings.get_q("shadows") and sk.sun.visible:
-		on = clampf(sk.sun.shadow_opacity, 0.0, 1.0) * clampf(sk.sun.light_energy, 0.0, 1.0) * 0.8
+		on = SeaShadows.strength(sk)
 	var L := -sk.sun.global_transform.basis.z
 	if L.y > -0.08:
 		on = 0.0
@@ -4608,19 +4609,26 @@ func _cast_shadow() -> void:
 	oc.mat.set_shader_parameter("sh_on", on)
 	if on <= 0.0:
 		return
+	oc.mat.set_shader_parameter("sh_y", water_h)
+	var f := shadow_shape(L)
+	oc.mat.set_shader_parameter("sh_tri", f[0])
+	oc.mat.set_shader_parameter("sh_board", f[1])
+	oc.mat.set_shader_parameter("sh_body", f[2])
+
+## Voile (ou wing), planche et corps projetés le long du soleil L sur l'eau à la hauteur water_h :
+## [triangle (3 Vector2), centre et cap de la planche, segment pieds -> tête].
+func shadow_shape(L: Vector3) -> Array:
 	var wy := water_h
 	var proj := func(q: Vector3) -> Vector2:
-		var k := (q.y - wy) / -L.y
-		var r := q + L * k
+		var r := q + L * ((q.y - wy) / -L.y)
 		return Vector2(r.x, r.z)
-	var tri := rig.sail_tri()
-	oc.mat.set_shader_parameter("sh_tri", PackedVector2Array([proj.call(tri[0]), proj.call(tri[1]), proj.call(tri[2])]))
+	var tri: PackedVector3Array = wing_ctl.shadow_tri() if wing_ctl != null else rig.sail_tri()
 	var c: Vector2 = proj.call(pos + Vector3(0, 0.1, 0))
 	var fw := Vector2(-sin(yaw), -cos(yaw))
-	oc.mat.set_shader_parameter("sh_board", Vector4(c.x, c.y, fw.x, fw.y))
 	var feet: Vector2 = proj.call(global_position + Vector3(0, 0.15, 0))
 	var head: Vector2 = proj.call(rider.head_global() if rider.visible else global_position)
-	oc.mat.set_shader_parameter("sh_body", Vector4(feet.x, feet.y, head.x, head.y))
+	return [PackedVector2Array([proj.call(tri[0]), proj.call(tri[1]), proj.call(tri[2])]),
+		Vector4(c.x, c.y, fw.x, fw.y), Vector4(feet.x, feet.y, head.x, head.y)]
 
 ## Anticipation du regard (rad, + = vers la gauche du nez) : on regarde où l'on va, plus loin
 ## dans le virage pendant un jibe ou un virement (vers la sortie de la manœuvre).
