@@ -177,7 +177,6 @@ const D := {
 	"WING": "WING",
 	"Aile avant du foil": "Front wing",
 	"AUTO : la wing se choisit seule selon le vent (grande dans le petit temps, petite dans la brise).": "AUTO: the wing is picked for you from the wind (large in light wind, small in a breeze).",
-	"Petit volume : plus vif et plus rapide. Grand volume : décolle tôt et pardonne.": "Small volume: livelier and faster. Large volume: takes off early and forgives.",
 	"Grande aile : décolle tôt, stable mais lente. Petite aile : plus rapide, demande du vent.": "Large wing: takes off early, stable but slow. Small wing: faster, needs wind.",
 	"Prévision": "Forecast",
 	# succès et niveaux (gamif_a)
@@ -1741,7 +1740,6 @@ const D := {
 	"Taille de voile": "Sail size",
 	# foil (remi 14 déc.)
 	"Aile de foil": "Foil wing",
-	"Foil : vole au-dessus de l'eau dès 8 à 10 nœuds de vitesse, très rapide et silencieuse. Technique : {saut} cabre, il faut doser la hauteur.": "Foil: flies above the water from 8 to 10 knots of board speed, very fast and silent. Technical: {saut} lifts the nose, you have to manage the height.",
 	"Grande aile : décolle très tôt et porte beaucoup, stable mais lente et freinée au large.": "Big wing: takes off very early with lots of lift, stable but slower with more drag.",
 	"Aile polyvalente : décollage facile vers 9 nœuds de vitesse, bonne vitesse en vol.": "All-round wing: easy take-off around 9 knots of board speed, good speed once flying.",
 	"Aile rapide : décolle plus tard, plus vive et plus rapide, demande du vent.": "Fast wing: takes off later, livelier and faster, needs wind.",
@@ -1770,12 +1768,8 @@ const D := {
 	"Vent mini pour planer": "Minimum wind to plane",
 	"Volume": "Volume",
 	"Maniabilité": "Manoeuvrability",
-	"Slalom : la plus rapide, nez qui vole, décolle facilement du clapot. Large en virage et nerveuse.": "Slalom: the fastest, flying nose, lifts off the chop easily. Wide turns and twitchy.",
-	"Bernard : slalom de course, la plus rapide de toutes. Encore plus nerveuse et large en virage que la slalom.": "Bernard: race slalom, the fastest of all. Even twitchier and wider in turns than the slalom.",
 	"Slalom de course en carbone. La plus rapide de toutes, exigeante en virage.": "Carbon race slalom. The fastest of all, demanding in turns.",
 	"La planche des finales. Carbone apparent, rails tranchants, une carène qui ne touche presque plus l'eau : elle accélère encore quand les autres plafonnent. Elle ne pardonne rien dans les empannages, et elle se mérite.": "The board of the finals. Bare carbon, sharp rails, a hull that barely touches the water: it keeps accelerating when the others top out. It forgives nothing in the jibes, and it has to be earned.",
-	"Freeride : colle à l'eau, déjauge tôt, stable et tolérante. Moins rapide qu'une slalom.": "Freeride: sticks to the water, planes early, stable and forgiving. Slower than a slalom board.",
-	"Vague : courte et vive, tourne serré, saute haut et file sur la face des vagues. Lente en ligne droite.": "Wave: short and lively, turns tight, jumps high and flies down wave faces. Slow in a straight line.",
 	"Planche qui coule à l'arrêt : waterstart obligatoire, très vive au planing.": "Sinker: waterstart only, very lively once planing.",
 	"Plus de volume : déjauge plus tôt et plus stable, mais moins rapide et moins vive.": "More volume: planes earlier and more stable, but slower and less lively.",
 	"Moins de volume : plus vive et plus facile à tenir dans le vent fort, déjauge plus tard.": "Less volume: livelier and easier to hold in strong wind, planes later.",
