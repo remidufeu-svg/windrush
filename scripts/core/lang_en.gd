@@ -8,6 +8,10 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# météo et heure des courses (26 déc.)
+	"Au hasard": "Random",
+	"Lever": "Sunrise",
+	"Coucher": "Sunset",
 	# TOURNOI (26 déc.)
 	"TOURNOI": "TOURNAMENT",
 	"Tournoi": "Tournament",
@@ -1940,7 +1944,15 @@ const D := {
 	"Vagues à mi-distance": "Waves at mid distance",
 	"Zone de déferlantes": "Surf zone",
 	"Grondement de la mer": "Sea rumble",
-	"Ressac sur la côte": "Shore surf",
+	"Longues vagues": "Long swell",
+	"Côte, plage": "Coast, beach",
+	"Côte, rochers": "Coast, rocks",
+	"Côte sauvage": "Wild coast",
+	"Foil en vol": "Foil in flight",
+	"Chute dans l'eau": "Fall in the water",
+	"Corps sur le sable": "Body on sand",
+	"Corps sur la roche": "Body on rock",
+	"Corps sur un ponton": "Body on a jetty",
 	"Mer sur les récifs": "Sea on the reefs",
 	"Mer au pied des falaises": "Sea at the cliffs",
 	"Vague qui casse": "Breaking wave",
@@ -2194,6 +2206,7 @@ const D := {
 	"Neige": "Snow",
 	"Réinitialiser": "Reset",
 	"Origine": "Original",
+	"Coloris déjà pris par ta %s": "Colours already used by your %s",
 	"Course": "Race",
 	"Soleil": "Sun",
 	"Lagon": "Lagoon",
