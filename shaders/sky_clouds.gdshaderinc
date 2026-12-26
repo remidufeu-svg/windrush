@@ -18,6 +18,7 @@ uniform vec3 cloud_shade : source_color = vec3(0.52, 0.58, 0.66);
 uniform float clouds_on = 1.0;
 uniform float sun_vis = 1.0;
 uniform float rain = 0.0;
+uniform float clear_blue = 0.0;   // beau temps (0..1) : autour du soleil haut, le bleu s'éclaire au lieu de virer au gris
 uniform vec3 sun_glow : source_color = vec3(0.0);   // lueur de l'horizon côté soleil (lever, coucher)
 uniform int cloud_steps = 64;
 uniform float edge_sharp : hint_range(0.0, 1.0) = 0.3;   // dureté des bords (passe basse résolution)
@@ -282,7 +283,11 @@ vec3 sky_base(vec3 d, vec3 ld, vec3 lcol, bool cubemap) {
 	float band = exp(-max(y, 0.0) * 9.5);
 	col += sun_glow * band * (0.25 + 0.75 * pow(az, 3.0)) * step(-0.02, y);
 	col += sun_glow * (pow(sd, 3.0) * 0.5 + pow(sd, 14.0) * 0.7) * smoothstep(-0.05, 0.1, y) * (1.0 - smoothstep(0.0, 0.7, y));
-	col += lcol * (pow(sd, 4.0) * 0.12 + pow(sd, 48.0) * 0.4 + pow(sd, 600.0) * 1.2) * sun_vis;
+	// Halo du soleil. La lumière chaude ajoutée en large par-dessus le bleu donnait du gris : par beau
+	// temps et soleil haut, le large halo éclaircit le bleu du ciel, seul le coeur reste blanc.
+	float cb = clear_blue * sun_vis * smoothstep(0.12, 0.4, ld.y);
+	col *= 1.0 + cb * (pow(sd, 5.0) * 0.45 + 0.12) * smoothstep(-0.02, 0.1, y);
+	col += lcol * (pow(sd, 4.0) * 0.12 * (1.0 - cb) + pow(sd, 48.0) * mix(0.4, 0.26, cb) + pow(sd, 600.0) * 1.2) * sun_vis;
 	if (!cubemap) {
 		col += lcol * smoothstep(0.99965, 0.99985, sd) * 24.0 * sun_vis;
 	}

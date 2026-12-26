@@ -372,8 +372,12 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	var lk_: Dictionary = _look
 	sky_mat.set_shader_parameter("zenith", zen.lerp(Color(0.23, 0.25, 0.28) * lowk, d) * (lk_.zen_mul as Color))
 	var hor: Color = (mo.hor as Color) * (lk_.hor_mul as Color)
+	if not menu_mood:
+		# beau temps, soleil haut : horizon bleu clair et non gris (lever et coucher inchangés)
+		hor = hor.lerp(_bluer(_bluer(hor)) * 1.04, fair * smoothstep(10.0, 24.0, float(mo.el)))
 	var hz := hor.lerp(Color(0.5, 0.52, 0.54) * lowk, d)
 	sky_mat.set_shader_parameter("horizon", hz)
+	sky_mat.set_shader_parameter("clear_blue", 0.0 if menu_mood else fair * (1.0 - d))
 	sky_mat.set_shader_parameter("below", (hor * Color(0.47, 0.54, 0.57)).lerp(Color(0.27, 0.29, 0.3) * lowk, d))
 	var cl: Color = mo.cl
 	var cs: Color = mo.cs
