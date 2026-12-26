@@ -51,10 +51,11 @@ float phase2(float cs, float k) {
 // Épaisseur optique vers le soleil (5 échantillons). Les 3 premiers (20 m, 70 m, 160 m) lisent
 // l'érosion fine : chaque bulle projette une petite ombre sur sa voisine, c'est ce qui donne le
 // relief « choux-fleurs » au lieu d'un volume lisse.
-float light_od(vec3 p, vec3 ld, vec3 drift, float tx) {
-	float od = cloud_density_t(p + ld * 0.015, drift, true, tx) * 0.05;
-	od += cloud_density_t(p + ld * 0.05, drift, true, tx) * 0.09;
-	od += cloud_density_t(p + ld * 0.13, drift, true, tx) * 0.14;
+// fin = faux : le point est presque caché par le nuage devant lui, l'érosion n'y change plus rien.
+float light_od(vec3 p, vec3 ld, vec3 drift, float tx, bool fin) {
+	float od = cloud_density_t(p + ld * 0.015, drift, fin, tx) * 0.05;
+	od += cloud_density_t(p + ld * 0.05, drift, fin, tx) * 0.09;
+	od += cloud_density_t(p + ld * 0.13, drift, fin, tx) * 0.14;
 	od += cloud_density(p + ld * 0.36, drift, false) * 0.32;
 	od += cloud_density(p + ld * 0.90, drift, false) * 0.64;
 	return od;
@@ -114,8 +115,9 @@ vec4 march_clouds(vec3 d, vec3 cam, vec3 ld, vec3 lcol, int steps, float jit) {
 		if (dn <= 0.002) continue;
 		dn = cloud_erode(p, drift, dn, h, t * TEXEL_K);
 		if (dn <= 0.002) continue;
-		fk = min(fk * 1.3, 0.5);
-		float od = light_od(p, ld, drift, t * TEXEL_K) * SIGMA * 1.35;
+		// perfs : plus on s'enfonce dans le nuage, moins ce qu'on y lit compte dans l'image : pas plus longs
+		fk = min(fk * 1.3, mix(1.0, 0.5, T));
+		float od = light_od(p, ld, drift, t * TEXEL_K, T > 0.15) * SIGMA * 1.35;
 		// soleil : Beer multi-octaves + « poudre » (les bords fins s'éclairent moins)
 		float beer = exp(-od) * ph0 + 0.5 * exp(-od * 0.5) * ph1 + 0.25 * exp(-od * 0.25) * ph2;
 		float powder = 1.0 - exp(-dn * 7.0);
@@ -131,7 +133,7 @@ vec4 march_clouds(vec3 d, vec3 cam, vec3 ld, vec3 lcol, int steps, float jit) {
 		float a = 1.0 - exp(-dn * SIGMA * stp);
 		L += T * a * S;
 		T *= 1.0 - a;
-		if (T < 0.015) break;
+		if (T < 0.025) break;
 	}
 	// approche de l'horizon : la couche s'amincit et se perd dans la brume
 	float fade = smoothstep(0.0, 0.05, d.y) * (1.0 - smoothstep(MAX_DIST * 0.6, MAX_DIST, t0));
