@@ -47,9 +47,13 @@ const HomeDebugScript := preload("res://scripts/ui/home_debug.gd")
 var home_dbg: CanvasLayer
 ## Réglage des matériaux de la map (Ctrl+M, ou Réglages > Debug) : voir scripts/ui/map_tune.gd
 const MapTuneScript := preload("res://scripts/ui/map_tune.gd")
+## Réglage de chaque son (Ctrl+N, ou Réglages > Debug) : voir scripts/ui/sound_panel.gd
+const SoundPanelScript := preload("res://scripts/ui/sound_panel.gd")
 const FreeCamScript := preload("res://scripts/player/free_cam.gd")
 var mapt: CanvasLayer
 var _maptune_from_pause := false
+var sound_panel: CanvasLayer
+var _sound_from_pause := false
 var home_dbg_k := -1.0   # >= 0 : le debug impose l'avancement du travelling de l'accueil (0 = page 1, 1 = page 2)
 var studio: Control   # Ciné Studio (F6) : keypoints, orbite, caméra libre, flou, export TikTok
 var _studio_from_pause := false
@@ -534,6 +538,11 @@ func _build() -> void:
 	add_child(mapt)
 	mapt.closed.connect(_on_maptune_closed)
 	mapt.apply_saved()
+	# réglage des sons : inactif il ne tourne pas
+	sound_panel = SoundPanelScript.new()
+	sound_panel.main = self
+	add_child(sound_panel)
+	sound_panel.closed.connect(_on_sound_panel_closed)
 	# enregistrement vidéo : calque au-dessus de tout, inactif il ne tourne pas
 	VideoRecScript.ensure_action()
 	var rec_layer := CanvasLayer.new()
@@ -1819,6 +1828,21 @@ func open_map_tune(from_pause: bool) -> void:
 	menu.hide_all()
 	mapt.open()
 
+## Réglage de chaque son : le jeu continue de tourner derrière le panneau, pour entendre ce qu'on règle.
+func open_sound_panel(from_pause: bool) -> void:
+	if sound_panel == null or sound_panel.active or photo.active or tune.active or studio.active or mapt.active or free_cam.active \
+			or _respawn_t >= 0.0 or mode == "setup" or split.active or ScreenTransition.busy():
+		return
+	_sound_from_pause = from_pause and mode != "menu"
+	if _sound_from_pause:
+		_resume_now()
+	sound_panel.open()
+
+func _on_sound_panel_closed() -> void:
+	if _sound_from_pause and mode != "menu" and mode != "setup":
+		paused = true
+		menu.show_pause()
+
 func _on_maptune_closed() -> void:
 	if _maptune_from_pause:
 		menu.show_pause()
@@ -2251,6 +2275,18 @@ func _input(e: InputEvent) -> void:
 		return
 	if free_cam.active:
 		return   # les autres modes de caméra attendent qu'on en sorte
+	# Ctrl+N : réglage des sons (ouvre / ferme), en jeu, en pause et sur l'accueil
+	if ke.ctrl_pressed and ke.physical_keycode == KEY_N:
+		if sound_panel.active:
+			sound_panel.close()
+		else:
+			if forecast.visible:
+				forecast.close()
+			open_sound_panel(paused)
+		get_viewport().set_input_as_handled()
+		return
+	if sound_panel.active:
+		return   # les autres modes attendent qu'on ferme le panneau
 	# Ctrl+M : réglage des matériaux de la map (ouvre / ferme), en jeu comme en pause
 	if ke.ctrl_pressed and ke.physical_keycode == KEY_M:
 		if mapt != null and mode != "menu" and mode != "setup":
@@ -2332,6 +2368,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if studio and studio.active:
 		return
 	if free_cam and free_cam.active:
+		return
+	# réglage des sons ouvert : on joue et on change de vue, rien d'autre
+	if sound_panel and sound_panel.active and not e.is_action_pressed("vue"):
 		return
 	# (17 déc. : plus de raccourci F8 pour les effets photoréalistes, l'interrupteur est dans
 	# Réglages > Graphismes > Image et dans le menu F3)
