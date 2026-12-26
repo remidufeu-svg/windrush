@@ -1,13 +1,13 @@
 extends Node
-## Radio en navigation : une roue de morceaux qu'on fait tourner en jeu (actions radio_suiv / radio_prec,
-## scripts/ui/radio_wheel.gd). Un morceau fini, le suivant de la roue s'enchaîne. Dans les menus, la
+## Radio en navigation : des morceaux qu'on fait défiler en jeu (actions radio_suiv / radio_prec,
+## scripts/ui/radio_vinyls.gd). Un morceau fini, le suivant de la roue s'enchaîne. Dans les menus, la
 ## musique des menus garde la main.
 ## Créée et mise à jour par sfx.gd (_music_update). Le choix est dans Settings.radio : un fichier de
 ## WHEEL, "off" (aucune musique) ou "auto" (musique du mode, tant qu'on n'a pas touché à la roue).
 ## Sans class_name : const Radio := preload("res://scripts/audio/radio.gd").
 
 ## Ordre sur la roue. Ajouter un morceau : son fichier (assets/music) ici, son titre dans
-## MusicList.TITLES et son dessin rond dans assets/ui/radio/<même nom>.png.
+## MusicList.TITLES et son vinyle dans assets/ui/radio/<même nom>.png.
 const WHEEL := ["feel_better.ogg", "race_music.ogg", "wave_music.ogg", "long_line.ogg", "storm_music.ogg", "alright.ogg",
 	"get_down.ogg", "obsessed.ogg", "late_night_pie.ogg", "dont_call_me.ogg", "tide_music.ogg", "off"]
 const DB := -6.0          # comme la musique des courses
