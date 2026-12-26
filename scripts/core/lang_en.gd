@@ -1948,7 +1948,7 @@ const D := {
 	"Côte, plage": "Coast, beach",
 	"Côte, rochers": "Coast, rocks",
 	"Côte sauvage": "Wild coast",
-	"Sifflement du foil": "Foil whistle",
+	"Foil en vol": "Foil in flight",
 	"Chute dans l'eau": "Fall in the water",
 	"Corps sur le sable": "Body on sand",
 	"Corps sur la roche": "Body on rock",
