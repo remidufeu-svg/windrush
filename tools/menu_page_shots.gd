@@ -43,6 +43,9 @@ func _ready() -> void:
 			_click(menu, "CRÉER UN LOBBY")
 			await _wait(2.5)
 			get_viewport().get_texture().get_image().save_png(out + "/page_lobby.png")
+			_click(menu, "RACE")
+			await _wait(1.0)
+			get_viewport().get_texture().get_image().save_png(out + "/page_lobby_race.png")
 	get_tree().quit()
 
 func _wait(s: float) -> void:
@@ -50,6 +53,6 @@ func _wait(s: float) -> void:
 
 func _click(n: Node, title: String) -> void:
 	for c in n.find_children("*", "Control", true, false):
-		if c is ModeCard and c.title == title:
+		if c is ModeCard and c.title == title and c.is_visible_in_tree():
 			c.chosen.emit()
 			return

@@ -61,6 +61,9 @@ func build(p_menu: Control, s: float) -> void:
 		c.focus_x = {"windsurf": 0.8, "windfoil": 0.56, "wingfoil": 0.8}.get(str(sp[0]), 0.5)   # le planchiste reste sur la carte étroite
 		c.chosen.connect(_pick_sport.bind(str(sp[0])))
 		_sports[str(sp[0])] = c
+	for row in [_races.values(), _sports.values()]:
+		for c: ModeCard in row:
+			c.row_mates = row
 	menu.call("_next_button", self, _launch)
 	BackArrow.attach(self, _s, back)
 	resized.connect(_layout)
