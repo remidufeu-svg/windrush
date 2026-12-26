@@ -1374,6 +1374,11 @@ func _process(delta: float) -> void:
 	_clock += delta
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	for b in _danger:
+		# perfs : une balise derrière la caméra garde son dernier état, repris dès qu'elle est en vue
+		if cam != null:
+			var hp := (b.halo_node as Node3D).global_position
+			if cam.is_position_behind(hp) and cam.global_position.distance_squared_to(hp) > 1600.0:
+				continue
 		var lv := BeaconKit.flash(_clock + float(b.phase), int(b.kind))
 		# le halo garde une taille apparente minimale au loin (feu lisible à 500 m)
 		if cam != null:

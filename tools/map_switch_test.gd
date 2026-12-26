@@ -31,7 +31,7 @@ func _process(delta: float) -> void:
 		_done = true
 		main.switch_map("dakala")
 	else:
-		print("PHASE1 map=", Terrain.map_id, " page=", main.menu._page, " (MODES=", GameMenu.Page.MODES, ") pending='", Terrain.pending_page, "'")
+		print("PHASE1 map=", Terrain.map_id, " page=", main.menu._page, " (SPORT=", GameMenu.Page.SPORT, ") pending='", Terrain.pending_page, "'")
 		get_viewport().get_texture().get_image().save_png(dir.path_join("menu_modes_dakala.png"))
 		_done = true
 		get_tree().quit()

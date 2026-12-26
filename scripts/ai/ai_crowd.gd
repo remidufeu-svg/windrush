@@ -131,6 +131,8 @@ var _kin_wan_t: Array = []     # cible de cet écart
 var _kin_wan_cd: Array = []    # délai avant la prochaine cible
 var _kin_aul: Array = []       # cinématique : s restantes d'auloffée (lofe dans une rafale, petite faute)
 var _kin_drop: Array = []      # cinématique : s restantes de décrochage (perd le planing)
+var _kin_esc: Array = []       # cinématique : s restantes à fuir la terre ou un haut-fond
+var _kin_esc_y: Array = []     # cap de fuite (rad)
 var _kin_roll: Array = []      # gîte affichée (rad), lissée
 var _kin_pitch: Array = []     # tangage affiché (rad), lissé
 var _rb_cd := 0.0
@@ -211,6 +213,8 @@ func build(n: int) -> void:
 		_kin_aul.append(0.0)
 		_kin_drop.append(0.0)
 		_kin_roll.append(0.0)
+		_kin_esc.append(0.0)
+		_kin_esc_y.append(0.0)
 		_kin_pitch.append(0.0)
 		_sail_material(w, {})
 		_built += 1
@@ -603,6 +607,38 @@ func _to_full(i: int) -> void:
 	if w.rider.has_method("snap_pose"):
 		w.rider.snap_pose()
 
+const KIN_DRY := -0.45        # m : fond à partir duquel une IA simplifiée n'avance plus
+
+## IA simplifiées : terre ou haut-fond juste devant (la sonde du choix de bord ne regarde que la route vers
+## la bouée, et les deux bords peuvent finir au sec). Choisit le cap le plus dégagé ; vrai tant qu'on le suit.
+func _kin_land(i: int, dt: float) -> bool:
+	var w: Windsurfer = riders[i]
+	var terr = main.terrain
+	_kin_esc[i] = maxf(float(_kin_esc[i]) - dt, 0.0)
+	var v := float(_kin_v[i])
+	var ah := maxf(9.0, v * 1.5)
+	var dir := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
+	if terr.height_fast(w.pos.x + dir.x * ah, w.pos.z + dir.z * ah) < -1.0 \
+			and terr.height_fast(w.pos.x + dir.x * ah * 0.5, w.pos.z + dir.z * ah * 0.5) < -1.0:
+		return float(_kin_esc[i]) > 0.0
+	if float(_kin_esc[i]) > 1.2:
+		return true      # déjà en train de tourner
+	var from: float = pilots[i]._from_yaw()
+	var best := -1e9
+	for k in 16:
+		var y := w.yaw + TAU * float(k) / 16.0
+		var deep := 0.0
+		for d: float in [8.0, 18.0, 32.0, 50.0]:
+			deep += clampf(-terr.height_fast(w.pos.x - sin(y) * d, w.pos.z - cos(y) * d), -2.0, 3.0)
+		var sc := deep - 0.8 * absf(wrapf(y - w.yaw, -PI, PI))
+		if absf(wrapf(y - from, -PI, PI)) < deg_to_rad(42.0):
+			sc -= 4.0      # face au vent : seulement s'il n'y a rien d'autre
+		if sc > best:
+			best = sc
+			_kin_esc_y[i] = y
+	_kin_esc[i] = 2.2
+	return true
+
 func _kin_step(i: int, dt: float) -> void:
 	var w: Windsurfer = riders[i]
 	var p: AiPilot = pilots[i]
@@ -676,6 +712,9 @@ func _kin_step(i: int, dt: float) -> void:
 			dev -= deg_to_rad(24.0) * sin(clampf(float(_kin_aul[i]) / 1.6, 0.0, 1.0) * PI)
 	var a_w := clampf(absf(want) + dev, p.twa_up * 0.9, deg_to_rad(168.0))
 	var yt := p._from_yaw() + s * a_w
+	if _kin_land(i, dt):
+		yt = float(_kin_esc_y[i])
+		_kin_turn[i] = 0.0
 	var err := wrapf(yt - w.yaw, -PI, PI)
 	var kt := float(_kin_turn[i])
 	if kt != 0.0:
@@ -698,6 +737,9 @@ func _kin_step(i: int, dt: float) -> void:
 		var vj := float(_kin_v[i])
 		rmax = clampf(5.2 * (0.95 + 0.7 * cj) / maxf(vj, 5.0), 0.3, 1.0) if vj > 5.0 else 0.75
 		racc = 1.0
+	if float(_kin_esc[i]) > 0.0:
+		rmax = 1.4
+		racc = 2.2
 	var r_t := signf(err) * minf(rmax, sqrt(2.0 * racc * absf(err)))
 	_kin_yr[i] = move_toward(float(_kin_yr[i]), r_t, racc * 1.6 * dt)
 	w.yaw += float(_kin_yr[i]) * dt
@@ -727,6 +769,8 @@ func _kin_step(i: int, dt: float) -> void:
 		vt *= 0.3
 	if float(_kin_fall[i]) > 0.0:
 		vt = 0.0
+	if float(_kin_esc[i]) > 0.0 and absf(err) > 0.5:
+		vt = minf(vt, 3.0)          # demi-tour devant la terre : elle ralentit pour tourner court
 	if p.brake:
 		vt = minf(vt, 1.3)          # voile choquée (attente du départ, on cède le passage)
 	elif p.lazy > 0.0:
@@ -736,7 +780,12 @@ func _kin_step(i: int, dt: float) -> void:
 	var fwd := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
 	w.vf = _kin_v[i]
 	w.vh = fwd * w.vf
-	w.pos += w.vh * dt
+	var nx := w.pos + w.vh * dt
+	var gnd: float = main.terrain.height_fast(nx.x, nx.z)
+	if gnd > KIN_DRY and gnd > main.terrain.height_fast(w.pos.x, w.pos.z):
+		_kin_v[i] = minf(float(_kin_v[i]), 1.0)      # jamais sur la terre : sur place le temps de tourner
+	else:
+		w.pos = nx
 	if w.foil:
 		# windfoil en cinématique : en vol au-dessus de la vitesse de décollage (avec un peu
 		# d'hystérésis), planche ~0,5 m au-dessus de l'eau, coupe du foil à la surface

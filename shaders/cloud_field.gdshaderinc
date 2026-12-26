@@ -80,6 +80,11 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	if (cloud_type > 1.5) strat = 1.0;
 	else if (cloud_type > 0.5) strat = 0.0;
 	prof = max(prof, strat * smoothstep(0.0, 0.035, h) * (1.0 - smoothstep(mix(0.2, 0.45, cloud_dark), mix(0.45, 0.9, cloud_dark), h)));
+	float t0 = mix(0.62, 0.3, cvg) - 0.16 * cloud_dark - 0.05 * flat_k;
+	t0 = mix(t0, 0.08, sheet);
+	// perfs : la forme (0..1) ne fait que réduire le profil ; sous le seuil la densité est nulle
+	// quoi qu'il arrive, inutile de lire les deux textures 3D (résultat identique)
+	if (prof <= t0) return 0.0;
 	// cisaillement : les sommets penchent sous le vent (jusqu'à ~450 m), irrégulièrement
 	vec2 wd = normalize(wind_dir + vec2(1e-4));
 	vec2 off = -wd * (h * h * (0.25 + 0.2 * wm2)) * mix(1.0, 0.4, flat_k);
@@ -101,8 +106,6 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	shp = mix(shp, shp2, 0.34 + 0.12 * tow_k);
 	shp = clamp((shp - 0.5) * 1.18 + 0.5, 0.0, 1.0);
 	float sd = shp * prof;
-	float t0 = mix(0.62, 0.3, cvg) - 0.16 * cloud_dark - 0.05 * flat_k;
-	t0 = mix(t0, 0.08, sheet);
 	float d = smoothstep(t0, t0 + 0.12, sd);
 	// densité : plus forte au coeur bas, plus légère vers le sommet
 	d *= mix(0.7, 1.0, smoothstep(0.0, 0.2, h)) * mix(1.0, 0.65, smoothstep(0.45, 1.0, h));
@@ -132,11 +135,15 @@ float cloud_erode(vec3 p, vec3 drift, float d, float h, float cd_texel) {
 	er_n = mix(er_n, 1.0 - det0, 0.5 * tops * billow);
 	float f2 = 1.0 - smoothstep(0.004, 0.018, cd_texel);   // octave ~80 m
 	float f3 = 1.0 - smoothstep(0.0015, 0.006, cd_texel);  // octave ~30 m
-	float f1 = 1.0 - smoothstep(0.03, 0.09, cd_texel);     // octave ~275 m
-	float det2 = clamp((textureLod(cloud_detail, q * vec3(2.7, 3.5, 2.7) + vec3(0.37), 0.0).r - 0.5) * 2.0 + 0.5, 0.0, 1.0);
-	er_n = mix(er_n, 1.0 - det2, 0.34 * f2);
-	float det3 = textureLod(cloud_detail, q * vec3(7.3, 8.6, 7.3) + vec3(0.71), 0.0).r;
-	er_n = mix(er_n, 1.0 - det3, 0.10 * edge_detail * f3);
+	// perfs : une octave entièrement fondue (nuage lointain) n'est pas lue
+	if (f2 > 0.0) {
+		float det2 = clamp((textureLod(cloud_detail, q * vec3(2.7, 3.5, 2.7) + vec3(0.37), 0.0).r - 0.5) * 2.0 + 0.5, 0.0, 1.0);
+		er_n = mix(er_n, 1.0 - det2, 0.34 * f2);
+	}
+	if (f3 > 0.0) {
+		float det3 = textureLod(cloud_detail, q * vec3(7.3, 8.6, 7.3) + vec3(0.71), 0.0).r;
+		er_n = mix(er_n, 1.0 - det3, 0.10 * edge_detail * f3);
+	}
 	float er = mix(0.30, 0.88, pow(h, 0.7)) * (1.0 + 0.3 * cloud_dark);
 	float dd = min(remap01(d, er_n * er, 0.8) * 1.15, 1.0);
 	// relief intérieur : le coeur des bulles est plus dense que les creux, donc plus sombre en
