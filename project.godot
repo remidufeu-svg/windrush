@@ -51,3 +51,7 @@ cloud_shadow_k={
 "type": "float",
 "value": 0.0
 }
+
+[threading]
+
+worker_pool/max_threads=16
