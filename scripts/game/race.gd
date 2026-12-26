@@ -311,7 +311,7 @@ func hud_data() -> Dictionary:
 		"gate_b": gb,
 		"finish_xz": finish_c,
 		"fin_t": fin_t,
-		"format_name": str(FORMATS.get(format, "")),
+		"format_name": format_name(),
 		"active": active,
 		"phase": phase,
 		"countdown_s": countdown,
