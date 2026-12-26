@@ -681,14 +681,13 @@ func take_photo() -> void:
 # --- Qualité maximale (le temps de la capture seulement) -------------------------------
 ## Ce que « Qualité : Maximale » change pendant la prise, puis rend tel quel :
 ## rendu 3D sur-échantillonné (jusqu'à x2, ramené à la taille de l'écran par le viewport),
-## MSAA 4x (2x si l'image est très grande) + FXAA, filtrage anisotrope 16x, LOD à zéro,
+## FXAA (pas de MSAA : halo blanc sur le contour du rider), filtrage anisotrope 16x, LOD à zéro,
 ## débandage, ombres du soleil en 4 cascades plus loin, SSAO, reflets d'eau (SSR), maillage
 ## de mer au maximum, nuages haute qualité. Les réglages du joueur (Settings) sont seulement
 ## surchargés en mémoire et rendus à la sortie ; « sans effets » (photo_fx) reste respecté.
 const Q_FORCE := {"shadows": true, "ssao": true, "ocean_ssr": true, "ocean_detail": 2,
 	"clouds_hq": true, "ocean_refraction": true, "render_auto": false}
 const Q_PIXELS := 16.0e6      # budget de pixels 3D sur-échantillonnés
-const Q_MSAA4_PIXELS := 9.5e6 # au-delà, MSAA 2x au lieu de 4x
 var _q_on := false
 var _q_vp := {}
 var _q_set := {}
@@ -700,7 +699,7 @@ func _q_enter() -> void:
 	_q_on = true
 	var vp := get_viewport()
 	_q_vp = {
-		"scale": vp.scaling_3d_scale, "mode": vp.scaling_3d_mode, "msaa": vp.msaa_3d,
+		"scale": vp.scaling_3d_scale, "mode": vp.scaling_3d_mode,
 		"ssaa": vp.screen_space_aa, "taa": vp.use_taa, "lod": vp.mesh_lod_threshold,
 		"aniso": vp.anisotropic_filtering_level, "deband": vp.use_debanding,
 	}
@@ -708,7 +707,6 @@ func _q_enter() -> void:
 	var sc := clampf(sqrt(Q_PIXELS / maxf(win.x * win.y, 1.0)), 1.0, 2.0)
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = sc
-	vp.msaa_3d = Viewport.MSAA_4X if win.x * win.y * sc * sc <= Q_MSAA4_PIXELS else Viewport.MSAA_2X
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	vp.use_taa = false
 	vp.mesh_lod_threshold = 0.0
@@ -734,7 +732,7 @@ func _q_enter() -> void:
 		sun.directional_shadow_split_3 = 0.45
 	_q_scale = sc
 	# le temps que maillage, nuages HQ, ombres et SSAO soient prêts, et surtout que le moteur ait
-	# compilé les variantes de shaders (MSAA, SSAO, ombres) : tant qu'un pipeline n'est pas prêt,
+	# compilé les variantes de shaders (SSAO, ombres) : tant qu'un pipeline n'est pas prêt,
 	# Godot ne dessine pas l'objet (22 déc. : décor, planchiste et planche manquaient à la photo)
 	await _q_settle()
 
@@ -751,7 +749,7 @@ func _q_pipes() -> int:
 	return n
 
 ## Attend que plus aucun pipeline ne se compile, mais selon l'HORLOGE et non le nombre d'images :
-## en x2 + MSAA + ombres 4 cascades une image peut durer 0,5 a 2 s sur un portable, et l'ancienne
+## en x2 + ombres 4 cascades une image peut durer 0,5 a 2 s sur un portable, et l'ancienne
 ## attente (45 images mini, 900 maxi) ne finissait jamais (22 déc. : « aucune photo même après
 ## 2 minutes »). Ici : 8 images de calme d'affilée et 1,5 s mini, 6 s MAXI quoi qu'il arrive.
 ## L'échelle dynamique (PerfLog) est coupée pendant la prise (render_auto), on re-impose l'échelle
@@ -790,7 +788,6 @@ func _q_leave() -> void:
 	var vp := get_viewport()
 	vp.scaling_3d_scale = _q_vp["scale"]
 	vp.scaling_3d_mode = _q_vp["mode"]
-	vp.msaa_3d = _q_vp["msaa"]
 	vp.screen_space_aa = _q_vp["ssaa"]
 	vp.use_taa = _q_vp["taa"]
 	vp.mesh_lod_threshold = _q_vp["lod"]

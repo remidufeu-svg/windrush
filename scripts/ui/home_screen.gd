@@ -900,9 +900,13 @@ class _ShopTile extends Button:
 		UITheme.text(self, tf, Vector2(px + 22.0 * sc + pk * 0.5, py + ph * 0.7), "RUSHCUSTOM", fs, Color.WHITE)
 
 
-## Niveau du rider (comme la SURF SHOP) : « NIVEAU 7 », barre d'XP bleue, XP du niveau.
+## Niveau du rider : « NIVEAU 7 » au corps des titres, puis l'XP du niveau et sa barre, dans la hauteur des capitales.
 class _LevelChip extends Control:
 	const RiderLevel := preload("res://scripts/core/rider_level.gd")
+	const BackArrow := preload("res://scripts/ui/back_arrow.gd")
+	const GAP := 18.0
+	const BAR_W := 150.0
+	const XP_PX := 20.0
 	var sc := 1.0
 	var _p: Dictionary = {}
 
@@ -914,28 +918,41 @@ class _LevelChip extends Control:
 		_p = RiderLevel.progress()
 		queue_redraw()
 
+	func _label() -> String:
+		return TranslationServer.translate("NIVEAU %d" % int(_p.get("level", 1)))
+
+	func _label_w() -> float:
+		return UITheme.font_title(1).get_string_size(_label(), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.px(BackArrow.TITLE_PX, sc)).x
+
+	func width() -> float:
+		return _label_w() + (GAP + BAR_W) * sc
+
 	func _draw() -> void:
 		if _p.is_empty():
 			return
-		var w := size.x
-		var h := size.y
-		var f := UITheme.font_title(2)
-		UITheme.text(self, f, Vector2(0, h * 0.52), "NIVEAU %d" % int(_p.get("level", 1)), int(h * 0.34), Color.WHITE)
+		var fs := UITheme.px(BackArrow.TITLE_PX, sc)
+		var base := size.y * 0.5 + fs * BackArrow.CAP_BASE
+		UITheme.text(self, UITheme.font_title(1), Vector2(0, base), _label(), fs, Color.WHITE)
+		var x := _label_w() + GAP * sc
+		var w := BAR_W * sc
 		var xp_txt := "%d / %d XP" % [int(_p.get("into", 0)), int(_p.get("need", 1))]
 		if bool(_p.get("max", false)):
 			xp_txt = "NIVEAU MAX"
-		UITheme.text(self, UITheme.font(), Vector2(w, h * 0.50), xp_txt, int(h * 0.2), Color(1, 1, 1, 0.75), 1)
-		var by := h * 0.62
+		var xs := UITheme.px(XP_PX, sc)
+		UITheme.text(self, UITheme.font(), Vector2(x, base - (fs - xs) * BackArrow.CAP_H), xp_txt, xs, Color(1, 1, 1, 0.75))
 		var bh := maxf(4.0, 7.0 * sc)
-		draw_rect(Rect2(Vector2(0, by), Vector2(w, bh)), Color(1, 1, 1, 0.22))
-		draw_rect(Rect2(Vector2(0, by), Vector2(w * clampf(float(_p.get("frac", 0.0)), 0.0, 1.0), bh)), BLUE)
+		draw_rect(Rect2(x, base - bh, w, bh), Color(1, 1, 1, 0.22))
+		draw_rect(Rect2(x, base - bh, w * clampf(float(_p.get("frac", 0.0)), 0.0, 1.0), bh), BLUE)
 
 
 ## Solde de FINS : pièce 3D blanc bleuté qui tourne lentement (fin_coin_3d.gd, même
-## silhouette que le jeton du HUD) et compteur, sans fond.
+## silhouette que le jeton du HUD) et compteur, sans fond. Tout est au corps des titres de page et centré
+## sur le milieu du bloc : même taille et même ligne que la flèche et le titre (remi 26 déc.).
 class _FinsChip extends Control:
+	const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 	const Wallet := preload("res://scripts/core/wallet.gd")
 	const Coin3D := preload("res://scripts/ui/fin_coin_3d.gd")
+	const COIN_PX := 50.0
 	var sc := 1.0
 	var _val := 0
 	var _coin: Control
@@ -957,23 +974,26 @@ class _FinsChip extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
-		var h := size.y
 		var num := _fmt(_val)
-		var fs := int(h * 0.66)
+		var fs := UITheme.px(BackArrow.TITLE_PX, sc)
 		var f := UITheme.font_title(1)
 		var tw := f.get_string_size(num, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var r := h * 0.5
+		var mid := size.y * 0.5
+		var base := mid + fs * BackArrow.CAP_BASE
 		# de droite à gauche : pièce, montant, bloc niveau (remi 18 déc.)
-		var coin_x := size.x - r * 2.0 + r * 0.16   # la pièce n'occupe que ~84 % de sa vignette
-		_coin.position = Vector2(coin_x, 0.0)
-		_coin.size = Vector2(r * 2.0, r * 2.0)
-		var tx := coin_x + r * 0.08 - 8.0 * sc - tw
+		var d := COIN_PX * sc
+		var coin_x := size.x - d * 0.92   # la pièce n'occupe que ~84 % de sa vignette
+		_coin.position = Vector2(coin_x, base - fs * BackArrow.CAP_H * 0.5 - d * 0.5)
+		_coin.size = Vector2(d, d)
+		var tx := coin_x - 6.0 * sc - tw
 		var sh := Vector2(2.0, 2.0) * sc
-		UITheme.text(self, f, Vector2(tx, h * 0.72) + sh, num, fs, Color(0, 0, 0, 0.35))
-		UITheme.text(self, f, Vector2(tx, h * 0.72), num, fs, Color.WHITE)
-		var lw := 230.0 * sc
-		_lvl.position = Vector2(tx - 30.0 * sc - lw, 0.0)
-		_lvl.size = Vector2(lw, h)
+		UITheme.text(self, f, Vector2(tx, base) + sh, num, fs, Color(0, 0, 0, 0.35))
+		UITheme.text(self, f, Vector2(tx, base), num, fs, Color.WHITE)
+		_lvl.set("sc", sc)
+		var lw := float(_lvl.call("width"))
+		_lvl.position = Vector2(tx - 40.0 * sc - lw, 0.0)
+		_lvl.size = Vector2(lw, size.y)
+		_lvl.queue_redraw()
 
 	static func _fmt(v: int) -> String:
 		var s := str(v)

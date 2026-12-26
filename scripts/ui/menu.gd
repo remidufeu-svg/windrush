@@ -37,6 +37,7 @@ enum Page { NONE, MAIN, PAUSE, SETTINGS, RACES, FREE, RECORDS, TUTO, WEIGHT, CUS
 ## Page SOLO (scripts/ui/solo_page.gd), aussi pour l'écran partagé
 const SoloPage := preload("res://scripts/ui/solo_page.gd")
 ## Page MULTIJOUEUR (maps, lobbies, serveurs, écran partagé) : scripts/ui/net_page.gd
+const Radio := preload("res://scripts/audio/radio.gd")
 const NetPage := preload("res://scripts/ui/net_page.gd")
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 
@@ -97,12 +98,12 @@ const CUSTOM_SEA := false
 ## home_blue_a : la page CUSTOM prend le fond bleu dégradé + texture carte comme l'accueil (rider et planche devant). false = flou de la pause.
 const CUSTOM_BLUE := true
 ## home_blue_a : TOUTES les pages (menus, setup, pause, CUSTOM) = fond bleu dégradé + texture carte, plus de scène 3D floue.
-## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a). Le SURF SHOP garde son illustration par-dessus.
+## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a).
 ## Exception (remi 25 déc.) : la pause, et les Réglages ouverts depuis la pause, laissent voir le jeu flouté (_over_game).
 const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
-## Pages qui prennent ce fond (SHOP le dessine lui-même, CUSTOM attend l'image de remi).
+## Pages qui prennent ce fond (CUSTOM attend l'image de remi).
 const SETUP_BG_PAGES := [Page.SETTINGS, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.WEIGHT, Page.SPORT, Page.NET]
 var _setup_bg: Control
 var _home_blue: TextureRect
@@ -1077,7 +1078,7 @@ const GFX_EXTRA := {"render_auto": "Résolution dynamique", "cloud_shadows": "Om
 const GFX_GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "breakers_3d", "ocean_ssr", "rig_reflect"]],
 	["Ciel et lumière", ["shadows", "ssao", "glow", "auto_exposure", "sun_rays", "clouds", "clouds_hq", "cloud_shadows", "fog", "volumetric_fog", "volfog_dist"]],
-	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "msaa", "fxaa", "taa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
+	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "fxaa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
 	["Vitesse", ["speed_feel", "speed_fov", "speed_shake", "speed_zoom", "speed_wind"]],
 	["Décor", ["props", "rocks_detail", "veg_trees", "veg_mass", "veg_bush", "veg_oyat", "veg_debris", "rocks_coast", "shore_blocks"]],
 ]
@@ -1453,8 +1454,6 @@ func _tab_graphismes(c: VBoxContainer) -> void:
 			match str(k):
 				"ocean_detail":
 					_choice(c, lbl, k, ["Bas", "Moyen", "Haut"], [0, 1, 2])
-				"msaa":
-					_choice(c, lbl, k, ["Non", "2x", "4x"], [0, 1, 2])
 				"render_scale":
 					_slider(c, lbl, k, 0.5, 1.0, 0.05, _pct)
 				"look":
@@ -1505,6 +1504,19 @@ func _tab_son(c: VBoxContainer) -> void:
 	_check(c, "Musique", "music_on")
 	_check(c, "Sons du jeu", "sound_on")
 	_check(c, "Sifflement de l'aileron", "fin_whistle")
+	_sec(c, "Radio en navigation")
+	var ob := OptionButton.new()
+	ob.add_item("Musique du mode")
+	for f: String in Radio.WHEEL:
+		ob.add_item(Radio.title(f) if f != "off" else "Radio coupée")
+	ob.custom_minimum_size = Vector2(0, _p(40))
+	ob.item_selected.connect(func(i: int) -> void: UITheme.sset("radio", Radio.WHEEL[i - 1] if i > 0 else "auto"))
+	var sync := func() -> void:
+		if is_instance_valid(ob):
+			ob.select(Radio.index() + 1)
+	sync.call()
+	_syncers.append(sync)
+	c.add_child(ob)
 	_sec(c, "Volumes")
 	_slider(c, "Volume général", "vol_master", 0.0, 1.0, 0.05, _pct)
 	_slider(c, "Musique", "vol_music", 0.0, 1.0, 0.05, _pct)
