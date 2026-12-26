@@ -24,6 +24,7 @@ uniform float sky_k = 1.0;
 varying flat float v_kind;
 varying flat float v_seed;
 varying flat float v_age;
+varying flat float v_big;   // 0 petite gerbe (petit temps), 1 dès 6 m : règle la brume et la déchirure
 varying flat float v_low;   // 1 au pied de la gerbe (eau épaisse, à l'ombre), 0 en haut
 
 float h1(float n) {
@@ -53,6 +54,7 @@ void vertex() {
 	v_seed = r3;
 	v_age = clamp(age, 0.0, 1.0);
 	v_low = 0.0;
+	v_big = smoothstep(1.5, 6.0, hh);
 	if (hh <= 0.0 || age <= 0.0 || age >= 1.0) {
 		VERTEX = vec3(0.0, 0.0, 1.0e6);
 		POSITION = vec4(2.0, 2.0, 2.0, 1.0);   // hors de l'écran : rien n'est dessiné
@@ -141,7 +143,9 @@ void fragment() {
 		vec4 n = texture(noise_tex, UV * 0.35 + o + vec2(v_age * 0.1, 0.0));
 		vec4 n2 = texture(noise_tex, UV * 1.1 + o.yx * 2.0 - vec2(v_age * 0.15, 0.0));
 		float d = (1.0 - r) * 0.9 + (n.r - 0.5) * 1.6 + (n2.r - 0.5) * 0.8 - 0.15 - 0.3 * v_age;
-		alpha = smoothstep(0.0, 1.0, d) * 0.3;
+		// petite gerbe : voile à peine visible, mangé par le bruit fin (sinon des boules de coton)
+		d -= (1.0 - v_big) * (0.25 + 0.9 * (1.0 - n2.r) * smoothstep(0.1, 0.8, r));
+		alpha = smoothstep(0.0, 1.0, d) * 0.3 * mix(0.3, 1.0, v_big);
 		fin = smoothstep(0.0, 0.2, v_age);
 	}
 	if (v_kind < 1.5 || v_kind > 2.5) alpha *= 1.0 - smoothstep(0.6, 1.0, r);   // jamais le bord du quad
