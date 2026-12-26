@@ -229,7 +229,7 @@ const SAIL_DEFAULTS := {
 	"rake_air": 18.33,
 	"air_hand_h": 2.2,
 	"open_planing": 0.55,
-	"open_fast": 1.15,
+	"open_fast": 1.0,
 	"open_min": 2.86,
 	"open_max": 100.27,
 	"air_open": 38.0,
