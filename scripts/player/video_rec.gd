@@ -677,7 +677,8 @@ func _mp4() -> void:
 	var parts := PackedStringArray()
 	for k in range(1, _part + 1):
 		parts.append(_stem + ("" if k == 1 else "_%d" % k) + ".avi")
-	RecMp4.launch(parts, _path.get_base_dir().path_join(_stem + ".mp4"), "-preset medium -crf 14", "-c:a aac -b:a 256k")
+	RecMp4.launch(parts, _path.get_base_dir().path_join(_stem + ".mp4"), "-preset medium -crf 14", "-c:a aac -b:a 256k",
+		true, float(_frames) / FPS if bool(UITheme.qget("rec_trash", true)) else 0.0)
 
 # --- Fichier AVI (MJPEG) ---------------------------------------------------------------
 

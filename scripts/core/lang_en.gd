@@ -1433,6 +1433,7 @@ const D := {
 	"Filmer en 30 FPS garantis, avec le son (le jeu ralentit si besoin)": "Record at guaranteed 30 FPS, with sound (game slows down if needed)",
 	"Filmer sans flou de vitesse ni grain (vidéo plus nette)": "Record without speed blur or grain (sharper video)",
 	"Copie MP4 après chaque vidéo": "MP4 copy after each video",
+	"AVI à la corbeille une fois le MP4 créé": "Send the AVI to the Recycle Bin once the MP4 is ready",
 	"Fenêtre de contrôle pendant la prise (FPS hors vidéo)": "Control window while recording (FPS not in video)",
 	"Rendu": "Render",
 	"vidéo": "video",

@@ -12,8 +12,9 @@ const HW: Array[String] = [
 const FILTER := "-vf scale=in_range=pc:out_range=tv:out_color_matrix=bt709,format=yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv"
 
 
-## Convertit les AVI (morceaux d'une même prise, dans l'ordre) en un seul MP4. Les AVI restent.
-static func launch(parts: PackedStringArray, out: String, x264: String, audio: String, hw := true) -> bool:
+## Convertit les AVI (morceaux d'une même prise, dans l'ordre) en un seul MP4.
+## trash_secs : durée filmée ; si elle est donnée, les AVI vont à la corbeille une fois le MP4 vérifié.
+static func launch(parts: PackedStringArray, out: String, x264: String, audio: String, hw := true, trash_secs := 0.0) -> bool:
 	if OS.get_name() != "Windows" or parts.is_empty():
 		return false
 	var txt := out.get_basename() + ".txt"
@@ -25,14 +26,14 @@ static func launch(parts: PackedStringArray, out: String, x264: String, audio: S
 	f.close()
 	var game := OS.get_executable_path().get_file().get_basename()
 	return OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command",
-		script_for(txt, out, game, x264, audio, hw)]) > 0
+		script_for(txt, out, game, x264, audio, hw) + (trash_for(parts, out, trash_secs) if trash_secs > 0.0 else "")]) > 0
 
 
 ## Pas de guillemet double dans le script : Godot ne les protège pas sur la ligne de commande.
 static func script_for(txt: String, out: String, game: String, x264: String, audio: String, hw := true) -> String:
 	var enc := HW.duplicate() if hw else ([] as Array[String])
 	enc.append("-c:v libx264 " + x264)
-	var ps := "$l=%s;$o=%s;$g=%s;$w=%s;" % [_q(txt), _q(out), _q(game), _q(out.get_basename() + "_en_cours.mp4")]
+	var ps := "$ok=$false;$l=%s;$o=%s;$g=%s;$w=%s;" % [_q(txt), _q(out), _q(game), _q(out.get_basename() + "_en_cours.mp4")]
 	ps += "$e=(Get-Command ffmpeg -ErrorAction SilentlyContinue).Source;"
 	ps += "if(-not $e){$e=(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\\WinGet\\Packages') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue|Select-Object -First 1).FullName};"
 	# les derniers processeurs : les coeurs économes sur les puces qui en ont
@@ -45,8 +46,27 @@ static func script_for(txt: String, out: String, game: String, x264: String, aud
 	ps += "$a='-nostdin -y -hide_banner -loglevel error -threads '+$h+' -f concat -safe 0 -i '+$d+$l+$d+' %s -threads '+$h+' '+$c+' %s -movflags +faststart '+$d+$w+$d;" % [FILTER, audio]
 	ps += "$p=Start-Process -FilePath $e -ArgumentList $a -PassThru -NoNewWindow;$null=$p.Handle;try{$p.PriorityClass='Idle';$p.ProcessorAffinity=[IntPtr]$m}catch{};"
 	ps += "while(-not $p.WaitForExit(2000)){$k=Mask;if($k -ne $m){try{$p.ProcessorAffinity=[IntPtr]$k;$m=$k}catch{}}};"
-	ps += "if($p.ExitCode -eq 0){Move-Item -LiteralPath $w -Destination $o -Force;break}}};"
-	ps += "Remove-Item -LiteralPath $l,$w -ErrorAction SilentlyContinue"
+	ps += "if($p.ExitCode -eq 0){Move-Item -LiteralPath $w -Destination $o -Force;$ok=$?;break}}};"
+	ps += "Remove-Item -LiteralPath $l,$w -ErrorAction SilentlyContinue;"
+	return ps
+
+
+## Suite du script : AVI à la corbeille, seulement si l'image du MP4 dure le temps filmé. Au moindre
+## doute (durée illisible, corbeille désactivée ou trop petite : Windows effacerait pour de bon), ils restent.
+static func trash_for(parts: PackedStringArray, out: String, secs: float) -> String:
+	var dir := out.get_base_dir()
+	var files := PackedStringArray()
+	for p in parts:
+		files.append(_q(dir.path_join(p.get_file()).replace("/", "\\") if OS.get_name() == "Windows" else dir.path_join(p.get_file())))
+	var ps := "if($ok){$avi=@(%s);$inv=[Globalization.CultureInfo]::InvariantCulture;$s=0.0;" % ",".join(files)
+	ps += "$b=Join-Path (Split-Path $e) ((Split-Path $e -Leaf) -replace 'ffmpeg','ffprobe');"
+	ps += "$r=[string](& $b -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 $o);"
+	ps += "if([double]::TryParse($r.Trim(),[Globalization.NumberStyles]::Float,$inv,[ref]$s) -and [Math]::Abs($s-%.3f) -lt 0.5){" % secs
+	ps += "$mb=(Get-Item -LiteralPath $avi|Measure-Object Length -Sum).Sum/1MB;"
+	ps += "$v=[regex]::Match((Get-Volume -FilePath (Get-Item -LiteralPath $o).FullName).UniqueId,'\\{.*\\}').Value;"
+	ps += "$c=Get-ItemProperty ('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\'+$v) -ErrorAction SilentlyContinue;"
+	ps += "if($v -and $c -and $c.NukeOnDelete -eq 0 -and $c.MaxCapacity -gt $mb){Add-Type -AssemblyName Microsoft.VisualBasic;"
+	ps += "foreach($f in $avi){[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f,'OnlyErrorDialogs','SendToRecycleBin')}}}}"
 	return ps
 
 
