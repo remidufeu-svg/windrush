@@ -189,7 +189,7 @@ func _build_rack() -> void:
 	var ttl := Label.new()
 	ttl.text = "CUSTOM"
 	ttl.theme_type_variation = "HeaderLabel"
-	BackArrow.place_title(ttl, _s, 68.0)
+	BackArrow.place_title(ttl, _s)
 	add_child(ttl)
 	_build_rack_tabs(BackArrow.TITLE_X * _s + ttl.get_combined_minimum_size().x + _p(44))
 	_workshop = RackWorkshop.new()

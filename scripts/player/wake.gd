@@ -22,14 +22,15 @@ var _head := Vector2(INF, INF)   # départ (monde) : point de contact carène / 
 var _head_l := Vector2(INF, INF) # même point lissé, en repère de la coque (x, z)
 const CT_N := 9         # points testés le long de la carène (nez -> poupe)
 const CT_RAIL := 0.3    # demi-largeur testée (rails) pour suivre le roulis
-var _r0 := 0.25         # rayon du disque de départ : 80 % de la largeur de la planche / 2
-var _r0_board := 0.25   # même rayon pour la planche posée (en foil, il se réduit à un point)
+var _r0 := 0.13         # rayon du disque de départ : demi-largeur de la poupe, là où l'eau décolle
+var _tail_w := 0.13     # demi-largeur de la poupe (en foil volant, le départ se réduit à un point)
+const START_IN := 0.3   # le départ est glissé sous la poupe (m) : l'écume sort de la planche, sans vide
 var _len := Gear.LENGTH
 var _dim_key := ""
 var _hw := 0.31          # demi-largeur de la planche
 var _pp := Vector2(INF, INF)    # position précédente (vitesse réelle -> angle de dérapage)
 var _vdir := Vector2.ZERO       # direction de déplacement lissée
-var _r0_s := 0.25               # rayon de départ lissé (surface mouillée projetée en travers de la route)
+var _r0_s := 0.13               # rayon de départ lissé (surface mouillée projetée en travers de la route)
 
 ## Dimensions de la planche du planchiste (modèle + volume) : longueur et disque de départ.
 func _board_dims() -> void:
@@ -47,8 +48,8 @@ func _board_dims() -> void:
 	var d: Dictionary = Gear._dims(String(model), float(vol))
 	_len = float(d.get("len", Gear.LENGTH))
 	_hw = float(d.get("hw", 0.31))
-	_r0_board = 0.8 * _hw
-	_r0 = _r0_board
+	_tail_w = float(d.get("tw", 0.13))
+	_r0 = _tail_w
 
 ## Zone mouillée de la carène : la mer est prise comme le plan tangent au point de la planche
 ## (hauteur + pente déjà calculées par windsurfer.gd : aucun échantillonnage de vagues en plus).
@@ -116,7 +117,7 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 			back = bz.normalized()
 		var c := _contact(ht)
 		if not (active and c.x < INF):
-			c = Vector2(0.0, Gear.TAIL_Z - 0.1)   # planche hors de l'eau : repli sur la poupe
+			c = Vector2(0.0, Gear.TAIL_Z - START_IN)   # planche hors de l'eau : repli sur la poupe
 		# foil en vol (remi 14 déc.) : la coque est hors de l'eau, le sillage part d'un POINT,
 		# là où le mât du foil coupe la surface (pas du disque de la carène)
 		var ff := 0.0
@@ -139,8 +140,9 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 		if _vdir != Vector2.ZERO and ax2.length_squared() > 0.01:
 			sn = clampf(absf(ax2.normalized().cross(_vdir.normalized())), 0.0, 1.0)
 		var lw := lerpf(_len * 0.8, _len * 0.4, smoothstep(3.0, 8.0, speed))
-		var pw := _hw * sqrt(maxf(1.0 - sn * sn, 0.0)) + 0.5 * lw * sn
-		var r0t := minf(0.8 * pw, 0.9)
+		# 26 déc. (remi : départ trop large) : largeur de la poupe, plus un peu en dérapage, jamais plus
+		# que la planche (avant : 80 % de la planche, soit plus du double de la poupe)
+		var r0t := minf(_tail_w + 0.3 * lw * sn, maxf(_hw, _tail_w))
 		_r0_s = lerpf(_r0_s, r0t, clampf(dt * 5.0, 0.0, 1.0))
 		_r0 = lerpf(_r0_s, 0.0, ff)
 		# lissage court en repère de la coque (suit la planche sans retard, filtre le clapot)
@@ -148,7 +150,7 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 		# tableau : le bord arrière suit la poupe (le contact par rangs sautait d'un rang à l'autre).
 		# Lissage plus lent en repère de la coque + vitesse de déplacement limitée (1,2 m/s).
 		var plan := smoothstep(4.0, 9.0, speed)
-		c.y = lerpf(c.y, Gear.TAIL_Z - 0.08, 0.75 * plan)
+		c.y = lerpf(c.y, Gear.TAIL_Z - START_IN, 0.75 * plan)
 		if _head_l.x == INF:
 			_head_l = c
 		else:
@@ -171,6 +173,13 @@ func track(p: Vector3, back: Vector3, speed: float, active: bool, dt: float) -> 
 	# lancé à fond le sillage creuse et blanchit plus (jusqu'à x1,5 vers 30 nœuds)
 	var force := clampf((speed - 0.5) / 6.0, 0.0, 1.0) * (1.0 + 0.5 * smoothstep(8.0, 16.0, speed))
 	if not active:
+		# décollage : dernier point là où la poupe quitte l'eau (avant : jusqu'à 1,8 m en arrière)
+		if not _gap and not pts.is_empty() and force > 0.0 and tail.distance_to(_last) < SPACING * 1.5:
+			var se := _head_s(tail)
+			pts.append([tail, 0.0, force * Trails.breath(se), se, _kf])
+			if pts.size() > N:
+				pts.pop_front()
+			_last = tail
 		_gap = true
 	# reprise après un saut ou un arrêt : un point tout de suite là où la planche se repose
 	# (avant : il fallait 1,8 m depuis le dernier point, et un petit saut ne coupait rien)

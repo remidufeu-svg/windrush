@@ -944,6 +944,12 @@ func _open_map_tune() -> void:
 	if m != null and m.has_method("open_map_tune"):
 		m.call("open_map_tune", true)
 
+## Réglage de chaque son (volume, graves, aigus, spatialisation), aussi sur Ctrl+N.
+func _open_sound_panel() -> void:
+	var m := _main()
+	if m != null and m.has_method("open_sound_panel"):
+		m.call("open_sound_panel", true)
+
 ## Caméra libre de debug, aussi sur Ctrl+T ou F7 en jeu.
 func _open_free_cam() -> void:
 	var m := _main()
@@ -1394,6 +1400,11 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_note(c, "Wishbone haut : plus de puissance et déjauge plus tôt. Bas : plus de contrôle dans la brise et le clapot.")
 
 func _tab_debug(c: VBoxContainer) -> void:
+	_sec(c, "Réglage des sons")
+	_note(c, "Volume, graves, aigus et spatialisation de chaque son, à l'oreille pendant que le jeu tourne (Ctrl+N).")
+	var sp_btn := _button("Ouvrir le réglage des sons", _open_sound_panel)
+	sp_btn.custom_minimum_size.x = _p(380)
+	c.add_child(sp_btn)
 	_sec(c, "Mode réglage")
 	_note(c, "Caméras, position du planchiste et de la voile, en direct (F4 ou Ctrl+J en jeu).")
 	_tune_btn = _button("Ouvrir le mode réglage", _open_tune)
@@ -1645,6 +1656,17 @@ func _nuages_fmt(x: float) -> String:
 		return "Auto · %d %%" % roundi(x)
 	return "%d %%" % roundi(x)
 
+## Hauteur des nuages bas (m) donnée par le ciel choisi, calée sur le pas du curseur.
+func _nuages_h_auto() -> float:
+	var m := _main()
+	var sk: SkyEnv = m.get("sky") if m != null else null
+	return clampf(snappedf(sk.base_auto, 50.0), 150.0, 2000.0) if sk != null else 450.0
+
+func _nuages_h_fmt(x: float) -> String:
+	if float(UITheme.sget("nuages_h", -1.0)) < 0.0 and is_equal_approx(x, _nuages_h_auto()):
+		return "Auto · %d m" % roundi(x)
+	return "%d m" % roundi(x)
+
 ## Section météo : niveau de 0 à 8 et option « évolutive ».
 func _make_weather(v: VBoxContainer) -> void:
 	var levels := UITheme.weather_levels()
@@ -1679,6 +1701,8 @@ func _make_weather(v: VBoxContainer) -> void:
 	# quantité de nuages : suit le ciel (« Auto ») tant qu'on n'y touche pas
 	_slider(v, "Quantité de nuages", "nuages", 0.0, 100.0, 5.0, _nuages_fmt, Callable(),
 		func(raw: float) -> float: return raw if raw >= 0.0 else _nuages_auto())
+	_slider(v, "Hauteur des nuages", "nuages_h", 150.0, 2000.0, 50.0, _nuages_h_fmt, Callable(),
+		func(raw: float) -> float: return raw if raw >= 0.0 else _nuages_h_auto())
 	# moment de la journée (lever, coucher...) : soleil, couleurs du ciel et des nuages
 	v.add_child(_label("MOMENT DE LA JOURNÉE", "CapsLabel"))
 	var mom_ob := OptionButton.new()

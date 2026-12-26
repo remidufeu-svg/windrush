@@ -473,7 +473,7 @@ int wake_seg(vec2 p) {
 	// rien devant la tête du sillage (point fixe au tiers avant de la planche), sauf une
 	// petite pastille ronde : le sillage naît d'un point, pas d'un trait coupé net
 	vec2 hd = wake_pts[0].xy - wake_pts[1].xy;
-	if (dot(hd, hd) > 0.01 && dot(p - wake_pts[0].xy, normalize(hd)) > 0.0 && length(p - wake_pts[0].xy) > max(0.35, wake_r0 + 0.06)) return -1;
+	if (dot(hd, hd) > 0.01 && dot(p - wake_pts[0].xy, normalize(hd)) > 0.0 && length(p - wake_pts[0].xy) > wake_r0 + 0.12) return -1;
 	float best = 1e9;
 	int bi = -1;
 	for (int i = 0; i < 23; i++) {
@@ -521,11 +521,12 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	// atteignent les rails à la poupe), puis l'âge. Même à grande vitesse, la forme près de la
 	// planche ne dépend plus du temps écoulé (avant : trait large qui partait de travers).
 	float near = min(dh, 2.2);
-	float off = 0.2 * near + (0.22 + 0.4 * bstr) * bage + (n3 - 0.5) * 0.55 * (1.0 + 1.6 * plan) * min(bage, 2.0) * smoothstep(0.5, 2.5, dh);
+	// 26 déc. (remi : départ trop large) : le V part de la largeur de la poupe et s'ouvre en s'éloignant
+	float off = 0.07 * near + (0.14 + 0.24 * bstr) * bage + (n3 - 0.5) * 0.4 * (1.0 + 1.2 * plan) * min(bage, 2.0) * smoothstep(0.5, 2.5, dh);
 	// 14 déc. (remi) : le sillage part d'un DISQUE (80 % de la largeur de la planche), pas d'un point
 	off += r0 * 0.7;
 	off = mix(off, 0.02 + 0.03 * bage, fk);   // foil : trace fine qui ne s'ouvre presque pas
-	float wdt = 0.07 + 0.08 * near + bage * 0.17;
+	float wdt = 0.06 + 0.05 * near + bage * 0.17;
 	float x = (ad - off) / wdt;
 	float ridge = exp(-x * x);
 	float hfade = exp(-bage / 1.8);
@@ -534,7 +535,7 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float boil = (n2 - 0.5) * exp(-pow(ad / max(off * 0.7, 0.05), 2.0)) * exp(-bage / 1.6);
 	// relief seulement derrière la poupe (tête au tiers avant + ~1,6 m) : avant, bourrelets et
 	// creux montaient sous la planche elle-même et noyaient les rails à pleine vitesse
-	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) - 0.11 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage) * smoothstep(1.2, 2.4, dh);
+	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) - 0.06 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage) * smoothstep(0.7, 2.0, dh);
 	// rides en V (19 déc.) : petites crêtes régulières qui s'étalent de part et d'autre de la trace
 	// et s'éteignent vite, comme derrière une coque ; plus nettes avec la vitesse
 	float rwave = sin((ad - off) * 17.0 - bage * 9.0);
@@ -548,24 +549,24 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float fil = texture(smooth_tex, vec2(along * 0.06, sd * 0.55 + sign(sd) * 0.23)).r;
 	float big = texture(smooth_tex, p * 0.21 + 0.37).r;
 	float wob = ((n2 - 0.5) * 0.5 + (big - 0.5) * 0.7) * min(0.25 + bage, 1.6) * (1.0 - 0.9 * fk);
-	float wf = mix((0.09 + 0.07 * near + bage * 0.2) * (1.0 + 0.4 * plan), 0.03 + 0.025 * bage, fk);
+	float wf = mix((0.04 + 0.05 * near + bage * 0.16) * (1.0 + 0.3 * plan), 0.03 + 0.025 * bage, fk);
 	// deux cordons, plus fournis sous le vent ; ils s'étalent plus vers l'intérieur que vers l'extérieur
 	float xb = (ad + wob * 0.55 - off) / wf;
 	xb *= xb < 0.0 ? 0.62 : 1.0;
 	float band = exp(-xb * xb) * mix(0.75, 1.0, lee) * exp(-bage * dk * 0.5);
 	// eau brassée entre les deux cordons : blanche et pleine à la poupe, vite dissoute
-	float wc = off + wf * 0.8 + 0.05;
+	float wc = off + wf * 0.7 + 0.02;
 	float xc = (ad + wob * 0.4) / wc;
-	float churn = exp(-xc * xc * xc * xc) * exp(-bage * dk * 1.05) * (1.0 - fk);
+	float churn = exp(-xc * xc * xc * xc) * exp(-bage * dk * 1.5) * (1.0 - fk);
 	// voile de mousse résiduelle, large et clairsemé
 	float xr = ad / (off + wf * 2.2);
 	float resid = exp(-xr * xr * xr * xr) * exp(-bage * dk * 0.3) * 0.3 * (1.0 - fk);
 	float dens = max(max(band * 1.05, churn * 1.1), resid);
 	// densité modulée : filets et grandes taches, de plus en plus marqués avec l'âge
-	float brk = mix(0.12, 0.75, smoothstep(0.0, 1.3, bage));
+	float brk = mix(0.3, 0.85, smoothstep(0.0, 0.8, bage));
 	dens *= 1.0 + brk * ((fil - 0.5) * 2.0 + (big - 0.5) * 1.6 + (n2 - 0.5) * 0.7);
 	// un peu plus d'eau blanche en suspension quand la planche est lancée
-	float foam = clamp(min(bstr, 1.2) * dens * mix(0.92, 1.1, plan), 0.0, 1.0);
+	float foam = clamp(min(bstr, 1.2) * dens * mix(0.8, 0.86, plan), 0.0, 0.94);
 	foam *= env * mix(1.0, 0.7, fk);
 	return vec2(h, foam);
 }
@@ -610,7 +611,7 @@ vec2 ai_eval(vec2 p, int gi, bool full) {
 	float t = clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0);
 	vec2 bq = a.xy + ab * t;
 	return wake_shape(p, length(p - bq), mix(a.z, b.z, t), mix(abs(a.w), abs(b.w), t),
-		mix(ai_tr_s[gi], ai_tr_s[gi + 1], t), bq, ab / sqrt(l2), length(bq - ai_tr[gi - gi % AI_PTS].xy), full, 0.0, 0.0)
+		mix(ai_tr_s[gi], ai_tr_s[gi + 1], t), bq, ab / sqrt(l2), length(bq - ai_tr[gi - gi % AI_PTS].xy), full, 0.1, 0.0)
 		* (1.0 - smoothstep(37.0, 45.0, ai_tr_s[gi - gi % AI_PTS] - mix(ai_tr_s[gi], ai_tr_s[gi + 1], t)));
 }
 
@@ -1524,11 +1525,11 @@ void fragment() {
 			// (celle de la mer, `web`), brouillée par un bruit doux pour ne jamais lire un pavage de cellules
 			float wl1 = 1.0 - smoothstep(0.0, 0.55, texture(lace_tex, p * 1.25 + (blob - 0.5) * 0.35 + 0.61).r);
 			float wl2 = texture(smooth_tex, p * 1.7 + 0.13).r * 0.55 + texture(smooth_tex, p * 4.3 + 0.71).r * 0.45;
-			float wlace = mix(web * 0.42 + wl1 * 0.2 + wl2 * 0.62, 0.64, smoothstep(20.0, 60.0, v_dist));
+			float wlace = mix(web * 0.42 + wl1 * 0.2 + wl2 * 0.62, 0.78, smoothstep(20.0, 60.0, v_dist));
 			float wth = 1.0 - wl;
 			float wfoam = smoothstep(wth - 0.2, wth + 0.32, wlace + 0.06) * smoothstep(0.02, 0.3, wl);
 			// léger relief dans le blanc plein, voile laiteux dessous
-			wfoam *= mix(0.72, 1.0, wl) * (0.86 + 0.14 * wl2);
+			wfoam *= mix(0.7, 1.0, wl) * (0.62 + 0.38 * smoothstep(0.25, 0.75, wl2 * 0.75 + web * 0.35));
 			foam = max(foam, max(wfoam * 0.97, wl * wl * 0.45));
 		}
 		// micro-mousse : petites bulles blanches éparses autour de la planche et du rider,

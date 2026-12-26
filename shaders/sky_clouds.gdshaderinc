@@ -18,19 +18,27 @@ uniform vec3 cloud_shade : source_color = vec3(0.52, 0.58, 0.66);
 uniform float clouds_on = 1.0;
 uniform float sun_vis = 1.0;
 uniform float rain = 0.0;
+uniform float clear_blue = 0.0;   // beau temps (0..1) : autour du soleil haut, le bleu s'éclaire au lieu de virer au gris
 uniform vec3 sun_glow : source_color = vec3(0.0);   // lueur de l'horizon côté soleil (lever, coucher)
 uniform int cloud_steps = 64;
 uniform float edge_sharp : hint_range(0.0, 1.0) = 0.3;   // dureté des bords (passe basse résolution)
 uniform float cloud_jitter = 0.15;   // décalage de départ par pixel (bruit à gradients entrelacés, immobile) : casse le crénelage en strates
 // Couches hautes en nappes 2D (pas de marche : 1 lecture de texture chacune, pleine résolution) :
 // altocumulus à 3,6 km, voile d'altostratus à 4,5 km, cirrus à 8 km. Textures tuilables
-// (assets/textures/sky), opacités high_k (x cirrus, y altocumulus, z voile) et rotation/graine
+// (assets/textures/sky), opacités high_k (x cirrus, y altocumulus, z voile, w filaments à 10 km) et rotation/graine
 // high_par (x, y : décalage en km ; z : échelle ; w : angle) posées par cloud_shadow.gd.
 uniform sampler2D high_cirrus : filter_linear_mipmap, repeat_enable;
 uniform sampler2D high_alto : filter_linear_mipmap, repeat_enable;
 uniform sampler2D high_veil : filter_linear_mipmap, repeat_enable;
 uniform vec4 high_k = vec4(0.0);
 uniform vec4 high_par = vec4(0.0, 0.0, 1.0, 0.0);
+// Traînées d'avion (scripts/world/contrails.gd) : trail_pos = tête (km, monde) et direction ;
+// trail_par = durée de vie (s), graine, opacité
+const int TRAIL_N = 2;
+const float TRAIL_H = 10.5;   // altitude (km)
+const float TRAIL_V = 0.23;   // vitesse de l'avion (km/s)
+uniform vec4 trail_pos[TRAIL_N];
+uniform vec4 trail_par[TRAIL_N];
 
 #ifndef TEXEL_K
 #define TEXEL_K 0.0045   // km de texel par km de distance (quart de résolution) ; sky_hq : moitié
@@ -156,14 +164,70 @@ vec2 layer_uv(vec3 d, vec3 cam, float h, float speed_k) {
 	return w * high_par.z;
 }
 
+// Traînées d'avion : distance à une droite dans le plan de vol ; l'âge augmente en s'éloignant
+// derrière l'avion et élargit, adoucit puis efface la traînée.
+vec3 contrails(vec3 col, vec3 d, vec3 cam, vec3 ld, vec3 lcol) {
+	if (d.y <= 0.05 || trail_par[0].z + trail_par[1].z <= 0.001) return col;
+	float r = TRAIL_H / d.y;
+	vec2 w = cam.xz + d.xz * r;
+	vec2 rad = normalize(d.xz + vec2(1e-5));
+	float sunk = mix(0.35, 1.0, sun_vis);
+	vec3 lit = cloud_lit * (0.62 + 0.55 * lcol * sunk) * (1.0 + 0.4 * hg(dot(d, ld), 0.6) * sunk * 0.3) + sun_glow * 0.6;
+	lit = mix(horizon, lit, exp(-r * 0.018));
+	for (int i = 0; i < TRAIL_N; i++) {
+		vec4 q = trail_par[i];
+		if (q.z <= 0.001) continue;
+		vec2 v = w - trail_pos[i].xy;
+		vec2 dir = trail_pos[i].zw;
+		float s = -dot(v, dir);               // km derrière l'avion
+		float age = s / TRAIL_V;
+		if (age <= 0.25 || age >= q.x) continue;
+		float x = dot(v, vec2(-dir.y, dir.x));
+		float old = age / q.x;
+		float wid = 0.016 + 0.0011 * age;     // demi-largeur (km) : 16 m, puis +1,1 m par seconde
+		if (abs(x) > wid * 4.0 + 0.6) continue;
+		// ondulation et effilochage, nuls près de l'avion
+		vec2 nuv = vec2(s * 0.021, x * 0.05) + q.y;
+		float n1 = textureLod(cloud_noise, nuv, 0.0).r - 0.5;
+		float n2 = textureLod(cloud_noise, nuv * vec2(9.0, 14.0) + 0.31, 0.0).r;
+		x += n1 * min(age * 0.004, 0.7);
+		// taille d'un pixel projetée en travers de la traînée : jamais plus fine, seulement plus pâle
+		float px = 0.0009 * r * (1.0 + abs(dot(rad, vec2(-dir.y, dir.x))) / d.y);
+		float ws = max(wid, px);
+		// deux filets de moteurs qui se rejoignent en ~25 s
+		float sep = 0.03 * (1.0 - smoothstep(6.0, 25.0, age));
+		float xx = abs(abs(x) - sep) / ws;
+		float a = exp(-xx * xx) * wid / ws;
+		a *= smoothstep(0.25, 1.2, age) * (1.0 - smoothstep(0.45, 1.0, old));
+		a *= mix(1.0, smoothstep(0.25, 0.7, n2), smoothstep(15.0, 120.0, age) * 0.75);
+		a *= mix(0.85, 0.4, smoothstep(0.0, 200.0, age)) * q.z * smoothstep(0.05, 0.16, d.y);
+		col = mix(col, lit, a);
+	}
+	return col;
+}
+
 // Nappes hautes composées sous les cumulus (elles sont au-dessus, donc derrière).
 vec3 high_layers(vec3 col, vec3 d, vec3 cam, vec3 ld, vec3 lcol) {
-	if (d.y <= 0.004 || dot(high_k.xyz, vec3(1.0)) <= 0.001) return col;
+	if (d.y <= 0.004 || dot(high_k, vec4(1.0)) <= 0.001) return col;
 	float cs = dot(d, ld);
 	float glow = hg(cs, 0.7);                       // diffusion avant : halo autour du soleil
 	float hz = smoothstep(0.0, 0.09, d.y);          // la nappe s'amincit à l'horizon
 	float sunk = mix(0.35, 1.0, sun_vis);
 	vec3 lit = cloud_lit * (0.55 + 0.5 * lcol * sunk);
+	// --- filaments très hauts (10 km) : fibres fines étirées en longues mèches, par bancs
+	if (high_k.w > 0.001) {
+		vec2 uv = layer_uv(d, cam, 10.0, 0.7);
+		uv = vec2(0.6 * uv.x - 0.8 * uv.y, 0.8 * uv.x + 0.6 * uv.y);
+		float bank = textureLod(high_veil, uv * vec2(0.021, 0.013) + 0.43, 0.0).r;
+		vec2 fuv = uv * vec2(0.055, 0.017) + (bank - 0.5) * vec2(0.09, 0.03);
+		float lod = clamp(log2(0.5 / pow(max(d.y, 0.02), 1.5)), 0.0, 4.0);   // fibres fondues au loin : pas de grain
+		float f = textureLod(high_cirrus, fuv, lod).r * 0.6 + textureLod(high_cirrus, fuv * vec2(1.7, 1.3) + vec2(0.37, 0.61), lod + 0.6).r * 0.5;
+		float a = smoothstep(0.06, 0.75, f) * smoothstep(0.3, 0.65, bank);
+		a *= high_k.w * 0.6 * smoothstep(0.04, 0.22, d.y);
+		vec3 c = lit * (0.9 + 0.35 * glow * sunk) + sun_glow * 0.6;
+		c = mix(horizon, c, exp(-10.0 / max(d.y, 0.05) * 0.018));
+		col = mix(col, c, a);
+	}
 	// --- altocumulus (3,6 km) : cellules épaisses au centre (plus sombres), bords translucides
 	if (high_k.y > 0.001) {
 		vec2 uv = layer_uv(d, cam, 3.6, 1.6);
@@ -219,7 +283,11 @@ vec3 sky_base(vec3 d, vec3 ld, vec3 lcol, bool cubemap) {
 	float band = exp(-max(y, 0.0) * 9.5);
 	col += sun_glow * band * (0.25 + 0.75 * pow(az, 3.0)) * step(-0.02, y);
 	col += sun_glow * (pow(sd, 3.0) * 0.5 + pow(sd, 14.0) * 0.7) * smoothstep(-0.05, 0.1, y) * (1.0 - smoothstep(0.0, 0.7, y));
-	col += lcol * (pow(sd, 4.0) * 0.12 + pow(sd, 48.0) * 0.4 + pow(sd, 600.0) * 1.2) * sun_vis;
+	// Halo du soleil. La lumière chaude ajoutée en large par-dessus le bleu donnait du gris : par beau
+	// temps et soleil haut, le large halo éclaircit le bleu du ciel, seul le coeur reste blanc.
+	float cb = clear_blue * sun_vis * smoothstep(0.12, 0.4, ld.y);
+	col *= 1.0 + cb * (pow(sd, 5.0) * 0.45 + 0.12) * smoothstep(-0.02, 0.1, y);
+	col += lcol * (pow(sd, 4.0) * 0.12 * (1.0 - cb) + pow(sd, 48.0) * mix(0.4, 0.26, cb) + pow(sd, 600.0) * 1.2) * sun_vis;
 	if (!cubemap) {
 		col += lcol * smoothstep(0.99965, 0.99985, sd) * 24.0 * sun_vis;
 	}
@@ -243,6 +311,9 @@ void sky() {
 		vec3 col = sky_base(d, ld, lcol, AT_CUBEMAP_PASS);
 		if (clouds_on > 0.5) {
 			col = high_layers(col, d, POSITION * 0.001, ld, lcol);
+			if (!AT_CUBEMAP_PASS) {
+				col = contrails(col, d, POSITION * 0.001, ld, lcol);
+			}
 		}
 		if (clouds_on > 0.5 && d.y > 0.0) {
 			vec4 c = LOWRES_COLOR;

@@ -129,6 +129,9 @@ static func beacons() -> Array:
 		out.append(Vector4(q.x, q.y, 8, 2))
 	for q: Vector2 in SPECIALES:
 		out.append(Vector4(q.x, q.y, 8, 2 if -height(q.x, q.y) >= 11.0 else 1))
+	# base sous-marine : danger isolé, toujours des bouées flottantes
+	for q: Vector2 in BaseSousMarine.bouees_danger():
+		out.append(Vector4(q.x, q.y, MARKS["danger_isole"], 1))
 	return out
 
 ## Éoliennes du plan : [position, phase des pales].
