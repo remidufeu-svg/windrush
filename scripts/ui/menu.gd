@@ -98,12 +98,12 @@ const CUSTOM_SEA := false
 ## home_blue_a : la page CUSTOM prend le fond bleu dégradé + texture carte comme l'accueil (rider et planche devant). false = flou de la pause.
 const CUSTOM_BLUE := true
 ## home_blue_a : TOUTES les pages (menus, setup, pause, CUSTOM) = fond bleu dégradé + texture carte, plus de scène 3D floue.
-## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a). Le SURF SHOP garde son illustration par-dessus.
+## Un seul réglage de retour : false = flou de la scène derrière (fond_flou_a).
 ## Exception (remi 25 déc.) : la pause, et les Réglages ouverts depuis la pause, laissent voir le jeu flouté (_over_game).
 const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
-## Pages qui prennent ce fond (SHOP le dessine lui-même, CUSTOM attend l'image de remi).
+## Pages qui prennent ce fond (CUSTOM attend l'image de remi).
 const SETUP_BG_PAGES := [Page.SETTINGS, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.WEIGHT, Page.SPORT, Page.NET]
 var _setup_bg: Control
 var _home_blue: TextureRect
