@@ -4,7 +4,8 @@ render_mode diffuse_burley, specular_schlick_ggx;
 // Maisons bretonnes : UN seul matériau pour tout le bâti (MultiMesh).
 // COLOR.a * 15 = matière : 0 mur (pierre ou chaux selon l'instance), 1 pierre sèche, 2 granit taillé,
 // 3 ardoise, 4 volets/portes (couleur de l'instance), 5 menuiserie blanche, 6 vitre, 7 terre cuite,
-// 8 zinc/fer, 9 teinte libre (COLOR.rgb), 10 enduit toujours blanc.
+// 8 zinc/fer, 9 teinte libre (COLOR.rgb), 10 enduit toujours blanc, 11 crépi des années 50 (teinte selon
+// INSTANCE_CUSTOM.x : 0 ciment, 0,5 crème, 1 rose passé), 12 tôle ondulée (COLOR.rgb), 13 béton, 14 fibrociment.
 // UV = mètres sur la face (vitre : 0..1). UV2.x = occlusion, UV2.y = coulure (1 sous un appui).
 // INSTANCE_CUSTOM : x teinte du granit (0 gris, 0,5 rose, 1 ocre), y chaux (0 pierre nue, 0,5 badigeon,
 // 1 enduit lisse), z couleur des volets (indice / 10), w graine.
@@ -171,14 +172,49 @@ void fragment() {
 		METALLIC = 0.35;
 	} else if (k == 10) {
 		col = vec3(0.67, 0.655, 0.61) * (0.9 + 0.1 * gros);
+	} else if (k == 11) {
+		vec3 cim = vec3(0.225, 0.222, 0.208);
+		vec3 creme = vec3(0.345, 0.300, 0.220);
+		vec3 rosat = vec3(0.315, 0.205, 0.155);
+		col = ic.x < 0.5 ? mix(cim, creme, ic.x * 2.0) : mix(creme, rosat, ic.x * 2.0 - 1.0);
+		col *= 0.84 + 0.22 * gros + 0.08 * fin;
+		// reprises au ciment, salissures d'embruns
+		col = mix(col, cim * 0.86, smoothstep(0.62, 0.68, pz_vn(uv * 0.42 + ic.w * 57.0) * 0.8 + fin * 0.2) * 0.75);
+		col *= 1.0 - 0.24 * smoothstep(0.5, 0.9, pz_vn(vec2(uv.x * 0.9, uv.y * 0.3) + ic.w * 23.0));
+		nm.xy = (vec2(pz_vn(uv * 26.0), pz_vn(uv * 26.0 + 9.0)) - 0.5) * 0.5 * pres;
+		rough = 0.95;
+	} else if (k == 12 || k == 14) {
+		float ph = UV.x * 6.2831 / (k == 12 ? 0.18 : 0.24);
+		float onde = 1.0 - smoothstep(25.0, 90.0, dist);
+		nm.x += cos(ph) * 0.55 * onde;
+		ao *= 1.0 - (0.5 - 0.5 * sin(ph)) * 0.35 * onde;
+		float coule = pz_vn(vec2(UV.x * 1.7, UV.y * 0.3) + ic.w * 40.0) * 0.6 + pz_vn(vec2(UV.x * 6.0, UV.y * 0.9)) * 0.4;
+		float feuille = pz_hash(floor(vec2(UV.x / 0.9, UV.y / 2.4)) + floor(ic.w * 50.0));
+		if (k == 12) {
+			col *= (0.82 + 0.3 * feuille) * (0.9 + 0.2 * fin);
+			float rou = smoothstep(0.52, 0.68, coule + (feuille - 0.5) * 0.22);
+			col = mix(col, vec3(0.20, 0.085, 0.035) * (0.7 + 0.7 * fin), rou * 0.85);
+			rough = mix(0.5, 0.9, rou);
+		} else {
+			col = vec3(0.19, 0.19, 0.18) * (0.78 + 0.22 * feuille + 0.25 * gros);
+			col = mix(col, vec3(0.115, 0.12, 0.085), smoothstep(0.5, 0.75, coule) * 0.6);
+			rough = 0.9;
+		}
+	} else if (k == 13) {
+		col = vec3(0.235, 0.228, 0.208) * (0.78 + 0.3 * gros + 0.12 * fin);
+		float banche = smoothstep(0.47, 0.5, abs(fract(uv.y / 0.9) - 0.5)) * mi;
+		col *= 1.0 - banche * 0.22;
+		col *= 1.0 - 0.45 * smoothstep(0.5, 0.8, pz_vn(vec2(uv.x * 1.6, uv.y * 0.22) + 11.0));
+		col = mix(col, vec3(0.22, 0.10, 0.045), smoothstep(0.76, 0.84, pz_vn(vec2(uv.x * 3.0, uv.y * 0.7) + ic.w * 13.0)) * 0.6);
+		rough = 0.93;
 	} else {
 		col *= 0.85 + 0.3 * fin;
 	}
 
 	// coulures sous les appuis et les corniches, pied humide verdi, terre rejaillie
-	if (k <= 2 || k == 10) {
+	if (k <= 2 || k == 10 || k == 11 || k == 13) {
 		float c = pz_vn(vec2(uv.x * 9.0, uv.y * 0.45)) * 0.65 + pz_vn(vec2(uv.x * 23.0, uv.y * 0.8)) * 0.35;
-		col *= 1.0 - UV2.y * smoothstep(0.35, 0.8, c) * 0.42;
+		col *= 1.0 - UV2.y * smoothstep(0.35, 0.8, c) * (k == 11 ? 0.12 : 0.42);
 		float pied = 1.0 - smoothstep(0.0, 0.55, lp.y + (fin - 0.5) * 0.45);
 		col = mix(col, col * vec3(0.55, 0.56, 0.42), pied * 0.8);
 	}

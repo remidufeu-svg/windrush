@@ -1,5 +1,7 @@
 extends RefCounted
 ## Villages de la Bretagne (remi 25 déc. : trop de maisons, alignées sur le quai, trop blanches, fleurs au pied).
+## Puis (même jour) : « pas que des vieilles maisons clichés, plus port breton, bâtiments moins beaux, année 50 » :
+## le hameau du port devient un vrai port de travail (batiments_port.gd), les autres gardent plus de granit.
 ## Trois hameaux au bourg, trois sur l'île du Port, deux écarts sur la côte : longères de granit gris le long de
 ## chemins qui longent l'eau puis montent dans les terres. Remplace au chargement les nœuds cuits RETIRER de
 ## lieux.scn. Tout se cale sur Bretagne.height : seules les constantes ci-dessous sont à la main (mètres monde).
@@ -25,28 +27,32 @@ const CHEMINS := {
 	"plateau": [1.5, [Vector2(1850, 436), Vector2(1846, 420), Vector2(1852, 404)]],
 }
 ## Hameaux : [chemin, distance depuis son départ (m), côté (1 droite, -1 gauche), recul, maison, angle (deg), murs]
-## murs : g granit gris, o granit plus chaud, b badigeon passé (rares).
+## murs : g granit gris, o granit plus chaud, b badigeon passé (rares) ; crépis : c crème, e ciment, r rose passé.
 const HAMEAUX := [
 	# bourg, hameau de la digue
-	["port", 38, 1, 2.0, "pecheur", 0, "g"], ["port", 52, 1, 2.4, "penty", 3, "b"], ["port", 73, 1, 3.0, "longere", -2, "g"], ["port", 92, 1, 2.2, "bourg_etroite", 0, "g"], ["port", 101, 1, 2.0, "pecheur", 0, "o"],
-	["arriere", 42, -1, 2.5, "penty", 5, "g"], ["arriere", 62, -1, 3.5, "grange", 90, "g"], ["arriere", 34, 1, 3.0, "abri", 4, "g"], ["arriere", 80, -1, 2.5, "pecheur", -8, "g"],
-	# bourg, hameau du port
-	["port", 248, 1, 2.0, "pecheur", 0, "g"], ["port", 260, 1, 2.0, "bourg", 0, "g"], ["port", 275, 1, 2.2, "penty", 2, "g"], ["port", 311, 1, 2.6, "longere", -3, "o"], ["port", 330, 1, 2.0, "pecheur", 0, "b"], ["port", 340, 1, 2.0, "bourg_etroite", 0, "g"],
-	["haute", 74, -1, 3.0, "corps_en_l", 0, "g"], ["haute", 66, 1, 3.0, "penty", 6, "g"], ["haute", 127, 1, 3.5, "longere", -4, "g"], ["haute", 148, 1, 3.0, "grange", 90, "g"], ["haute", 128, -1, 3.0, "pecheur", 5, "o"],
-	["montee", 53, 1, 3.0, "penty", 4, "b"], ["montee", 66, -1, 4.0, "gardien_pierre", -5, "g"],
+	["port", 38, 1, 2.0, "pecheur", 0, "g"], ["port", 52, 1, 3.4, "pavillon", 0, "e"], ["port", 73, 1, 3.0, "longere", -2, "g"], ["port", 92, 1, 2.2, "bourg_etroite", 0, "g"], ["port", 104, 1, 3.0, "garages", 0, "c"],
+	["arriere", 42, -1, 2.5, "penty", 5, "g"], ["arriere", 64, -1, 3.5, "hangar", 0, "e"], ["arriere", 34, 1, 3.0, "abri", 4, "g"],
+	# bourg, le port : criée et café sur le quai, conserverie derrière, logements d'après-guerre
+	["port", 234, 1, 1.4, "criee", 0, "e"], ["port", 258, 1, 1.8, "cafe", 0, "c"], ["port", 268, 1, 2.0, "pecheur", 0, "g"],
+	["port", 303, 1, 3.0, "immeuble", 0, "c"], ["port", 316, 1, 2.0, "bourg_etroite", 0, "g"], ["port", 326, 1, 3.6, "pavillon", 0, "r"], ["port", 348, 1, 4.5, "hangar", 0, "e"],
+	["port", 365, 1, 3.5, "fatras", 6, "e"],
+	["haute", 58, 1, 3.5, "conserverie", 0, "e"], ["haute", 80, 1, 3.0, "transfo", 0, "c"], ["haute", 84, -1, 3.0, "garages", 0, "e"], ["haute", 69, -1, 2.5, "fatras", -5, "e"],
+	["haute", 122, 1, 4.0, "pavillon", 0, "c"], ["haute", 138, 1, 4.0, "pavillon", 3, "e"], ["haute", 128, -1, 3.0, "pecheur", 5, "o"],
+	["montee", 53, 1, 3.0, "penty", 4, "g"], ["montee", 70, -1, 4.0, "pavillon", -4, "r"],
 	# bourg, hameau du bois
-	["bois", 14, 1, 3.0, "pecheur", 0, "g"], ["bois", 31, 1, 3.5, "penty", 6, "g"], ["bois", 50, 1, 3.0, "longere", -5, "g"], ["bois", 50, -1, 3.5, "corps_en_l", 4, "o"], ["bois", 72, -1, 4.0, "grange", 90, "g"], ["bois_bas", 28, -1, 3.0, "penty", 0, "b"], ["bois_bas", 47, -1, 3.0, "pecheur", 4, "g"],
+	["bois", 14, 1, 3.0, "pecheur", 0, "g"], ["bois", 31, 1, 3.5, "penty", 6, "g"], ["bois", 50, 1, 3.0, "longere", -5, "g"], ["bois", 50, -1, 3.5, "corps_en_l", 4, "o"], ["bois", 72, -1, 4.0, "grange", 90, "g"], ["bois_bas", 28, -1, 3.5, "pavillon", 0, "e"], ["bois_bas", 47, -1, 3.0, "pecheur", 4, "g"],
 	# île, hameau du quai
-	["quai", 22, -1, 1.6, "pecheur", 0, "g"], ["quai", 33, -1, 1.8, "penty", 0, "g"], ["quai", 50, -1, 1.6, "bourg", 0, "g"], ["quai", 60, -1, 1.5, "bourg_etroite", 0, "b"], ["quai", 73, -1, 1.8, "blanche", 0, "g"],
+	["quai", 22, -1, 1.6, "pecheur", 0, "g"], ["quai", 33, -1, 1.8, "penty", 0, "g"], ["quai", 50, -1, 1.6, "cafe", 0, "c"], ["quai", 61, -1, 1.5, "bourg_etroite", 0, "g"], ["quai", 74, -1, 1.8, "pavillon", 0, "e"],
 	# île, hameau de la cale
-	["quai", 191, -1, 1.8, "pecheur", 0, "g"], ["quai", 209, -1, 2.0, "longere", 0, "o"], ["quai", 227, -1, 1.6, "penty", 0, "g"],
+	["quai", 191, -1, 1.8, "pecheur", 0, "g"], ["quai", 209, -1, 2.0, "longere", 0, "o"], ["quai", 226, -1, 2.0, "garages", 0, "e"], ["quai", 236, -1, 2.0, "fatras", 4, "e"],
 	# île, hameau du haut
-	["quai", 384, 1, 3.0, "penty", 5, "g"], ["quai", 404, -1, 3.0, "longere", -4, "g"], ["quai", 424, -1, 3.0, "pecheur", 6, "g"], ["quai", 420, 1, 3.5, "grange", 90, "g"], ["plateau", 24, 1, 3.0, "corps_en_l", -6, "o"], ["plateau", 30, -1, 3.0, "pecheur", 3, "b"],
+	["quai", 384, 1, 3.0, "penty", 5, "g"], ["quai", 404, -1, 3.0, "longere", -4, "g"], ["quai", 424, -1, 3.5, "pavillon", 4, "c"], ["quai", 420, 1, 3.5, "grange", 90, "g"], ["plateau", 24, 1, 3.0, "corps_en_l", -6, "o"], ["plateau", 30, -1, 3.0, "pecheur", 3, "b"],
 ]
 ## Écarts sans chemin : [x, z, maison, cap de la façade (deg, 0 = vers le nord), murs]
 const ECARTS := [
 	[396, 1182, "longere", 27, "g"], [375, 1190, "pecheur", 14, "g"], [413, 1176, "abri", 32, "g"],
 	[2030, 994, "penty", -9, "g"], [2050, 1003, "longere", -20, "g"], [2071, 1006, "pecheur", -4, "b"], [2053, 1022, "grange", 62, "g"],
+	[-404, 1236, "chateau_eau", 40, "e"],
 ]
 ## Arbres et fourrés plantés : [x, z, rayon, chênes, fourrés]
 const BOSQUETS := [
@@ -58,14 +64,20 @@ const BOSQUETS := [
 ]
 ## Murets de pierre sèche, courts, le long des enclos.
 const MURETS := [
-	[Vector2(-500, 1149), Vector2(-482, 1158), Vector2(-478, 1176)], [Vector2(-424, 1166), Vector2(-421, 1188), Vector2(-398, 1190)],
+	[Vector2(-424, 1166), Vector2(-421, 1188), Vector2(-398, 1190)],
 	[Vector2(-612, 1050), Vector2(-616, 1034), Vector2(-613, 1020)], [Vector2(-213, 1140), Vector2(-216, 1158), Vector2(-206, 1174)],
 	[Vector2(1838, 440), Vector2(1822, 437), Vector2(1810, 428)],
 ]
-const PUITS := [Vector2(-444.5, 1163.5), Vector2(-197, 1131), Vector2(1840, 429)]
+const PUITS := [Vector2(-197, 1131), Vector2(1840, 429)]
 
 const PAS := 0.5                        # m par pixel du masque des chemins
 const VUES := [Rect2(-640, 910, 540, 430), Rect2(1650, 390, 240, 190)]   # zones couvertes par le masque
+
+## Lignes électriques : poteaux de béton tous les 30 m environ. [chemin, départ, fin (m), décalage]
+const LIGNES := [["port", 20.0, 122.0, -3.6], ["port", 205.0, 385.0, -3.7], ["montee", 45.0, 190.0, -3.4], ["quai", 15.0, 245.0, -3.0]]
+## Enseignes peintes : maison -> [texte, position locale, taille (m), couleur]
+const ENSEIGNES := {"criee": ["CRIÉE", Vector3(0, 6.02, -4.34), 1.0, Color(0.66, 0.62, 0.50, 0.9)],
+	"cafe": ["CAFÉ DU PORT", Vector3(-0.6, 2.91, -4.12), 0.5, Color(0.62, 0.58, 0.46, 0.9)]}
 
 static var _lignes := {}
 
@@ -83,6 +95,8 @@ static func appliquer(scene: Node3D) -> void:
 	var racine := Maisons.placer(l, Bretagne.height)
 	racine.name = "Hameaux"
 	racine.add_child(_herbes(l))
+	racine.add_child(_enseignes(l))
+	racine.add_child(_cables())
 	for i in MURETS.size():
 		racine.add_child(Maisons.muret(MURETS[i], Bretagne.height, 0.85, 0.12, 40 + i))
 	for p: Vector2 in PUITS:
@@ -143,6 +157,10 @@ static func _style(murs: String, r: RandomNumberGenerator) -> Color:
 	# le granit gris domine, volets passés ; badigeon à moitié parti, jamais d'enduit neuf
 	var volets: Array = ["bleu_gris", "gris_vert", "ardoise", "bois", "sauge", "bleu"]
 	var v: String = volets[r.randi() % volets.size()]
+	var crepis := {"e": [0.0, 0.14], "c": [0.36, 0.55], "r": [0.78, 0.95]}
+	if crepis.has(murs):
+		v = ["blanc", "vert", "gris_vert", "bleu_clair", "rouge"][r.randi() % 5]
+		return Maisons.style(r.randf_range(crepis[murs][0], crepis[murs][1]), 0.0, v, r.randf())
 	match murs:
 		"b": return Maisons.style(0.15, 0.5, v, r.randf())
 		"o": return Maisons.style(r.randf_range(0.28, 0.42), 0.0, v, r.randf())
@@ -160,9 +178,74 @@ static func liste() -> Array:
 		var pignon: bool = absf(h[5]) > 45
 		var p: Vector2 = q[0] + n * (float(CHEMINS[h[0]][0]) + float(h[3]) + (e.x if pignon else e.y) * 0.5)
 		out.append({"nom": h[4], "pos": p, "rot": atan2(n.x, n.y) + deg_to_rad(h[5]), "style": _style(h[6], r)})
+	for q: Array in _poteaux():
+		out.append({"nom": "poteau", "pos": q[0], "rot": q[1], "style": Maisons.style(0.0, 0.0, "bois", r.randf())})
 	for h: Array in ECARTS:
 		out.append({"nom": h[2], "pos": Vector2(h[0], h[1]), "rot": deg_to_rad(h[3]), "style": _style(h[4], r)})
 	return out
+
+
+## Poteaux : [position, cap (traverse en travers de la ligne), numéro de ligne].
+static func _poteaux() -> Array:
+	var out := []
+	for k in LIGNES.size():
+		var g: Array = LIGNES[k]
+		var n := maxi(roundi((float(g[2]) - float(g[1])) / 30.0), 1)
+		for i in n + 1:
+			var q := _a(g[0], lerpf(g[1], g[2], float(i) / n))
+			var t: Vector2 = q[1]
+			out.append([q[0] + Vector2(-t.y, t.x) * float(g[3]), atan2(t.x, t.y), k])
+	return out
+
+## Trois fils tendus d'un poteau à l'autre, un peu détendus.
+static func _cables() -> Node3D:
+	var b := Maisons.Bati.new()
+	var p := _poteaux()
+	var o := Vector3(p[0][0].x, 0, p[0][0].y)
+	for i in p.size() - 1:
+		if p[i][2] != p[i + 1][2]:
+			continue
+		var bout := []
+		for q: Array in [p[i], p[i + 1]]:
+			var y := Maisons._assise({"nom": "poteau", "pos": q[0], "rot": q[1]}, Bretagne.height) + 8.1
+			bout.append(Transform3D(Basis(Vector3.UP, q[1]), Vector3(q[0].x, y, q[0].y) - o))
+		for u: float in [-0.75, 0.0, 0.75]:
+			var a: Vector3 = bout[0] * Vector3(u, 0, 0)
+			var c: Vector3 = bout[1] * Vector3(u, 0, 0)
+			for j in 6:
+				var t0 := j / 6.0
+				var t1 := (j + 1) / 6.0
+				var P := a.lerp(c, t0) - Vector3(0, 2.8 * t0 * (1.0 - t0), 0)
+				var Q := a.lerp(c, t1) - Vector3(0, 2.8 * t1 * (1.0 - t1), 0)
+				var h := Vector3(0, 0.014, 0)
+				b.quad(P - h, Q - h, Q + h, P + h, Maisons.LIBRE, Color(0.03, 0.03, 0.03))
+				b.quad(Q - h, P - h, P + h, Q + h, Maisons.LIBRE, Color(0.03, 0.03, 0.03))
+	var mi := Maisons._multi(b.maillage(Maisons.materiau()), [[Transform3D(Basis.IDENTITY, o), Maisons.style()]])
+	mi.name = "Fils"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+static func _enseignes(l: Array) -> Node3D:
+	var r := Node3D.new()
+	r.name = "Enseignes"
+	for e: Dictionary in l:
+		if not ENSEIGNES.has(e.nom):
+			continue
+		var d: Array = ENSEIGNES[e.nom]
+		var t := Label3D.new()
+		t.text = d[0]
+		t.font = load("res://assets/fonts/BarlowCondensed-SemiBold.ttf")
+		t.font_size = 96
+		t.outline_size = 0
+		t.pixel_size = float(d[2]) / 70.0
+		t.modulate = d[3]
+		t.shaded = true
+		t.double_sided = false
+		t.visibility_range_end = 400.0
+		var p: Vector2 = e.pos
+		t.transform = Transform3D(Basis(Vector3.UP, e.rot), Vector3(p.x, Maisons._assise(e, Bretagne.height), p.y)) * Transform3D(Basis(Vector3.UP, PI), d[1])
+		r.add_child(t)
+	return r
 
 
 ## Herbes folles au pied des murs, sans massif fleuri.
