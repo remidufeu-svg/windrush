@@ -147,7 +147,7 @@ func _draw() -> void:
 	if diagram != "":
 		_draw_diagram(s, lift)
 	if locked:
-		draw_lock(self, Vector2((size.x + k) * 0.5 - k * 0.3, h * 0.3 - lift), minf(size.x, h) * 0.2, Color(1, 1, 1, 0.9))
+		draw_lock(self, Vector2(size.x * 0.5, h * 0.5 - lift), minf(size.x, h) * 0.1, Color(1, 1, 1, 0.55))   # centré et discret (remi 26 déc.)
 	# texte en bas à gauche, décalé selon la pente
 	var pad := 26.0 * s
 	var x := pad + k * 0.12
@@ -170,7 +170,9 @@ func _draw() -> void:
 		# logo étiré de 15 % en largeur (demande de remi), hauteur inchangée
 		draw_texture_rect(logo, Rect2(Vector2(x, y - lh), Vector2(lw * LOGO_STRETCH, lh)), false)
 	elif title != "":
-		# taille réduite si le titre est plus large que la vignette
+		# taille réduite si le titre est plus large que la vignette ; sans description il va plus près du bord droit
+		if detail == "":
+			dw += pad * 0.6
 		var fs := int(title_size * s)
 		var tw := UITheme.font_title().get_string_size(tr(title), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		if tw > dw:
