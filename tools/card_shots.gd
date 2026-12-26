@@ -60,7 +60,6 @@ func _ready() -> void:
 	Settings.q["render_auto"] = false
 	Settings.q["fullscreen"] = false
 	Settings.q["vsync"] = false
-	Settings.q["msaa"] = 0             # la profondeur doit rester lisible (écume, flou)
 	Settings.q["ai_n"] = 5
 	Settings.meteo_auto = false
 	Settings.meteo_custom = true

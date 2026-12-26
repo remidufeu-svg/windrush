@@ -12,9 +12,9 @@ const EVERY := 2.0
 const BENCH_KEYS := ["shadows", "ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction",
 	"ocean_caustics", "gust_patches", "shore_waves", "clouds", "fog", "glow", "grading", "grain", "chromatic",
 	"sun_rays", "speed_lines", "wake", "rider", "props", "weather_fx", "droplets",
-	"ssao", "ocean_ssr", "msaa", "clouds_hq", "cloud_shadows", "volumetric_fog", "rig_reflect", "auto_exposure",
+	"ssao", "ocean_ssr", "clouds_hq", "cloud_shadows", "volumetric_fog", "rig_reflect", "auto_exposure",
 	"breakers_3d", "fxaa", "vignette", "embruns", "veg_trees", "veg_bush", "veg_mass", "rocks_coast", "rocks_detail"]
-const SHOW_KEYS := ["gfx_preset", "render_scale", "render_auto", "ocean_detail", "ocean_ssr", "msaa", "fxaa", "taa", "shadows",
+const SHOW_KEYS := ["gfx_preset", "render_scale", "render_auto", "ocean_detail", "ocean_ssr", "fxaa", "shadows",
 	"ssao", "volumetric_fog", "clouds_hq", "cloud_shadows", "rocks_detail", "photo_fx", "ai_n", "ai_free", "ai_race"]
 # 20 déc. : cible 45 images/s (22 ms par image, ~3 ms de CPU hors GPU) : le GPU ne doit pas dépasser ~18 ms
 const GPU_HIGH := 18.5     # ms : au-dessus, on baisse la résolution
