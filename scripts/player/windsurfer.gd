@@ -4830,7 +4830,7 @@ func _prompt() -> Dictionary:
 				var lee := _by_lee()
 				return {"id": "jibe_win", "action": "manoeuvre", "text": "Jibez !" if lee else "Fenêtre de jibe",
 					"fill": 0.0, "urgent": lee, "jibe_win": jg}
-			if not hooked and lean > 0.35 and (stamina < 0.6 or force_ratio > 0.7):
+			if not no_plane and not hooked and lean > 0.35 and (stamina < 0.6 or force_ratio > 0.7):
 				return {"id": "hook", "action": "harnais", "text": "Harnais", "fill": 1.0 - stamina, "urgent": stamina < 0.25}
 			if not no_plane and planing < 0.5 and vf > plane_on - 1.3 and vf < plane_on + 0.3 and stamina > 0.1:
 				return {"id": "pump", "action": "pomper", "text": "Pompez", "fill": clampf((vf - plane_on + 1.3) / 1.6, 0.0, 1.0), "urgent": false}
