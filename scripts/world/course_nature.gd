@@ -1,13 +1,13 @@
 extends Node3D
 ## Obstacles naturels d'une manche de tournoi (remi 26 déc.) : têtes de roche, aiguilles, îlot rocheux,
-## champ de goémon, bois flotté. Posés sur la route entre deux bouées, loin des bouées et des lignes ;
+## nappe de sargasses, bois flotté. Posés sur la route entre deux bouées, loin des bouées et des lignes ;
 ## la liste change avec le lieu (Terrain.PG_BRETAGNE.MANCHES). Roche et troncs arrêtent la planche,
-## le goémon accroche l'aileron et la ralentit. On passe toujours à côté.
+## les sargasses accrochent l'aileron et la ralentissent. On passe toujours à côté.
 ## Créé par race.gd (preload, pas de class_name) ; les IA les contournent avec detour().
 
 const BeaconRocks := preload("res://scripts/world/beacon_rocks.gd")
 const NAMES := {"tetes": "têtes de roche", "aiguilles": "aiguilles de granit", "ilot": "îlot rocheux",
-	"goemon": "champ de goémon", "bois": "bois flotté"}
+	"goemon": "nappe de sargasses", "bois": "bois flotté"}
 ## Rayon de chaque groupe (m) : ce que les IA contournent, et ce que montre la mini-carte.
 const RADIUS := {"tetes": 9.0, "aiguilles": 10.0, "ilot": 12.0, "goemon": 13.0, "bois": 9.0}
 const SCANS := ["namaqualand_boulder_04", "namaqualand_boulder_03", "namaqualand_boulder_06", "namaqualand_boulder_05"]
@@ -16,8 +16,9 @@ const CLEAR_BUOY := 60.0      # du bord du groupe à la bouée : le jibe reste l
 const CLEAR_LINE := 32.0      # du bord du groupe aux lignes de départ et d'arrivée
 const GAP := 26.0             # entre deux groupes
 const MAX_GROUPS := 7
-const KELP_V := 4.5           # m/s : le goémon ne freine plus en dessous
-const KELP_K := 0.55          # freinage dans le goémon (1/s)
+const KELP_V := 4.5           # m/s : les sargasses ne freinent plus en dessous
+const KELP_K := 0.45          # freinage dans les sargasses (1/s)
+const TUFT_FAR := 140.0       # m : plus loin, le tapis dessiné par la mer suffit
 
 var main = null
 var groups: Array = []        # {kind, c: Vector2, r}
@@ -57,6 +58,7 @@ func build(race: Race, kinds: Array, sd: int) -> void:
 	var surf = main.get("rock_surf")
 	if surf != null:
 		surf.set_extra(_foam)
+	_show_weed()
 	update(0.0)
 
 
@@ -75,6 +77,7 @@ func clear() -> void:
 	_foam = []
 	_float = []
 	_in_kelp = false
+	_show_weed()
 
 
 ## Emplacements : un groupe sur la route de chaque bord, puis quelques-uns en bordure.
@@ -134,7 +137,7 @@ func _free(race: Race, c: Vector2, r: float, placed: Array) -> bool:
 const LOOK := 80.0            # m : distance à laquelle on commence à s'écarter
 const MARGIN := 7.0           # m d'eau gardés entre la planche et le groupe
 
-## But corrigé pour passer à côté du premier groupe sur la route pp -> goal. Le goémon ne se voit
+## But corrigé pour passer à côté du premier groupe sur la route pp -> goal. Les sargasses ne se voient
 ## que de près : les débutants (skill faible) y entrent.
 func detour(pp: Vector2, goal: Vector2, skill: float) -> Vector2:
 	var d := goal - pp
@@ -185,7 +188,7 @@ func update(dt: float) -> void:
 		_kelp(dt)
 
 
-## Goémon : l'aileron accroche, la planche ralentit sans s'arrêter.
+## Sargasses : l'aileron accroche, la planche ralentit sans s'arrêter.
 func _kelp(dt: float) -> void:
 	var beds: Array = groups.filter(func(g: Dictionary) -> bool: return str(g.kind) == "goemon")
 	if beds.is_empty():
@@ -193,7 +196,7 @@ func _kelp(dt: float) -> void:
 	var pl: Windsurfer = main.player
 	var inside := _brake(pl, beds, dt)
 	if inside and not _in_kelp and main.get("hud") != null:
-		main.hud.notify("Aileron dans le goémon", "warn")
+		main.hud.notify("Aileron dans les sargasses", "warn")
 	_in_kelp = inside
 	var cr: AiCrowd = main.crowd
 	if cr != null and cr.mode == "race":
@@ -212,7 +215,13 @@ func _brake(w: Windsurfer, beds: Array, dt: float) -> bool:
 	var p := Vector2(w.pos.x, w.pos.z)
 	for g: Dictionary in beds:
 		if p.distance_to(g.c) < float(g.r) - 1.0:
-			w.vf = _slow(w.vf, dt)
+			# vf est relue dans vh à chaque pas (windsurfer.gd) : c'est vh qu'il faut freiner
+			var v := Vector2(w.vh.x, w.vh.z).length()
+			if v > KELP_V:
+				var q := _slow(v, dt) / v
+				w.vh.x *= q
+				w.vh.z *= q
+				w.vf *= q
 			return true
 	return false
 
@@ -303,13 +312,13 @@ func _ilot(c: Vector2) -> void:
 		_rock(_around(c, 7.5, 9.0, i, 5), _rng.randf_range(1.5, 2.5), _rng.randf_range(0.7, 1.8), i)
 
 
-# --- Bois flotté et goémon ----------------------------------------------------------------------
+# --- Bois flotté et sargasses ----------------------------------------------------------------------
 
-func _floater(mesh: Mesh, mat: Material, p: Vector2, yaw: float, lift: float, obs) -> void:
+func _floater(mesh: Mesh, mat: Material, p: Vector2, yaw: float, lift: float, obs, far := 700.0) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
-	mi.visibility_range_end = 700.0
+	mi.visibility_range_end = far
 	add_child(mi)
 	_float.append({"n": mi, "p": p, "yaw": yaw, "lift": lift, "up": Vector3.UP, "obs": obs, "skip": _rng.randi() % 4})
 
@@ -395,54 +404,71 @@ static func _tube(st: SurfaceTool, path: Array, seg: int, rng: RandomNumberGener
 				st.add_vertex(v)
 
 
-## Champ de goémon : des paquets d'algues brunes à la surface.
+## Nappe de sargasses : le tapis est dessiné par la mer (_show_weed), des touffes en volume en dépassent.
 func _goemon(c: Vector2) -> void:
 	if _raft_mesh.is_empty():
 		_weed = StandardMaterial3D.new()
+		_weed.albedo_texture = load("res://assets/textures/sargasse/brins.png")
+		_weed.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		_weed.alpha_scissor_threshold = 0.4
 		_weed.vertex_color_use_as_albedo = true
-		_weed.vertex_color_is_srgb = true
-		_weed.roughness = 0.38                           # mouillé
-		_weed.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_weed.roughness = 0.75
+		_weed.metallic_specular = 0.15                   # sinon le ciel les grise en vue rasante
 		for i in 4:
 			_raft_mesh.append(_raft(31 + i))
 	var n := 16
 	for i in n:
 		# spirale de tournesol : le champ est couvert sans grille visible
-		var d := sqrt((i + 0.5) / n) * (float(RADIUS.goemon) - 1.8)
+		var d := sqrt((i + 0.5) / n) * (float(RADIUS.goemon) - 2.5)
 		var p := c + Vector2.from_angle(i * 2.39996 + _rng.randf_range(-0.2, 0.2)) * d
-		_floater(_raft_mesh[i % _raft_mesh.size()], _weed, p, _rng.randf() * TAU, 0.05, null)
+		_floater(_raft_mesh[i % _raft_mesh.size()], _weed, p, _rng.randf() * TAU, 0.0, null, TUFT_FAR)
 
 
-## Paquet de 5 m : lanières souples qui rampent sur l'eau, quelques boucles dépassent.
+## Donne les nappes de la manche à la mer (ocean.gdshader), ou les retire.
+func _show_weed() -> void:
+	var sea = main.get("ocean") if main != null else null
+	if sea == null:
+		return
+	var l := PackedVector4Array()
+	var box := Rect2()
+	for g: Dictionary in groups:
+		if str(g.kind) == "goemon":
+			var c: Vector2 = g.c
+			var r := Rect2(c, Vector2.ZERO).grow(float(g.r) * 1.4)
+			box = r if l.is_empty() else box.merge(r)
+			l.append(Vector4(c.x, c.y, float(g.r), 0.0))
+	var m: ShaderMaterial = sea.mat
+	m.set_shader_parameter("weed_n", l.size())
+	if l.is_empty():
+		return
+	l.resize(MAX_GROUPS)
+	m.set_shader_parameter("weed", l)
+	m.set_shader_parameter("weed_box", Vector4(box.position.x, box.position.y, box.end.x, box.end.y))
+	m.set_shader_parameter("weed_tex", load("res://assets/textures/sargasse/nappe.png"))
+	m.set_shader_parameter("weed_nm", load("res://assets/textures/sargasse/nappe_n.png"))
+
+
+## Touffes sur 5 m : brins détourés, presque couchés, normales vers le ciel (éclairage doux du tapis).
 static func _raft(sd: int) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = sd
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for f in 90:
+	for f in 170:
+		var o := Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * 2.6
 		var a := rng.randf() * TAU
-		var p := Vector2.from_angle(a) * sqrt(rng.randf()) * 2.2
-		var dir := rng.randf() * TAU
-		var turn := rng.randf_range(-0.5, 0.5)
-		var w := rng.randf_range(0.04, 0.13)
-		var bump := rng.randf_range(0.0, 0.2) if rng.randf() < 0.35 else rng.randf_range(0.0, 0.05)
-		var col := Color(0.20, 0.15, 0.05).lerp(Color(0.42, 0.33, 0.10), rng.randf()) * rng.randf_range(0.7, 1.15)
-		var seg := 7
-		var pl := Vector3.ZERO
-		var pr := Vector3.ZERO
-		for i in seg + 1:
-			var u := float(i) / seg
-			var side := Vector2.from_angle(dir + PI * 0.5) * w * (1.0 - 0.75 * u * u)
-			var y := 0.02 + 0.03 * rng.randf() + bump * sin(u * PI)
-			var l := Vector3(p.x + side.x, y, p.y + side.y)
-			var r := Vector3(p.x - side.x, y + rng.randf_range(-0.015, 0.015), p.y - side.y)
-			if i > 0:
-				for v: Vector3 in [pl, pr, l, pr, r, l]:
-					st.set_color(col)
-					st.add_vertex(v)
-			pl = l
-			pr = r
-			dir += turn + rng.randf_range(-0.2, 0.2)
-			p += Vector2.from_angle(dir) * 0.24
-	st.generate_normals()
+		var lay := rng.randf_range(0.12, 0.6)            # inclinaison sur l'eau
+		var ln := rng.randf_range(0.45, 0.8)
+		var side := Vector3(-sin(a), 0.0, cos(a)) * ln * 0.25
+		var up := Vector3(cos(a) * cos(lay), sin(lay), sin(a) * cos(lay)) * ln
+		var b := Vector3(o.x, -0.07, o.y)
+		var u := float(rng.randi() % 4) * 0.25
+		var g := rng.randf_range(0.4, 0.78)
+		var col := Color(g, g * rng.randf_range(0.95, 1.08), g * 1.35)
+		var v := [[b - side, Vector2(u, 1.0)], [b + side, Vector2(u + 0.25, 1.0)], [b + side + up, Vector2(u + 0.25, 0.0)], [b - side + up, Vector2(u, 0.0)]]
+		for i: int in [0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]:      # deux faces, même normale : aucun côté noir
+			st.set_color(col)
+			st.set_normal((Vector3.UP + up * 0.5).normalized())
+			st.set_uv(v[i][1])
+			st.add_vertex(v[i][0])
 	return st.commit()

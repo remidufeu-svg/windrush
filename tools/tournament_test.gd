@@ -1,6 +1,7 @@
 extends "res://tools/race_duel_test.gd"
 ## Tournoi complet joué tout seul (banc headless) : lieux, obstacles, classement, IA coincées dans les rochers.
 ##   godot --headless --fixed-fps 30 --path . res://tools/tournament_test.tscn -- [n=3] [sport=windsurf] [lvl=2] [pskill=0.6] [ai=5]
+##   Option « sargasses » : trois nappes posées devant le joueur, vitesse perdue à chaque traversée (30 s).
 ##   Option « lieux » : pose seulement les trois parcours dans chaque lieu, sans courir (20 s).
 
 const MAX_S := 700.0          # une manche plus longue est abandonnée
@@ -55,6 +56,9 @@ func _process(dt: float) -> void:
 		return
 	if main.tour.heat != _heat or _race_t < 0.0:
 		_new_heat()
+	if "sargasses" in OS.get_cmdline_user_args():
+		_weed_run(dt)
+		return
 	if race.phase == "finished" or main.tour.recorded:
 		_wait += dt
 		if _wait > 3.0:
@@ -66,6 +70,37 @@ func _process(dt: float) -> void:
 	if _race_t > MAX_S:
 		print("  ABANDON : manche trop longue, bord %d, joueur en %s" % [race.leg, main.player.pos])
 		get_tree().quit(1)
+
+var _weed_c := Vector2.INF
+var _weed_t := 0.0
+var _weed_v: Array = []
+var _weed_runs := 0
+
+func _weed_run(dt: float) -> void:
+	var w: Windsurfer = main.player
+	var p := Vector2(w.pos.x, w.pos.z)
+	var v := Vector2(w.vh.x, w.vh.z)
+	_pp.set_goal(p + (main.race.headings[0] as Vector2) * 200.0)
+	_pp.lazy = 0.0
+	_pp.update(minf(dt, 0.05))
+	_weed_t += dt
+	if _weed_c == Vector2.INF:
+		main.race.nature.groups = []
+		if _weed_t > (11.0 if _weed_runs == 0 else 7.0):
+			_weed_c = p + v.normalized() * 45.0
+			main.race.nature.groups = [{"kind": "goemon", "c": _weed_c, "r": 13.0}]
+			_weed_v = []
+			_weed_t = 0.0
+	elif p.distance_to(_weed_c) < 12.0:
+		_weed_v.append(v.length())
+	elif not _weed_v.is_empty() or _weed_t > 15.0:
+		if not _weed_v.is_empty():
+			print("SARGASSES : entrée %.1f m/s, minimum %.1f, perte %.0f %%, %.1f s" % [_weed_v[0], _weed_v.min(), 100.0 * (1.0 - _weed_v.min() / _weed_v[0]), _weed_v.size() * dt])
+		_weed_runs += 1
+		_weed_c = Vector2.INF
+		_weed_t = 0.0
+		if _weed_runs == 3:
+			get_tree().quit()
 
 func _new_heat() -> void:
 	_heat = main.tour.heat

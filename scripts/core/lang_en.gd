@@ -27,7 +27,7 @@ const D := {
 	"CLASSEMENT FINAL": "FINAL STANDINGS",
 	"Tu gagnes le tournoi": "You win the tournament",
 	"%s gagne le tournoi": "%s wins the tournament",
-	"Aileron dans le goémon": "Fin caught in kelp",
+	"Aileron dans les sargasses": "Fin caught in sargassum",
 	"Dans un tronc !": "Hit a log!",
 	# carte : position du joueur (25 déc.)
 	"TOI": "YOU",

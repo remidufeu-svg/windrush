@@ -84,7 +84,8 @@ func _manche(b, nom: String, taille: Vector2i, l: Vector2, dist: float, kind: St
 	nat.main = b.main
 	nat._rng.seed = int(o.get("graine", 4))
 	nat.call("_" + kind, c)
-	nat.groups = [{"kind": kind, "c": c, "r": 10.0}]
+	nat.groups = [{"kind": kind, "c": c, "r": nat.RADIUS[kind]}]
+	nat._show_weed()
 	b.main.rock_surf.set_extra(nat._foam)
 	nat.update(0.0)
 	b.hook = func() -> void: nat.update(b.dt)
