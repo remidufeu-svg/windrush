@@ -20,7 +20,10 @@ const ANKLE_BACK := 0.085                             # cheville derrière le st
 const M_SHOULDER_HALF := 0.193
 const SEAT_LIFT := 0.07        # accroché : hauteur maxi du bassin au-dessus de la pose sans harnais
 const KNUCKLE_PAST := 0.014    # m : base des doigts au-delà de l'axe du tube (calée sur la peau de la main, voir GRIP_FIX)
-const GRIP_FOLLOW := 1.25   # rad : rotation max de la paume autour du tube pour rester dans l'axe de l'avant-bras (remi 22 déc. : poignets dans l'axe)
+const FOLLOW_RATE := 10.0   # 1/s : vitesse maxi à laquelle la paume tourne autour du tube pour garder le poignet droit
+const FOLLOW_DEAD := 0.05   # rad : écart de poignet toléré sans bouger la main (elle reste calée sur le tube)
+const FOLLOW_MAX := 1.9     # rad : rotation maxi de la paume depuis le dessus du tube
+const FOLLOW_BACK := 3.0    # main presque à l'envers (au-delà de 135°) : retour progressif à la paume dessus
 const GRIP_PALM := 0.020   # m : os de la base des doigts au-dessus du tube (épaisseur réelle de la paume)
 const FA_RATE := 6.0   # 1/s : vitesse à laquelle la paume suit l'avant-bras
 ## remi 23 déc. (« les doigts et la main doivent être figés en position prise de bar, calcul pas ça ») :
@@ -912,7 +915,10 @@ func _grip_update(k: int) -> void:
 		_gr_ang[k] = _gr_tgt[k]
 	else:
 		var r := float(_bp.get("hg_smooth", 4.0))
-		_gr_ang[k] += (_gr_tgt[k] - _gr_ang[k]) * (1.0 - exp(-r * _sm_dt))
+		# la main ne bouge pas pour un petit écart : elle reste calée sur le tube
+		var er := _gr_tgt[k] - _gr_ang[k]
+		er -= clampf(er, -FOLLOW_DEAD, FOLLOW_DEAD)
+		_gr_ang[k] += er * (1.0 - exp(-minf(r, FOLLOW_RATE) * _sm_dt))
 	_sg_a[k] = move_toward(_sg_a[k], _sg_t[k], 6.0 * _sm_dt)
 	if _away_new[k] != Vector3.ZERO:
 		_away_t[k] += _sm_dt
@@ -950,27 +956,27 @@ func _grip_wrist(k: int, c: Vector3, tn: Vector3, fa: Vector3, chest: Vector3, m
 	else:
 		_away_new[k] = Vector3.ZERO
 	var sg := 1.0 if over.dot(_away[k]) >= 0.0 else -1.0
-	var n0 := f_p.cross(tn) * sg
 	# la paume part du dessus du tube et suit l'avant-bras d'un angle borné et continu : le
 	# poignet dépend de l'avant-bras et l'inverse, un suivi trop fort fait osciller la main
 	var nn := (pref - tn * pref.dot(tn)).normalized()
-	# remi 22 déc. : poignet dans l'axe de l'avant-bras. La main prolonge l'avant-bras (vu dans le
-	# plan de la section du tube) : la paume tourne autour du tube jusqu'à cet axe, rotation bornée.
-	# Avant-bras presque parallèle au tube : plus de direction utile, on revient à la paume dessus.
-	# 23 déc. : l'angle passait de +180 a -180 degres (retournement de la main avant) et suivait chaque
-	# oscillation de l'avant-bras. Maintenant sin(angle) (continu), pondere par hg_follow, et
-	# l'angle applique est lisse une fois par image (_grip_update) : la main reste posee sur le tube.
+	# remi 26 déc. : poignet aligné avec le bras. La paume tourne autour du tube jusqu'à ce que la main
+	# prolonge l'avant-bras (vu dans la section du tube). Avant-bras presque parallèle au tube : plus de
+	# direction utile, on revient à la paume dessus. L'angle est lissé une fois par image (_grip_update).
 	var fl := f_p.length()
-	var hf := float(_bp.get("hg_follow", 0.35))
+	var hf := float(_bp.get("hg_follow", 0.35))   # F4 « La main suit l'avant-bras » : 1 = poignet droit
 	var suf := "_av" if k == 0 else "_ar"
+	var base := deg_to_rad(float(_bp.get("hg_roll" + suf, 0.0)))
 	var tgt := 0.0
 	if fl > 1e-4:
-		var ang := nn.signed_angle_to(n0 / fl, tn)
-		tgt = clampf(sin(ang) * 1.2, -GRIP_FOLLOW, GRIP_FOLLOW) * hf * smoothstep(0.2, 0.55, fl)
+		var ang := (tn.cross(nn) * sg).signed_angle_to(f_p, tn) - base
+		ang = wrapf(ang, -PI, PI)
+		# main presque à l'envers : la cible revient à 0 au lieu de sauter de +180 à -180 degrés
+		tgt = signf(ang) * minf(absf(ang), (PI - absf(ang)) * FOLLOW_BACK) * hf * smoothstep(0.15, 0.4, fl)
+		tgt = clampf(tgt, -FOLLOW_MAX - base, FOLLOW_MAX - base)   # jamais paume en dessous
 	_gr_tgt[k] = tgt
 	if not _gr_init[k]:
 		_gr_ang[k] = tgt
-	nn = nn.rotated(tn, _gr_ang[k] + deg_to_rad(float(_bp.get("hg_roll" + suf, 0.0))))
+	nn = nn.rotated(tn, base + _gr_ang[k])
 	_sg_t[k] = 0.0 if sg > 0.0 else PI
 	if not _gr_init[k] or _tack_w > 0.0:
 		_sg_a[k] = _sg_t[k]
@@ -2425,7 +2431,7 @@ func _drive() -> void:
 					var roll_o := 0.0
 					if _tw > 0.0 and g_snap[k] > 0.0 and tn != Vector3.ZERO:
 						var q_o := Quaternion(_tune_r("main" + ("_av" if k == 0 else "_ar")))
-						roll_o = wrapf(2.0 * atan2(Vector3(q_o.x, q_o.y, q_o.z).dot(tn), q_o.w), -PI, PI) * g_snap[k]
+						roll_o = wrapf(2.0 * atan2(Vector3(q_o.x, q_o.y, q_o.z).dot(tn), q_o.w), -PI, PI) * g_snap[k] * (1.0 - clampf(float(_bp.get("hg_follow", 0.35)), 0.0, 1.0))   # poignet droit (hg_follow = 1) : il commande
 					# prise hors de portée du bras : la main glisse le long du wishbone jusqu'au point
 					# le plus proche qu'elle peut tenir (le corps ne bouge pas pour autant) ; elle ne
 					# lâche que si aucun point du tube n'est à portée
