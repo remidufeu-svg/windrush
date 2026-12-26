@@ -26,6 +26,7 @@ var _pool: Array = []         # MeshInstance3D
 var _live: Array = []         # {n, p, yaw, up}
 var _at := Vector2.INF        # caméra au dernier choix des touffes
 var _tell := 0.0
+var _turn := 0
 
 
 func setup(m) -> void:
@@ -180,8 +181,13 @@ func float_tufts(dt: float) -> void:
 	if cp.distance_to(_at) > 6.0:
 		_pick(cp)
 	var k := 1.0 if dt <= 0.0 else clampf(dt * 3.5, 0.0, 1.0)
-	for f: Dictionary in _live:
+	_turn += 1
+	for i in _live.size():
+		var f: Dictionary = _live[i]
 		var p: Vector2 = f.p
+		# lire la houle coûte cher : les tas éloignés ne la suivent qu'une image sur quatre
+		if not f.fresh and (_turn + i) % 4 != 0 and cp.distance_squared_to(p) > 22.0 * 22.0:
+			continue
 		var s: Vector4 = main.waves.sample(p.x, p.y, main.time_s)
 		f.up = (f.up as Vector3).lerp(Vector3(-s.y, 1.0, -s.z).normalized(), 1.0 if f.fresh else k).normalized()
 		f.fresh = false
