@@ -15,6 +15,18 @@ const MS_TO_KTS := 1.0 / 0.514444
 
 ## Conditions de chaque discipline : niveau de météo (Weather.LEVELS), vent et houle imposés,
 ## vagues de bord, voile imposée (0 = matériel du joueur).
+## TIDE BULL : lumière de coup de vent au soleil bas (remi, 26 déc. : « la colo est affreuse », tout était
+## gris, plat et mauve). Ciel déchiré bleu ardoise, trouées dorées, soleil de côté sur les quatre lignes.
+const TIDE_CIEL := {"cover": 0.81, "dark": 0.49, "rain": 0.2}
+const TIDE_AMBIANCE := {
+	"mo": {"el": 15.0, "az": 250.0, "sun": Color(1.0, 0.86, 0.68), "e": 1.4,
+		"zen": Color(0.08, 0.22, 0.46), "hor": Color(0.6, 0.72, 0.82), "glow": Color(0.5, 0.27, 0.08),
+		"cl": Color(1.0, 0.94, 0.86), "cs": Color(0.24, 0.33, 0.46), "amb": 0.95, "exp": 1.0},
+	"zen": Color(0.08, 0.17, 0.31), "hor": Color(0.42, 0.55, 0.66), "below": Color(0.2, 0.28, 0.33),
+	"cl": Color(0.72, 0.73, 0.73), "cs": Color(0.12, 0.18, 0.27),
+	"brume": Color(0.5, 0.6, 0.68), "brume_k": 0.5, "amb": Color(0.66, 0.78, 0.92),
+	"charge": 0.3, "sat": 1.16,
+}
 const ENV := {
 	"speed": {"level": 5, "kts": 27.0, "gust": 12.0, "swell": 0.12, "shore": false, "sail": 0.0},
 	# remi 20h58 : avec autant de vent, la mer est forcément hachée : plein clapot par-dessus
@@ -29,7 +41,7 @@ const ENV := {
 	# remi 23 déc. : mer déchaînée (photo de réf.), 36 nds, houle 4,2 m, déferlantes, ciel voilé ; l'intensité
 	# visuelle suit Settings.storm_k (vent 15 -> 35 nds, lot tempete_a), "storm" donne l'embrun et la pluie
 	"tidebull": {"level": 7, "kts": 36.0, "gust": 32.0, "swell": 4.2, "shore": true, "sail": 5.0,
-		"chop": 2.2, "surf": 4.5, "storm": 0.45},
+		"chop": 2.2, "surf": 4.5, "storm": 0.45, "ciel": TIDE_CIEL, "ambiance": TIDE_AMBIANCE},
 }
 ## remi 12 déc. : VITESSE renommée SPEED, la manche vague et figures WAVES
 const TITLES := {"speed": "SPEED", "wave": "WAVES", "freestyle": "FREESTYLE", "tidebull": "TIDE BULL CHALLENGE"}
@@ -111,6 +123,8 @@ func stop() -> void:
 	freestyle.stop()
 	if id == "tidebull":
 		main.weather.storm = 0.0
+	main.weather.ciel_mode = {}
+	main.sky.set_ambiance({})
 	id = ""
 	# remet la mer et la voile du joueur
 	main.waves.shore_on = Settings.get_q("shore_waves")
@@ -174,6 +188,8 @@ func set_rec(key: String, v: Variant) -> void:
 func _apply_env(e: Dictionary) -> void:
 	var w: Weather = main.weather
 	w.storm = float(e.get("storm", 0.0))
+	w.ciel_mode = e.get("ciel", {})
+	main.sky.set_ambiance(e.get("ambiance", {}))
 	w.set_level(int(e.level))
 	# vent et houle de la discipline : eau plate pour la vitesse et le freestyle
 	w._custom = {"kts": float(e.kts), "gust": float(e.gust), "swell": float(e.swell)}

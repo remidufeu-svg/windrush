@@ -226,7 +226,7 @@ func mo_at(h: float) -> Dictionary:
 func set_menu_mood(on: bool, az_deg := 0.0, el_deg := 5.5) -> void:
 	if on:
 		if not menu_mood:
-			_saved_mo = mo
+			_saved_mo = _mo_joueur
 			_saved_tod = _tod
 		menu_mood = true
 		var m := MENU_MO.duplicate()
@@ -290,8 +290,31 @@ func _apply_mo(m: Dictionary) -> void:
 		return
 	_set_mo_now(m)
 
+## Ambiance imposée par un mode de jeu (Disciplines.ENV, clé « ambiance ») ; vide : la lumière du joueur.
+## mo : clés de MOMENTS remplacées (soleil, ciel, nuages) ; zen / hor / below / cl / cs : couleurs que
+## prend le ciel quand il se charge ; brume : couleur de la brume, brume_k : sa part ; amb : lumière du
+## ciel sur les objets ; charge : part gardée du look de gros temps (0..1) ; sat : saturation.
+var ambiance: Dictionary = {}
+var _amb_tod := -1.0
+var _mo_joueur: Dictionary = MOMENTS[0]
+
+func set_ambiance(a: Dictionary) -> void:
+	if a.is_empty() and ambiance.is_empty():
+		return
+	ambiance = a
+	_amb_tod = _saved_tod if menu_mood else _tod
+	_set_mo_now(_mo_joueur)
+
+## Hors de l'accueil, et tant que le joueur n'a pas choisi une autre heure (mode photo).
+func _amb_on() -> bool:
+	return not ambiance.is_empty() and not menu_mood and is_equal_approx(_tod, _amb_tod)
+
 func _set_mo_now(m: Dictionary) -> void:
+	_mo_joueur = m
 	mo = m
+	if _amb_on():
+		mo = m.duplicate()
+		mo.merge(ambiance.get("mo", {}), true)
 	if sun != null:
 		sun.rotation_degrees = Vector3(-float(mo.el), float(mo.az), 0.0)
 	apply_weather(_last_w.x, _last_w.y, _last_w.z)
@@ -340,7 +363,7 @@ var couche_haut := Vector3.ZERO
 var couche_on := false
 
 func _storm_look() -> float:
-	return Settings.storm_look() * (1.0 - fair)
+	return Settings.storm_look() * (1.0 - fair) * (float(ambiance.get("charge", 1.0)) if _amb_on() else 1.0)
 
 func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	_last_w = Vector3(cover, p_dark, rain)
@@ -362,25 +385,26 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	sky_mat.set_shader_parameter("cloud_type", 0.0 if menu_mood else float(couche_type))
 	# gros temps : mêmes gris qu'avant, assombris aux heures basses
 	var lowk := clampf(float(mo.amb), 0.4, 1.0)
+	var am: Dictionary = ambiance if _amb_on() else {}
 	# gros temps (16 déc., photoréalisme) : comme sur une vraie photo de tempête, le ciel reste
 	# plus clair que la mer à l'horizon (brume lumineuse), le zénith seul est plombé
 	var zen: Color = mo.zen
 	if not menu_mood:
 		zen = zen.lerp(_bluer(zen), fair)   # beau temps : bleu plus franc
 	var lk_: Dictionary = _look
-	sky_mat.set_shader_parameter("zenith", zen.lerp(Color(0.23, 0.25, 0.28) * lowk, d) * (lk_.zen_mul as Color))
+	sky_mat.set_shader_parameter("zenith", zen.lerp((am.get("zen", Color(0.23, 0.25, 0.28)) as Color) * lowk, d) * (lk_.zen_mul as Color))
 	var hor: Color = (mo.hor as Color) * (lk_.hor_mul as Color)
 	if not menu_mood:
 		# beau temps, soleil haut : horizon bleu clair et non gris (lever et coucher inchangés)
 		hor = hor.lerp(_bluer(_bluer(hor)) * 1.04, fair * smoothstep(10.0, 24.0, float(mo.el)))
-	var hz := hor.lerp(Color(0.5, 0.52, 0.54) * lowk, d)
+	var hz := hor.lerp((am.get("hor", Color(0.5, 0.52, 0.54)) as Color) * lowk, d)
 	sky_mat.set_shader_parameter("horizon", hz)
 	sky_mat.set_shader_parameter("clear_blue", 0.0 if menu_mood else fair * (1.0 - d))
-	sky_mat.set_shader_parameter("below", (hor * Color(0.47, 0.54, 0.57)).lerp(Color(0.27, 0.29, 0.3) * lowk, d))
+	sky_mat.set_shader_parameter("below", (hor * Color(0.47, 0.54, 0.57)).lerp((am.get("below", Color(0.27, 0.29, 0.3)) as Color) * lowk, d))
 	var cl: Color = mo.cl
 	var cs: Color = mo.cs
-	sky_mat.set_shader_parameter("cloud_lit", cl.lerp(Color(0.5, 0.52, 0.55) * lowk, d) * (lk_.cloud_lit_mul as Color))
-	sky_mat.set_shader_parameter("cloud_shade", cs.lerp(Color(0.19, 0.2, 0.22) * lowk, d) * (lk_.cloud_shade_mul as Color))
+	sky_mat.set_shader_parameter("cloud_lit", cl.lerp((am.get("cl", Color(0.5, 0.52, 0.55)) as Color) * lowk, d) * (lk_.cloud_lit_mul as Color))
+	sky_mat.set_shader_parameter("cloud_shade", cs.lerp((am.get("cs", Color(0.19, 0.2, 0.22)) as Color) * lowk, d) * (lk_.cloud_shade_mul as Color))
 	var gl: Color = mo.glow
 	sky_mat.set_shader_parameter("sun_glow", gl * clampf(1.0 - d * 1.1, 0.0, 1.0) * float(lk_.sun_glow_k))
 	sky_mat.set_shader_parameter("sun_vis", clampf(1.0 - d * 1.25, 0.0, 1.0))
@@ -423,6 +447,8 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 		env.fog_depth_begin *= lerpf(1.0, 0.6, sk)
 		env.fog_depth_end *= lerpf(1.0, 0.65, sk)
 		env.fog_light_color = env.fog_light_color.lerp(Color(0.5, 0.53, 0.55) * lowk, 0.25 * sk)
+	if am.has("brume"):
+		env.fog_light_color = env.fog_light_color.lerp(am.brume, float(am.get("brume_k", 1.0)))
 	env.fog_aerial_perspective = float(lk_.fog_aerial) if murk <= 0.0 else 0.5
 	if float(lk_.vol_density) >= 0.0:
 		env.volumetric_fog_density = float(lk_.vol_density)
@@ -491,6 +517,8 @@ func _apply_light() -> void:
 	# on descend sous 1 par temps couvert, sinon l'ambiance ne compense pas la baisse du soleil
 	env.ambient_light_sky_contribution = lerpf(0.3, 1.0, lit)
 	env.ambient_light_color = Color(0.74, 0.78, 0.83)
+	if _amb_on():
+		env.ambient_light_color = ambiance.get("amb", env.ambient_light_color)
 	# 26 déc. (tour photo) : soleil bas et ciel dégagé, le zénith bleu était la seule lumière des ombres ;
 	# sable, rochers et herbe viraient au violet. On y mêle une lumière neutre (pas à l'accueil ni à l'heure bleue).
 	var bas := 0.0 if menu_mood else smoothstep(-2.0, 2.0, float(mo.el)) * (1.0 - smoothstep(6.0, 20.0, float(mo.el))) * lit
@@ -511,6 +539,8 @@ func _apply_light() -> void:
 	env.adjustment_saturation = lerpf(0.98, 1.02, clear) * clampf(float(Settings.q.get("img_saturation", 1.0)), 0.0, 1.8) * float(lk.e_s) * float(lk_.sat)
 	# 23 déc. gros temps : lumière plus grise (jusqu'à -12 % de saturation à 35 nds)
 	# 25 déc. (remi : trop contrasté et trop sombre) : plus de contraste ajouté, post.gdshader en met déjà
+	if _amb_on():
+		env.adjustment_saturation *= float(ambiance.get("sat", 1.0))
 	var stk := _storm_look()
 	if stk > 0.0:
 		env.adjustment_saturation *= 1.0 - 0.12 * stk
