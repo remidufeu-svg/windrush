@@ -35,6 +35,14 @@ vec3 cloud_drift() {
 	return vec3(w.x, 0.0, w.y);
 }
 
+// Forme : fbm 3D. Une 2e lecture à fréquence double ajoute des lobes moyens (les gros nuages ne
+// sont plus de simples blobs lisses).
+float cloud_form(vec3 q, float tow_k) {
+	float a = textureLod(cloud_shape, q * vec3(0.27, 0.36, 0.27), 0.0).r;
+	float b = textureLod(cloud_shape, q * vec3(0.62, 0.8, 0.62) + vec3(0.19, 0.5, 0.33), 0.0).r;
+	return mix(a, b, 0.34 + 0.12 * tow_k);
+}
+
 // Densité grossière (carte météo + forme, sans érosion) : sert au test d'entrée, aux rayons
 // d'ombre et à la carte d'ombres. hh reçoit la hauteur relative dans la couche.
 // 23 dec. (remi : "nuages grossiers, forme trop simple") : types de nuages par zone (carte de
@@ -92,18 +100,20 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	// déformation de domaine basse fréquence : casse la régularité des lobes, formes organiques
 	// (2 cartes 2D déjà lues : aucune lecture 3D de plus)
 	q.xz += vec2(wm2 - 0.5, 0.5 - wm) * 1.3;
-	// étirement le long du vent pour les strato-cumulus (rouleaux) : on compresse la fréquence
-	// de la forme dans le sens du vent
-	float along = dot(q.xz, wd);
-	float across = dot(q.xz, vec2(-wd.y, wd.x));
-	along *= mix(1.0, 0.42, flat_k * (1.0 - 0.6 * cloud_dark));
-	across *= mix(1.0, 1.3, flat_k);
-	q.xz = wd * along + vec2(-wd.y, wd.x) * across;
-	// forme : fbm 3D ; seuil remonté par (1 - couverture). Une 2e lecture à fréquence double
-	// ajoute des lobes moyens (les gros nuages ne sont plus de simples blobs lisses)
-	float shp = textureLod(cloud_shape, q * vec3(0.27, 0.36, 0.27), 0.0).r;
-	float shp2 = textureLod(cloud_shape, q * vec3(0.62, 0.8, 0.62) + vec3(0.19, 0.5, 0.33), 0.0).r;
-	shp = mix(shp, shp2, 0.34 + 0.12 * tow_k);
+	// étirement le long du vent pour les strato-cumulus (rouleaux). Les coordonnées sont absolues
+	// (jusqu'à 40 km avec la graine) : l'échelle doit rester la même partout. La faire varier avec
+	// flat_k comprimait la forme en lamelles verticales ou l'étalait en dalle lisse entre deux
+	// types de nuages ; on mélange donc les deux formes, pas leurs coordonnées.
+	float shp = 0.0;
+	if (flat_k < 1.0) shp = cloud_form(q, tow_k);
+	if (flat_k > 0.0) {
+		float along = dot(q.xz, wd) * mix(1.0, 0.42, 1.0 - 0.6 * cloud_dark);
+		float across = dot(q.xz, vec2(-wd.y, wd.x)) * 1.3;
+		vec3 qs = vec3(wd.x * along - wd.y * across, q.y, wd.y * along + wd.x * across);
+		// la moyenne de deux bruits est plus molle : on lui rend son contraste
+		float k1 = 1.0 - flat_k;
+		shp = 0.5 + (mix(shp, cloud_form(qs, tow_k), flat_k) - 0.5) / sqrt(flat_k * flat_k + k1 * k1);
+	}
 	shp = clamp((shp - 0.5) * 1.18 + 0.5, 0.0, 1.0);
 	float sd = shp * prof;
 	float d = smoothstep(t0, t0 + 0.12, sd);

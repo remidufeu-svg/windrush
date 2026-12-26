@@ -1314,7 +1314,7 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_note(c, "Épurée : vitesse et infos de manche seulement. Masquée : aucun élément à l'écran. La touche I change de mode en jeu.")
 	_sec(c, "Affichage")
 	_check(c, "Afficher les FPS", "show_fps")
-	_check(c, "Filmer en 30 FPS fixes (le jeu ralentit si besoin, sans son)", "rec_lock")
+	_check(c, "Filmer en 30 FPS garantis, avec le son (le jeu ralentit si besoin)", "rec_lock")
 	_check(c, "Fenêtre de contrôle pendant la prise (FPS hors vidéo)", "rec_monitor")
 	_check(c, "Lignes de vitesse", "speed_lines")
 	_check(c, "Tremblement de caméra", "camera_shake")
