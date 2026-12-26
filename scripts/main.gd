@@ -65,6 +65,7 @@ var rec: Control   # enregistrement vidéo (touche B), scripts/player/video_rec.
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 const WalletScript := preload("res://scripts/core/wallet.gd")
 var _onboarding := false   # tutoriel du tout premier lancement : sortie vers l'accueil, FINS à 0
+const RaceSky := preload("res://scripts/game/race_sky.gd")
 const TournamentScript := preload("res://scripts/game/tournament.gd")
 var tour := TournamentScript.new()   # mode TOURNOI : manches et classement général
 const RaceVictoryScript := preload("res://scripts/game/race_victory.gd")
@@ -931,6 +932,39 @@ func _set_nazare(on: bool) -> void:
 	if ocean:
 		ocean.update_waves()
 
+## Météo et heure de la course ou du tournoi en cours (RaceSky.draw) ; vide : celles des réglages.
+var race_sky := {}
+
+## Tirage au lancement. Le fantôme n'a de sens qu'avec le même vent : seuls le ciel et l'heure changent.
+func _race_sky_draw() -> void:
+	var lv := GameMenu.race_meteo
+	if lv < 0 and GameMenu.tour_n == 0 and preload("res://scripts/game/progress.gd").ghost_on:
+		lv = int(Settings.meteo)
+	race_sky = RaceSky.draw(lv, GameMenu.race_moment)
+
+## Nouvelle course sans repasser par le matériel : autre ciel, autre heure, même vent (la voile est choisie pour lui).
+func _race_sky_again() -> void:
+	if not race_sky.is_empty():
+		race_sky = RaceSky.draw(int(race_sky.level), GameMenu.race_moment)
+
+func _race_weather() -> void:
+	if race_sky.is_empty():
+		weather.set_level(int(Settings.meteo))
+		return
+	weather.set_level(int(race_sky.level))
+	weather.ciel_tire = int(race_sky.ciel)
+	weather.tenue = true
+	weather.snap()
+	hour = clampf(SkyEnv.MOMENT_H[int(race_sky.moment)], 9.0, 18.9)
+
+## Fin de la course : la météo et l'heure du joueur reviennent.
+func _race_sky_end() -> void:
+	if race_sky.is_empty():
+		return
+	race_sky = {}
+	weather.set_level(int(Settings.meteo))
+	sky.set_moment(int(Settings.moment))
+
 func start_race() -> void:
 	race.venue = {}
 	race.heat = ""
@@ -955,9 +989,12 @@ func start_race() -> void:
 	disc.stop()
 	_set_storm(false)
 	_set_nazare(false)
-	weather.set_level(int(Settings.meteo))
+	_race_weather()
 	mode = "race"
 	_enter_game()
+	if not race_sky.is_empty():
+		sky.set_moment(int(race_sky.moment))
+		hud.notify(RaceSky.label(race_sky), "info")
 	if race.storm:   # après _enter_game, qui remet la mer du joueur à la place de celle des menus
 		_storm_race = true
 		_storm_env(true)
@@ -1065,6 +1102,8 @@ func _enter_game(intro: bool = true) -> void:
 	if victory != null:
 		victory.stop()
 	_tuto_stop()
+	if mode != "race":
+		_race_sky_end()
 	# la mer plate de l'accueil est rendue avant que le mode règle la sienne
 	_menu_demo_stop()
 	paused = false
@@ -1281,6 +1320,7 @@ func _to_menu_now() -> void:
 	crowd.stop()
 	disc.stop()
 	_set_storm(false)
+	_race_sky_end()
 	mode = "menu"
 	paused = false
 	hud.visible = false
@@ -1356,12 +1396,14 @@ func open_launch(sig: String) -> void:
 			if not Settings.meteo_custom:
 				weather.min_level = 4
 		"start_race":
-			weather.set_level(int(Settings.meteo))
 			title = "RACE"
 			if menu.race_format == "storm" and _sport() == "windsurf":
 				weather.storm = 0.85
 				weather.set_level(_storm_level())
 				_launch_sail = STORM_SAIL_M2
+			else:
+				_race_sky_draw()   # dès maintenant : la voile se choisit pour ce vent
+				_race_weather()
 		"start_storm":
 			weather.storm = 0.85
 			weather.set_level(_storm_level())
@@ -1420,6 +1462,7 @@ func _run_launch() -> void:
 ## Retour au menu sans lancer : on remet la mer et la météo du joueur.
 func _launch_cancel() -> void:
 	_launch = ""
+	_race_sky_end()
 	_foil_restore()
 	weather.storm = 0.0
 	waves.shore_on = Settings.get_q("shore_waves")
@@ -1840,6 +1883,8 @@ func _restart_now() -> void:
 	if tuto.active:
 		start_tutorial()
 	elif mode == "race":
+		if race.phase == "finished" and (not tour.active or (tour.recorded and tour.last())):
+			_race_sky_again()
 		if tour.active:
 			tour.advance()   # manche déjà courue : la suivante ; sinon la même
 		start_race()
@@ -2175,6 +2220,10 @@ func _on_setting_changed(key: String) -> void:
 		return
 	if key in ["ai_race", "ai_n"]:
 		return
+	if key in ["ciel", "couche", "nuages"]:
+		weather.ciel_tire = -1   # en course, le choix du joueur remplace le tirage
+		if not race_sky.is_empty():
+			race_sky.ciel = 0
 	if key == "ciel":
 		hud.notify("Ciel : " + ["selon le vent", "beau temps", "temps moyen", "mauvais temps"][clampi(Settings.ciel, 0, 3)], "info")
 		if weather != null:
@@ -2191,10 +2240,17 @@ func _on_setting_changed(key: String) -> void:
 		sky.refresh_layer()
 		hud.notify("Hauteur des nuages : %d m" % roundi(Settings.nuages_h), "info")
 	if key == "moment":
+		if not race_sky.is_empty():
+			race_sky.moment = int(Settings.moment)
 		sky.set_moment(int(Settings.moment))
 		hud.notify("Moment : " + str(SkyEnv.MOMENTS[clampi(int(Settings.moment), 0, SkyEnv.MOMENTS.size() - 1)].name).to_lower(), "info")
 	if key == "meteo":
-		weather.set_level(int(Settings.meteo))
+		if race_sky.is_empty():
+			weather.set_level(int(Settings.meteo))
+		else:
+			race_sky.level = int(Settings.meteo)
+			race_sky.ciel = 0
+			_race_weather()
 		hud.notify("Météo : " + weather.label(), "info")
 	if key in ["wind_kts", "gust_pct", "swell_m"]:
 		weather.adopt_manual()
@@ -2691,7 +2747,8 @@ func _process(delta: float) -> void:
 		weather.tick(dt, camera)
 		PerfLog.e("weather")
 		if mode == "free" or mode == "race":
-			hour += dt / 360.0
+			if race_sky.is_empty():
+				hour += dt / 360.0
 			if hour >= 19.0:
 				hour = 9.0
 	var vps := get_viewport().get_visible_rect().size

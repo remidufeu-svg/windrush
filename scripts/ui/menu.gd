@@ -117,6 +117,9 @@ var race_format := "downwind"
 static var race_fmt := "downwind"
 ## Manches du tournoi à lancer (3, 5 ou 7) ; 0 : course simple.
 static var tour_n := 0
+## Météo (Weather.LEVELS) et moment (SkyEnv.MOMENTS) choisis pour la course ou le tournoi ; -1 : au hasard.
+static var race_meteo := -1
+static var race_moment := -1
 static var sport := "windsurf"             # sport choisi : windsurf | windfoil | wingfoil (lu par main.gd)
 static var race_map := Terrain.DEFAULT_MAP   # id de map ("shuffle" = au hasard parmi les maps jouables)
 var launch_from: int = Page.SPORT
@@ -513,6 +516,22 @@ func _make_races() -> Control:
 			for pth in paths:
 				if ResourceLoader.exists(pth):
 					(t as _OptTile).texs.append(load(pth))
+	# météo et heure : tirées à chaque lancement, sauf si on les choisit ici (remi 26 déc.)
+	_race_sky_box = VBoxContainer.new()
+	_race_sky_box.add_theme_constant_override("separation", roundi(_p(8)))
+	w2.add_child(_race_sky_box)
+	var th2 := _p(92)
+	var met: Array = [[-1, "Au hasard", ""]]
+	for i in [3, 4, 5, 6]:
+		met.append([i, str(Weather.LEVELS[i].name), ""])
+	for g in [["Météo", "wind", met, race_meteo, func(x) -> void: race_meteo = int(x)],
+			["Heure", "hour", [[-1, "Au hasard", ""], [1, "Lever", ""], [2, "Matin", ""], [3, "Midi", ""], [0, "Après-midi", ""], [4, "Coucher", ""], [5, "Heure bleue", ""]],
+				race_moment, func(x) -> void: race_moment = int(x)]]:
+		_race_sky_box.add_child(_spacer(10))
+		var row := HBoxContainer.new()
+		row.custom_minimum_size = Vector2(width, 0)
+		_race_sky_box.add_child(row)
+		_tile_group(row, g[0], g[1], g[2], g[3], g[4], 1.0, th2)
 	_race_solo_only = [ty[0].get_parent().get_parent(), lv[0]]
 	_race_go = _next_button(root, func() -> void:
 		_start_race_format(race_fmt if tour_n == 0 else ("downwind" if sport == "windsurf" else "foil")))
@@ -522,6 +541,7 @@ func _make_races() -> Control:
 var _race_head: Label
 var _race_step2: VBoxContainer
 var _race_go: Button
+var _race_sky_box: VBoxContainer      # météo et heure de la course
 var _race_solo_only: Array = []      # réglages sans effet en tournoi
 
 ## Titre des réglages de course : le format choisi sur la page SOLO.
@@ -533,6 +553,8 @@ func _race_refresh() -> void:
 		_race_head.text = "TOURNOI  ·  %d MANCHES" % tour_n
 	for c: Control in _race_solo_only:
 		c.visible = tour_n == 0
+	# SPEED et STORM DOWNWIND ont leur propre temps
+	_race_sky_box.visible = tour_n > 0 or sport != "windsurf" or not race_fmt in ["speed", "storm"]
 	ScreenTransition.stagger(_race_step2.get_children())
 	_race_go.grab_focus.call_deferred()
 
@@ -1650,6 +1672,12 @@ func _nuages_h_fmt(x: float) -> String:
 		return "Auto · %d m" % roundi(x)
 	return "%d m" % roundi(x)
 
+## Pendant une course, les réglages montrent la météo et l'heure tirées pour elle.
+func _race_now(key: String, def: Variant) -> Variant:
+	var m := _main()
+	var c = m.get("race_sky") if m != null else null
+	return c.get(key, def) if c is Dictionary else def
+
 ## Section météo : niveau de 0 à 8 et option « évolutive ».
 func _make_weather(v: VBoxContainer) -> void:
 	var levels := UITheme.weather_levels()
@@ -1695,6 +1723,9 @@ func _make_weather(v: VBoxContainer) -> void:
 	mom_ob.custom_minimum_size = Vector2(0, _p(40))
 	mom_ob.select(clampi(int(UITheme.sget("moment", 0)), 0, moms.size() - 1))
 	mom_ob.item_selected.connect(func(i: int) -> void: UITheme.sset("moment", i))
+	_syncers.append(func() -> void:
+		if is_instance_valid(mom_ob):
+			mom_ob.select(clampi(int(_race_now("moment", UITheme.sget("moment", 0))), 0, mom_ob.item_count - 1)))
 	v.add_child(mom_ob)
 	v.add_child(_spacer(4))
 	v.add_child(_label("MÉTÉO", "CapsLabel"))
@@ -2108,7 +2139,7 @@ func _sync_sliders() -> void:
 	for f in _syncers:
 		(f as Callable).call()
 	if _meteo_ob != null and is_instance_valid(_meteo_ob):
-		_meteo_ob.select(clampi(int(UITheme.sget("meteo", 4)), 0, _meteo_ob.item_count - 1))
+		_meteo_ob.select(clampi(int(_race_now("level", UITheme.sget("meteo", 4))), 0, _meteo_ob.item_count - 1))
 	if _meteo_auto != null and is_instance_valid(_meteo_auto):
 		_meteo_auto.set_pressed_no_signal(bool(UITheme.sget("meteo_auto", true)))
 	if _fps_cb != null and is_instance_valid(_fps_cb):
@@ -2247,6 +2278,20 @@ class _OptTile extends Button:
 				UITheme.text(self, UITheme.font_title(), Vector2(w * 0.5, h * 0.5), label.to_upper(), int(19 * sc), white, 0)
 				var gw := minf(w * 0.62, 120.0 * sc)
 				_gauge(Vector2(w * 0.5 - gw * 0.5, h * 0.64), gw, 7.0 * sc, 3, int(val), ink)
+			"wind":
+				var num := "?" if int(val) < 0 else str(roundi(float(Weather.LEVELS[int(val)].kts)))
+				var f := UITheme.font_title()
+				var nw := f.get_string_size(num, HORIZONTAL_ALIGNMENT_LEFT, -1, int(h * 0.44)).x
+				var uw := 0.0 if int(val) < 0 else 34.0 * sc
+				var x := (w - nw - uw) * 0.5
+				UITheme.text(self, f, Vector2(x, h * 0.52), num, int(h * 0.44), white)
+				if int(val) >= 0:
+					UITheme.text(self, UITheme.font_caps(1), Vector2(x + nw + 5.0 * sc, h * 0.52), "NDS", int(13 * sc), Color(1, 1, 1, 0.7))
+			"hour":
+				if int(val) < 0:
+					UITheme.text(self, UITheme.font_title(), Vector2(w * 0.5, h * 0.52), "?", int(h * 0.44), white, 0)
+				else:
+					_sun(Vector2(w * 0.5, h * 0.47), h * 0.12, float(SkyEnv.MOMENTS[int(val)].el), int(val) in [1, 2], ink)
 		# libellé (et sous-titre) en bas
 		if kind == "map":
 			UITheme.text(self, UITheme.font_title(), Vector2(k * 0.35 + 14.0 * sc, h - 14.0 * sc - (16.0 * sc if sub != "" else 0.0)), label.to_upper(), int(20 * sc), white)
@@ -2297,6 +2342,22 @@ class _OptTile extends Button:
 			draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color(1, 1, 1, 0.9), 2.0)
 		if locked:
 			ModeCard.draw_lock(self, Vector2(w * 0.5, h * 0.36), h * 0.26, Color(1, 1, 1, 0.85))
+
+	## Soleil à sa hauteur (el, degrés) au-dessus de la ligne d'horizon y ; matin à gauche, soir à droite.
+	func _sun(c: Vector2, r: float, el: float, morning: bool, col: Color) -> void:
+		var hw := r * 4.2
+		var up := clampf(el / 58.0, 0.0, 1.0)
+		var p := c + Vector2((-1.0 if morning else 1.0) * (1.0 - up) * r * 2.4, -up * r * 2.0)
+		if el >= 10.0:
+			draw_circle(p, r, col, true, -1.0, true)
+		elif el > 0.0:   # à moitié couché
+			var half := PackedVector2Array()
+			for i in 17:
+				half.append(p + Vector2.from_angle(PI + PI * float(i) / 16.0) * r)
+			draw_colored_polygon(half, col)
+		else:            # sous l'horizon : son contour seul
+			draw_arc(p, r, PI, TAU, 16, Color(col, col.a * 0.6), 1.5 * sc, true)
+		draw_line(c + Vector2(-hw, 0), c + Vector2(hw, 0), Color(col, col.a * 0.7), 2.0 * sc, true)
 
 	## Planchiste vu de côté : planche, mât, voile triangulaire. s = hauteur.
 	func _sail(c: Vector2, s: float, col: Color) -> void:

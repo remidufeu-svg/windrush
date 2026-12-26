@@ -150,6 +150,8 @@ func _begin(c: Dictionary, slot: int, count: int) -> void:
 		main.menu.race_format = str(c.format)
 		# lieu de course au hasard, mais le même pour tous : l'heure de départ donnée par le serveur
 		main.race.spot_seed = int(net.t_game * 1000.0)
+		# vent du lobby ; ciel et heure tirés, les mêmes pour tous
+		main.race_sky = main.RaceSky.draw(int(c.level), -1, main.race.spot_seed)
 		main.start_race()
 	else:
 		main.start_free(int(c.level))
