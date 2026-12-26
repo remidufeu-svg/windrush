@@ -13,6 +13,7 @@ const GearStage := preload("res://scripts/ui/gear_stage.gd")
 const GearThumbs := preload("res://scripts/ui/gear_thumbs.gd")
 const Widgets := preload("res://scripts/ui/gear_widgets.gd")
 const ForecastStrip := preload("res://scripts/ui/forecast_strip.gd")
+const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const ShopData := preload("res://scripts/core/shop.gd")
@@ -70,6 +71,8 @@ const SPOTS := {
 const LEFT_X := 72.0
 const LEFT_W := 456.0
 const RIGHT_X := 64.0
+const FOOT_Y := 52.0          # bouton NAVIGUER : écart au bas de l'écran, puis hauteur
+const FOOT_H := 82.0
 const ADVICE_FINS := 500      # prix du réglage conseillé : dix chutes, ou plus de trois figures simples
 const RIGHT_W := 456.0
 
@@ -98,7 +101,7 @@ var _hints := {}                 # id -> Label
 var _spots: Array = []           # [Widgets.Spot, pièce]
 var _fine_groups: Array = []     # [bouton, conteneur]
 var _shop_btns: Array = []
-var _go: Button
+var _go: HomeScreenScript._PlayButton
 var _gauge: Widgets.PowerGauge
 var _nums := {}
 var _bars := {}
@@ -170,7 +173,8 @@ func set_context(title: String, p_sail_lock: float, p_board_lock: String) -> voi
 
 func set_go_label(t: String) -> void:
 	go_label = t
-	_go.text = t.to_upper()
+	_go.label = t
+	_go.queue_redraw()
 
 
 func set_shop_visible(on: bool) -> void:
@@ -471,7 +475,10 @@ func _build_right() -> void:
 	rc.anchor_right = 1.0
 	rc.offset_left = -_p(RIGHT_X + RIGHT_W)
 	rc.offset_right = -_p(RIGHT_X)
-	rc.offset_top = _p(136)
+	# du haut des onglets jusqu'au bouton NAVIGUER : la fiche prend la hauteur qui reste
+	rc.anchor_bottom = 1.0
+	rc.offset_top = _p(158)
+	rc.offset_bottom = -_p(FOOT_Y + FOOT_H + 12)
 	rc.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(rc)
 	if sport != "wingfoil":
@@ -482,8 +489,17 @@ func _build_right() -> void:
 	rc.add_child(_fc)
 
 
+## Espace souple : répartit la hauteur libre entre les blocs de la fiche.
+func _stretch() -> Control:
+	var c := Control.new()
+	c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+
 func _build_perf() -> Control:
 	var card := PanelContainer.new()
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var sb := preload("res://scripts/ui/dark_card.gd").new()
 	sb.set_content_margin_all(_p(20))
 	card.add_theme_stylebox_override("panel", sb)
@@ -491,8 +507,9 @@ func _build_perf() -> Control:
 	card.add_child(v)
 	_gauge = Widgets.PowerGauge.new()
 	_gauge.sc = _s
-	_gauge.custom_minimum_size = Vector2(0, _p(116))
+	_gauge.custom_minimum_size = Vector2(0, _p(102))
 	v.add_child(_gauge)
+	v.add_child(_stretch())
 	_advice = Button.new()
 	_advice.theme_type_variation = "BigButton"
 	_advice.pressed.connect(_apply_advice)
@@ -500,15 +517,17 @@ func _build_perf() -> Control:
 	_advice_miss = _label("", "", 17)
 	_advice_miss.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(_advice_miss)
+	v.add_child(_stretch())
 	var nums := HBoxContainer.new()
 	nums.add_theme_constant_override("separation", roundi(_p(12)))
 	v.add_child(nums)
+	v.add_child(_stretch())
 	for d in [["top_speed_kts", "Vitesse max"], ["plane_min_kts", "Plane dès"]]:
 		var n := Widgets.BigNumber.new()
 		n.sc = _s
 		n.title = str(d[1])
 		n.lower_better = d[0] == "plane_min_kts"
-		n.custom_minimum_size = Vector2(0, _p(84))
+		n.custom_minimum_size = Vector2(0, _p(80))
 		n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nums.add_child(n)
 		_nums[d[0]] = n
@@ -523,18 +542,18 @@ func _build_perf() -> Control:
 
 
 func _build_foot() -> void:
-	_go = Button.new()
-	_go.text = go_label
-	_go.theme_type_variation = "AccentButton"
+	_go = HomeScreenScript._PlayButton.new()   # texte à gauche, flèche à droite, comme SOLO sur l'accueil
+	_go.sc = _s
+	_go.fs_k = 0.46
+	_go.label = go_label
 	_go.anchor_left = 1.0
 	_go.anchor_right = 1.0
 	_go.anchor_top = 1.0
 	_go.anchor_bottom = 1.0
 	_go.offset_left = -_p(RIGHT_X + RIGHT_W)
 	_go.offset_right = -_p(RIGHT_X)
-	_go.offset_top = -_p(52 + 82)
-	_go.offset_bottom = -_p(52)
-	_go.add_theme_font_size_override("font_size", UITheme.px(34, _s))
+	_go.offset_top = -_p(FOOT_Y + FOOT_H)
+	_go.offset_bottom = -_p(FOOT_Y)
 	_go.pressed.connect(func() -> void: done.emit())
 	add_child(_go)
 

@@ -20,8 +20,8 @@ func _draw() -> void:
 	var c0 := Color(0.02, 0.03, 0.05, 0.55)
 	var c1 := Color(0.02, 0.03, 0.05, 0.25)
 	draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(w, 0), size, Vector2(0, size.y)]), PackedColorArray([c0, c1, c1, c0]))
-	var pad := 12.0 * s
-	var ly := pad + 24.0 * s
+	var pad := 20.0 * s              # aligné sur la fiche du dessus
+	var ly := 38.0 * s
 	if _logo == null and ResourceLoader.exists(FC.LOGO_PATH):
 		_logo = load(FC.LOGO_PATH)
 	if _logo != null:
@@ -35,9 +35,9 @@ func _draw() -> void:
 		UITheme.text(self, UITheme.font(), Vector2(pad, ly + 40.0 * s), "Prévisions indisponibles.", _fs(15), dim)
 		return
 	var top := ly + 14.0 * s
-	var label_w := 110.0 * s
+	var label_w := 102.0 * s
 	var head_h := 30.0 * s
-	var row_h := (size.y - top - head_h - pad) / float(FC.ROWS.size())
+	var row_h := (size.y - top - head_h - 14.0 * s) / float(FC.ROWS.size())
 	var x0 := pad + label_w
 	var cw := (w - pad * 2.0 - label_w) / float(rows.size())
 	var gap := maxf(1.0, 1.5 * s)
