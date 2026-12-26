@@ -30,6 +30,8 @@ var _rng := RandomNumberGenerator.new()
 var _base_jit := 0.0            # décalage de la base des cumulus (km) propre à la session
 var _high := Vector3.ZERO       # opacités courantes (cirrus, altocumulus, voile)
 var _high_t := Vector3.ZERO     # cibles tirées au sort
+var _wisp := 0.6                # filaments très hauts (10 km) : toujours un peu, par beau temps
+var _wisp_t := 0.6
 var _high_next := 0.0
 const HIGH_TEX := {"high_cirrus": "res://assets/textures/sky/cirrus_a.png",
 	"high_alto": "res://assets/textures/sky/altocumulus_a.png",
@@ -76,6 +78,7 @@ func _ready() -> void:
 		_rng.randf_range(0.85, 1.2), _rng.randf_range(0.0, TAU)))
 	_roll_high()
 	_high = _high_t
+	_wisp = _wisp_t
 	_apply_layer(true)
 
 ## Tire les opacités des nappes hautes : certains ciels n'en ont aucune, d'autres des cirrus,
@@ -83,6 +86,7 @@ func _ready() -> void:
 func _roll_high() -> void:
 	var r := _rng.randf()
 	_high_t = Vector3.ZERO
+	_wisp_t = _rng.randf_range(0.55, 1.0)
 	if r < 0.3:
 		pass                                   # ciel haut dégagé
 	elif r < 0.6:
@@ -130,6 +134,7 @@ func _process(dt: float) -> void:
 	if _high_next <= 0.0:
 		_roll_high()
 	_high = _high.lerp(_high_t, 1.0 - exp(-dt / 60.0))
+	_wisp = lerpf(_wisp, _wisp_t, 1.0 - exp(-dt / 60.0))
 	var w: Vector3 = sky._last_w
 	var dk := clampf(w.y, 0.0, 1.0)
 	var cv := clampf(w.x, 0.0, 1.0)
@@ -140,7 +145,12 @@ func _process(dt: float) -> void:
 		clampf(_high.z * few + smoothstep(0.55, 0.95, cv) * 0.6, 0.0, 0.9) * (1.0 - 0.4 * smoothstep(0.5, 0.9, dk)))
 	if sky.couche_on and not sky.menu_mood:
 		hk = sky.couche_haut
-	sm.set_shader_parameter("high_k", Vector4(hk.x, hk.y, hk.z, 0.0))
+	# filaments très hauts : même avec peu de cumulus le haut du ciel n'est pas vide ; rien par
+	# ciel couvert ou bas, ni à 0 % de nuages. Couche choisie : seulement avec les cirrus
+	var wisp := _wisp * (1.0 - smoothstep(0.12, 0.4, dk)) * (1.0 - smoothstep(0.55, 0.85, cv)) * smoothstep(-0.5, 0.0, w.x)
+	if sky.couche_on and not sky.menu_mood:
+		wisp = _wisp * sky.couche_haut.x
+	sm.set_shader_parameter("high_k", Vector4(hk.x, hk.y, hk.z, wisp))
 	# couverture, vent, dérive : recopiés du ciel (posés par SkyEnv.apply_weather / apply_settings)
 	for k in ["cover", "cloud_type", "wind_dir", "cloud_speed"]:
 		_mat.set_shader_parameter(k, sm.get_shader_parameter(k))

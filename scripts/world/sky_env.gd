@@ -18,6 +18,7 @@ var sky_mat: ShaderMaterial
 const SH_SKY := preload("res://shaders/sky.gdshader")
 const SH_SKY_HQ := preload("res://shaders/sky_hq.gdshader")
 const CloudShadow := preload("res://scripts/world/cloud_shadow.gd")
+const Contrails := preload("res://scripts/world/contrails.gd")
 ## Réglages de couleur et de lumière PAR MAP (scripts/world/map_look.gd) : neutres par défaut
 const MapLook := preload("res://scripts/world/map_look.gd")
 var _look: Dictionary = MapLook.DEFAULT
@@ -141,6 +142,7 @@ func build() -> void:
 	add_child(world_env)
 	# ombres des nuages sur la mer et la terre + hauteur de la couche selon la météo
 	add_child(CloudShadow.new(self))
+	add_child(Contrails.new(self))
 	apply_settings()
 	set_moment(int(Settings.get("moment")) if Settings.get("moment") != null else 0)
 
