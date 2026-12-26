@@ -178,7 +178,7 @@ func _build_rack() -> void:
 	ShopData.fix_selection()   # un modèle non possédé repasse sur un modèle possédé
 	var lc := VBoxContainer.new()
 	lc.set_anchors_preset(Control.PRESET_FULL_RECT)
-	lc.offset_left = _p(64)
+	lc.offset_left = _p(BackArrow.MARGIN)
 	lc.offset_right = -_p(64)
 	lc.offset_top = _p(BackArrow.CONTENT_Y - 14.0)
 	lc.offset_bottom = -_p(40)

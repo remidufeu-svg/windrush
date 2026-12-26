@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode skip_vertex_transform, unshaded, blend_mix, cull_disabled, shadows_disabled, depth_draw_never;
 
-// Filets de vent : longs rubans souples qui ondulent et filent avec le vent.
+// Filets de vent : longs traits tendus, à peine courbés, qui filent avec le vent.
 // Adapté de « Dynamic Wind Trail With Loops » de dip (licence CC0, domaine public) :
 // https://godotshaders.com/shader/dynamic-wind-trail-with-loops/
 // Gardé : l'onde (wave) et la torsion (twist) le long du ruban, le fondu d'entrée et de sortie.
@@ -9,13 +9,13 @@ render_mode skip_vertex_transform, unshaded, blend_mix, cull_disabled, shadows_d
 // plus fin qu'un pixel, un seul lot de particules, trait qui se dessine d'un bout à l'autre.
 // UV.x = travers, UV.y = le long (0 = queue, 1 = tête).
 
-uniform vec4 color : source_color = vec4(0.93, 0.96, 0.98, 0.3);
+uniform vec4 color : source_color = vec4(0.74, 0.80, 0.85, 0.17);
 uniform float trail_len = 6.0;            // m
 uniform float width = 0.022;              // m
-uniform float wave_amplitude = 0.24;
-uniform float wave_frequency = 5.0;
-uniform float twist_amplitude = 0.16;
-uniform float twist_frequency = 7.3;
+uniform float wave_amplitude = 0.045;    // m : trait tendu, à peine courbé (0,24 : trop arrondi, remi 26 déc.)
+uniform float wave_frequency = 2.6;
+uniform float twist_amplitude = 0.03;
+uniform float twist_frequency = 3.4;
 uniform float time_scale = 2.4;
 
 const float PX_MIN = 3.2;
@@ -55,7 +55,7 @@ void vertex() {
 	v_a = bell * draw * pow(w0 / w, 0.6) * (0.5 + 0.5 * fract(s * 3.1));
 	// vu dans son axe, un filet se tasse en petite boucle : on l'efface
 	v_a *= smoothstep(0.25, 0.6, length(cross(ax, normalize(CAMERA_POSITION_WORLD - o))));
-	v_a *= smoothstep(4.0, 15.0, dist) * (1.0 - smoothstep(38.0, 60.0, dist));
+	v_a *= smoothstep(2.5, 6.0, dist) * (1.0 - smoothstep(38.0, 60.0, dist));
 }
 
 void fragment() {
