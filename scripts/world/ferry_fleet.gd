@@ -120,14 +120,14 @@ func _make(i: int) -> Ferry:
 func _make_spray(f: Ferry) -> void:
 	for s: float in [-1.0, 1.0]:
 		# [nombre, durée, genre, taille, vitesse mini, maxi, montée]
-		for d: Array in [[150, 1.1, Spray.K_SHEET, 0.6, 3.0, 7.0, 0.95], [110, 1.2, Spray.K_DROP, 0.13, 4.0, 8.5, 1.2], [64, 2.0, Spray.K_MIST, 2.6, 2.0, 4.5, 0.75]]:
+		for d: Array in [[130, 0.8, Spray.K_SHEET, 0.5, 2.5, 5.0, 0.55], [100, 0.9, Spray.K_DROP, 0.07, 3.0, 6.0, 0.8], [36, 1.4, Spray.K_MIST, 1.5, 1.5, 3.0, 0.4]]:
 			var e := _emitter(d, s, false)
-			e.position = Vector3(s * 1.5, 0.9, -BOW + 2.2)
+			e.position = Vector3(s * 1.9, 0.5, -BOW + 2.2)
 			f.root.add_child(e)
 			f.jets.append(e)
-		for d: Array in [[170, 1.6, Spray.K_SHEET, 0.8, 5.0, 11.0, 1.3], [150, 1.7, Spray.K_DROP, 0.16, 6.0, 12.5, 1.5], [60, 2.6, Spray.K_MIST, 3.8, 3.0, 7.5, 1.0]]:
+		for d: Array in [[130, 1.2, Spray.K_SHEET, 0.65, 4.0, 7.5, 0.8], [130, 1.3, Spray.K_DROP, 0.09, 4.5, 9.0, 1.0], [40, 1.9, Spray.K_MIST, 2.2, 2.5, 5.0, 0.6]]:
 			var e := _emitter(d, s, true)
-			e.position = Vector3(s * 1.2, 1.0, -BOW + 1.2)
+			e.position = Vector3(s * 1.7, 0.6, -BOW + 1.2)
 			f.root.add_child(e)
 			f.bursts.append(e)
 
@@ -139,8 +139,6 @@ func _emitter(d: Array, s: float, once: bool) -> GPUParticles3D:
 	pm.emission_box_extents = Vector3(0.5, 0.35, 2.4)
 	pm.direction = Vector3(s, d[6], -0.25)
 	pm.spread = 24.0
-	if d[2] == Spray.K_MIST:
-		pm.color_ramp = Spray._ramp(1.0)   # brume d'un gros bateau : visible de loin
 	pm.initial_velocity_min = d[4]
 	pm.initial_velocity_max = d[5]
 	return e

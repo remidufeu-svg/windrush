@@ -89,6 +89,7 @@ const SOUNDS := {
 	"music_wave": ["Musique Vague et Freestyle", "musique", "Musique", "2d", -8.0],
 	"music_storm": ["Musique Storm Challenge", "musique", "Musique", "2d", -7.0],
 	"music_tide": ["Musique Tide Bull", "musique", "Musique", "2d", -8.0],
+	"music_radio": ["Radio en navigation", "musique", "Musique", "2d", -8.0],
 }
 
 ## Son joué par les lecteurs partagés mais absent du panneau : bus normal, sans réglage.

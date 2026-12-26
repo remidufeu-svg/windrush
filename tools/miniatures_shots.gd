@@ -94,7 +94,6 @@ func _setup_settings() -> void:
 		Settings.q[k] = false
 	Settings.q["photo_fx"] = true
 	Settings.q["vignette"] = true
-	Settings.q["msaa"] = 2
 	Settings.q["ai_n"] = 9
 	Settings.q["ai_free"] = true
 	Settings.sound_on = false

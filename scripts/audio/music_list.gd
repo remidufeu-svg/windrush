@@ -34,6 +34,21 @@ const TRACKS := {
 	],
 }
 
+## Artiste et titre affichés par la radio (scripts/audio/radio.gd).
+const TITLES := {
+	"long_line.ogg": "sero - Long Line",
+	"feel_better.ogg": "kawauso feat. Whales - feel better",
+	"alright.ogg": "kawauso - alright",
+	"race_music.ogg": "Ben Fox - Midnight Espresso",
+	"wave_music.ogg": "Ziskoe - Shake It",
+	"get_down.ogg": "Ziskoe - Get Down",
+	"late_night_pie.ogg": "Ziskoe - Late Night Pie",
+	"storm_music.ogg": "OLLiGAN - High End Narcissism",
+	"obsessed.ogg": "OLLiGAN - Obsessed",
+	"dont_call_me.ogg": "Flint - Don't Call Me",
+	"tide_music.ogg": "kawauso - control",
+}
+
 static var _last := {}      # mode -> fichier joué en dernier
 static var _cache := {}     # "fichier|boucle" -> AudioStream
 
@@ -49,7 +64,7 @@ static func next(mode: String, loop: bool) -> Dictionary:
 	if ok.is_empty():
 		return {}
 	var tr: Dictionary = ok[randi() % ok.size()]
-	var st := _stream(tr["file"], loop)
+	var st := stream(tr["file"], loop)
 	if st == null:
 		return {}
 	_last[mode] = tr["file"]
@@ -57,8 +72,12 @@ static func next(mode: String, loop: bool) -> Dictionary:
 		"db": float(tr.get("db", 0.0)), "file": tr["file"]}
 
 
+static func title(file: String) -> String:
+	return TITLES.get(file, "")
+
+
 ## Une copie par usage : le même fichier boucle dans un mode et s'enchaîne dans les menus.
-static func _stream(file: String, loop: bool) -> AudioStream:
+static func stream(file: String, loop: bool) -> AudioStream:
 	var key := "%s|%s" % [file, loop]
 	if not _cache.has(key):
 		var st := load(DIR + file) as AudioStreamOggVorbis
@@ -76,4 +95,5 @@ static func warm() -> void:
 	for mode in TRACKS:
 		for tr in TRACKS[mode]:
 			if ResourceLoader.exists(DIR + tr["file"]):
-				_stream(tr["file"], mode != "menu")
+				stream(tr["file"], mode != "menu")
+				stream(tr["file"], false)   # radio
