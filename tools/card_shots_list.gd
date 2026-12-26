@@ -3,7 +3,7 @@ extends RefCounted
 ## Règles communes : beau temps, soleil à la même hauteur, un acteur net, le fond flou, jamais le même cadre,
 ## et une zone calme en bas à gauche pour le texte de la carte.
 
-const NOMS := ["race", "free", "waves", "tidebull", "race_foil", "free_foil", "waves_foil", "race_wing", "free_wing",
+const NOMS := ["race", "free_ride", "waves", "tidebull", "race_foil", "free_foil", "waves_foil", "race_wing", "free_wing",
 	"waves_wing", "sport_windsurf", "sport_windfoil", "sport_wingfoil", "downwind", "fig8", "speed", "storm", "lobby", "split", "port_gwen"]
 
 const MODE := Vector2i(1440, 1200)       # cartes RACE, FREE, WAVES, TIDE BULL, multijoueur
@@ -16,6 +16,9 @@ const S := Vector2(-0.5, 0.866)
 const PHARE_ROUGE := Vector2(1713.6, -598.4)
 const PHARE_CARRE := Vector2(-1700.0, -544.0)
 const PHARE_DAMIER := Vector2(108.8, -680.0)
+
+func noms() -> Array:
+	return NOMS
 
 func _wind() -> Vector2:
 	return -Settings.wind_to_dir()
@@ -92,7 +95,7 @@ func race(b) -> void:
 	rc.stop()
 
 ## Seul vers le phare, vu de dos, le sillage qui file.
-func free(b) -> void:
+func free_ride(b) -> void:
 	b.size = MODE
 	b.scene("windsurf", 17.0, 0.5, 0.15, 15.0, -1.0, {"sol": Vector2(0.95, -0.2)})
 	var a = b.actor(-1, b.devant(PHARE_CARRE, N, 200.0, 210.0), N, 12.0)
