@@ -80,6 +80,9 @@ signal passed(kind: String, pts: int)
 var items: Array = []
 var passes := 0                     # anneaux franchis depuis le debut
 var _frame := 0
+var _clk := 0.0          # temps ecoule, pour les pieces recalees une image sur N
+var _reach := Rect2()    # rectangle a 41 m autour de toutes les pieces
+var _away := false       # joueur hors de _reach a l'image d'avant
 var _prev := Vector3(1e9, 0, 0)
 var _jump := {}
 var _hit_cd := 0.0
@@ -157,7 +160,7 @@ func _make() -> void:
 		var d := dir_of(it[3])
 		var o: Dictionary = it[4]
 		var b := {"kind": it[0], "c": origin + Vector2(it[1], it[2]), "d": d, "r": Vector2(-d.y, d.x), "o": o,
-			"h": 0.0, "su": 0.0, "sv": 0.0, "init": false, "cd": 0.0, "acc": 0.0, "side": 0.0}
+			"h": 0.0, "su": 0.0, "sv": 0.0, "init": false, "cd": 0.0, "acc": 0.0, "next": 0, "side": 0.0}
 		var n: Node3D
 		match str(it[0]):
 			"anneau":
@@ -189,6 +192,8 @@ func _make() -> void:
 		n.position = Vector3(b.c.x, 0.0, b.c.y)
 		n.rotation.y = -deg_to_rad(it[3])
 		items.append(b)
+		var here := Rect2(b.c, Vector2.ZERO).grow(41.0)
+		_reach = here if items.size() == 1 else _reach.merge(here)
 
 func _enter_tree() -> void:
 	current = self
@@ -201,25 +206,23 @@ func _exit_tree() -> void:
 # --- Mise a jour -----------------------------------------------------------------------------
 
 ## Meme signature que TideBuoy.update.
-func update(delta: float, main: Node, waves, t: float, cam_p: Vector3) -> void:
+func update(delta: float, main: Node, waves, t: float, cam_p: Vector3, cam_f := Vector2.ZERO) -> void:
 	if not is_visible_in_tree():
 		Deck.deck = null
 		return
 	_frame += 1
+	_clk += delta
 	Deck.mute = true
 	for i in items.size():
 		var b: Dictionary = items[i]
-		b.cd = maxf(0.0, float(b.cd) - delta)
-		if b.kind == "portique":
+		if b.cd > 0.0:
+			b.cd = maxf(0.0, float(b.cd) - delta)
+		if _frame < int(b.next) or b.kind == "portique":
 			continue
-		b.acc = float(b.acc) + delta
-		var c: Vector2 = b.c
-		var d2 := Vector2(c.x - cam_p.x, c.y - cam_p.z).length_squared()
-		var every := 1 if d2 < 2500.0 else (2 if d2 < 14400.0 else (4 if d2 < 160000.0 else 12))
-		if b.init and (_frame + i) % every != 0:
-			continue
-		_float(b, waves, t, minf(float(b.acc), 0.25))
-		b.acc = 0.0
+		var every := Props.lod_every(b.c, cam_p, cam_f, 14400.0, 160000.0)
+		b.next = _frame + every - (_frame + i) % every
+		_float(b, waves, t, minf(_clk - float(b.acc), 0.25))
+		b.acc = _clk
 	Deck.mute = false
 	_hit_cd = maxf(0.0, _hit_cd - delta)
 	var pl = main.get("player")
@@ -284,7 +287,9 @@ func _player(pl, dt: float) -> void:
 	if jumped:
 		_jump = {}
 		_was_state = -1
-	for i in items.size():
+	# perfs : loin de tout le parcours, rien à tester (une dernière boucle éteint les rampes)
+	var away := not _reach.has_point(p)
+	for i in (0 if away and _away else items.size()):
 		var b: Dictionary = items[i]
 		if p.distance_squared_to(b.c) > 1600.0:
 			if b.kind == "rampe":
@@ -298,6 +303,7 @@ func _player(pl, dt: float) -> void:
 					_ring(b, pl, q, _prev.y, p, pos.y, st)
 			"mur", "conteneur":
 				_block(b, pl, q, p, st, jumped)
+	_away = away
 	_track_jump(pl, p, st)
 	_prev = pl.pos
 	_was_state = st
