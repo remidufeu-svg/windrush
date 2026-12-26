@@ -367,11 +367,11 @@ const float BW_OFF_R[2] = {1.5, 5.0};
 const float BW_OFF_V[2] = {2.1, 2.6};
 const float BW_SG_0[2] = {1.9, 0.9};
 const float BW_SG_A[2] = {0.13, 0.24};
-const float BW_H[2] = {2.3, 1.35};
+const float BW_H[2] = {1.5, 0.9};
 const float BW_RISE[2] = {1.1, 0.35};
 const float BW_DECAY[2] = {11.0, 3.4};
 const float BW_LIFE[2] = {23.0, 7.0};
-const float BW_BOW_H[2] = {1.9, 0.5};
+const float BW_BOW_H[2] = {1.25, 0.35};
 const float BW_BOW_S[2] = {1.0, 0.3};
 const float BW_STERN[2] = {4.0, 0.25};    // s entre l'étrave et l'hélice
 const float BW_CHURN[2] = {4.2, 1.0};     // m : largeur du remous des hélices
@@ -457,7 +457,7 @@ vec4 boat_wake(vec2 p, float cell) {
 			float veil = (1.0 - smoothstep(off * 0.75, off + sg0 * 0.5, dist)) * (0.75 * exp(-ta * 3.0) + 0.32);
 			foam = max(foam, max(max(arm, arm2), max(churn, veil)) * up);
 		}
-		res.w = max(res.w, foam);
+		res.w = max(res.w, foam * 0.72);
 	}
 	return res;
 }
