@@ -1,11 +1,13 @@
 extends RefCounted
-## Base sous-marine abandonnée (remi, 25 déc.) : grand bloc de béton posé sur le fond, quatre alvéoles
+## Base sous-marine abandonnée (remi, 25 déc.) : grand bloc de béton pris dans la falaise, quatre alvéoles
 ## ouvertes aux deux bouts. On entre à fond dans le noir et on ressort de l'autre côté. Aucun insigne.
 ## Maillage : assets/bretagne/base_sous_marine/base.glb (tools/base_sous_marine/bake_base.py), alvéoles selon Z.
-## Seuls POS et CAP sont à changer si la carte bouge ; il faut 4 m d'eau au moins et 80 m d'eau libre aux deux bouts.
+## Encastrée dans la bande de terre entre la mer intérieure et la mer extérieure (remi, 26 déc.) : la brèche, les
+## falaises et le toit d'herbe sont dans la carte, faits par tools/falaises_volume. Changer POS ou CAP oblige à
+## relancer cet outil depuis la carte d'avant.
 
-const POS := Vector2(675.75, 724.75)      # x, z monde
-const CAP := 8.0                        # deg, 0 = alvéoles nord-sud
+const POS := Vector2(-1122.0, 512.0)  # x, z monde
+const CAP := 0.0                    # deg, 0 = alvéoles nord-sud
 const NOM := "la base sous-marine"
 const MSG := "Dans la base sous-marine !"
 const GLB := "res://assets/bretagne/base_sous_marine/base.glb"
