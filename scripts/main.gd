@@ -2298,10 +2298,9 @@ func _apply_quality() -> void:
 	post_mat.set_shader_parameter("lift_k", float(lk.lift))
 	var vp := get_viewport()
 	var rs: float = Settings.get_q("render_scale")
-	# échelle déjà trouvée par la résolution dynamique : un réglage touché ne fait plus repartir à 100 %
-	var rs0 := PerfLog.start_scale(rs)
-	vp.scaling_3d_scale = rs0
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs0 < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	var rs_now := PerfLog.start_scale(rs)      # l'échelle dynamique déjà trouvée est gardée
+	vp.scaling_3d_scale = rs_now
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs_now < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.fsr_sharpness = FSR_SHARPNESS
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if Settings.get_q("fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.use_taa = Settings.get_q("taa")

@@ -1366,7 +1366,7 @@ static func _build_hardware(st: SurfaceTool, accent: Color) -> void:
 		_strap(st, fpos, Vector3(0.62 * sgn, 0.0, -0.78), accent)
 		var bpos := _mx(strap_back(), sgn)
 		# foil : straps arrière sur les rails, en travers (pied tourné vers le nez)
-		_strap(st, bpos, Vector3(0.35 * sgn, 0.0, -0.94) if _foil else Vector3(-0.22 * sgn, 0.0, 1.0), accent)
+		_strap(st, bpos, _strap_back_span(sgn), accent)
 
 
 
@@ -1412,6 +1412,24 @@ static func _strap(st: SurfaceTool, center: Vector3, span: Vector3, accent: Colo
 		var k := fposmod((u + absf(sin(a)) * 0.012) * 90.0, 1.0)
 		return Color(0.92, 0.92, 0.94) if k < 0.35 else acc)
 	st.set_smooth_group(-1)
+
+
+static func _strap_back_span(sgn: float) -> Vector3:
+	return Vector3(0.35 * sgn, 0.0, -0.94) if _foil else Vector3(-0.22 * sgn, 0.0, 1.0)
+
+
+## Où attraper le footstrap arrière du bord `sgn`, repère de la planche : origine sur le dessus de la
+## sangle à `u` (m) de son milieu vers l'arrière, x le long de la sangle, y vers l'extérieur.
+static func strap_back_grab(sgn: float, u: float) -> Transform3D:
+	var c := _mx(strap_back(), sgn)
+	var span := _strap_back_span(sgn)
+	span *= signf(span.z)
+	var n := deck_normal(c.x, c.z)
+	var x := (span - n * span.dot(n)).normalized()
+	var o := Vector3(c.x, deck_y(c.x, c.z) + PAD_H - 0.002, c.z)
+	var t := (x * 0.01 + n * (_strap_h(u + 0.005) - _strap_h(u - 0.005))).normalized()
+	var y := t.cross(x.cross(n)) * -1.0
+	return Transform3D(Basis(t, y, t.cross(y)), o + x * u + n * _strap_h(u) + y * 0.016)
 
 
 ## Hauteur de l'arche du strap (repère local, x le long de la sangle).

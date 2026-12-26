@@ -176,6 +176,12 @@ var _lb_built: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _ln_dt := 0.0
 # tire-veille : tendu entre la tête du wishbone et le pied de mât
 var _uphaul: Uphaul
+var _uh_key := []
+var _tb_key := Vector4.ZERO
+var _tb_pts := PackedVector3Array()    # 41 points par bras (tube_near)
+var _tb_a := PackedVector3Array()      # 24 segments par bras (tube_tangent_at)
+var _tb_ab := PackedVector3Array()
+var uh_near := true      # adversaires : faux au loin (ai_crowd.gd), le tire-veille n'est plus animé
 var _uh_pos := Vector3.ZERO
 var _uh_speed := 0.0
 ## perfs : valeurs par colonne de la grille de la voile (bordure, têtière, profil), une fois par image
@@ -505,14 +511,13 @@ func tube_near(p: Vector3, half := 0.22, n := 19) -> PackedVector3Array:
 	var se := boom_end_s()
 	var inv := _turn.global_transform.affine_inverse() if is_inside_tree() else Transform3D()
 	var pl := inv * p
-	for sg in [-1.0, 1.0]:
-		for k in 41:
-			var s := se * float(k) / 40.0
-			var d := pl.distance_squared_to(boom_point(s, sg))
-			if d < best:
-				best = d
-				bs = s
-				bsg = sg
+	_tube_tables()
+	for k in 82:
+		var d := pl.distance_squared_to(_tb_pts[k])
+		if d < best:
+			best = d
+			bs = se * float(k % 41) / 40.0
+			bsg = -1.0 if k < 41 else 1.0
 	# affinage autour du meilleur échantillon
 	var st := se / 40.0
 	for _r in 4:
@@ -525,14 +530,38 @@ func tube_near(p: Vector3, half := 0.22, n := 19) -> PackedVector3Array:
 				bs = s2
 	var out := PackedVector3Array()
 	var dsm := half / maxf(_boom_len, 0.5)
+	var gt := _turn.global_transform if is_inside_tree() else transform * _turn.transform
 	for k in n:
 		var s3 := bs + dsm * (2.0 * float(k) / (n - 1) - 1.0)
 		var q := boom_point(clampf(s3, 0.0, se), bsg)
 		if s3 < 0.0:
 			# avant la tête : prolonge sur l'autre bras (la tête est continue)
 			q = boom_point(clampf(-s3, 0.0, se), -bsg)
-		out.append(_to_global_turn(q))
+		out.append(gt * q)
 	return out
+
+
+## perfs (26 déc.) : points du tube relus dans une table (repère tournant), refaite quand la voile ou le
+## wishbone changent. tube_near et tube_tangent_at recalculaient 560 points par planchiste et par image.
+func _tube_tables() -> void:
+	var se := boom_end_s()
+	var key := Vector4(BOOM_H, _boom_len, se, mast_z(BOOM_H))
+	if key == _tb_key and _tb_pts.size() == 82:
+		return
+	_tb_key = key
+	_tb_pts.resize(82)
+	_tb_a.resize(48)
+	_tb_ab.resize(48)
+	for i in 2:
+		var sg := -1.0 if i == 0 else 1.0
+		for k in 41:
+			_tb_pts[i * 41 + k] = boom_point(se * float(k) / 40.0, sg)
+		var prev := boom_point(0.0, sg)
+		for k in range(1, 25):
+			var q := boom_point(se * float(k) / 24.0, sg)
+			_tb_a[i * 24 + k - 1] = prev
+			_tb_ab[i * 24 + k - 1] = q - prev
+			prev = q
 
 
 ## Tangente globale du tube tenu au point p (bras du wishbone le plus proche, ou mât) : les
@@ -541,18 +570,19 @@ func tube_near(p: Vector3, half := 0.22, n := 19) -> PackedVector3Array:
 func tube_tangent_at(p: Vector3) -> Vector3:
 	var best := INF
 	var tg := Vector3.ZERO
-	var se := boom_end_s()
-	for sg in [-1.0, 1.0]:
-		var prev := _to_global_turn(boom_point(0.0, sg))
-		for k in range(1, 25):
-			var q := _to_global_turn(boom_point(se * float(k) / 24.0, sg))
-			var ab := q - prev
-			var t := clampf((p - prev).dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
-			var d := (p - prev - ab * t).length()
-			if d < best:
-				best = d
-				tg = ab
-			prev = q
+	_tube_tables()
+	var gt := _turn.global_transform if is_inside_tree() else transform * _turn.transform
+	var pl := gt.affine_inverse() * p
+	for k in 48:
+		var ab := _tb_ab[k]
+		var ap := pl - _tb_a[k]
+		var t := clampf(ap.dot(ab) / maxf(ab.length_squared(), 1e-9), 0.0, 1.0)
+		var d := (ap - ab * t).length_squared()
+		if d < best:
+			best = d
+			tg = ab
+	best = sqrt(best)
+	tg = gt.basis * tg
 	var m0 := to_global(Vector3(0.0, BOOM_H - 0.7, mast_z(BOOM_H - 0.7)))
 	var m1 := to_global(Vector3(0.0, BOOM_H + 0.5, mast_z(BOOM_H + 0.5)))
 	var mm := m1 - m0
@@ -1298,7 +1328,12 @@ func _step_uphaul(down: Vector3) -> void:
 	_uh_pos = gp
 	_uphaul.speed = _uh_speed
 	_uphaul.down = down
-	if dt > 0.0:
+	var mk := [_head_y, _k, _mast_base_y, _mast_top_y, _race, _rafale, _foil, _wave, area_m2, model]
+	if mk != _uh_key:
+		_uh_key = mk
+		_uphaul.mast_changed()
+	# perfs (26 déc.) : au loin le brin d'un adversaire reste posé le long du mât (il bouge de quelques mm)
+	if dt > 0.0 and (follow_player or uh_near):
 		_uphaul.step(dt)
 
 

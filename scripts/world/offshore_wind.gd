@@ -75,14 +75,12 @@ static func _mesh(key: String) -> Mesh:
 
 static func _tex(name: String, srgb: bool) -> Texture2D:
 	var path := DIR + "pbr/%s.jpg" % name
-	var img := Image.new()
-	# image brute : mipmaps générés (pas d'import nécessaire)
-	if img.load(ProjectSettings.globalize_path(path)) == OK:
-		img.generate_mipmaps()
-		return ImageTexture.create_from_image(img)
-	if ResourceLoader.exists(path):
-		return load(path)
-	return null
+	# image brute, ou image importée dans le jeu exporté : mipmaps générés dans les deux cas
+	var img := Terrain.raw_image(path)
+	if img == null:
+		return null
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 static func _mat(mode: int, base: Color, metal: float, rough: float) -> ShaderMaterial:
 	var m := ShaderMaterial.new()

@@ -10,6 +10,9 @@ extends Control
 ## des images et on répète la précédente : la vidéo garde toujours la bonne durée (30 images/s).
 ## Le son est pris en sortie du bus Master (AudioEffectCapture posé seulement pendant la prise),
 ## les trous éventuels du tampon sont comblés par du silence pour rester synchro.
+## Prise verrouillée (réglage par défaut) : 30 images différentes par seconde, garanties, avec le son.
+## Si le PC ne suit pas, le jeu et le son ralentissent ensemble pendant la prise, et la vidéo est à
+## vitesse normale : voir « Son de la prise verrouillée ».
 ## Inactif, il ne coûte rien (ni _process, ni dessin, ni effet audio).
 
 var FPS := 30                # 30 par défaut ; le Ciné Studio peut demander 60
@@ -23,7 +26,7 @@ var quiet := false                # pas de carré rouge ni de « REC » (ils ser
 const MAX_PENDING := 4       # relectures GPU en vol au-delà desquelles on saute
 # Prise verrouillée (Ciné Studio) : une image capturée par image rendue, jamais d'image sautée ni
 # répétée ; le Studio règle le temps du jeu (1/30 s par image) et attend quand can_take() est faux.
-# Pas de son (il serait ralenti avec le jeu). Remis à false à l'arrêt.
+# Le son suit l'allure du jeu et est remis à vitesse normale dans le fichier. Remis à false à l'arrêt.
 var locked := false
 var hold := false                 # prise verrouillée : ne pas capturer cette image (fin de prise)
 var _take_frame := -1
@@ -32,12 +35,17 @@ var _take_ok := true
 var recording := false
 var main: Node
 # Touche B : « prise lisse » 30 FPS fixes. Le jeu ralentit tout seul si le PC ne suit pas (temps simulé
-# ~1/30 s par image rendue), chaque image rendue est filmée, pas de son (il serait ralenti).
+# ~1/30 s par image rendue), chaque image rendue est filmée, avec le son.
 var self_pace := false            # video_rec règle lui-même Engine.time_scale (touche B, pas le Ciné Studio)
 const FRAME_DT := 1.0 / 30.0
+const MAX_STEP := 8.0 / 60.0      # après un blocage, Godot n'avance pas le jeu de plus de 8 pas de physique
 var _lk_last := 0
 var _lk_real := 0.0
 var _saved_max_fps := 0
+var _pace_v := 1.0                # allure de la prise (1 = temps réel)
+var _base_ts := 1.0               # ralenti voulu par le jeu (chute, victoire), gardé pendant la prise
+var _set_ts := 1.0                # dernière valeur écrite dans Engine.time_scale
+var _clk := 0.0                   # temps de vidéo écoulé selon l'allure (s), comparé aux images prises
 # fenêtre de contrôle (hors vidéo) : REC, FPS réels, allure du jeu
 var _mon: Window
 var _mon_dot: ColorRect
@@ -48,6 +56,7 @@ var _title_saved := ""
 
 var _file: FileAccess
 var _path := ""
+var _stem := ""                    # nom de la prise, sans extension
 var _t0 := 0
 var _frames := 0             # images écrites dans le fichier (répétitions comprises)
 var _w := 0
@@ -83,6 +92,10 @@ var _a_total := 0                  # trames confiées à l'écriture (son + sile
 var _a_drop := 0                   # trames à jeter (son en avance sur l'horloge)
 var _a_err := 0.0                  # retard moyen du son sur l'horloge (trames)
 var _a_delay := 0                  # retard donné au son pour coller à l'image (relue ~2 images après)
+var _pcm := PackedByteArray()     # son converti, pas encore écrit (il ne dépasse jamais l'image)
+var _part := 1                     # morceau de la prise (fichier coupé avant 4 Go, limite de l'AVI)
+var _done_frames := 0              # images des morceaux déjà fermés
+var _done_audio := 0
 var _vlen_pos := 0
 var _alen_pos := 0
 var _due := 0                      # images vidéo dues depuis le début (horloge réelle)
@@ -125,6 +138,10 @@ func start() -> bool:
 		_w = out_size.x & ~1
 		_h = out_size.y & ~1
 	_a_rate = int(AudioServer.get_mix_rate())
+	_part = 1
+	_done_frames = 0
+	_done_audio = 0
+	_stem = "windrush_%s" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
 	_path = _open_file()
 	if _path == "":
 		_toast("Impossible de créer la vidéo")
@@ -153,6 +170,8 @@ func start() -> bool:
 	# on retarde le son d'autant
 	_a_delay = int(_a_rate * 2.0 / clampf(Engine.get_frames_per_second(), 30.0, 240.0))
 	_a_err = float(_a_delay)   # premier appel : ce retard est posé en silence
+	_pcm = PackedByteArray()
+	_warp_reset()
 	_quit = false
 	@warning_ignore("integer_division")
 	var nt := clampi(OS.get_processor_count() / 3, 2, 4)
@@ -162,14 +181,18 @@ func start() -> bool:
 		var th := Thread.new()
 		th.start(_worker)
 		_threads.append(th)
-	if not locked:
-		_audio_start()
+	_audio_start()
 	_t0 = Time.get_ticks_usec()
 	recording = true
 	set_process(true)
 	_lk_last = 0
-	_lk_real = 0.0
+	# allure de départ : durée réelle des images juste avant la prise
+	_lk_real = clampf(get_process_delta_time() / maxf(Engine.time_scale, 0.05), FRAME_DT, 0.2)
 	_saved_max_fps = Engine.max_fps
+	_clk = 0.0
+	_pace_v = 1.0
+	_base_ts = Engine.time_scale
+	_set_ts = _base_ts
 	if bool(UITheme.qget("rec_monitor", true)):
 		_mon_open()
 	return true
@@ -178,14 +201,15 @@ func stop() -> void:
 	if not recording:
 		return
 	var was_locked := locked
+	_mon_close()
+	_pull_audio()
 	locked = false
 	hold = false
 	if self_pace:
 		self_pace = false
-		Engine.time_scale = 1.0
+		if is_equal_approx(Engine.time_scale, _set_ts):
+			Engine.time_scale = _base_ts
 		Engine.max_fps = _saved_max_fps
-	_mon_close()
-	_pull_audio()
 	recording = false
 	_audio_stop()
 	if _sv != null:
@@ -209,12 +233,14 @@ func stop() -> void:
 	if not was_locked and _last_off >= 0 and due > _frames:
 		_write_frame(PackedByteArray(), due - _frames)
 	_finish_file()
+	_frames += _done_frames
+	_a_frames += _done_audio
 	var secs := float(_frames) / FPS
 	var lost := 0
 	if _frames > 0:
 		lost = roundi(100.0 * float(_frames - _uniq) / float(_frames))
 	if was_locked:
-		_toast("Vidéo enregistrée (%d s, prise verrouillée, sans son, %d %% d'images répétées) : %s" % [roundi(secs), lost, _path])
+		_toast("Vidéo enregistrée (%d s) : %s" % [roundi(secs), _path])
 	else:
 		_toast("Vidéo enregistrée (%d s, %d %% d'images répétées) : %s" % [roundi(secs), lost, _path])
 	print("VIDEO ", _path, " images=", _frames, " uniques=", _uniq, " ", _w, "x", _h, " son=", _a_frames)
@@ -232,9 +258,17 @@ func _process(delta: float) -> void:
 		if _msg_t <= 0.0:
 			set_process(false)
 		return
+	if locked and _queued == 0:
+		_audio_flush()   # le son de la prise part avec la première image
+		_clk = -FRAME_DT
 	_pull_audio()
 	if self_pace:
 		_pace()
+	elif locked:
+		# Ciné Studio : il règle Engine.time_scale, le son prend la même allure
+		_clk += minf(_real_step() * _pace_v, MAX_STEP)
+		_pace_v = Engine.time_scale
+		AudioServer.playback_speed_scale = _pace_v
 	_mon_tick(delta)
 	if _skip > 0:
 		_skip -= 1
@@ -270,22 +304,35 @@ func _process(delta: float) -> void:
 	_push(tex.get_image(), n)
 
 ## Prise lisse : règle l'allure du jeu pour que chaque image rendue dure ~1/30 s de temps de jeu.
-## PC assez rapide : on plafonne à 30 images/s réelles (allure 1,0, image régulière). PC trop lent :
-## plus de plafond, le jeu ralentit (Engine.time_scale = 1/30 s / durée réelle de l'image), aucune
-## image n'est perdue. File d'encodage pleine : temps quasi figé, l'image n'est pas prise.
+## PC assez rapide : 30 images/s réelles, allure 1,0. PC trop lent : le jeu et le son ralentissent
+## (1/30 s / durée réelle de l'image), aucune image n'est perdue. File d'encodage pleine : temps quasi
+## figé, l'image n'est pas prise. Un ralenti lancé par le jeu (chute, victoire) est conservé.
 func _pace() -> void:
+	var real := _real_step()
+	_clk += minf(real * _pace_v, MAX_STEP)
+	_lk_real = real if _lk_real <= 0.0 else lerpf(_lk_real, real, 0.25)
+	if not is_equal_approx(Engine.time_scale, _set_ts):
+		_base_ts = Engine.time_scale
+	Engine.max_fps = 30
+	if can_take():
+		_pace_v = clampf(FRAME_DT / maxf(_lk_real, 0.001) * sync_gain(), 0.05, 1.1)
+	else:
+		_pace_v = 0.05
+	_set_ts = _base_ts * _pace_v
+	Engine.time_scale = _set_ts
+	AudioServer.playback_speed_scale = _pace_v
+
+## Durée réelle de la dernière image (s).
+func _real_step() -> float:
 	var now := Time.get_ticks_usec()
 	var real := FRAME_DT if _lk_last == 0 else minf(float(now - _lk_last) / 1e6, 0.5)
 	_lk_last = now
-	_lk_real = real if _lk_real <= 0.0 else lerpf(_lk_real, real, 0.25)
-	if not can_take():
-		Engine.time_scale = 0.05
-		return
-	Engine.max_fps = 30 if _lk_real <= FRAME_DT * 1.08 else 0
-	if _lk_real <= FRAME_DT * 1.04:
-		Engine.time_scale = 1.0
-	else:
-		Engine.time_scale = clampf(FRAME_DT / maxf(_lk_real, 0.001), 0.05, 1.0)
+	return real
+
+## Correction légère de l'allure (±10 %) pour que le temps de jeu écoulé colle au nombre d'images
+## prises : sans elle, l'image et le son se décaleraient peu à peu.
+func sync_gain() -> float:
+	return 1.0 + clampf(_queued * FRAME_DT - _clk, -0.1, 0.1)
 
 ## Prise verrouillée : peut-on capturer l'image de ce tour ? La réponse est figée pour l'image
 ## en cours, pour que le Studio et la capture décident pareil.
@@ -359,9 +406,59 @@ func _make_scaler() -> void:
 func _audio_start() -> void:
 	_cap = AudioEffectCapture.new()
 	_cap.buffer_length = 1.0   # tient une grosse saccade sans perte
+	if not locked:
+		AudioServer.add_bus_effect(0, _cap)
+		return
+	_cap.buffer_length = 2.0
+	_pil_cap = AudioEffectCapture.new()
+	_pil_cap.buffer_length = 2.0
+	var bi := AudioServer.get_bus_index(PILOT_BUS)
+	if bi < 0:
+		# gardé ensuite : l'enlever décalerait les numéros des bus créés après lui
+		AudioServer.add_bus()
+		bi = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(bi, PILOT_BUS)
+	AudioServer.set_bus_mute(bi, true)   # inaudible, mais ses effets tournent
+	AudioServer.lock()   # les deux captures démarrent sur la même trame
 	AudioServer.add_bus_effect(0, _cap)
+	AudioServer.add_bus_effect(bi, _pil_cap)
+	AudioServer.unlock()
+	var d := PackedByteArray()
+	d.resize(PILOT_N * 4)
+	for k in PILOT_N:
+		d.encode_s16(k * 4, int(cos(TAU * k / PILOT_N) * 16000.0))
+		d.encode_s16(k * 4 + 2, int(sin(TAU * k / PILOT_N) * 16000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.stereo = true
+	w.mix_rate = _a_rate
+	w.data = d
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = PILOT_N
+	_pil = AudioStreamPlayer.new()
+	_pil.stream = w
+	_pil.bus = PILOT_BUS
+	add_child(_pil)
+	_pil.play()
+
+func _audio_flush() -> void:
+	_pull_locked()
+	_amutex.lock()
+	_audio_q.clear()
+	_amutex.unlock()
 
 func _audio_stop() -> void:
+	AudioServer.playback_speed_scale = 1.0
+	if _pil != null:
+		_pil.queue_free()
+		_pil = null
+	if _pil_cap != null:
+		var bi := AudioServer.get_bus_index(PILOT_BUS)
+		for i in AudioServer.get_bus_effect_count(bi):
+			if AudioServer.get_bus_effect(bi, i) == _pil_cap:
+				AudioServer.remove_bus_effect(bi, i)
+				break
+		_pil_cap = null
 	if _cap == null:
 		return
 	for i in AudioServer.get_bus_effect_count(0):
@@ -378,6 +475,9 @@ const SYNC_TOL := 0.03
 
 func _pull_audio() -> void:
 	if _cap == null:
+		return
+	if locked:
+		_pull_locked()
 		return
 	var d := _cap.get_discarded_frames()
 	var n := _cap.get_frames_available()
@@ -413,6 +513,93 @@ func _pull_audio() -> void:
 	_amutex.lock()
 	_audio_q.append_array(add)
 	_amutex.unlock()
+
+# --- Son de la prise verrouillée -------------------------------------------------------
+# Quand le jeu ralentit, tous les sons sont joués à la même allure (AudioServer.playback_speed_scale) :
+# plus lents et plus graves dans les haut-parleurs, mais il suffit de les relire plus vite pour
+# retrouver le son d'origine, à la bonne vitesse et à la bonne hauteur. Pour connaître l'allure exacte
+# de chaque instant, un signal témoin (sinus et cosinus) est joué sur un bus muet et capturé en même
+# temps que le son du jeu : l'angle parcouru donne le temps de vidéo écoulé. Le rééchantillonnage se
+# fait dans les fils d'encodage.
+
+const PILOT_BUS := &"RecTemoin"
+const PILOT_N := 480          # trames par tour du témoin à l'allure 1
+const WARP_BLK := 32          # l'allure est relue toutes les 32 trames
+const LOCK_DELAY := 2.0 / 30.0   # l'image filmée montre le jeu d'il y a 2 images
+
+var _pil: AudioStreamPlayer
+var _pil_cap: AudioEffectCapture
+var _wp_in := PackedVector2Array()    # son du jeu en attente
+var _wp_pil := PackedVector2Array()   # témoin en attente
+var _wp_o := 0.0                      # position, dans la vidéo, du prochain bloc (trames)
+var _wp_next := 0                     # prochaine trame à produire
+var _wp_err := 0.0
+
+func _warp_reset() -> void:
+	_wp_in = PackedVector2Array()
+	_wp_pil = PackedVector2Array()
+	_wp_o = LOCK_DELAY * _a_rate
+	_wp_next = 0
+	_wp_err = 0.0
+
+func _pull_locked() -> void:
+	AudioServer.lock()
+	var n := mini(_cap.get_frames_available(), _pil_cap.get_frames_available())
+	var a := _cap.get_buffer(n)
+	var p := _pil_cap.get_buffer(n)
+	AudioServer.unlock()
+	if a.is_empty() or p.size() != a.size():
+		return
+	_amutex.lock()
+	_audio_q.append([a, p, float(_queued) / FPS])
+	_amutex.unlock()
+
+## Remet un paquet à vitesse normale (fil d'encodage, _wmutex tenu). vt : temps de vidéo à sa réception.
+func _warp(item: Array) -> void:
+	_wp_in.append_array(item[0])
+	_wp_pil.append_array(item[1])
+	var out := PackedByteArray()
+	out.resize(_wp_in.size() * 5 + 64)
+	var np := 0
+	var i := 1
+	var last := _wp_in.size() - WARP_BLK - 2
+	var turn := PILOT_N / TAU
+	# petit écart image / son rattrapé en douceur (1 % au plus)
+	var slew := 1.0 - clampf(_wp_err / _a_rate * 0.5, -0.01, 0.01)
+	while i <= last:
+		var p0 := _wp_pil[i]
+		var p1 := _wp_pil[i + WARP_BLK]
+		var adv := float(WARP_BLK)
+		if p0.length_squared() > 0.01 and p1.length_squared() > 0.01:
+			adv = clampf(p0.angle_to(p1) * turn, 0.5, WARP_BLK * 1.5)
+		adv *= slew
+		var end := _wp_o + adv
+		var inv := WARP_BLK / adv
+		while _wp_next < end:
+			var v := Vector2.ZERO
+			if _wp_next >= _wp_o:
+				var x := (_wp_next - _wp_o) * inv
+				var k := mini(int(x), WARP_BLK - 1)
+				v = _wp_in[i + k].cubic_interpolate(_wp_in[i + k + 1], _wp_in[i + k - 1], _wp_in[i + k + 2], x - k)
+			if np + 4 > out.size():
+				out.resize(out.size() * 2)
+			out.encode_s16(np, int(clampf(v.x, -1.0, 1.0) * 32767.0))
+			out.encode_s16(np + 2, int(clampf(v.y, -1.0, 1.0) * 32767.0))
+			np += 4
+			_wp_next += 1
+		_wp_o = end
+		i += WARP_BLK
+	_wp_in = _wp_in.slice(i - 1)
+	_wp_pil = _wp_pil.slice(i - 1)
+	out.resize(np)
+	_pcm.append_array(out)
+	# écart entre le son produit et l'image (positif : son en avance)
+	var err := _wp_o + _wp_in.size() * 0.5 - (float(item[2]) + LOCK_DELAY) * _a_rate
+	if absf(err) > 0.12 * _a_rate:
+		_wp_o -= err   # gros blocage du PC : on recale d'un coup
+		_wp_err = 0.0
+	else:
+		_wp_err = lerpf(_wp_err, err, 0.05)
 
 # --- Encodage (fil à part) ----------------------------------------------------------
 
@@ -461,12 +648,19 @@ func _flush_locked() -> void:
 	_audio_q = []
 	_amutex.unlock()
 	for a in aq:
-		_write_audio(a)
+		if a is Array:
+			_warp(a)
+		else:
+			_to_pcm(a)
+	_write_audio(false)
 
 # --- Fichier AVI (MJPEG) ---------------------------------------------------------------
 
+## Au-delà, la prise continue dans un nouveau fichier (_2, _3...) : un AVI ne peut pas dépasser 4 Go.
+var part_max := 3_800_000_000
+
 func _open_file() -> String:
-	var nm := "windrush_%s.avi" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
+	var nm := _stem + ("" if _part == 1 else "_%d" % _part) + ".avi"
 	var dirs: Array = []
 	var mov := OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
 	if mov != "":
@@ -543,6 +737,11 @@ func _write_frame(jpg: PackedByteArray, repeat: int) -> void:
 		return
 	for r in repeat:
 		if r == 0 and not jpg.is_empty():
+			if f.get_position() + _idx.size() + jpg.size() > part_max:
+				_next_part()
+				f = _file
+				if f == null:
+					return
 			_last_off = f.get_position() - _movi_pos
 			_last_size = jpg.size()
 			_tag("00dc")
@@ -560,8 +759,23 @@ func _write_frame(jpg: PackedByteArray, repeat: int) -> void:
 		_idx.append_array(e)
 		_frames += 1
 
+## Ferme le fichier en cours et continue la prise dans le suivant.
+func _next_part() -> void:
+	_finish_file()
+	_done_frames += _frames
+	_done_audio += _a_frames
+	_frames = 0
+	_a_frames = 0
+	_idx.clear()
+	_last_off = -1
+	_part += 1
+	var p := _open_file()
+	if p != "":
+		_path = p
+		_write_header()
+
 ## Morceau de son : échantillons flottants -> PCM 16 bits, ou silence (int = nombre de trames).
-func _write_audio(a) -> void:
+func _to_pcm(a) -> void:
 	var pcm := PackedByteArray()
 	if a is int:
 		pcm.resize(int(a) * 4)
@@ -573,8 +787,20 @@ func _write_audio(a) -> void:
 			pcm.encode_s16(i, int(clampf(v.x, -1.0, 1.0) * 32767.0))
 			pcm.encode_s16(i + 2, int(clampf(v.y, -1.0, 1.0) * 32767.0))
 			i += 4
-	if pcm.is_empty():
+	_pcm.append_array(pcm)
+
+## Écrit le son en attente, sans dépasser l'image : le surplus attend les images suivantes. À la
+## fermeture (close) on complète par du silence pour que le son dure exactement comme l'image.
+func _write_audio(close: bool) -> void:
+	@warning_ignore("integer_division")
+	var want := (_frames * _a_rate / FPS - _a_frames) * 4
+	if close and _pcm.size() < want:
+		_pcm.resize(want)
+	var n := mini(want, _pcm.size())
+	if n <= 0:
 		return
+	var pcm := _pcm.slice(0, n)
+	_pcm = _pcm.slice(n)
 	var f := _file
 	var off := f.get_position() - _movi_pos
 	_tag("01wb")
@@ -594,6 +820,7 @@ func _finish_file() -> void:
 	var f := _file
 	if f == null:
 		return
+	_write_audio(true)
 	var movi_end := f.get_position()
 	_tag("idx1")
 	f.store_32(_idx.size())
