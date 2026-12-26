@@ -43,6 +43,11 @@ var _q := PackedVector3Array()
 var _rest := 0.1
 var _t := 0.0
 var _acc := 0.0
+var _h := SUB_DT                   # sous-pas en cours
+const LUT_TOP := 4.6
+const LUT_INV := 100.0             # points par mètre
+var _lut_z := PackedFloat32Array()
+var _lut_r := PackedFloat32Array()
 var _mi: MeshInstance3D
 var _mat: StandardMaterial3D
 const LOGO_LEN := 0.129                     # longueur du texte SHOTSAIL (Designer.otf, Label3D pixel_size 0.000465 = 12,9 cm)
@@ -117,19 +122,20 @@ func set_anchors(top: Vector3, bottom: Vector3) -> void:
 	bottom_anchor = bottom
 
 
-func _noise(x: float) -> float:
-	return 0.55 * sin(x) + 0.3 * sin(x * 2.31 + 1.7) + 0.15 * sin(x * 4.77 + 0.4)
-
-
 ## Avance la physique de dt secondes (sous-pas fixes) ; le maillage n'est refait que si un point a
 ## bougé de plus de 1,5 mm et au plus tous les `rebuild_period` (force = true : tout de suite).
 func step(dt: float, rebuild := true, force := false) -> void:
 	_poll()
+	# perfs (26 déc.) : brin des adversaires en sous-pas deux fois plus longs, vus de plus de 5 m
+	var h := SUB_DT if lod == 0 else SUB_DT * 2.0
+	if h != _h:
+		_h = h
+		_q = _p.duplicate()
 	_acc += minf(dt, 0.05)
 	_since += dt
-	while _acc >= SUB_DT:
-		_acc -= SUB_DT
-		_substep(SUB_DT)
+	while _acc >= h:
+		_acc -= h
+		_substep(h)
 	if not rebuild:
 		return
 	if force or (_since >= maxf(rebuild_period, 0.05) and _moved()):   # 22 dec : 20 Hz max (le fil principal ne paie que l'envoi du maillage)
@@ -145,64 +151,98 @@ func _moved() -> bool:
 	return false
 
 
+## perfs (26 déc.) : calcul en variables locales et fourreau lu dans une table au centimètre (_mast_table) ;
+## l'ancienne version appelait mast_fn 84 fois par sous-pas, soit 1 ms par gréement et par image.
 func _substep(h: float) -> void:
+	if _lut_z.is_empty():
+		_mast_table()
 	_t += h
+	var p := _p
+	var q := _q
+	var lut_z := _lut_z
+	var lut_r := _lut_r
 	var v2 := speed * speed
 	var fl_freq := 3.0 + 0.55 * speed
-	for i in range(1, N - 1):
-		var x := _p[i]
-		var vel := (x - _q[i]) * maxf(1.0 - damping * h, 0.0)
-		var a := down * 9.81 * 0.35                      # élastique léger : gravité très réduite
-		a += Vector3(0.0, 0.0, wind_k * v2)                # le vent apparent plaque le brin sur le mât
-		var ph := _t * fl_freq * TAU * 0.35 + float(i) * 1.9
-		var fx := _noise(ph)
-		var fz := _noise(ph * 0.83 + 3.1)
-		a += Vector3(fx, 0.0, fz * 0.5) * flutter_k * v2 * (0.5 + 0.5 * sin(float(i) * 0.9))
-		_q[i] = x
-		_p[i] = x + vel + a * h * h
-	_p[0] = top_anchor
-	_p[N - 1] = bottom_anchor
-	_q[0] = top_anchor
-	_q[N - 1] = bottom_anchor
+	var h2 := h * h
+	var keep := maxf(1.0 - damping * h, 0.0)
+	var a0 := (down * 9.81 * 0.35 + Vector3(0.0, 0.0, wind_k * v2)) * h2   # élastique léger : gravité très réduite ; le vent apparent plaque le brin sur le mât
+	var fk := flutter_k * v2 * h2
+	var ph0 := _t * fl_freq * TAU * 0.35
+	var last := N - 1
+	for i in range(1, last):
+		var x := p[i]
+		var ph := ph0 + float(i) * 1.9
+		var pz := ph * 0.83 + 3.1
+		var fx := 0.55 * sin(ph) + 0.3 * sin(ph * 2.31 + 1.7) + 0.15 * sin(ph * 4.77 + 0.4)
+		var fz := 0.55 * sin(pz) + 0.3 * sin(pz * 2.31 + 1.7) + 0.15 * sin(pz * 4.77 + 0.4)
+		p[i] = x + (x - q[i]) * keep + a0 + Vector3(fx, 0.0, fz * 0.5) * (fk * (0.5 + 0.5 * sin(float(i) * 0.9)))
+		q[i] = x
+	p[0] = top_anchor
+	p[last] = bottom_anchor
+	q[0] = top_anchor
+	q[last] = bottom_anchor
 	for _it in ITER:
-		for i in N - 1:
-			var d := _p[i + 1] - _p[i]
+		# longueur : la gaine ne se comprime pas mais s'étire un peu, correction moitié-moitié (attaches fixes)
+		var prev := p[0]
+		for i in last:
+			var nxt := p[i + 1]
+			var d := nxt - prev
 			var l := d.length()
-			if l < 1e-6:
-				continue
-			var k := (l - _rest) / l
-			# la gaine ne se comprime pas mais s'étire un peu : correction moitié-moitié
-			var w0 := 0.0 if i == 0 else 0.5
-			var w1 := 0.0 if i == N - 2 else 0.5
-			if i == 0:
-				w1 = 1.0
-			if i == N - 2:
-				w0 = 1.0
-			_p[i] += d * k * w0
-			_p[i + 1] -= d * k * w1
+			if l >= 1e-6:
+				var c := d * ((l - _rest) / l)
+				if i == 0:
+					nxt -= c
+				elif i == last - 1:
+					prev += c
+				else:
+					c *= 0.5
+					prev += c
+					nxt -= c
+				p[i] = prev
+			prev = nxt
+			p[i + 1] = nxt
 		# raideur de flexion douce (la gaine n'est pas un fil)
-		for i in range(1, N - 1):
-			var mid := (_p[i - 1] + _p[i + 1]) * 0.5
-			_p[i] = _p[i].lerp(mid, 0.03)
-		for i in range(1, N - 1):
-			_p[i] = _collide(_p[i])
+		prev = p[0]
+		var cur := p[1]
+		for i in range(1, last):
+			var nx := p[i + 1]
+			cur = cur.lerp((prev + nx) * 0.5, 0.03)
+			p[i] = cur
+			prev = cur
+			cur = nx
+		# hors du fourreau du mât (cylindre incliné suivant le cintre)
+		for i in range(1, last):
+			var pt := p[i]
+			var u := clampf(pt.y, 0.0, LUT_TOP) * LUT_INV
+			var k := int(u)
+			var f := u - k
+			var az := lut_z[k] + (lut_z[k + 1] - lut_z[k]) * f
+			var rmin := lut_r[k] + (lut_r[k + 1] - lut_r[k]) * f + mast_clear
+			var dz := pt.z - az
+			var dl := sqrt(pt.x * pt.x + dz * dz)
+			if dl < rmin:
+				if dl < 1e-5:
+					p[i] = Vector3(0.0, pt.y, az - rmin)
+				else:
+					var g := rmin / dl
+					p[i] = Vector3(pt.x * g, pt.y, az + dz * g)
+	_p = p
+	_q = q
 
 
-## Pousse un point hors du fourreau du mât (cylindre incliné suivant le cintre).
-func _collide(pt: Vector3) -> Vector3:
-	var yy := clampf(pt.y, 0.0, 4.6)
-	var m: Vector2 = mast_fn.call(yy)
-	var axis := Vector3(0.0, pt.y, m.x)
-	var d := Vector2(pt.x - axis.x, pt.z - axis.z)
-	var rmin := m.y + mast_clear
-	var dl := d.length()
-	if dl < rmin:
-		if dl < 1e-5:
-			d = Vector2(0.0, -1.0)
-			dl = 1.0
-		d = d / dl * rmin
-		return Vector3(axis.x + d.x, pt.y, axis.z + d.y)
-	return pt
+## Axe du mât et rayon du fourreau tous les centimètres. À refaire si la voile change (mast_changed).
+func _mast_table() -> void:
+	var n := int(LUT_TOP * LUT_INV) + 2
+	_lut_z.resize(n)
+	_lut_r.resize(n)
+	for k in n:
+		var m: Vector2 = mast_fn.call(k / LUT_INV)
+		_lut_z[k] = m.x
+		_lut_r[k] = m.y
+
+
+func mast_changed() -> void:
+	_lut_z.clear()
 
 
 func nodes() -> PackedVector3Array:

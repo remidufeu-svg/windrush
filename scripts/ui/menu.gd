@@ -37,6 +37,7 @@ enum Page { NONE, MAIN, PAUSE, SETTINGS, RACES, FREE, RECORDS, TUTO, WEIGHT, CUS
 ## Page SOLO (scripts/ui/solo_page.gd), aussi pour l'écran partagé
 const SoloPage := preload("res://scripts/ui/solo_page.gd")
 ## Page MULTIJOUEUR (maps, lobbies, serveurs, écran partagé) : scripts/ui/net_page.gd
+const Radio := preload("res://scripts/audio/radio.gd")
 const NetPage := preload("res://scripts/ui/net_page.gd")
 const TutorialScript := preload("res://scripts/game/tutorial.gd")
 
@@ -1327,7 +1328,7 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_note(c, "Épurée : vitesse et infos de manche seulement. Masquée : aucun élément à l'écran. La touche I change de mode en jeu.")
 	_sec(c, "Affichage")
 	_check(c, "Afficher les FPS", "show_fps")
-	_check(c, "Filmer en 30 FPS fixes (le jeu ralentit si besoin, sans son)", "rec_lock")
+	_check(c, "Filmer en 30 FPS garantis, avec le son (le jeu ralentit si besoin)", "rec_lock")
 	_check(c, "Fenêtre de contrôle pendant la prise (FPS hors vidéo)", "rec_monitor")
 	_check(c, "Lignes de vitesse", "speed_lines")
 	_check(c, "Tremblement de caméra", "camera_shake")
@@ -1519,6 +1520,19 @@ func _tab_son(c: VBoxContainer) -> void:
 	_check(c, "Musique", "music_on")
 	_check(c, "Sons du jeu", "sound_on")
 	_check(c, "Sifflement de l'aileron", "fin_whistle")
+	_sec(c, "Radio en navigation")
+	var ob := OptionButton.new()
+	ob.add_item("Musique du mode")
+	for f: String in Radio.WHEEL:
+		ob.add_item(Radio.title(f) if f != "off" else "Radio coupée")
+	ob.custom_minimum_size = Vector2(0, _p(40))
+	ob.item_selected.connect(func(i: int) -> void: UITheme.sset("radio", Radio.WHEEL[i - 1] if i > 0 else "auto"))
+	var sync := func() -> void:
+		if is_instance_valid(ob):
+			ob.select(Radio.index() + 1)
+	sync.call()
+	_syncers.append(sync)
+	c.add_child(ob)
 	_sec(c, "Volumes")
 	_slider(c, "Volume général", "vol_master", 0.0, 1.0, 0.05, _pct)
 	_slider(c, "Musique", "vol_music", 0.0, 1.0, 0.05, _pct)

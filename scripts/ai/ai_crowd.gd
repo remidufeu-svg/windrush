@@ -18,6 +18,9 @@ const ORANGE := Color(1.0, 0.4, 0.04)
 const MAX_AI := 12
 const CIRCUIT_LEN := 430.0
 const RIDER_RANGE := 120.0     # au-delà, le rider n'est plus dessiné (planche et voile seules)
+var _dt_avg := 0.016
+var _late := false
+const VIS_NEAR := 6.0          # en dessous, toile et corps d'une IA recalculés à chaque image
 const FULL_RANGE := 110.0      # au-delà (ou hors écran), déplacement simplifié seulement
 const Trails := preload("res://scripts/world/rider_trails.gd")
 const GEAR_RANGE := 900.0
@@ -986,6 +989,9 @@ func tick(dt: float) -> void:
 		last_us = 0
 		return
 	var t0 := Time.get_ticks_usec()
+	# cadence sous 45 images/s : les IA au-delà de 12 m sont encore un peu espacées
+	_dt_avg = lerpf(_dt_avg, minf(dt, 0.1), 0.05)
+	_late = _dt_avg > (0.0200 if _late else 0.0222)
 	var cam: Camera3D = main.camera
 	var cp := cam.global_position
 	var _cf := -cam.global_transform.basis.z
@@ -1018,6 +1024,7 @@ func tick(dt: float) -> void:
 			_rubber_band()
 			_maybe_duel()
 	# les deux IA les plus proches seulement peuvent avoir la physique complète
+	var vis_used := false       # une IA proche a déjà recalculé sa toile et son corps sur cette image
 	var near_a := -1
 	var near_b := -1
 	var da := 1e9
@@ -1073,10 +1080,23 @@ func tick(dt: float) -> void:
 		if not _kin[i]:
 			var tier := 0 if d < 40.0 else 1
 			w.lod = tier
-			# perfs (14 déc.) : toile et corps recalculés à chaque image seulement tout près ;
-			# 1 image sur 2 jusqu'à 40 m, 1 sur 3 au-delà (la planche et le gréement bougent
-			# toujours à chaque image, seule la forme de la toile et la pose attendent)
-			w.vis_every = 1 if d < 18.0 else (2 if tier == 0 else 3)
+			# perfs (14 déc.) : toile et corps recalculés à chaque image seulement tout près (la planche et le
+			# gréement bougent toujours à chaque image, seule la forme de la toile et la pose attendent)
+			# 26 déc. (PC de remi : les deux IA proches prenaient 10 ms par image sur 22) : hors écran, 1 image
+			# sur 8 ; à l'écran, chaque image sous VIS_NEAR seulement, et jamais les deux IA sur la même image
+			if on_screen:
+				w.vis_every = 1 if d < VIS_NEAR else (2 if d < 25.0 else (3 if d < 45.0 else 4))
+				if _late and d > 12.0:
+					w.vis_every += 1
+			else:
+				w.vis_every = 8
+			if w.vis_every > 1 and w.vis_due():
+				if vis_used:
+					w.vis_every += 1
+				vis_used = true
+			elif w.vis_every == 1:
+				vis_used = true
+			w.rig.uh_near = on_screen and d < 16.0
 			if tier != _tier[i]:
 				_set_tier(i, tier)
 			if not w.visible:
@@ -1164,6 +1184,7 @@ func tick(dt: float) -> void:
 						_kin_pose[i] = maxf(float(_kin_pose[i]), 1.0)
 						w._rig_snap = true     # voile posée d'un coup du bon côté
 					w.vis_every = 1
+					w.rig.uh_near = false
 					w._update_visuals(minf(float(_kin_vacc[i]), 0.1))
 					w.rotation = Vector3(float(_kin_pitch[i]), w.yaw, float(_kin_roll[i]))
 					w.side = s_real

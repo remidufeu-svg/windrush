@@ -791,7 +791,7 @@ func _lock_step(rec: Control) -> float:
 	_lk_real = real if _lk_real <= 0.0 else lerpf(_lk_real, real, 0.2)
 	rec.hold = _ex_end
 	if rec.can_take() and not _ex_end:
-		Engine.time_scale = clampf(FRAME_DT / maxf(_lk_real, 0.001), 0.05, 1.0)
+		Engine.time_scale = clampf(FRAME_DT / maxf(_lk_real, 0.001) * rec.sync_gain(), 0.05, 1.1)
 		return FRAME_DT
 	Engine.time_scale = 0.05
 	return 0.0

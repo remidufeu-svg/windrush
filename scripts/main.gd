@@ -71,6 +71,8 @@ const SessionBilanScript := preload("res://scripts/game/session_bilan.gd")
 const LevelUpFxScript := preload("res://scripts/game/level_up_fx.gd")
 const AchievementsScript := preload("res://scripts/game/achievements.gd")
 var levelfx: CanvasLayer   # annonces de niveau et de succès (scripts/game/level_up_fx.gd)
+const RadioVinylsScript := preload("res://scripts/ui/radio_vinyls.gd")
+var radio_vinyls: RadioVinylsScript   # petits vinyles de la radio, affichée quand on change de musique
 var achievements: Node     # succès et badges (scripts/game/achievements.gd)
 var bilan: CanvasLayer   # bilan de fin de session : FINS et XP gagnés animés (scripts/game/session_bilan.gd)
 var victory: Control   # fin de course : écran de victoire + cinématique (scripts/game/race_victory.gd)
@@ -258,7 +260,7 @@ func _load_lowres(on: bool) -> void:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		vp.scaling_3d_scale = 0.25
 	else:
-		var rs: float = Settings.get_q("render_scale")
+		var rs := PerfLog.start_scale(float(Settings.get_q("render_scale")))
 		vp.scaling_3d_scale = rs
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 		vp.fsr_sharpness = FSR_SHARPNESS
@@ -564,6 +566,9 @@ func _build() -> void:
 	add_child(bilan)
 	levelfx = LevelUpFxScript.new()
 	add_child(levelfx)
+	radio_vinyls = RadioVinylsScript.new()
+	radio_vinyls.main = self
+	add_child(radio_vinyls)
 	achievements = AchievementsScript.new()
 	add_child(achievements)
 	achievements.setup(self, levelfx)
@@ -2310,8 +2315,9 @@ func _apply_quality() -> void:
 	post_mat.set_shader_parameter("lift_k", float(lk.lift))
 	var vp := get_viewport()
 	var rs: float = Settings.get_q("render_scale")
-	vp.scaling_3d_scale = rs
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	var rs_now := PerfLog.start_scale(rs)      # l'échelle dynamique déjà trouvée est gardée
+	vp.scaling_3d_scale = rs_now
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if rs_now < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.fsr_sharpness = FSR_SHARPNESS
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if Settings.get_q("fxaa") else Viewport.SCREEN_SPACE_AA_DISABLED
 	vp.use_taa = Settings.get_q("taa")
@@ -2495,6 +2501,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			camera.cycle()
 			# vue CINÉ : image propre pour la vidéo, sans HUD (il revient en quittant la vue)
 			hud.visible = camera.mode != 5 and Settings.q.get("dbg_hud", true)
+		elif e.is_action_pressed("radio_suiv") or e.is_action_pressed("radio_prec"):
+			radio_vinyls.turn(1 if e.is_action_pressed("radio_suiv") else -1)
+			get_viewport().set_input_as_handled()
 		elif e.is_action_pressed("photo"):
 			_open_photo(false)
 		elif e.is_action_pressed("interface"):

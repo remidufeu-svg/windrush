@@ -12,7 +12,7 @@ const CFG_PATH := "user://reglages.cfg"
 ## leurs nouvelles valeurs par défaut (sinon l'ancien fichier garde les réglages lourds).
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "msaa", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail", "taa"]
-const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "nuages", "nuages_h", "couche", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2",
+const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "nuages", "nuages_h", "couche", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "radio", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2",
 	"jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit", "boom_model", "parts_v"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
@@ -55,6 +55,8 @@ var jibe_exit := 0.5          # cap de sortie : 0 = vers le vent, 1 = vent arri�
 ## Son : musique des menus et sons du jeu (ambiance, effets, interface), coupables dans Réglages.
 var music_on := true
 var sound_on := true
+## Radio en navigation (Radio.WHEEL) : fichier du morceau, "auto" = musique du mode, "off" = aucune musique.
+var radio := "auto"
 ## Langue de l'interface : "fr" ou "en" (Réglages). Premier lancement : français si le système est en français.
 var lang := "fr" if OS.get_locale_language() == "fr" else "en"
 ## Volumes (0..1) : général (bus Master), musique (bus Musique), effets et ambiance.
@@ -155,7 +157,7 @@ var q := {
 	"vsync": true,
 	"fullscreen": true,
 	"show_fps": true,
-	"rec_lock": true,           # touche B : prise lisse 30 FPS fixes (le jeu ralentit si besoin, sans son)
+	"rec_lock": true,           # touche B : prise lisse 30 FPS fixes avec le son (le jeu ralentit si besoin)
 	"rec_monitor": true,        # fenêtre de contrôle (REC, FPS) hors de la vidéo pendant la prise
 	"hud_mode": 0,              # interface en jeu : 0 complète, 1 épurée, 2 masquée (touche I)
 	"weather_fx": true,        # pluie, embruns arrachés, gouttes sur l'objectif
@@ -427,7 +429,18 @@ func _first_launch_preset() -> void:
 ## Estime le préréglage (0 Bas, 1 Moyen, 2 Haut, 3 Élevé) d'après le nom et le type de la carte
 ## graphique. Prudent : la résolution dynamique rattrape les cas limites.
 static func detect_gfx_preset() -> int:
-	var nm := RenderingServer.get_video_adapter_name().to_lower()
+	return preset_for(RenderingServer.get_video_adapter_name(),
+		RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_DISCRETE_GPU, DisplayServer.screen_get_size())
+
+## Un écran 4K a quatre fois plus de pixels qu'un 1080p : les cartes moyennes y démarrent un niveau plus bas.
+static func preset_for(card: String, discrete: bool, screen: Vector2i) -> int:
+	var i := _card_preset(card, discrete)
+	if screen.x * screen.y > 6500000 and i in [1, 2]:
+		i -= 1
+	return i
+
+static func _card_preset(card: String, discrete: bool) -> int:
+	var nm := card.to_lower()
 	if nm == "":
 		return 1
 	for bad in ["llvmpipe", "swiftshader", "software", "basic render", "microsoft", "offscreen"]:
@@ -455,13 +468,17 @@ static func detect_gfx_preset() -> int:
 		if n in [1060, 1650, 1660]:
 			return 1
 		return 0
+	if nm.contains("geforce"):
+		return 0   # GT, MX et anciennes séries M
 	if nm.contains("radeon") or nm.contains("amd"):
 		if nm.contains(" rx ") or nm.contains("rx "):
-			if n >= 6800:
-				return 3
-			if n >= 5600:
-				return 2
-			return 1
+			if n >= 9000:
+				return 3 if n >= 9070 else 2
+			if n < 1000:
+				return 0 if n in [550, 560] else 1   # RX 400 et 500, Vega
+			if t >= 800 or (t >= 700 and n >= 7000):
+				return 2 if nm.contains("%ds" % n) or nm.contains("%dm" % n) else 3   # S et M : puces de portable
+			return 2 if t >= 600 else 1
 		if nm.contains("780m") or nm.contains("890m") or nm.contains("8060s") or nm.contains("8050s"):
 			return 1
 		return 0
@@ -475,7 +492,7 @@ static func detect_gfx_preset() -> int:
 		return 2
 	if nm.contains("adreno") or nm.contains("mali") or nm.contains("powervr"):
 		return 0
-	return 1 if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_DISCRETE_GPU else 0
+	return 1 if discrete else 0
 
 ## Langue : traduction anglaise (scripts/core/lang_en.gd) chargée une fois, locale fr ou en.
 ## Les Label/Button se retraduisent seuls ; les dessins (_draw) sont relancés.
