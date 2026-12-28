@@ -88,7 +88,7 @@ func _ready() -> void:
 	_hook_tree(get_tree().root)
 
 func _input(e: InputEvent) -> void:
-	if e is InputEventKey or e is InputEventJoypadButton or e is InputEventJoypadMotion:
+	if e is InputEventKey or e is InputEventAction or e is InputEventJoypadButton or e is InputEventJoypadMotion:
 		_keyboard = true
 	elif e is InputEventMouseMotion or e is InputEventMouseButton:
 		_keyboard = false

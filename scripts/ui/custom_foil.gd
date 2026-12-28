@@ -39,6 +39,7 @@ func build(s: float) -> void:
 	_s = s
 	add_theme_constant_override("separation", roundi(_p(10)))
 	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)

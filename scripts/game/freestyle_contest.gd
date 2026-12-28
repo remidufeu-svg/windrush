@@ -155,6 +155,8 @@ func update(dt: float, p: Windsurfer) -> void:
 		_try_start(p)
 
 func _arrow_ud() -> float:
+	if main.player.pad_dev() >= 0:
+		return main.player._arrow_ud()
 	if Settings.controls == "classique":
 		return Input.get_action_strength("abattre") - Input.get_action_strength("lofer")
 	return Input.get_action_strength("border") - Input.get_action_strength("deborder")

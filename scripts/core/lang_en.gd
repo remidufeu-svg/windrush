@@ -8,6 +8,19 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# manette
+	"Force des vibrations": "Vibration strength",
+	"Gâchettes": "Triggers",
+	"Directes": "Direct",
+	"Progressives": "Progressive",
+	"Directes : la course de RT est la position de la voile, relâchée elle s'ouvre. Progressives : l'appui règle la vitesse, la voile reste où tu la laisses.": "Direct: how far you pull RT is the sail position, release it and the sail opens. Progressive: pressure sets the speed, the sail stays where you leave it.",
+	"Manette, en plus des boutons": "Controller, besides the buttons",
+	"Regarder autour, revient au centre en le lâchant": "Look around, recentres when released",
+	"En foil : voler plus haut / plus bas": "Foiling: fly higher / lower",
+	"En l'air : backflip / frontflip": "In the air: backflip / frontflip",
+	"LT à fond, voile choquée": "LT fully pulled, sail open",
+	"Voile à contre : freiner": "Backed sail: brake",
+	"Menus : changer d'onglet": "Menus: change tab",
 	# météo et heure des courses (26 déc.)
 	"Au hasard": "Random",
 	"Lever": "Sunrise",
@@ -2041,7 +2054,7 @@ const D := {
 	"Stick G": "Left stick",
 	"Stick D": "Right stick",
 	"Clic stick G": "Left stick click",
-	"Clic stick D": "Right stick click",
+	"Clic stick D": "R stick click",
 	"Axe": "Axis",
 	"Croix haut": "D-pad up",
 	"Croix bas": "D-pad down",

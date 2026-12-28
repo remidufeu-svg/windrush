@@ -333,6 +333,7 @@ func _build_home(keep_ip: String) -> void:
 	rf.pressed.connect(_refresh_list)
 	_place(rf, right - 58.0, TOP, 58.0, 58.0)
 	var sc := ScrollContainer.new()
+	sc.follow_focus = true
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_place(sc, RIGHT_X, TOP + 76.0, w, 656.0)
 	_list = VBoxContainer.new()

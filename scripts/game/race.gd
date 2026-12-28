@@ -219,6 +219,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 			for th in BEEPS:
 				if before > th and countdown <= th:
 					sound.emit("beep")
+					main.player._vib(0.35, 0.15, 0.07)   # le compte à rebours se sent aussi dans la manette
 			if before > 30.0 and countdown <= 30.0:
 				message.emit("30 s", "info")
 			if before > 15.0 and countdown <= 15.0:
@@ -232,6 +233,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 				elapsed = -countdown
 				countdown = 0.0
 				sound.emit("horn")
+				main.player._vib(0.6, 0.8, 0.35)
 				if side > 0.0:
 					phase = "ocs"
 					_ocs_t = 0.0

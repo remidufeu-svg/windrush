@@ -71,6 +71,7 @@ func _save(key: String, v: Variant) -> void:
 
 func _build_ui() -> void:
 	_scroll = ScrollContainer.new()
+	_scroll.follow_focus = true
 	_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
