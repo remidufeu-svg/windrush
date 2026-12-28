@@ -114,6 +114,7 @@ func _process(dt: float) -> void:
 		_finish()
 		return
 	# commandes du joueur ignorées pendant l'intro
+	preload("res://scripts/core/pad.gd").mute(80)
 	for act in InputMap.get_actions():
 		if not str(act).begins_with("ui_") and Input.is_action_pressed(act):
 			Input.action_release(act)

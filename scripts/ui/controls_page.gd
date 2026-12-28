@@ -44,11 +44,19 @@ func build(menu: Node) -> void:
 			add_child(h)
 			add_child(_head_row())
 		add_child(_row(a[0], a[1]))
-	for c in Keybinds.COMBOS:
+	_section("Manette, en plus des boutons")
+	for f in Keybinds.PAD_FIXED:
+		_fixed_row(str(f[1]), [_tr_stick(str(f[0]))])
+	for i in Keybinds.COMBOS.size():
+		var c: Array = Keybinds.COMBOS[i]
 		_section(str(c[0]))
 		m._note(self, str(c[1]))
-		for t in c[2]:
-			_combos.append([_fixed_row(str(t[1]), [""]), str(t[0])])
+		_fixed_row("", ["Clavier", "Manette"], 330)
+		for j in c[2].size():
+			var t: Array = c[2][j]
+			var kl := _fixed_row(str(t[1]), ["", ""], 330)
+			_combos.append([kl, str(t[0]), "clavier"])
+			_combos.append([kl.get_parent().get_child(2), str(Keybinds.PAD_COMBOS[i][j]), "manette"])
 	_section("2 joueurs")
 	_fixed_row("", ["Joueur 1", "Joueur 2"])
 	for id in Keybinds.DUO:
@@ -65,7 +73,7 @@ func _section(title: String) -> void:
 
 ## Ligne non modifiable, alignée sur les lignes du haut : libellé à gauche, touches à droite.
 ## Rend le premier Label de touche.
-func _fixed_row(text: String, keys: Array) -> Label:
+func _fixed_row(text: String, keys: Array, w := 170) -> Label:
 	var r := HBoxContainer.new()
 	r.add_theme_constant_override("separation", roundi(m._p(10)))
 	var l: Label = m._label(text, "DimLabel")
@@ -74,12 +82,15 @@ func _fixed_row(text: String, keys: Array) -> Label:
 	var first: Label = null
 	for k in keys:
 		var kl: Label = m._label(str(k), "ValueLabel")
-		kl.custom_minimum_size = Vector2(m._p(170), 0)
+		kl.custom_minimum_size = Vector2(m._p(w), 0)
 		r.add_child(kl)
 		if first == null:
 			first = kl
 	add_child(r)
 	return first
+
+func _tr_stick(t: String) -> String:
+	return t.replace("Stick G ", tr("Stick G") + " ")
 
 ## Touches d'un joueur en écran partagé (« Ctrl droit  ·  Pavé 0 »).
 func _duo_key(side: String, id: String) -> String:
@@ -150,7 +161,7 @@ func _row(action: String, text: String) -> Control:
 
 func _refresh() -> void:
 	for c in _combos:
-		(c[0] as Label).text = Keybinds.subst(c[1])
+		(c[0] as Label).text = Keybinds.subst(_tr_stick(c[1]), c[2])
 	for id in _rows:
 		var d: Dictionary = _rows[id]
 		var ks := Keybinds.keys_of(id)
@@ -198,6 +209,9 @@ func _input(e: InputEvent) -> void:
 	if _cap.is_empty() or not is_visible_in_tree():
 		return
 	var slot: int = _cap["slot"]
+	if e is InputEventAction:
+		get_viewport().set_input_as_handled()   # la croix qu'on est en train d'attribuer ne déplace pas la sélection
+		return
 	var s := ""
 	if e is InputEventKey:
 		var k := e as InputEventKey

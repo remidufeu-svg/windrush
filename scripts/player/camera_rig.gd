@@ -10,6 +10,7 @@ var waves: WaveField
 var main: Node
 var mode := 1           # défaut rapprochée. 0 poursuite au vent, 2 côté, 3 embarquée (1 large : plus dans le cycle)
 var orbit := Vector2.ZERO
+var _pad_look := false         # regard au stick droit en cours (ou en train de revenir)
 var _yaw_s := 0.0
 var _pos := Vector3.ZERO
 var _shake_t := 0.0
@@ -268,6 +269,22 @@ func _unhandled_input(e: InputEvent) -> void:
 		orbit.x -= e.relative.x * Settings.mouse_sens * 0.01
 		orbit.y = clampf(orbit.y - e.relative.y * Settings.mouse_sens * 0.01, -0.5, 0.9)
 
+## Stick droit : on regarde où il pointe (à fond = presque derrière soi) et la vue revient dès qu'on le lâche.
+## Rend vrai tant que c'est lui qui tient l'orbite.
+const PAD_LOOK := Vector2(2.5, 0.75)   # rad : regard à fond sur le côté, vers le haut ou le bas
+func _pad_orbit(dt: float) -> bool:
+	var d := player.pad_dev()
+	var v := Windsurfer.Pad.look(d) if d >= 0 else Vector2.ZERO
+	if v != Vector2.ZERO:
+		_pad_look = true
+	if not _pad_look:
+		return false
+	var t := Vector2(-v.x * PAD_LOOK.x, clampf(v.y * PAD_LOOK.y, -0.5, 0.9))
+	orbit = orbit.lerp(t, 1.0 - exp(-(8.0 if v != Vector2.ZERO else 5.0) * dt))
+	if v == Vector2.ZERO and orbit.length() < 0.01:
+		_pad_look = false
+	return true
+
 ## Trois vues : poursuite (derrière, décalée au vent), cinéma de côté, embarquée (FPS).
 ## Vues : poursuite (3e personne), caméra sur perche, POV dans la tête du rider.
 const MODES := [0, 1, 4]   # poursuite, rapprochée, POV. CINÉ (5) hors cycle (Ciné Studio intact). Poursuite remise dans le cycle le 23 déc.
@@ -340,7 +357,7 @@ func _cine(dt: float) -> void:
 		_rel = Vector3.INF
 		_pov_ok = false
 	_cine_t += dt
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	if not _pad_orbit(dt) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		orbit = orbit.lerp(Vector2.ZERO, 1.0 - exp(-0.8 * dt))
 	if "hide_head" in player.rider:
 		player.rider.hide_head = false
@@ -468,7 +485,7 @@ func follow(dt: float) -> void:
 	var stn := player.state_name()
 	var far_t := 1.0 if in_air else (0.85 if stn in ["water", "waterstart"] else 0.0)
 	_far = lerpf(_far, far_t, 1.0 - exp(-(2.6 if far_t > _far else 0.7) * dt))
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	if not _pad_orbit(dt) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		orbit = orbit.lerp(Vector2.ZERO, 1.0 - exp(-0.8 * dt))
 	# regarder derrière soi (touche maintenue) : caméra retournée d'un coup, dans toutes les vues
 	var rear_now := InputMap.has_action("derriere") and player._in_held("derriere") and (intro == null or not intro.active)

@@ -55,6 +55,7 @@ func build(s: float) -> void:
 		var k := i
 		_sub_btns.append(_toggle(subs, ["Pont", "Carène", "Pads et straps"][i], func() -> void: _set_sub(k)))
 	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)

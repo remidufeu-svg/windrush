@@ -75,6 +75,25 @@ const COMBOS := [
 	]],
 ]
 
+## Manette : les mêmes figures, gestes de la manette (les gâchettes tiennent la voile, le stick gauche lance la figure).
+## Même ordre que COMBOS.
+const PAD_COMBOS := [
+	["Stick G ↓", "Stick G ↑", "Stick G ← / →", "{manoeuvre}", "{harnais}", "{harnais} + {saut}", "{saut}"],
+	["{figure}", "{figure} + Stick G ↑", "{figure} + Stick G ↓", "{figure} + Stick G ← / →"],
+	["Stick G ↓", "Stick G ↑", "Stick G ← / →", "{harnais} + Stick G ↓", "{harnais} + Stick G ↑", "{manoeuvre}"],
+	["{figure}", "{figure} + Stick G ↑", "{figure} + Stick G ↓", "{figure} + Stick G ← / →", "{figure} + {manoeuvre}", "{figure} + {harnais}",
+		"{figure} + {harnais} + Stick G ↑", "{figure} + {harnais} + Stick G ↓", "{figure} + {harnais} + Stick G ← / →"],
+]
+
+## Gestes de la manette qui n'ont pas de case à eux (fixes) : [geste, libellé]
+const PAD_FIXED := [
+	["Stick D", "Regarder autour, revient au centre en le lâchant"],
+	["Stick G ↓ / ↑", "En foil : voler plus haut / plus bas"],
+	["Stick G ↓ / ↑", "En l'air : backflip / frontflip"],
+	["LT à fond, voile choquée", "Voile à contre : freiner"],
+	["LB / RB", "Menus : changer d'onglet"],
+]
+
 ## Écran partagé : actions lues au clavier par joueur (touches fixes de split_input.gd).
 const DUO := ["border", "deborder", "gauche", "droite", "pomper", "saut", "manoeuvre", "harnais", "recommencer", "vue", "derriere"]
 
@@ -108,7 +127,8 @@ static func init() -> void:
 
 static func _ensure_defaults() -> void:
 	_mk("figure", [["p", KEY_G]], [["b", JOY_BUTTON_LEFT_SHOULDER]])
-	_mk("photo", [["p", KEY_P]], [["b", JOY_BUTTON_LEFT_STICK]])
+	# photo : pas de bouton. Le clic du stick gauche partait tout seul en carvant fort, et coupait la session
+	_mk("photo", [["p", KEY_P]], [])
 	_mk("filmer", [["p", KEY_B]], [])
 	_mk("aide", [["p", KEY_H]], [])
 	_mk("radio_suiv", [["p", KEY_T]], [["b", JOY_BUTTON_DPAD_RIGHT]])
@@ -165,12 +185,14 @@ static func from_str(s: String) -> InputEvent:
 			return k
 		"b":
 			var b := InputEventJoypadButton.new()
+			b.device = -1
 			b.button_index = int(p[1]) as JoyButton
 			return b
 		"a":
 			if p.size() < 3:
 				return null
 			var m := InputEventJoypadMotion.new()
+			m.device = -1
 			m.axis = int(p[1]) as JoyAxis
 			m.axis_value = float(int(p[2]))
 			return m
@@ -270,9 +292,9 @@ static func pad_name(s: String) -> String:
 		var sg := int(p[2]) if p.size() > 2 else 1
 		match ax:
 			JOY_AXIS_TRIGGER_LEFT:
-				return _t("Gâchette G")
+				return "LT"
 			JOY_AXIS_TRIGGER_RIGHT:
-				return _t("Gâchette D")
+				return "RT"
 			JOY_AXIS_LEFT_X:
 				return _t("Stick G") + " " + ("→" if sg > 0 else "←")
 			JOY_AXIS_LEFT_Y:
@@ -292,19 +314,26 @@ static func keys_text(action: String) -> String:
 	return " / ".join(out)
 
 ## Remplace les jetons {action} d'un texte par la touche réelle (Espace, E, Échap...).
-static func subst(text: String) -> String:
+## dev : "" = l'appareil utilisé en ce moment, "clavier" ou "manette" pour le forcer.
+static func subst(text: String, dev := "") -> String:
 	if not text.contains("{"):
 		return text
 	var out := text
 	for a in ACTIONS:
 		var tok := "{%s}" % a[0]
 		if out.contains(tok):
-			var k := first_name(a[0])
+			var k := first_name(a[0], dev)
 			out = out.replace(tok, k if k != "" else "?")
 	return out
 
 ## Première touche non fléchée (sinon la première), pour les textes et les cases d'aide.
-static func first_name(action: String) -> String:
+static var pad_names := false   # vrai quand on joue à la manette (scripts/core/pad.gd) : les aides montrent ses boutons
+
+static func first_name(action: String, dev := "") -> String:
+	if dev == "manette" or (dev == "" and pad_names):
+		var pn := pad_name(pad_of(action))
+		if pn != "" or dev == "manette":
+			return pn
 	var ks := keys_of(action)
 	for s in ks:
 		if not key_name(s) in ["↑", "↓", "←", "→"]:

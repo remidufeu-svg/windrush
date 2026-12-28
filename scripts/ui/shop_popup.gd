@@ -624,8 +624,9 @@ func _celebrate(price: int) -> void:
 	UI_SFX.play("confirm", 0.0)
 	get_tree().create_timer(0.12).timeout.connect(func() -> void: UI_SFX.play("notify", 3.0))
 	get_tree().create_timer(0.3).timeout.connect(func() -> void: UI_SFX.play("open", 5.0))
-	if Input.get_connected_joypads().size() > 0:
-		Input.start_joy_vibration(Input.get_connected_joypads()[0], 0.5, 0.8, 0.35)
+	const Pad := preload("res://scripts/core/pad.gd")
+	if Pad.on:
+		Pad.rumble(Pad.dev, 0.5, 0.8, 0.35)
 	_idle = 0.0
 
 

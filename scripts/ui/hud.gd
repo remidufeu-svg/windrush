@@ -1,6 +1,7 @@
 class_name Hud
 extends Control
 ## Monnaie FINS : preload (pas de class_name global, non enregistré hors éditeur)
+const Keybinds := preload("res://scripts/core/keybinds.gd")
 const Wallet = preload("res://scripts/core/wallet.gd")
 ## Affichage tête haute épuré : texte et traits blancs, sans fond, dans les quatre coins.
 ## Un seul nœud dessiné dans _draw. main.gd appelle update_data(d) à chaque image.
@@ -1515,7 +1516,7 @@ func _build_hints() -> void:
 	var defs: Array = (_HINTS_CLASSIQUE if UITheme.controls_scheme() == "classique" else _HINTS_FLECHES) + _HINTS_COMMON
 	for h in defs:
 		var keys := UITheme.keys_label(h[0])
-		var arrows: String = h[1]
+		var arrows: String = h[1] if not Keybinds.pad_names else ""
 		var label := keys
 		if arrows != "":
 			label = arrows if keys == "" else (arrows + "  " + keys)
@@ -1607,8 +1608,12 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 		var box := PackedVector2Array([Vector2(kc.x - hw + sk, kc.y - hh), Vector2(kc.x + hw + sk, kc.y - hh),
 			Vector2(kc.x + hw - sk, kc.y + hh), Vector2(kc.x - hw - sk, kc.y + hh)])
 		_key_box(box, a)
-		# flèche à la taille de la lettre « E » de l'aide
-		_arrow(kc, dir, _p(19), _p(7.5), col)
+		# manette : les gâchettes pour la voile, le stick pour tourner
+		if Keybinds.pad_names and not classic and dir.y != 0.0:
+			_t(kc + Vector2(0, _p(7)), UITheme.key_label("border" if dir == Vector2.UP else "deborder"), 17, col, 0, 1)
+		else:
+			# flèche à la taille de la lettre « E » de l'aide
+			_arrow(kc, dir, _p(19), _p(7.5), col)
 		var lab: String = e[1]
 		if dir == Vector2.UP:
 			_t(kc + Vector2(0, -hh - _p(12)), lab, 20, col, 0, 1)

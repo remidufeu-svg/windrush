@@ -159,7 +159,6 @@ var _sheet_acc := 0.0
 var _tick_cd := 0.0
 var _load_cd := 0.0
 var _creak_cd := 0.0
-var _rumble_cd := 0.0
 var _sheet_rate := 0.0
 ## Respiration d'adrénaline (prise de remi) : jamais plus d'une fois toutes les ~10 s.
 const BREATH_CD := 10.0
@@ -983,7 +982,6 @@ func _ratchet(pl) -> void:
 	var dt := maxf(get_process_delta_time(), 0.001)
 	_load_cd -= dt
 	_creak_cd -= dt
-	_rumble_cd -= dt
 	var f := clampf(float(pl.force_ratio), 0.0, 1.5)
 	if _sheet_prev < 0.0 or pl.state != Windsurfer.S.SAILING:
 		_sheet_prev = sh
@@ -1007,11 +1005,6 @@ func _ratchet(pl) -> void:
 		play_at("rig_creak", _rig_pos(pl), -18.0 + 9.0 * clampf(f, 0.0, 1.2) - (4.0 if held else 0.0))
 		_creak_cd = randf_range(0.8, 1.8)
 		_sheet_acc = 0.0
-	if absf(_sheet_rate) > 0.12 and _rumble_cd <= 0.0:
-		_rumble_cd = 0.06
-		for j in Input.get_connected_joypads():
-			Input.start_joy_vibration(j, 0.05 + 0.22 * clampf(f, 0.0, 1.0),
-				0.04 * clampf(f - 0.5, 0.0, 1.0), 0.08)
 
 
 func _rig_pos(pl) -> Vector3:

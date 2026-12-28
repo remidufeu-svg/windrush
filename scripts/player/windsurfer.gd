@@ -98,7 +98,8 @@ var foil_s := 0.175            # surface de l'aile avant (m²)
 var foil_mast := Gear.FOIL_MAST # mât utile (m) : profondeur de l'aile, planche au ras de l'eau
 var foil_up := 0.0             # traction vers le haut de la wing à main (N), 0 en windfoil
 var foil_fly := 0.0            # 0 sur la coque, 1 en vol
-var foil_trim := 0.0           # appui pied arrière (Espace) lissé, 0..1
+var foil_trim := 0.0           # appui pied arrière (Espace) lissé, 0..1 (négatif : stick poussé, on rase l'eau)
+const FOIL_PUSH := 0.7         # stick poussé à fond : vol plus bas de cette part de l'écart FOIL_H_HI - FOIL_H_LO
 var foil_pitch := 0.0          # assiette de la planche (rad, + = nez haut)
 var foil_pv := 0.0
 var foil_lift := 0.0           # portance / poids
@@ -524,23 +525,45 @@ func _cam() -> Node:
 func _in_str(a: String) -> float:
 	if ai != null:
 		return ai.strength(a)
-	return inp.strength(a) if inp != null else Input.get_action_strength(a)
+	if inp != null:
+		return inp.strength(a)
+	return Pad.strength(a, Pad.dev) if Pad.on else Input.get_action_strength(a)
 
 func _in_held(a: String) -> bool:
 	if ai != null:
 		return ai.held(a)
-	return inp.held(a) if inp != null else Input.is_action_pressed(a)
+	if inp != null:
+		return inp.held(a)
+	# gâchettes et sticks lus sur la manette : tenus depuis l'intro ou la pause, ils comptent tout de suite
+	return Input.is_action_pressed(a) or (Pad.on and Pad.analog(a) and Pad.strength(a, Pad.dev) > 0.3)
 
 func _in_tap(a: String) -> bool:
 	if ai != null:
 		return ai.tapped(a)
 	return inp.tapped(a) if inp != null else Input.is_action_just_pressed(a)
 
+## Manette du joueur (écran partagé : la sienne), -1 s'il joue au clavier ou si c'est une IA.
+func pad_dev() -> int:
+	if ai != null:
+		return -1
+	if inp != null:
+		return int(inp.pad) if inp.has_method("pad_live") and inp.pad_live() else -1
+	return Pad.dev if Pad.on else -1
+
+const Pad := preload("res://scripts/core/pad.gd")
+const PadSheet := preload("res://scripts/player/pad_sheet.gd")
+var pad_sheet := PadSheet.new()                                       # écoute à la gâchette
+var haptics := preload("res://scripts/player/haptics.gd").new()       # vibrations
+
+## Border (+) ou choquer (-), clavier ou manette.
+func _sheet_in() -> float:
+	if PadSheet.active(self):
+		return PadSheet.intent(pad_dev())
+	return _in_str("border") - _in_str("deborder")
+
 func _vib(weak: float, strong: float, dur: float) -> void:
 	if ai == null:
-		var d: int = int(inp.pad) if inp != null else 0
-		if d >= 0:
-			Input.start_joy_vibration(d, weak, strong, dur)
+		haptics.hit(weak, strong, dur)
 
 # --- Vibration de chute (joueur seulement) -----------------------------------
 # Une chute doit faire mal : un choc sec, un second coup, l'impact du corps dans l'eau,
@@ -550,13 +573,7 @@ var _fv_t := 0.0
 var _fv_k := 0.0
 
 func _fall_vib_pad(weak: float, strong: float, dur: float) -> void:
-	var pads: Array = Input.get_connected_joypads()
-	if inp != null:
-		pads = [int(inp.pad)] if int(inp.pad) >= 0 else []
-	elif pads.is_empty():
-		pads.append(0)
-	for d in pads:
-		Input.start_joy_vibration(d, clampf(weak, 0.0, 1.0), clampf(strong, 0.0, 1.0), dur)
+	haptics.hit(weak, strong, dur)
 
 func _fall_vib_start(kind: String, pre_speed: float) -> void:
 	if ai != null:
@@ -598,19 +615,20 @@ func _fall_vib_impact(v: float) -> void:
 		_fv_q.append([0.1, (0.3 + 0.5 * k) * f, 0.35 * k * f * (1.0 if i % 2 == 0 else 0.25), 0.1])
 
 func _fall_vib_tick(dt: float) -> void:
+	if ai == null:
+		haptics.tick(self, dt)
 	if _fv_q.is_empty():
 		return
 	if ai != null or (state != S.FALL and state != S.WATER):
 		_fv_q.clear()
-		_fall_vib_pad(0.0, 0.0, 0.01)
+		haptics.clear()
 		return
 	_fv_t += dt
 	while not _fv_q.is_empty() and _fv_t >= float(_fv_q[0][0]):
 		var e: Array = _fv_q.pop_front()
 		_fv_t -= float(e[0])
 		if float(e[1]) <= 0.0 and float(e[2]) <= 0.0:
-			for d in ([int(inp.pad)] if inp != null else Input.get_connected_joypads()):
-				Input.stop_joy_vibration(d)
+			haptics.clear()
 		else:
 			_fall_vib_pad(e[1], e[2], e[3])
 
@@ -1084,7 +1102,7 @@ func _step(dt: float) -> void:
 	awa = atan2(from_a.dot(right), from_a.dot(fwd))
 
 	_steer_step(dt)
-	var sheet_in := _in_str("border") - _in_str("deborder")
+	var sheet_in := _sheet_in()
 	pump_cd -= dt
 	var pu0 := 1.0 - pump_anim
 	pump_anim = maxf(pump_anim - dt * PUMP_RATE, 0.0)
@@ -1118,12 +1136,15 @@ func _step(dt: float) -> void:
 
 	var sailing := state == S.SAILING or state == S.JIBE or state == S.AIR
 	if sailing:
-		sheet = clampf(sheet + sheet_in * 0.55 * dt, 0.0, 1.0)
-		if stamina <= 0.0:
-			sheet = move_toward(sheet, 0.2, dt)
-		# réflexe : surchargé, le planchiste choque un peu tout seul (sauf s'il borde volontairement)
-		if force_ratio > 1.1 and (sheet_in <= 0.0 or force_ratio > 1.4):
-			sheet = maxf(sheet - (force_ratio - 1.1) * 1.2 * dt, 0.0)
+		if PadSheet.active(self):
+			pad_sheet.move(self, dt)
+		else:
+			sheet = clampf(sheet + sheet_in * 0.55 * dt, 0.0, 1.0)
+			if stamina <= 0.0:
+				sheet = move_toward(sheet, 0.2, dt)
+			# réflexe : surchargé, le planchiste choque un peu tout seul (sauf s'il borde volontairement)
+			if force_ratio > 1.1 and (sheet_in <= 0.0 or force_ratio > 1.4):
+				sheet = maxf(sheet - (force_ratio - 1.1) * 1.2 * dt, 0.0)
 		# surtoilé : impossible de border complètement, la voile reste ouverte et tire vers le haut
 		# plus tolérant (remi 22h28) : la voile ne reste ouverte qu'en vrai surtoilé
 		var op := smoothstep(0.55, 1.0, power)
@@ -1143,7 +1164,8 @@ func _step(dt: float) -> void:
 	# voile à contre : choquée à fond et poussée au-delà, le vent la plaque à l'envers et freine
 	# (utile en régate pour casser sa vitesse avant la ligne ou une bouée)
 	if state == S.SAILING and sheet <= 0.02 and sheet_in < -0.5:
-		brake_k = minf(brake_k + dt * 1.4, 1.0)
+		# gâchette : freinage dosé, à fond comme au clavier
+		brake_k = move_toward(brake_k, smoothstep(0.45, 0.95, -sheet_in), dt * 1.4)
 	else:
 		brake_k = maxf(brake_k - dt * 3.0, 0.0)
 	if brake_k > 0.0 and va > 0.3:
@@ -1212,12 +1234,6 @@ func _step(dt: float) -> void:
 			# on borde dans la charge : la voile se tend d'un coup
 			feel.emit(0.25 * clampf(force_ratio, 0.0, 1.5))
 			_feel_cd = 0.5
-		if ai == null and not Input.get_connected_joypads().is_empty() and (inp == null or int(inp.pad) >= 0):
-			var ld := clampf(force_ratio, 0.0, 1.5)
-			# vibration dosée par le clapot : mer plate = presque rien, clapot creux = tremble fort
-			var weak := clampf(ld * 0.2 + chatter * 0.6 * clampf(_b_chop, 0.4, 1.6) + planing * 0.04, 0.0, 1.0)
-			var strong := clampf((ld - 0.85) * 0.9, 0.0, 1.0) + (0.45 if spinout_t > 0.0 else 0.0) + brake_k * 0.3
-			_vib(weak, clampf(strong, 0.0, 1.0), 0.15)
 	_prev_sheet = sheet
 
 	# --- Endurance et harnais -------------------------------------------------
@@ -1646,7 +1662,8 @@ func _steer_step(dt: float) -> void:
 			ab_in = 0.0
 	var steer_in := ab_in - _in_str("lofer")
 	# commandes en flèches : gauche/droite tournent la planche à l'écran, quel que soit le bord
-	steer_in += (_in_str("gauche") - _in_str("droite")) * side
+	var pd := pad_dev()
+	steer_in += (Pad.steer(pd) if pd >= 0 else _in_str("gauche") - _in_str("droite")) * side
 	steer_in = clampf(steer_in, -1.0, 1.0)
 	# inertie : le pied et le mât s'engagent progressivement (~0,35 s), pas de coup de volant
 	steer = move_toward(steer, steer_in, dt * (2.8 if absf(steer_in) > absf(steer) else 4.0))
@@ -1819,7 +1836,8 @@ func _wants_tack() -> bool:
 		return false
 	if _in_str("deborder") > 0.3:
 		return false
-	if _in_str("border") > 0.3:
+	# gâchette directe : elle est toujours tirée, elle ne dit rien de la manœuvre voulue
+	if not PadSheet.active(self) and _in_str("border") > 0.3:
 		return true
 	var a_twa := absf(twa)
 	var want_tack := a_twa < deg_to_rad(95.0)
@@ -3258,6 +3276,8 @@ func _dunk_reset() -> void:
 
 func _take_off() -> void:
 	state = S.AIR
+	if ai == null:
+		haptics.take_off(clampf(vy / 6.0, 0.0, 1.0))
 	_dunk_reset()
 	air_grav = 1.0
 	_pop_vf = 0.0
@@ -3329,6 +3349,10 @@ func _arrow_ud() -> float:
 		return ai.arrow_ud
 	if Settings.controls == "classique":
 		return _in_str("abattre") - _in_str("lofer")
+	# manette : les gâchettes tiennent la voile, le stick gauche fait les figures. En l'air, tirer le stick vers soi
+	# lève le nez (backflip) ; sur l'eau, pour choisir une figure, stick en haut = flèche haut
+	if PadSheet.active(self):
+		return Pad.pull(pad_dev()) * (1.0 if state == S.AIR else -1.0)
 	return _in_str("border") - _in_str("deborder")
 
 func _arrow_lr() -> float:
@@ -3336,6 +3360,9 @@ func _arrow_lr() -> float:
 		return ai.arrow_lr
 	if Settings.controls == "classique":
 		return _in_str("deborder") - _in_str("border")
+	if state == S.AIR and pad_dev() >= 0:
+		var lr := _in_str("gauche") - _in_str("droite")
+		return Pad.dead(lr, Pad.AIR_DEAD * 0.7)   # stick encore un peu penché en décollant : pas d'hélico involontaire
 	return _in_str("gauche") - _in_str("droite")
 
 var _spin_rate_in := 0.0      # rotation à plat au moment de toucher l'eau
@@ -3488,7 +3515,8 @@ func _land(ws: Vector4) -> void:
 		var violence := clampf(impact / 12.0 + h * 0.08 + (0.0 if absf(e) < 0.35 else 0.25), 0.25, 1.2)
 		if ai == null and _cam() != null:
 			_cam().impulse(violence)   # la grosse secousse est faite par CameraRig (_track_landing)
-		_vib(clampf(violence * 0.4, 0.2, 1.0), clampf(violence * 0.5, 0.3, 1.0), 0.18 + 0.1 * violence)
+		if ai == null:
+			haptics.land(violence, on_foil)
 		if violence > 1.0:
 			sound.emit("splash_big")
 		# réception : la carène claque à plat, l'eau gicle des deux rails sur toute la planche
@@ -5216,6 +5244,13 @@ func _foil_forces(dt: float) -> void:
 		foil_fly = move_toward(foil_fly, 0.0, dt * 5.0)
 		_foil_was = false
 	var u_in := _in_str("saut") if ok and ai == null else 0.0
+	# manette : la hauteur de vol se dose au stick gauche, tiré vers soi on monte, poussé on rase l'eau
+	if ok and pad_dev() >= 0:
+		var pull := Pad.pull(pad_dev())
+		if pull > 0.0:
+			u_in = maxf(u_in, pull)
+		elif u_in <= 0.0:
+			u_in = FOIL_PUSH * pull
 	foil_trim = move_toward(foil_trim, u_in, dt * (2.4 if u_in > foil_trim else 3.2))
 	# sur la coque (remi 14 déc. soir : « on doit juste décoller avec la vitesse ») : le rider
 	# cabre tout seul quand la vitesse de décollage approche, le foil sort sans toucher à rien.

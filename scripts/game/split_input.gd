@@ -23,6 +23,8 @@ const KEYS := {
 	},
 }
 
+const Pad := preload("res://scripts/core/pad.gd")
+
 var side := ""
 var keyboard := false
 var pad := -1
@@ -46,7 +48,28 @@ func label() -> String:
 		return (k + " + " + m) if k != "" else m
 	return k
 
+## Vrai si ce joueur joue à la manette en ce moment (dernier appareil touché, clavier ou manette).
+func pad_live() -> bool:
+	return pad >= 0 and _pad_last
+
+var _pad_last := false
+
+func _watch_device() -> void:
+	if pad < 0:
+		return
+	if not keyboard:
+		_pad_last = true
+		return
+	for a in ["border", "deborder", "gauche", "droite", "saut", "manoeuvre"]:
+		for k in KEYS.get(side, {}).get(a, []):
+			if _key_down(int(k)):
+				_pad_last = false
+				return
+		if Pad.strength(a, pad) > 0.3:
+			_pad_last = true
+
 func poll() -> void:
+	_watch_device()
 	_prev = _held
 	_held = {}
 	for a in _actions:
@@ -81,23 +104,7 @@ func strength(a: String) -> float:
 				return 1.0
 	if pad < 0:
 		return best
-	var dz := InputMap.action_get_deadzone(a)
-	for e in InputMap.action_get_events(a):
-		var v := 0.0
-		if e is InputEventJoypadButton:
-			var jb := e as InputEventJoypadButton
-			if jb.device < 0 or jb.device == pad:
-				v = 1.0 if Input.is_joy_button_pressed(pad, jb.button_index) else 0.0
-		elif e is InputEventJoypadMotion:
-			var jm := e as InputEventJoypadMotion
-			if jm.device < 0 or jm.device == pad:
-				var ax := Input.get_joy_axis(pad, jm.axis)
-				var sgn := signf(jm.axis_value) if jm.axis_value != 0.0 else 1.0
-				var r := ax * sgn
-				if r > dz:
-					v = clampf((r - dz) / maxf(1.0 - dz, 0.01), 0.0, 1.0)
-		best = maxf(best, v)
-	return best
+	return maxf(best, Pad.strength(a, pad))
 
 func held(a: String) -> bool:
 	if _held.has(a):

@@ -14,7 +14,8 @@ const CFG_PATH := "user://reglages.cfg"
 const Q_VERSION := 2
 const PERF_KEYS := ["ocean_detail", "ocean_ssr", "render_scale", "shadows", "ssao", "volumetric_fog", "rocks_detail"]
 const GAME_KEYS := ["wind_kts", "wind_from_deg", "gust_pct", "swell_m", "mouse_sens", "sail_m2", "outhaul", "fin_cm", "mast_foot", "controls", "meteo", "meteo_auto", "ciel", "nuages", "nuages_h", "couche", "moment", "board_model", "board_l", "sail_model", "rider_kg", "meteo_custom", "music_on", "sound_on", "radio", "lang", "max_speed_kts", "energy_inf", "vol_master", "vol_music", "vol_sfx", "boom_h", "rider_kg_set", "foil_cm2", "wing_m2", "wing_board_l", "wing_foil_cm2",
-	"jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit", "boom_model", "parts_v", "mode_gear"]
+	"jibe_edge", "jibe_open", "jibe_rig", "jibe_flip", "jibe_exit", "boom_model", "parts_v", "mode_gear",
+	"pad_vibe", "pad_trigger"]
 ## Tailles de voiles de slalom disponibles (m²) et ailerons (cm).
 const SAIL_SIZES := [5.8, 6.8, 7.8, 8.4]
 const FIN_SIZES := [36.0, 40.0, 44.0, 48.0]
@@ -81,6 +82,10 @@ var gust_pct := 25.0
 ## Hauteur de houle du large en mètres.
 var swell_m := 1.0
 var mouse_sens := 0.2
+## Manette : force des vibrations (0 à 1,5) et gâchettes "directe" (la course = la position de l'écoute) ou
+## "progressive" (l'appui = la vitesse à laquelle elle se borde).
+var pad_vibe := 1.0
+var pad_trigger := "directe"
 ## Schéma de commandes : "fleches" (haut/bas = border/choquer, gauche/droite = tourner)
 ## ou "classique" (haut/bas = abattre/lofer, gauche/droite = choquer/border).
 var controls := "fleches"
@@ -226,6 +231,7 @@ func _ready() -> void:
 	apply_audio()
 	_setup_inputs()
 	Keybinds.init()
+	add_child(preload("res://scripts/core/pad.gd").new())
 
 func wind_ms() -> float:
 	return wind_kts * KTS
@@ -552,7 +558,7 @@ func _setup_inputs() -> void:
 	if not InputMap.has_action("derriere"):
 		_phys("derriere", [KEY_V])
 		_joy_btn("derriere", JOY_BUTTON_RIGHT_STICK)
-	# interface en jeu : I (complète / épurée / masquée). Pas de manette : le clic du stick gauche ouvre le mode photo
+	# interface en jeu : I (complète / épurée / masquée). Pas de manette
 	if not InputMap.has_action("interface"):
 		_phys("interface", [KEY_I])
 	if InputMap.has_action("saut") and not InputMap.action_get_events("saut").is_empty():
@@ -595,6 +601,7 @@ func _logical(action: String, keys: Array) -> void:
 func _joy_axis(action: String, axis: int, dir: float) -> void:
 	_ensure(action)
 	var e := InputEventJoypadMotion.new()
+	e.device = -1   # n'importe quelle manette : sous Windows, la seule branchée n'est pas toujours la n° 0
 	e.axis = axis as JoyAxis
 	e.axis_value = dir
 	InputMap.action_add_event(action, e)
@@ -602,5 +609,6 @@ func _joy_axis(action: String, axis: int, dir: float) -> void:
 func _joy_btn(action: String, btn: int) -> void:
 	_ensure(action)
 	var e := InputEventJoypadButton.new()
+	e.device = -1
 	e.button_index = btn as JoyButton
 	InputMap.action_add_event(action, e)

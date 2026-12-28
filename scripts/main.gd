@@ -1885,6 +1885,7 @@ func _resume() -> void:
 
 func _resume_now() -> void:
 	paused = false
+	preload("res://scripts/core/pad.gd").flush()
 	menu.hide_all()
 
 func _restart() -> void:
@@ -2347,11 +2348,15 @@ func _freeze_frame(on: bool) -> void:
 		get_viewport().disable_3d = false
 		return
 	# une image sans les menus, avec l'effet arrêt sur image déjà appliqué
+	# cacher l'interface fait perdre la sélection : on la rend, sinon à la manette A ne valide pas « Reprendre »
+	var sel := get_viewport().gui_get_focus_owner()
 	if _ui_layer:
 		_ui_layer.visible = false
 	await RenderingServer.frame_post_draw
 	if _ui_layer:
 		_ui_layer.visible = true
+	if is_instance_valid(sel) and sel.is_visible_in_tree() and get_viewport().gui_get_focus_owner() == null:
+		sel.grab_focus()
 	if not _img_frozen:
 		return
 	var img := get_viewport().get_texture().get_image()

@@ -1179,6 +1179,7 @@ func _make_settings() -> Control:
 	body.add_child(stack)
 	for t in SET_TABS:
 		var sc := ScrollContainer.new()
+		sc.follow_focus = true
 		sc.set_anchors_preset(Control.PRESET_FULL_RECT)
 		sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		var col := VBoxContainer.new()
@@ -1466,6 +1467,14 @@ func _tab_commandes(c: VBoxContainer) -> void:
 	_note(c, "Touches physiques : elles gardent leur place sur ton clavier, le nom affiché suit sa disposition (Z en AZERTY, W en QWERTY).")
 	c.add_child(_spacer(6))
 	_slider(c, "Sensibilité de la souris", "mouse_sens", 0.05, 1.0, 0.01, func(x: float) -> String: return UITheme.fr(x, 2))
+	_sec(c, "Manette")
+	_slider(c, "Force des vibrations", "pad_vibe", 0.0, 1.5, 0.05, _pct).value_changed.connect(func(_x: float) -> void:
+		# on sent la force en la réglant
+		var P = preload("res://scripts/core/pad.gd")
+		if P.on:
+			P.rumble(P.dev, 0.45, 0.6, 0.18))
+	_choice(c, "Gâchettes", "pad_trigger", ["Directes", "Progressives"], ["directe", "progressive"])
+	_note(c, "Directes : la course de RT est la position de la voile, relâchée elle s'ouvre. Progressives : l'appui règle la vitesse, la voile reste où tu la laisses.")
 	_sec(c, "Touches")
 	var cp = preload("res://scripts/ui/controls_page.gd").new()
 	cp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2092,9 +2101,38 @@ func _restart() -> void:
 func _quit() -> void:
 	get_tree().quit()
 
+func _first_focusable(n: Node) -> Control:
+	for ch in n.get_children():
+		if ch is CanvasItem and not (ch as CanvasItem).visible:
+			continue
+		if ch is Control and (ch as Control).focus_mode == Control.FOCUS_ALL and not (ch is BaseButton and (ch as BaseButton).disabled):
+			return ch
+		var r := _first_focusable(ch)
+		if r != null:
+			return r
+	return null
+
 func _input(e: InputEvent) -> void:
 	if not visible:
 		return
+	# LB / RB : onglet précédent / suivant des réglages
+	if _page == Page.SETTINGS and e is InputEventJoypadButton and e.pressed and not _tab_btns.is_empty():
+		var bt := (e as InputEventJoypadButton).button_index
+		if bt == JOY_BUTTON_LEFT_SHOULDER or bt == JOY_BUTTON_RIGHT_SHOULDER:
+			_set_tab_show(posmod(_set_tab + (1 if bt == JOY_BUTTON_RIGHT_SHOULDER else -1), _tab_btns.size()))
+			(_tab_btns[_set_tab] as Button).grab_focus()
+			get_viewport().set_input_as_handled()
+			return
+	# rien de sélectionné (page ouverte à la souris, ou qui n'a pas de choix par défaut) : la première flèche
+	# sélectionne le premier bouton visible, sinon la manette et le clavier ne peuvent rien atteindre
+	if _page != Page.SPORT and _page != Page.NONE and get_viewport().gui_get_focus_owner() == null:
+		for a in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept"]:
+			if e.is_action_pressed(a):
+				var b := _first_focusable(self)
+				if b != null:
+					b.grab_focus()
+					get_viewport().set_input_as_handled()
+				return
 	# pages de vignettes sans sélection par défaut : la première flèche sélectionne la première
 	if _page == Page.SPORT and get_viewport().gui_get_focus_owner() == null:
 		for a in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept"]:

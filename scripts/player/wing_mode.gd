@@ -318,7 +318,7 @@ func _step(dt: float) -> void:
 	var riding := st == Windsurfer.S.SAILING or st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK
 	# --- commandes -----------------------------------------------------------
 	w._steer_step(dt)
-	var sheet_in := w._in_str("border") - w._in_str("deborder")
+	var sheet_in := w._sheet_in()
 	if st == Windsurfer.S.SAILING or st == Windsurfer.S.JIBE:
 		_sheet_step(sheet_in, dt)
 
@@ -337,7 +337,7 @@ func _step(dt: float) -> void:
 	w.sail_force *= cos(WING_UP)
 	# choquée à fond et poussée au-delà : la wing passe à contre et freine
 	if st == Windsurfer.S.SAILING and w.sheet <= 0.02 and sheet_in < -0.5:
-		w.brake_k = minf(w.brake_k + dt * 1.4, 1.0)
+		w.brake_k = move_toward(w.brake_k, smoothstep(0.45, 0.95, -sheet_in), dt * 1.4)
 	else:
 		w.brake_k = maxf(w.brake_k - dt * 3.0, 0.0)
 	var cap := w._capacity(true, 1.0, w.vh.length())
@@ -472,10 +472,13 @@ func _step(dt: float) -> void:
 
 ## Écoute : même vitesse, mêmes réflexes et même jibe qu'en windfoil.
 func _sheet_step(sheet_in: float, dt: float) -> void:
-	w.sheet = clampf(w.sheet + sheet_in * 0.55 * dt, 0.0, 1.0)
-	# surchargé, le rider choque un peu tout seul (sauf s'il borde volontairement)
-	if w.force_ratio > 1.1 and (sheet_in <= 0.0 or w.force_ratio > 1.4):
-		w.sheet = maxf(w.sheet - (w.force_ratio - 1.1) * 1.2 * dt, 0.0)
+	if Windsurfer.PadSheet.active(w):
+		w.pad_sheet.move(w, dt)
+	else:
+		w.sheet = clampf(w.sheet + sheet_in * 0.55 * dt, 0.0, 1.0)
+		# surchargé, le rider choque un peu tout seul (sauf s'il borde volontairement)
+		if w.force_ratio > 1.1 and (sheet_in <= 0.0 or w.force_ratio > 1.4):
+			w.sheet = maxf(w.sheet - (w.force_ratio - 1.1) * 1.2 * dt, 0.0)
 	w.sheet_max = lerpf(1.0, 0.55, smoothstep(0.55, 1.0, w.power))
 	if w.sheet > w.sheet_max:
 		w.sheet = move_toward(w.sheet, w.sheet_max, dt * 1.5)
@@ -936,6 +939,8 @@ func _take_off(va: float) -> void:
 	w.max_height = 0.0
 	w.air_time = 0.0
 	w._splash_at(w.pos, 0.45)
+	if w.ai == null:
+		w.haptics.take_off(clampf(jv / 6.5, 0.0, 1.0))
 	w.sound.emit("pump")
 	if perfect:
 		w.notify.emit("Appel parfait !", "good")
@@ -1050,6 +1055,8 @@ func _land() -> void:
 		pts += int(hm * 80.0)
 	w._award(pts, "%s  %.1f m" % [label, hm], "trick", true)
 	w._splash_at(w.pos, clampf(0.4 + absf(vy) * 0.08, 0.4, 0.9))
+	if w.ai == null:
+		w.haptics.land(clampf(absf(vy) / 9.0 + hm * 0.06, 0.25, 1.2), true)
 	w.sound.emit("land")
 	w.state = Windsurfer.S.SAILING
 	# comme en windfoil : on retombe sur l'aile, pas sur la coque ; le régulateur reprend la hauteur

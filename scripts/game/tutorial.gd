@@ -409,7 +409,7 @@ func _arrow_dir(action: String) -> Vector2:
 func _key(x: float, y: float, action: String, a: float) -> float:
 	var hh := _p(21)
 	var sk := _p(8)
-	var dir := _arrow_dir(action)
+	var dir := _arrow_dir(action) if not Keybinds.pad_names else Vector2.ZERO
 	var label := ""
 	var w := _p(58)
 	if dir == Vector2.ZERO:
