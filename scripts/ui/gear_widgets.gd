@@ -33,6 +33,10 @@ class FlatButton extends Button:
 class Art:
 	## Texte réduit s'il dépasse la largeur donnée.
 	static func fit(f: Font, t: String, fs: int, w: float) -> int:
+		# départ près du but : chaque corps essayé fabrique ses caractères
+		var tw := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		if tw > w * 1.1:
+			fs = clampi(ceili(fs * w / tw) + 1, 9, fs)
 		while fs > 9 and f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > w:
 			fs -= 1
 		return fs
@@ -50,14 +54,22 @@ class Art:
 
 	## Image ; un objet trop sombre pour le fond est un peu éclairci, sans bord ni halo (remi, 26 déc.).
 	static func draw_lit(ci: CanvasItem, t: Texture2D, r: Rect2, mod: Color = Color.WHITE) -> void:
-		var id := t.get_instance_id()
-		if not _lit.has(id):
-			_lit[id] = _lighten(t)
-		ci.draw_texture_rect(_lit[id], r, false, mod)
+		prepare(t)
+		ci.draw_texture_rect(_lit[t.get_instance_id()], r, false, mod)
 
 
-	static func _lighten(t: Texture2D) -> Texture2D:
-		var img := t.get_image()
+	## À faire avant le premier dessin (page encore couverte) ; img évite de relire l'image sur la carte graphique.
+	static func prepare(t: Texture2D, img: Image = null) -> void:
+		if t != null and not _lit.has(t.get_instance_id()):
+			_lit[t.get_instance_id()] = _lighten(t, img)
+
+
+	static func forget(t: Texture2D) -> void:
+		_lit.erase(t.get_instance_id())
+
+
+	static func _lighten(t: Texture2D, src: Image = null) -> Texture2D:
+		var img := src.duplicate() as Image if src != null else t.get_image()
 		if img == null or img.is_empty():
 			return t
 		if img.is_compressed():

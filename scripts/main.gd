@@ -516,6 +516,7 @@ func _build() -> void:
 	menu.open_setup.connect(_open_setup)
 	await menu._build(_menu_progress)
 	await _step(0.96, "Équipement")
+	Gear.warm()   # images lourdes des planches possédées : sinon premier passage à GEAR bloqué
 	setup_panel = SetupPanel.new()
 	setup_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_layer.add_child(setup_panel)
@@ -1352,7 +1353,8 @@ func _onboarding_finish() -> void:
 var _setup_prev_mode := "menu"
 var _setup_home := false   # Matériel ouvert depuis l'accueil : VALIDER / RETOUR reviennent à l'accueil
 
-func _open_setup() -> void:
+## title, sail_lock, board_lock : contexte d'un lancement (open_launch), vide pour l'accueil et la pause.
+func _open_setup(title := "", sail_lock := 0.0, board_lock := "") -> void:
 	_setup_from = "pause" if (paused and mode != "menu") else "menu"
 	if _setup_from == "menu" and _launch == "":
 		_foil_restore()       # Matériel ouvert depuis l'accueil : la planche du joueur
@@ -1376,7 +1378,9 @@ func _open_setup() -> void:
 	if _setup_on_beach and home != null:
 		home.call("set_actors_visible", true)
 	camera.h_offset = 0.0
-	setup_panel.set_context("", 0.0, "foil" if ((_setup_prev_mode == "race" and race.format == "foil") or (_sport() == "windfoil" and _setup_prev_mode != "menu")) else "")
+	if title == "":
+		board_lock = "foil" if ((_setup_prev_mode == "race" and race.format == "foil") or (_sport() == "windfoil" and _setup_prev_mode != "menu")) else ""
+	setup_panel.set_context(title, sail_lock, board_lock)   # avant open : la page n'est remplie qu'une fois
 	setup_panel.set_go_label("VALIDER" if _setup_home else "NAVIGUER")
 	setup_panel.set_shop_visible(_setup_from != "pause")
 	setup_panel.open()
@@ -1450,9 +1454,8 @@ func open_launch(sig: String) -> void:
 	ModeGear.apply(ModeGear.mode_of(sig, _sport(), menu.race_format), Settings.wind_kts, _launch_sail)
 	player.apply_gear()
 	paused = false
-	_open_setup()
+	_open_setup(title + "  ·  " + Terrain.map_name().to_upper(), _launch_sail, board_lock)
 	_setup_from = "launch"
-	setup_panel.set_context(title + "  ·  " + Terrain.map_name().to_upper(), _launch_sail, board_lock)
 
 func _run_launch() -> void:
 	var sig := _launch

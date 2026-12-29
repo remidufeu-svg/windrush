@@ -10,6 +10,10 @@ const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const ShopModels := preload("res://scripts/ui/shop_models.gd")
 const SailDesign := preload("res://scripts/player/sail_design.gd")
 const Custom := preload("res://scripts/core/custom.gd")
+const Art := preload("res://scripts/ui/gear_widgets.gd").Art
+## Photos gardées sur le disque d'une partie à l'autre. À augmenter si le modèle 3D d'un objet ou la lumière change.
+const DIR := "user://vignettes"
+const VERSION := 1
 const SETTLE := 5              # images laissées à la voile et à son décor avant la photo
 const SAIL_M2 := 6.3
 const SHOP_DIR := "res://assets/ui/shop/"
@@ -26,6 +30,7 @@ var _vp: SubViewport
 var _cam: Camera3D
 var _queue: Array = []
 static var _kept := {}         # vignettes déjà prises, gardées entre deux ouvertures : clé de _key -> Texture2D
+static var _shop := {}         # images de la boutique gardées : chemin -> Texture2D
 var _obj: Node3D
 var _wait := 0
 var _busy := false
@@ -52,6 +57,52 @@ func ask(kind: String, model: String) -> void:
 		_queue.append([kind, model])
 
 
+## Photos encore à prendre.
+func pending() -> int:
+	return _queue.size()
+
+
+func _prefix(kind: String, model: String) -> String:
+	return "%s_%s_%dx%d_" % [kind, model, _vp.size.x, _vp.size.y]
+
+
+func _file(kind: String, model: String, key: String) -> String:
+	return "%s/%s%s.bin" % [DIR, _prefix(kind, model), ("%d|%s" % [VERSION, key]).md5_text()]
+
+
+static func _read(path: String) -> Image:
+	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD) if FileAccess.file_exists(path) else null
+	if f == null:
+		return null
+	var w := f.get_32()
+	var h := f.get_32()
+	if w < 1 or h < 1 or w > 4096 or h > 4096:
+		return null
+	var data := f.get_buffer(w * h * 4)
+	if data.size() != w * h * 4:
+		return null
+	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data)
+	img.generate_mipmaps()
+	return img
+
+
+## Une seule photo par objet et par taille d'écran sur le disque : l'ancienne est effacée.
+func _write(kind: String, model: String, key: String, img: Image) -> void:
+	DirAccess.make_dir_recursive_absolute(DIR)
+	for n in DirAccess.get_files_at(DIR):
+		if n.begins_with(_prefix(kind, model)):
+			DirAccess.remove_absolute(DIR.path_join(n))
+	var f := FileAccess.open_compressed(_file(kind, model, key), FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if f == null:
+		return
+	var raw := img.duplicate() as Image
+	raw.clear_mipmaps()
+	raw.convert(Image.FORMAT_RGBA8)
+	f.store_32(raw.get_width())
+	f.store_32(raw.get_height())
+	f.store_buffer(raw.get_data())
+
+
 ## Une vignette reste bonne tant que la taille et les couleurs de l'objet ne changent pas.
 func _key(kind: String, model: String) -> String:
 	var look := ""
@@ -69,6 +120,7 @@ func _key(kind: String, model: String) -> String:
 func _keep(kind: String, model: String, t: Texture2D) -> void:
 	for k: String in _kept.keys():
 		if k.begins_with("%s/%s|" % [kind, model]):
+			Art.forget(_kept[k])
 			_kept.erase(k)
 	_kept[_key(kind, model)] = t
 
@@ -77,8 +129,21 @@ func get_thumb(kind: String, model: String) -> Texture2D:
 	var k := _key(kind, model)
 	if _kept.has(k):
 		return _kept[k]
+	var img := _read(_file(kind, model, k))
+	if img != null:
+		_install(kind, model, img)
+		return _kept[k]
 	var path := SHOP_DIR + str(({"board": SHOP_BOARD, "sail": SHOP_SAIL, "boom": SHOP_BOOM}[kind] as Dictionary).get(model, "")) + ".png"
-	return load(path) as Texture2D if ResourceLoader.exists(path) else null
+	if not _shop.has(path):
+		_shop[path] = load(path) as Texture2D if ResourceLoader.exists(path) else null
+	return _shop[path]
+
+
+func _install(kind: String, model: String, img: Image) -> Texture2D:
+	var t := ImageTexture.create_from_image(img)
+	Art.prepare(t, img)
+	_keep(kind, model, t)
+	return t
 
 
 ## [image rognée, dimensions relatives] d'une taille d'aileron, de foil, de wing ou de planche de wing.
@@ -96,6 +161,7 @@ static func size_pic(key: String, v: float) -> Array:
 		img = img.get_region(img.get_used_rect())
 		img.generate_mipmaps()
 		_cut[id] = ImageTexture.create_from_image(img)
+		Art.prepare(_cut[id], img)
 	var t: Texture2D = _cut[id]
 	# le 40 cm et le 44 cm partagent la photo du 44
 	return [t, t.get_size() * (40.0 / 44.0 if key == "fin_cm" and n == 40 else 1.0)]
@@ -157,6 +223,6 @@ func _take() -> void:
 		return
 	img = img.get_region(img.get_used_rect())   # au ras de l'objet, comme les images de la boutique
 	img.generate_mipmaps()
-	var t := ImageTexture.create_from_image(img)
-	_keep(str(item[0]), str(item[1]), t)
+	var t := _install(str(item[0]), str(item[1]), img)
+	_write(str(item[0]), str(item[1]), _key(str(item[0]), str(item[1])), img)
 	ready_for.emit(str(item[0]), str(item[1]), t)

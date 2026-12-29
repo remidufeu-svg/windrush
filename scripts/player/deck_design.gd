@@ -111,6 +111,13 @@ static func track(mesh: ArrayMesh, surface: int, model: String, part: String) ->
 	_apply(slot, player(model))
 
 
+## Planche recopiée avec un autre aileron (Gear._swap_fin) : ses surfaces suivent aussi les couleurs.
+static func retrack(old: ArrayMesh, mesh: ArrayMesh) -> void:
+	for slot: Array in _slots.duplicate():
+		if slot[0] == old:
+			_slots.append([mesh, slot[1], slot[2], slot[3], slot[4]])
+
+
 ## Remet les couleurs du joueur sur toutes les planches déjà construites (jeu, accueil, aperçu).
 static func refresh(model: String) -> void:
 	var d := player(model)

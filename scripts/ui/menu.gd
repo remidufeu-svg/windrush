@@ -259,10 +259,11 @@ func _build(step: Callable = Callable()) -> void:
 	_values.clear()
 	_s = UITheme.ui_scale(self)
 	_built_h = size.y
-	theme = UITheme.make(_s)
+	var th := UITheme.make(_s)
 	# boutons sans bordure, dégradé léger, principal / focus en bleu électrique
-	SetupPanel.style_buttons(theme, _s, ["BigButton", "AccentButton"])
-	SetupPanel.style_sliders(theme, _s)
+	SetupPanel.style_buttons(th, _s, ["BigButton", "AccentButton"])
+	SetupPanel.style_sliders(th, _s)
+	theme = th   # posé une fois réglé (voir SetupPanel._build)
 
 	_main_box = _make_main()
 	if step.is_valid():

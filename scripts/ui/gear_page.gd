@@ -142,7 +142,24 @@ func build(s: float) -> void:
 	_stage.snap()
 	select(str(_last_tab.get(sport, "")))
 	sync()
+	_prepare_pics()
 	refresh()
+	if ScreenTransition.busy() and _thumbs.pending() > 0:
+		# premières vignettes (ou couleurs changées) : prises écran couvert, sans la grande vue 3D
+		_stage.visible = false
+		var total := float(_thumbs.pending())
+		ScreenTransition.wait_for(func() -> float:
+			return 1.0 - _thumbs.pending() / total if is_inside_tree() else 1.0)
+
+
+## Toutes les images de la page, éclaircies d'avance : sinon chaque onglet bloquait à sa première ouverture.
+func _prepare_pics() -> void:
+	for kind in _cards:
+		for m in _cards[kind]:
+			Widgets.Art.prepare((_cards[kind][m] as Widgets.ModelCard).thumb)
+	for key in _sizes:
+		for p: Array in (_sizes[key] as Widgets.SizePicker).pics.values():
+			Widgets.Art.prepare(p[0])
 
 
 func pad_first() -> Control:
@@ -917,6 +934,9 @@ func _fine_hint(key: String, x: float) -> String:
 func _process(_dt: float) -> void:
 	if not is_visible_in_tree():
 		return
+	if not _stage.visible and (_thumbs.pending() == 0 or not ScreenTransition.busy()):
+		_stage.visible = true
+		_stage.snap()
 	var x0 := _p(LEFT_X + LEFT_W + 8.0)
 	var x1 := size.x - _p(RIGHT_X + RIGHT_W + 8.0)
 	for d in _spots:
