@@ -50,3 +50,20 @@ static func sail(rig: SailRig) -> void:
 	m.set_shader_parameter("trans_k", 0.5)
 	m.set_shader_parameter("win_tint", Color(0.92, 0.92, 0.91))
 	m.set_shader_parameter("win_alpha", 0.66)
+
+
+## Finesse d'un aperçu 3D selon sa taille réelle. Jusqu'à 2560x1600 : 4 points par pixel, rien ne change.
+## Au-dessus (télé 4K), 4 points par pixel prennent 1 Go de mémoire vidéo pour une seule page : la carte
+## déborde et le jeu tombe à 10 images/s. Les pixels y sont déjà fins : 2 points, rendu un peu réduit.
+const VIEW_PX := 4.2e6         # pixels au-delà desquels on allège
+const VIEW_SCALE_PX := 5.4e6   # pixels calculés au plus (environ 3090x1740)
+
+static func quality(vp: SubViewport) -> void:
+	_fit(vp)
+	vp.size_changed.connect(_fit.bind(vp))
+
+
+static func _fit(vp: SubViewport) -> void:
+	var px := float(vp.size.x) * float(vp.size.y)
+	vp.msaa_3d = Viewport.MSAA_4X if px <= VIEW_PX else Viewport.MSAA_2X
+	vp.scaling_3d_scale = minf(1.0, sqrt(VIEW_SCALE_PX / maxf(px, 1.0)))
