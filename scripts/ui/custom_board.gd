@@ -6,6 +6,7 @@ extends VBoxContainer
 ## Pas de class_name : chargé par load() depuis custom_page.gd.
 
 const StudioLight := preload("res://scripts/ui/studio_light.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const Custom := preload("res://scripts/core/custom.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 const Shop := preload("res://scripts/core/shop.gd")
@@ -54,6 +55,7 @@ func build(s: float) -> void:
 	for i in 3:
 		var k := i
 		_sub_btns.append(_toggle(subs, ["Pont", "Carène", "Pads et straps"][i], func() -> void: _set_sub(k)))
+	PadUi.tab_row(subs, _sub_btns, func() -> int: return _sub, _set_sub)
 	var scroll := ScrollContainer.new()
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -295,6 +297,7 @@ class _BoardPreview extends SubViewportContainer:
 	func _ready() -> void:
 		stretch = true
 		mouse_filter = Control.MOUSE_FILTER_STOP
+		add_to_group("pad_spin")
 		_vp = SubViewport.new()
 		_vp.own_world_3d = true
 		_vp.transparent_bg = true

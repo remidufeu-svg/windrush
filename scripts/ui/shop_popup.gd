@@ -11,6 +11,7 @@ signal closed
 signal customize
 
 const StudioLight := preload("res://scripts/ui/studio_light.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const Shop := preload("res://scripts/core/shop.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
@@ -151,6 +152,56 @@ func open(id: String, opts: Dictionary = {}) -> void:
 
 func _on_changed() -> void:
 	queue_redraw()
+
+
+# --- Manette (pad_ui.gd) ---
+
+func _enter_tree() -> void:
+	PadUi.scope(self, 40)
+	add_to_group("pad_spin")
+
+
+func pad_active() -> bool:
+	return is_visible_in_tree() and _id != "" and not _closing
+
+
+func pad_first() -> Control:
+	return self
+
+
+func pad_focus_rect() -> Rect2:
+	return get_global_transform() * _pr(_btn_primary) if _btn_primary.size.x > 0.0 else Rect2()
+
+
+func pad_shape(g: float) -> PackedVector2Array:
+	var r := pad_focus_rect().grow(g)
+	return ShopStyle.para(r, r.size.y * ShopStyle.SKEW)
+
+
+func pad_badges() -> Array:
+	var l: Array = [["b:1", get_global_transform() * _pr(CLOSE_R)]]
+	if _btn_custom.size.x > 0.0:
+		l.append(["b:2", get_global_transform() * _pr(_btn_custom)])
+	return l
+
+
+func pad_press(b: int) -> bool:
+	if b != JOY_BUTTON_X or _btn_custom.size.x <= 0.0:
+		return false
+	UI_SFX.play("click")
+	_finish_close()
+	customize.emit()
+	return true
+
+
+func pad_hints() -> Array:
+	return [["b:0", "Valider"], ["b:1", "Fermer"], ["stick_r", "Tourner l'objet"]]
+
+
+func pad_spin(dx: float) -> void:
+	_free = true
+	_orient = (Basis(Vector3.UP, dx) * _orient).orthonormalized()
+	_idle = 0.0
 
 
 func close() -> void:

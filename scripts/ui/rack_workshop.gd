@@ -11,6 +11,8 @@ signal customize(tab: int, title: String)
 signal shop
 
 const StudioLight := preload("res://scripts/ui/studio_light.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
+const Pad := preload("res://scripts/core/pad.gd")
 const Shop := preload("res://scripts/core/shop.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const ShopPopup := preload("res://scripts/ui/shop_popup.gd")
@@ -92,6 +94,7 @@ func build(s: float, sp: String) -> void:
 	_shop_btn.theme_type_variation = "BigButton"
 	_shop_btn.custom_minimum_size = Vector2(0, _p(42))
 	_shop_btn.pressed.connect(func() -> void: shop.emit())
+	PadUi.key(_shop_btn, JOY_BUTTON_Y)
 	add_child(_shop_btn)
 	# fiche détail par-dessus tout l'écran (top_level : l'atelier n'est qu'une partie de la page)
 	_pop = ShopPopup.new()
@@ -120,7 +123,18 @@ func set_customizable(on: bool) -> void:
 	_apply_buttons()
 
 
+## Premier objet à sélectionner à la manette : le premier équipé. Null tant que le rack se construit.
+func pad_first() -> Control:
+	if not _todo.is_empty() or _tiles.is_empty():
+		return null
+	for t in _tiles:
+		if (t.tag as _Tag).selected:
+			return t.tag
+	return _tiles[0].tag
+
+
 func _apply_buttons() -> void:
+	_layout_dirty = true
 	if _shop_btn != null:
 		_shop_btn.visible = _shop_on and customizable
 	for t in _tiles:
@@ -377,6 +391,8 @@ func _add_tile(kind: String, model: String) -> void:
 		btn.custom_minimum_size = Vector2(_p(170), _p(36))
 		btn.pressed.connect(_customize.bind(t))
 		add_child(btn)
+		tag.focus_entered.connect(PadUi.key.bind(btn, JOY_BUTTON_X))   # X : CUSTOMISER l'objet sélectionné
+		tag.focus_exited.connect(PadUi.unkey.bind(btn))
 	t["btn"] = btn
 	_tiles.append(t)
 	t["fitted"] = false
@@ -462,6 +478,7 @@ func _do_layout() -> void:
 			t["x3"] = x
 			t["y_floor"] = y_floor
 			_place_tag(t)
+	_link_focus()
 	# lien SURF SHOP à droite de la rangée des planches
 	_shop_btn.size = _shop_btn.get_combined_minimum_size()
 	_shop_btn.position = Vector2(size.x - _shop_btn.size.x - _p(4), _p(4))
@@ -535,6 +552,50 @@ func _fit(t: Dictionary) -> void:
 	t["fitted"] = true
 
 
+## Flèches et croix de la manette : d'un objet au suivant dans la rangée, puis son bouton CUSTOMISER, puis la
+## rangée du dessous. Laissé à Godot, le choix partait vers les onglets du haut.
+func _link_focus() -> void:
+	var rows: Array = []
+	for r in 2:
+		var row: Array = []
+		for kind in ROWS[r]:
+			row.append_array(_kind_tiles(kind))
+		if not row.is_empty():
+			rows.append(row)
+	for r in rows.size():
+		var row: Array = rows[r]
+		for i in row.size():
+			var tag: Control = row[i].tag
+			var btn := _shown_btn(row[i])
+			for side in [[SIDE_LEFT, maxi(i - 1, 0)], [SIDE_RIGHT, mini(i + 1, row.size() - 1)]]:
+				var o: Dictionary = row[side[1]]
+				tag.set_focus_neighbor(side[0], tag.get_path_to(o.tag))
+				if btn != null:
+					btn.set_focus_neighbor(side[0], btn.get_path_to(_shown_btn(o) if _shown_btn(o) != null else o.tag))
+			var low: Control = tag
+			if btn != null:
+				tag.focus_neighbor_bottom = tag.get_path_to(btn)
+				btn.focus_neighbor_top = btn.get_path_to(tag)
+				low = btn
+			if r + 1 < rows.size():
+				low.focus_neighbor_bottom = low.get_path_to(_near(rows[r + 1], row[i]).tag)
+			if r > 0:
+				var up: Dictionary = _near(rows[r - 1], row[i])
+				tag.focus_neighbor_top = tag.get_path_to(_shown_btn(up) if _shown_btn(up) != null else up.tag)
+
+
+static func _shown_btn(t: Dictionary) -> Control:
+	return t.btn if t.btn != null and (t.btn as Control).visible else null
+
+
+static func _near(row: Array, t: Dictionary) -> Dictionary:
+	var best: Dictionary = row[0]
+	for o in row:
+		if absf(float(o.x3) - float(t.x3)) < absf(float(best.x3) - float(t.x3)):
+			best = o
+	return best
+
+
 func _place_tag(t: Dictionary) -> void:
 	var x: float = t.x3
 	var yf: float = t.y_floor
@@ -568,7 +629,7 @@ func _process(dt: float) -> void:
 		var piv: Node3D = t.pivot
 		var tag: _Tag = t.tag
 		# rack_fixe_a (remi 20 déc.) : objets immobiles, face caméra ; 15° au survol seulement
-		var goal := deg_to_rad(15.0) if tag.is_hovered() else 0.0
+		var goal := deg_to_rad(15.0) if tag.hot() else 0.0
 		var cur: float = float(t.get("yaw", 0.0))
 		if absf(cur - goal) > 0.0005:
 			cur = move_toward(cur, goal, dt * 2.5)
@@ -600,9 +661,18 @@ class _Tag extends Button:
 			add_theme_stylebox_override(st, StyleBoxEmpty.new())
 		mouse_entered.connect(queue_redraw)
 		mouse_exited.connect(queue_redraw)
+		set_meta("pad_soft", true)
+
+	func hot() -> bool:
+		return is_hovered() or (Pad.on and has_focus())
+
+	## Panneau penché derrière l'objet (dessiné par RackWorkshop._draw), en pixels écran.
+	func pad_shape(g: float) -> PackedVector2Array:
+		var k := 26.0 * sc
+		return ShopStyle.para(Rect2(global_position + Vector2(k * 0.33, 0.0), size + Vector2(0.0, 4.0 * sc)).grow(g), k)
 
 	func _process(dt: float) -> void:
-		var n := move_toward(_hot, 1.0 if is_hovered() else 0.0, dt * 8.0)
+		var n := move_toward(_hot, 1.0 if hot() else 0.0, dt * 8.0)
 		if n != _hot:
 			_hot = n
 			queue_redraw()

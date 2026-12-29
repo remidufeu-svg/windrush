@@ -10,6 +10,7 @@ signal back
 signal shop
 
 const GearStage := preload("res://scripts/ui/gear_stage.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const GearThumbs := preload("res://scripts/ui/gear_thumbs.gd")
 const Widgets := preload("res://scripts/ui/gear_widgets.gd")
 const ForecastStrip := preload("res://scripts/ui/forecast_strip.gd")
@@ -123,6 +124,7 @@ func build(s: float) -> void:
 	_stage.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stage.sail_lock = sail_lock
 	add_child(_stage)
+	_stage.add_to_group("pad_spin")
 	_stage.build(sport)
 	_thumbs = GearThumbs.new()
 	add_child(_thumbs)
@@ -141,6 +143,10 @@ func build(s: float) -> void:
 	select(str(_last_tab.get(sport, "")))
 	sync()
 	refresh()
+
+
+func pad_first() -> Control:
+	return _tabs.get(_tab)
 
 
 ## Modèles et décors relus à chaque ouverture (achat ou personnalisation entre deux).
@@ -279,6 +285,7 @@ func _build_left() -> void:
 	row.add_theme_constant_override("separation", roundi(_p(6)))
 	lc.add_child(row)
 	lc.add_child(_gap(10))
+	var ids: Array = PARTS[sport].map(func(d: Array) -> String: return str(d[0]))
 	for d in PARTS[sport]:
 		var id := str(d[0])
 		var t := Widgets.PartTab.new()
@@ -331,6 +338,8 @@ func _build_left() -> void:
 			_hints[id] = h
 			if id in ["fin", "foil", "wing", "w_foil"]:
 				_add_shop_button(v)
+	PadUi.tab_row(row, ids.map(func(i: String) -> Control: return _tabs[i]),
+		func() -> int: return maxi(ids.find(_tab), 0), func(i: int) -> void: select(ids[i]))
 
 
 ## Cartes des modèles possédés, puis l'accès au SURF SHOP.
@@ -369,6 +378,7 @@ func _build_models(v: VBoxContainer, kind: String, key: String) -> void:
 	sb.pressed.connect(func() -> void: shop.emit())
 	grid.add_child(sb)
 	_shop_btns.append(sb)
+	PadUi.key(sb, JOY_BUTTON_Y)
 
 
 func _add_shop_button(v: VBoxContainer) -> void:
@@ -379,6 +389,7 @@ func _add_shop_button(v: VBoxContainer) -> void:
 	b.pressed.connect(func() -> void: shop.emit())
 	v.add_child(b)
 	_shop_btns.append(b)
+	PadUi.key(b, JOY_BUTTON_Y)
 
 
 ## Tailles en images, toutes à la même échelle : clic, glissement ou flèches.

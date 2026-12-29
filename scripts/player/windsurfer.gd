@@ -1883,7 +1883,6 @@ func jibe_window() -> float:
 # 2. la voile qui s'allège au passage : plus rien dans les mains (le grondement se coupe) ;
 # 3. la voile qui se regonfle sur le nouveau bord : coup sec dans la manette, petite secousse de
 #    caméra, et le champ qui s'ouvre si la planche plane encore (la relance).
-const JF_CARVE_VIB := 0.32       # manette : force maxi du grondement d'appui (moteur léger)
 const JF_REFILL_AT := 0.35       # part du passage restante quand la voile se regonfle
 const JF_REFILL := [0.4, 0.8, 1.0]   # force du regonflement : lent, planant, racing
 var _jf_cd := 0.0
@@ -1896,7 +1895,7 @@ func _jibe_feel(dt: float, flip_was: float) -> void:
 		var load := clampf(absf(roll) / 0.8, 0.0, 1.0) * planing * clampf(vf / 9.0, 0.0, 1.0)
 		if load > 0.08:
 			_jf_cd = 0.08
-			_vib(JF_CARVE_VIB * load, 0.0, 0.12)
+			haptics.carve(load)
 	if jibe_flipped and flip_was > JF_REFILL_AT and flip_anim <= JF_REFILL_AT and (state == S.JIBE or state == S.SAILING):
 		var k: float = float(JF_REFILL[_jb_kind]) * lerpf(0.6, 1.0, planing)
 		_vib(0.35 * k, 0.6 * k, 0.18 + 0.08 * k)
@@ -5305,7 +5304,8 @@ func _foil_forces(dt: float) -> void:
 		# plus de catapulte (remi 14 déc. soir) : l'aile lâche, la planche retombe sur sa coque
 		sound.emit("splash_big")
 		feel.emit(0.5)
-		_vib(0.4, 0.5, 0.3)
+		if ai == null:
+			haptics.foil_vent()
 		if ai == null and _foil_msg_cd <= 0.0:
 			_foil_msg_cd = 4.0
 			notify.emit("Ventilation : foil trop haut", "warn")
@@ -5338,7 +5338,8 @@ func _foil_vertical(dt: float, rt: float, sv: float) -> void:
 		sound.emit("sail_flap")
 		surge.emit(1.3)
 		feel.emit(0.6)
-		_vib(0.2, 0.55, 0.35)
+		if ai == null:
+			haptics.foil_up()
 		if ai == null and _foil_msg_cd <= 0.0:
 			_foil_msg_cd = 6.0
 			notify.emit("En vol !", "good")
@@ -5349,7 +5350,8 @@ func _foil_vertical(dt: float, rt: float, sv: float) -> void:
 		_splash_at(pos, 0.4 + 0.5 * hard)
 		sound.emit("splash_big" if hard > 0.4 else "land")
 		feel.emit(0.4 + 0.5 * hard)
-		_vib(0.3, 0.3 + 0.5 * hard, 0.25)
+		if ai == null:
+			haptics.foil_down(hard)
 	_foil_was = flying
 	if pos.y < rt - 0.1:
 		pos.y = rt - 0.1

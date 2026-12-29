@@ -221,6 +221,11 @@ func set_focus(part: String) -> void:
 	reset_view()
 
 
+## Stick droit : tourne le matériel.
+func pad_spin(dx: float) -> void:
+	_user_yaw -= rad_to_deg(dx)
+
+
 func reset_view() -> void:
 	_user_yaw = 0.0
 	_user_pitch = 0.0

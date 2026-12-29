@@ -195,11 +195,16 @@ class SizePicker extends Control:
 
 	func _ready() -> void:
 		focus_mode = Control.FOCUS_ALL
+		set_meta("pad_side", true)
 		mouse_exited.connect(func() -> void:
 			_hover = -1
 			queue_redraw())
 		focus_entered.connect(queue_redraw)
 		focus_exited.connect(queue_redraw)
+
+	## Cadre de la rangée de tailles seule (la manette règle à gauche et à droite).
+	func pad_focus_rect() -> Rect2:
+		return get_global_transform() * Rect2(Vector2(0, 40.0 * sc), Vector2(_cell() * maxf(values.size(), 1.0), size.y - 40.0 * sc))
 
 	func _cell() -> float:
 		return minf(size.x / maxf(values.size(), 1.0), 114.0 * sc)

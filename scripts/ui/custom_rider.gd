@@ -343,6 +343,9 @@ class _Swatch extends Control:
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		focus_mode = Control.FOCUS_ALL
+		focus_entered.connect(queue_redraw)
+		focus_exited.connect(queue_redraw)
 		mouse_entered.connect(func() -> void:
 			_hover = true
 			queue_redraw())
@@ -354,12 +357,20 @@ class _Swatch extends Control:
 		if e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
 			picked.emit()
 			accept_event()
+		elif e.is_action_pressed("ui_accept"):
+			picked.emit()
+			accept_event()
+
+	func pad_shape(g: float) -> PackedVector2Array:
+		var r := get_global_rect().grow(g)
+		var k := 0.24 * r.size.y
+		return PackedVector2Array([r.position + Vector2(k, 0), Vector2(r.end.x, r.position.y), r.end - Vector2(k, 0), Vector2(r.position.x, r.end.y)])
 
 	func _draw() -> void:
 		var k := 0.24 * size.y
 		var m := 3.0 * s if selected else 0.0
 		var p := PackedVector2Array([Vector2(k, 0), Vector2(size.x, 0), Vector2(size.x - k, size.y), Vector2(0, size.y)])
-		if selected or _hover:
+		if selected or _hover or has_focus():
 			draw_colored_polygon(p, Color(1, 1, 1, 1.0 if selected else 0.45))
 		var q := PackedVector2Array([Vector2(k + m, m), Vector2(size.x - m, m), Vector2(size.x - k - m, size.y - m), Vector2(m, size.y - m)])
 		draw_colored_polygon(q, col)
@@ -390,6 +401,7 @@ class _RiderPreview extends SubViewportContainer:
 	func _ready() -> void:
 		stretch = true
 		mouse_filter = Control.MOUSE_FILTER_STOP
+		add_to_group("pad_spin")
 		_vp = SubViewport.new()
 		_vp.own_world_3d = true
 		_vp.transparent_bg = true

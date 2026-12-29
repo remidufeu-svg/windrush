@@ -20,6 +20,7 @@ var _drag := false
 var _hot := 0.0
 
 func _ready() -> void:
+	set_meta("pad_side", true)
 	focus_mode = Control.FOCUS_ALL
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_levels = UITheme.weather_levels()

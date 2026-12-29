@@ -61,6 +61,8 @@ func _init() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	accessibility_name = "Retour"
 	set_meta("ui_sfx_kind", "back")   # son de retour (ui_sfx.gd)
+	set_meta("pad_back", true)
+	add_to_group("pad_back")   # manette : la touche B s'affiche à côté (pad_ui.gd)
 	for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
 		add_theme_stylebox_override(st, StyleBoxEmpty.new())
 

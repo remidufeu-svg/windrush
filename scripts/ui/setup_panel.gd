@@ -13,6 +13,7 @@ signal shop
 signal customize(tab: int, title: String)
 
 const RackWorkshop := preload("res://scripts/ui/rack_workshop.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const GearPage := preload("res://scripts/ui/gear_page.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
 const HomeScreenScript := preload("res://scripts/ui/home_screen.gd")
@@ -43,6 +44,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
+	PadUi.scope(self, 20)
 	resized.connect(_on_resized)
 	visibility_changed.connect(_on_visibility)
 	var st := UITheme.settings()
@@ -106,6 +108,26 @@ func open() -> void:
 		_build()
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+# --- Manette (pad_ui.gd) ----------------------------------------------------
+
+func pad_busy() -> bool:
+	return _workshop != null and _rack and _workshop.pad_first() == null
+
+func pad_first() -> Control:
+	return _workshop.pad_first() if _rack else _page.pad_first()
+
+func pad_hints() -> Array:
+	if _rack:
+		return [["b:0", "Voir"], ["b:1", "Retour"]]
+	return [["b:0", "Valider"], ["b:1", "Retour"], ["stick_r", "Tourner l'objet"]]
+
+## Start lance aussi la navigation, comme X.
+func pad_press(b: int) -> bool:
+	if b == JOY_BUTTON_START and _page != null:
+		done.emit()
+		return true
+	return false
 
 # --- Construction -----------------------------------------------------------
 
@@ -190,7 +212,7 @@ func _build_rack() -> void:
 	ttl.theme_type_variation = "HeaderLabel"
 	BackArrow.place_title(ttl, _s)
 	add_child(ttl)
-	_build_rack_tabs(BackArrow.TITLE_X * _s + ttl.get_combined_minimum_size().x + _p(44))
+	_build_rack_tabs(BackArrow.TITLE_X * _s + ttl.get_combined_minimum_size().x + _p(66))
 	_workshop = RackWorkshop.new()
 	_workshop.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_workshop.custom_minimum_size = Vector2(0, _p(380))
@@ -222,6 +244,10 @@ func _build_rack_tabs(x: float) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", roundi(_p(14)))
 	row.position = Vector2(x, _p(BackArrow.POS.y + (BackArrow.BOX.y - 46.0) * 0.5))
+	PadUi.tabs(row, func(d: int) -> void:
+		var l := ["windsurf", "windfoil", "wingfoil"]
+		_rack_sport = l[posmod(l.find(_rack_sport) + d, 3)]
+		_build())
 	for d in [["windsurf", "PLANCHE À VOILE"], ["windfoil", "WINDFOIL"], ["wingfoil", "WINGFOIL"], ["rider", "RIDER"]]:
 		var id: String = d[0]
 		var b := Button.new()
