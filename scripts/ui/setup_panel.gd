@@ -166,8 +166,10 @@ func _build() -> void:
 	_clear()
 	_s = UITheme.ui_scale(self)
 	_built_h = size.y
-	theme = UITheme.make(_s)
-	_whiten(theme, _s)
+	# thème réglé avant d'être posé : chaque retouche d'un thème déjà en place refait la mise en page de tout l'écran
+	var th := UITheme.make(_s)
+	_whiten(th, _s)
+	theme = th
 	queue_redraw()
 	if _rack:
 		_build_rack()

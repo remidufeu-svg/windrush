@@ -9,6 +9,7 @@ extends Node
 const GROUPS := ["Pins", "Feuillus", "Masses", "Ajoncs", "Oyats", "Branchages", "Rochers", "Chaos", "Fourres"]
 const PAD := 60.0          # marge de base (m), ajoutée à la marge de fondu de chaque couche
 # (une couche ne doit être retirée/ajoutée qu'une fois son fondu terminé, sinon c'est un pop)
+const SplitScreen := preload("res://scripts/game/split_screen.gd")
 const STEP := 0.25         # s entre deux passes
 const MOVE := 6.0          # m : pas de nouvelle passe tant que la caméra n'a pas bougé de plus
 
@@ -32,11 +33,18 @@ func setup(scene: Node) -> void:
 				_loaded[m] = true
 	set_process(true)
 
+## Caméras qui filment la map : celle de l'écran, ou les deux de l'écran partagé. Aucune sous un menu opaque.
+## (Avant : tout l'arbre de scène fouillé quatre fois par seconde, et les caméras des studios 3D des menus comptées.)
 func _cams() -> Array:
 	var out: Array = []
-	for c in get_tree().root.find_children("*", "Camera3D", true, false):
-		if (c as Camera3D).current:
-			out.append((c as Camera3D).global_position)
+	var sp: Node = SplitScreen.live
+	var views: Array = [get_viewport()]
+	if sp != null and sp.active:
+		views = sp._vp
+	for v: Viewport in views:
+		var c := v.get_camera_3d() if not v.disable_3d else null
+		if c != null:
+			out.append(c.global_position)
 	return out
 
 func _process(dt: float) -> void:

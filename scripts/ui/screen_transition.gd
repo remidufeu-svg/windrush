@@ -8,6 +8,7 @@ extends CanvasLayer
 ## ScreenTransition.run(func(): ..., {"light": true})  # light : sous-panneaux, pause
 ## ScreenTransition.stagger([boutons...])
 ## Lancement d'un mode : l'écran reste couvert tant que hold (posé par main.gd) n'a pas répondu 1.
+## Une page qui finit de se préparer peut aussi garder l'écran couvert : ScreenTransition.wait_for(func() -> float).
 ## Au repos : calque caché, aucun traitement par image.
 
 ## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
@@ -29,11 +30,20 @@ const LOAD_AFTER_S := 0.25   # la barre n'apparaît que si l'attente dure
 ## Avancement 0..1 de ce qui se prépare à couvert, 1 = prêt. Appelé à chaque image de l'attente.
 static var hold := Callable()
 
+## Le nouvel écran n'est découvert qu'une fois ses premières images passées (mise en page, shaders, textures) :
+## sinon le blocage tombait au milieu du balayage.
+const CALM_S := 0.034        # image assez courte pour commencer le balayage
+const CALM_MAX_S := 0.5      # au plus, sur un PC lent
+const WAIT_MAX_S := 5.0      # idem pour une page qui se prépare
+
 static var _inst: ScreenTransition = null
 
 var _rect: ColorRect
 var _mat: ShaderMaterial
-var _phase := 0            # 0 repos, 1 sortie, 2 entrée, 3 attente à couvert
+var _phase := 0            # 0 repos, 1 sortie, 2 entrée, 3 attente à couvert, 4 premières images à couvert
+var _calm_n := 0
+var _held := false          # hold a fait attendre
+var _wait := Callable()
 var _hold_t := 0.0
 var _load: LoadingScreen
 var _cover := 0.0
@@ -47,6 +57,11 @@ var _time := 0.0
 static func ease_out(x: float) -> float:
 	x = clampf(x, 0.0, 1.0)
 	return 1.0 - pow(1.0 - x, 3.0)
+
+## Pendant un changement : l'écran reste couvert jusqu'à ce que ready réponde 1 (avancement 0..1).
+static func wait_for(ready: Callable) -> void:
+	if _inst != null and is_instance_valid(_inst) and _inst._in_change:
+		_inst._wait = ready
 
 static func busy() -> bool:
 	return _inst != null and is_instance_valid(_inst) and _inst._phase != 0
@@ -101,13 +116,14 @@ func _start(change: Callable, opts: Dictionary) -> void:
 	if _phase == 2:
 		# pendant l'entrée : on recouvre à partir de ce qui est déjà découvert
 		_cover = clampf(1.0 - ease_out(_reveal), 0.0, 1.0)
-	elif _phase == 3:
+	elif _phase >= 3:
 		_cover = 1.0   # déjà couvert
 		_hide_load()
 	else:
 		_cover = 0.0
 	_light = bool(opts.get("light", false)) and _phase != 3
 	_changes = [change]
+	_wait = Callable()
 	_reveal = 0.0
 	_phase = 1
 	visible = true
@@ -123,17 +139,39 @@ func _process(delta: float) -> void:
 			if not _light:
 				UI_SFX.play("open")
 			_do_changes()
-			_phase = 3 if not _light and hold.is_valid() else 2
+			_phase = 3 if not _light and hold.is_valid() else 4
 			_hold_t = 0.0
+			_calm_n = 0
+			_held = false
 			_reveal = 0.0
 	elif _phase == 3:
 		_hold_t += dt
 		var k: float = hold.call() if hold.is_valid() else 1.0
 		if k >= 1.0:
+			# partie préparée par hold : ses premières images sont déjà passées, elle part au moment où on la voit
 			_hide_load()
-			_phase = 2
-		elif _hold_t > LOAD_AFTER_S:
-			_show_load(k)
+			_phase = 2 if _held else 4
+			_hold_t = 0.0
+		else:
+			_held = true
+			if _hold_t > LOAD_AFTER_S:
+				_show_load(k)
+	elif _phase == 4:
+		_hold_t += delta
+		var k: float = _wait.call() if _wait.is_valid() else 1.0
+		if k < 1.0 and _hold_t < WAIT_MAX_S:
+			if _hold_t > LOAD_AFTER_S:
+				_show_load(k)
+			_calm_n = 0
+		else:
+			if _wait.is_valid():
+				_wait = Callable()
+				_hold_t = 0.0
+			_calm_n += 1
+			# la durée reçue est celle de l'image d'avant : la première ne dit rien de la nouvelle page
+			if (_calm_n > 2 and delta < CALM_S) or _hold_t > CALM_MAX_S:
+				_hide_load()
+				_phase = 2
 	elif _phase == 2:
 		_reveal = minf(1.0, _reveal + dt / (LIGHT_IN_S if _light else IN_S))
 		if _reveal >= 1.0:

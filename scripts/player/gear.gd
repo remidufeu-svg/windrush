@@ -532,6 +532,56 @@ static func deck_normal(x: float, z: float) -> Vector3:
 ## Planches déjà construites (prototypes hors scène) : on rend une copie, qui partage
 ## maillages et matériaux. Changer d'aileron ou de modèle devient quasi instantané.
 static var _board_protos := {}
+## Maillages de chaque prototype, côté processeur : [mesh, tableaux] par surface. Pour changer d'aileron sans
+## refaire la planche (relire un maillage sur la carte graphique la ferait attendre).
+static var _proto_arr := {}
+static var _proto_any := {}      # clé sans l'aileron -> clé d'un prototype déjà construit
+static var _rec := []
+
+
+## Livrées lourdes à lire (image décompressée), faites pendant le chargement si le joueur a la planche.
+static func warm() -> void:
+	if (load("res://scripts/core/shop.gd") as Script).call("model_owned", "board_model", "bernard"):
+		_mat_cached("bern_deck", Color.WHITE)
+		_mat_cached("bern_bottom", Color.WHITE)
+
+
+## Même planche avec un autre aileron : seule cette surface est refaite.
+static func _swap_fin(old_key: String, fin_cm: float, model: String, vol: float) -> Node3D:
+	var root := (_board_protos[old_key] as Node3D).duplicate() as Node3D
+	if model == "foil" or model == "wingfoil":
+		return root   # pas d'aileron
+	_set_model(model, vol)
+	var mi := root.get_node("Hull") as MeshInstance3D
+	var old := mi.mesh as ArrayMesh
+	var mesh := ArrayMesh.new()
+	for a: Array in _proto_arr[old_key]:
+		if a[0] != old:
+			_rec.append(a)   # pied de mât, partagé
+			continue
+		var i := mesh.get_surface_count()
+		if old.surface_get_name(i) == "fin":
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			if _wave:
+				(load("res://scripts/player/wave_board.gd") as Script).call("_build_fins", st, fin_cm)
+			else:
+				_build_fin(st, fin_cm * FIN_VIS)
+			_commit(st, mesh, old.surface_get_material(i))
+			mesh.surface_set_name(i, "fin")
+		else:
+			_add_surface(mesh, a[1], old.surface_get_material(i))
+	mi.mesh = mesh
+	(load("res://scripts/player/deck_design.gd") as Script).call("retrack", old, mesh)
+	return root
+
+
+static func _add_surface(mesh: ArrayMesh, arr: Array, mat: Material) -> void:
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
+	_rec.append([mesh, arr])
+
+
 ## custom = false : livrée d'origine (IA, joueurs en ligne, décor), sans les couleurs du joueur.
 static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "slalom", vol: float = -1.0, wing_cm2: float = FOIL_DEFAULT, custom: bool = true) -> Node3D:
 	var v := snap_volume(model, vol)
@@ -545,7 +595,15 @@ static func build_board(accent: Color, fin_cm: float = 44.0, model: String = "sl
 	if custom:
 		key += "|custom"
 	if not _board_protos.has(key):
-		_board_protos[key] = _build_board_raw(accent, fin_cm, model, v, wg, custom)
+		var any := key.replace("%s|%s|" % [accent.to_html(), fin_cm], accent.to_html() + "|*|")
+		_rec = []
+		if _proto_any.has(any):
+			_board_protos[key] = _swap_fin(_proto_any[any], fin_cm, model, v)
+		else:
+			_board_protos[key] = _build_board_raw(accent, fin_cm, model, v, wg, custom)
+			_proto_any[any] = key
+		_proto_arr[key] = _rec
+		_rec = []
 	var b: Node3D = (_board_protos[key] as Node3D).duplicate()
 	_set_model(model, v)
 	return b
@@ -873,8 +931,9 @@ static func strap_fabric_material(velcro: bool = false) -> StandardMaterial3D:
 static func _commit(st: SurfaceTool, mesh: ArrayMesh, mat: Material) -> void:
 	st.generate_normals()
 	st.index()
-	st.set_material(mat)
-	st.commit(mesh)
+	var arr := st.commit_to_arrays()
+	if arr[Mesh.ARRAY_VERTEX] != null and not (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty():
+		_add_surface(mesh, arr, mat)
 
 
 static func _stations() -> PackedFloat32Array:
@@ -1080,11 +1139,19 @@ static func _build_pad_poly(st: SurfaceTool, poly: PackedVector2Array, st_edge: 
 			b = c
 			c = tmp
 		var n := 9
+		# hauteurs calculées une fois par point de la grille (chacun sert à six triangles)
+		var g: Array = []
+		for r in n + 1:
+			var row: Array = []
+			for k in n + 1 - r:
+				var q := a + (b - a) * (float(r) / n) + (c - a) * (float(k) / n)
+				row.append([Vector2(q.x * 5.5, q.y * 6.3), lift.call(q)])   # UV en mètres : losanges réguliers partout
+			g.append(row)
 		for r in n:
 			for k in n - r:
-				_pad_tri(st, lift, a, b, c, n, [[r, k], [r + 1, k], [r, k + 1]])
+				_pad_tri(st, g[r][k], g[r + 1][k], g[r][k + 1])
 				if k < n - r - 1:
-					_pad_tri(st, lift, a, b, c, n, [[r + 1, k], [r + 1, k + 1], [r, k + 1]])
+					_pad_tri(st, g[r + 1][k], g[r + 1][k + 1], g[r][k + 1])
 	st.set_smooth_group(-1)
 	var es := st_edge if st_edge != null else st
 	if st_edge != null:
@@ -1095,17 +1162,21 @@ static func _build_pad_poly(st: SurfaceTool, poly: PackedVector2Array, st_edge: 
 		var i0 := inner[i]
 		var i1 := inner[(i + 1) % m]
 		var segs := 8
-		for j in segs:
-			var f0 := float(j) / segs
-			var f1 := float(j + 1) / segs
-			var ti0: Vector3 = lift.call(i0.lerp(i1, f0))
-			var ti1: Vector3 = lift.call(i0.lerp(i1, f1))
-			var qo0 := o0.lerp(o1, f0)
+		var ti1 := Vector3.ZERO
+		var to1 := Vector3.ZERO
+		var b1 := Vector3.ZERO
+		for j in segs + 1:
+			var ti0 := ti1
+			var to0 := to1
+			var b0 := b1
+			var f1 := float(j) / segs
+			ti1 = lift.call(i0.lerp(i1, f1))
 			var qo1 := o0.lerp(o1, f1)
-			var to0 := Vector3(qo0.x, deck_y(qo0.x, qo0.y) + 0.4 * float(top_h.call(qo0)), qo0.y)
-			var to1 := Vector3(qo1.x, deck_y(qo1.x, qo1.y) + 0.4 * float(top_h.call(qo1)), qo1.y)
-			var b0 := Vector3(to0.x, deck_y(qo0.x, qo0.y) - 0.003, to0.z)
-			var b1 := Vector3(to1.x, deck_y(qo1.x, qo1.y) - 0.003, to1.z)
+			var dy := deck_y(qo1.x, qo1.y)
+			to1 = Vector3(qo1.x, dy + 0.4 * float(top_h.call(qo1)), qo1.y)
+			b1 = Vector3(to1.x, dy - 0.003, to1.z)
+			if j == 0:
+				continue
 			# chanfrein (incliné) puis chant vertical
 			es.set_uv(Vector2(0.0, 0.0))
 			if area > 0.0:
@@ -1125,14 +1196,11 @@ static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector
 	st.add_vertex(d)
 
 
-static func _pad_tri(st: SurfaceTool, lift: Callable, a: Vector2, b: Vector2, c: Vector2, n: int, tri: Array) -> void:
-	for rk in tri:
-		var u := float(rk[0]) / n
-		var v := float(rk[1]) / n
-		var q := a + (b - a) * u + (c - a) * v
-		# UV en mètres (losanges réguliers sur tous les pads)
-		st.set_uv(Vector2(q.x * 5.5, q.y * 6.3))
-		st.add_vertex(lift.call(q))
+## Points : [uv, position].
+static func _pad_tri(st: SurfaceTool, a: Array, b: Array, c: Array) -> void:
+	for p: Array in [a, b, c]:
+		st.set_uv(p[0])
+		st.add_vertex(p[1])
 
 
 ## Mur vertical sous l'arête p (gauche vue de l'extérieur) -> q (droite).

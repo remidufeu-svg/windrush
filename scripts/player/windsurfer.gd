@@ -826,12 +826,16 @@ func _rider_kg() -> float:
 ## Estimations au travers (TWA 100°) pour l'écran de réglage, avec le vent moyen actuel.
 func estimate() -> Dictionary:
 	apply_gear()
-	var plane_min := 40.0
-	for wk in range(6, 36):
-		var r := _sim_reach(float(wk) * Settings.KTS)
-		if r.y > 0.9:
-			plane_min = float(wk)
-			break
+	# plus petit vent (6 à 35 nds) où la planche plane : recherche par moitiés, 5 calculs au lieu de 30
+	var lo := 6
+	var hi := 36
+	while lo < hi:
+		var mid := (lo + hi) / 2
+		if _sim_reach(float(mid) * Settings.KTS).y > 0.9:
+			hi = mid
+		else:
+			lo = mid + 1
+	var plane_min := float(lo) if lo < 36 else 40.0
 	var cur := _sim_reach(Settings.wind_ms())
 	var cap := _capacity(true, 1.0, cur.x)
 	var full := cur.z / cap
