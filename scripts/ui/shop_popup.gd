@@ -356,7 +356,7 @@ func _make_view() -> void:
 	_vp = SubViewport.new()
 	_vp.own_world_3d = true
 	_vp.transparent_bg = true
-	_vp.msaa_3d = Viewport.MSAA_4X
+	StudioLight.quality(_vp)
 	_view.add_child(_vp)
 	_stage(_vp)
 	var info := _info()

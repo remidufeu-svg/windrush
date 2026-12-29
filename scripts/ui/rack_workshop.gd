@@ -85,7 +85,7 @@ func build(s: float, sp: String) -> void:
 	_vp = SubViewport.new()
 	_vp.own_world_3d = true
 	_vp.transparent_bg = true
-	_vp.msaa_3d = Viewport.MSAA_4X
+	StudioLight.quality(_vp)
 	_cont.add_child(_vp)
 	_build_world()
 	_populate()
