@@ -210,15 +210,12 @@ const PC_ASK := ["--query-gpu=temperature.gpu,clocks.gr,power.draw,memory.used,m
 var _slow_n := 0
 var _slow_at := -INF
 var _good_n := 0
-var _q_last := ""   # réglages graphiques déjà notés
+var _q_last := {}   # réglages déjà notés
 var _good_done := false
 var _ask := {}      # programme lancé (pid, stdio), vide sinon
 
 func _watch_pc(img: float) -> void:
-	var qn := _q_txt()
-	if _q_last != "" and qn != _q_last:
-		_append(["# réglages changés " + qn])
-	_q_last = qn
+	_watch_q()
 	if not _ask.is_empty() and not OS.is_process_running(_ask.pid):
 		_append(["#   carte : " + (_ask.stdio as FileAccess).get_line().strip_edges().left(300)])
 		_ask = {}
@@ -235,11 +232,15 @@ func _watch_pc(img: float) -> void:
 		_good_done = true
 		_ask_pc("fluide")
 
-func _q_txt() -> String:
-	var d := {}
-	for k in SHOW_KEYS:
-		d[k] = Settings.q.get(k)
-	return str(d)
+## Réglages changés depuis la ligne d'avant, avec l'heure : « ssao false > true ».
+func _watch_q() -> void:
+	var ch := PackedStringArray()
+	for k in Settings.q:
+		if not _q_last.is_empty() and _q_last.get(k) != Settings.q[k]:
+			ch.append("%s %s > %s" % [k, _q_last.get(k), Settings.q[k]])
+	if not ch.is_empty():
+		_append(["# %s réglages changés : %s" % [Time.get_time_string_from_system(), ", ".join(ch)]])
+	_q_last = Settings.q.duplicate(true)
 
 func _ask_pc(why: String) -> void:
 	if OS.get_name() != "Windows" or not _ask.is_empty():
