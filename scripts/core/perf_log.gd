@@ -82,7 +82,24 @@ static func start_scale(want: float) -> float:
 		if c.load(FOUND_PATH) == OK and c.has_section("echelle"):
 			for k in c.get_section_keys("echelle"):
 				_found[k] = float(c.get_value("echelle", k))
-	return clampf(float(_found.get(_found_key(want), want)), minf(0.33, want), want)
+	var key := _found_key(want)
+	if not _found.has(key):
+		return minf(want, _first_scale(key))
+	return clampf(float(_found[key]), minf(0.33, want), want)
+
+## Réglage encore jamais mesuré (préréglage changé pendant la partie...) : l'échelle trouvée avec un autre réglage sur
+## le même écran, sinon RS_MIN en 4K. Partir du réglage entier (x1,00 en 4K) prenait 700 Mo de mémoire vidéo d'un coup :
+## la carte débordait et restait lente jusqu'à la fermeture du jeu. La résolution remonte ensuite s'il y a de la marge.
+static func _first_scale(key: String) -> float:
+	var scr := key.get_slice("_", 2)
+	var out := INF
+	for k: String in _found:
+		if k.get_slice("_", 2) == scr:
+			out = minf(out, float(_found[k]))
+	if out < INF:
+		return maxf(out, 0.33)
+	var sz := scr.split("x")
+	return RS_MIN if float(sz[0]) * float(sz[1]) > 4.2e6 else 1.0
 
 static func _found_save() -> void:
 	var c := ConfigFile.new()
@@ -193,10 +210,15 @@ const PC_ASK := ["--query-gpu=temperature.gpu,clocks.gr,power.draw,memory.used,m
 var _slow_n := 0
 var _slow_at := -INF
 var _good_n := 0
+var _q_last := ""   # réglages graphiques déjà notés
 var _good_done := false
 var _ask := {}      # programme lancé (pid, stdio), vide sinon
 
 func _watch_pc(img: float) -> void:
+	var qn := _q_txt()
+	if _q_last != "" and qn != _q_last:
+		_append(["# réglages changés " + qn])
+	_q_last = qn
 	if not _ask.is_empty() and not OS.is_process_running(_ask.pid):
 		_append(["#   carte : " + (_ask.stdio as FileAccess).get_line().strip_edges().left(300)])
 		_ask = {}
@@ -212,6 +234,12 @@ func _watch_pc(img: float) -> void:
 	elif _good_n >= 10 and not _good_done:
 		_good_done = true
 		_ask_pc("fluide")
+
+func _q_txt() -> String:
+	var d := {}
+	for k in SHOW_KEYS:
+		d[k] = Settings.q.get(k)
+	return str(d)
 
 func _ask_pc(why: String) -> void:
 	if OS.get_name() != "Windows" or not _ask.is_empty():
