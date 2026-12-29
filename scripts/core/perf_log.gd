@@ -3,6 +3,8 @@ extends Node
 ## Journal de performances : toutes les 2 s, une ligne (fps, temps par image, CPU, GPU, temps des
 ## scripts par bloc, triangles, appels de dessin) dans perf_log.txt à la racine du projet
 ## (lancé depuis l'éditeur ; sinon user://perf_log.txt).
+## Le journal de la partie d'avant est gardé dans perf_log_avant.txt : quand le jeu rame, on le relance, et c'est justement
+## ce journal-là qu'il faut lire. Une chute qui dure fait aussi noter l'état de la carte graphique.
 ## F9 ou Ctrl+L (portable sans Fn) : banc d'essai, coupe chaque réglage graphique tour à tour et note le gain de temps GPU.
 ## Résolution dynamique (Settings.q "render_auto", vrai par défaut) : si le GPU dépasse le budget
 ## de 45 images/s, l'échelle de rendu 3D descend (jusqu'à RS_MIN, un peu plus bas s'il le faut pour tenir 45), puis remonte
@@ -26,7 +28,7 @@ const RS_DOWN := 0.06
 const RS_UP := 0.015
 const GPU_FAR := 24.0      # ms : loin du budget, on saute tout de suite à l'échelle estimée (avant : 5 à 6 s à 15-30 images/s à chaque lancement)
 # 26 déc. (remi : « 45 FPS constant ») : au plancher normal, si le GPU seul empêche 45 images/s, on descend encore jusqu'à
-# RS_45_LINES lignes calculées (0,54 sur un écran de 1600 lignes, rien de plus sur un écran 1080).
+# RS_45_LINES lignes calculées (0,54 sur un écran de 1600 lignes, 0,40 sur une télé 4K, rien de plus sur un écran 1080).
 const GPU_45 := 19.5       # ms
 const RS_45_LINES := 860.0
 # PC faibles, écrans 4K : si l'image reste sous ~33 images/s, jusqu'à RS_SOS_LINES.
@@ -40,6 +42,12 @@ const FIT_MAX_MS := 1200   # durée maxi de l'ajustement à couvert
 const REC_HIGH := 27.0     # ms
 const REC_LOW := 23.5      # ms
 const REC_EVERY := 0.5     # s
+const LOG_MAX := 400000    # octets : au-delà, on garde le début (LOG_HEAD) et la fin (LOG_TAIL)
+const LOG_HEAD := 60000
+const LOG_TAIL := 200000
+const SLOW_MS := 45.0      # ms par image (22 images/s) : chute
+const SLOW_LINES := 3      # lignes d'affilée (2 s chacune) avant de noter l'état du PC
+const SLOW_EVERY := 60.0   # s entre deux relevés
 const FOUND_PATH := "user://rendu_auto.cfg"
 
 static var _found := {}          # réglage, préréglage et taille d'image -> échelle trouvée
@@ -91,6 +99,7 @@ static func fit_scale(cur: float, want: float, g: float) -> float:
 		return clampf(cur * sqrt(GPU_LOW / maxf(g, 1.0)), cur, want)
 	return cur
 
+static var _opened := false   # journal de ce lancement déjà commencé
 var _path := ""
 var _t := 0.0
 var _gpu := 0.0
@@ -121,6 +130,11 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_path = "res://perf_log.txt" if OS.has_feature("editor") else "user://perf_log.txt"
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	if _opened:
+		return   # changement de map : la scène se recharge, le même journal continue
+	_opened = true
+	if FileAccess.file_exists(_path):
+		DirAccess.rename_absolute(ProjectSettings.globalize_path(_path), ProjectSettings.globalize_path(_path.replace(".txt", "_avant.txt")))
 	var f := FileAccess.open(_path, FileAccess.WRITE)
 	if f:
 		f.store_line("# %s | %s | %s | ecran %s" % [Time.get_datetime_string_from_system(), RenderingServer.get_video_adapter_name(),
@@ -171,6 +185,58 @@ func _probe() -> float:
 	_probe_ref = best if _probe_ref <= 0.0 else minf(_probe_ref, best)
 	return _probe_ref / best
 
+## État de la carte NVIDIA : un premier relevé quand la partie est fluide, puis un à chaque chute qui dure, menus compris.
+## nvidia-smi tourne à côté du jeu et sa réponse est lue plus tard : aucune attente. Windows seulement.
+## Dans l'ordre : température, fréquence, puissance, mémoire prise par TOUS les programmes (Godot, bureau...), mémoire
+## totale, raison d'une bride (0x4 puissance, 0x20 et 0x40 chaleur, 0x80 alimentation).
+const PC_ASK := ["--query-gpu=temperature.gpu,clocks.gr,power.draw,memory.used,memory.total,clocks_throttle_reasons.active", "--format=csv,noheader"]
+var _slow_n := 0
+var _slow_at := -INF
+var _good_n := 0
+var _good_done := false
+var _ask := {}      # programme lancé (pid, stdio), vide sinon
+
+func _watch_pc(img: float) -> void:
+	if not _ask.is_empty() and not OS.is_process_running(_ask.pid):
+		_append(["#   carte : " + (_ask.stdio as FileAccess).get_line().strip_edges().left(300)])
+		_ask = {}
+	if not DisplayServer.window_is_focused():
+		_slow_n = 0
+		return
+	_slow_n = _slow_n + 1 if img > SLOW_MS else 0
+	_good_n = _good_n + 1 if img < 28.0 else 0
+	var now := Time.get_ticks_msec() / 1000.0
+	if _slow_n >= SLOW_LINES and now - _slow_at > SLOW_EVERY:
+		_slow_at = now
+		_ask_pc("chute")
+	elif _good_n >= 10 and not _good_done:
+		_good_done = true
+		_ask_pc("fluide")
+
+func _ask_pc(why: String) -> void:
+	if OS.get_name() != "Windows" or not _ask.is_empty():
+		return
+	_append(["# %s | ecran %s, %.0f Hz, fenetre %s" % [why, str(DisplayServer.screen_get_size()),
+		DisplayServer.screen_get_refresh_rate(), str(DisplayServer.window_get_size())]])
+	_ask = OS.execute_with_pipe("nvidia-smi", PackedStringArray(PC_ASK), false)
+
+## Page de menu qui cache la mer : ses vues 3D (nom, taille, temps GPU), que « gpu » ne compte pas.
+func _menu_views() -> String:
+	var out := ""
+	for v: SubViewport in get_tree().root.find_children("*", "SubViewport", true, false):
+		if v.disable_3d or v.render_target_update_mode == SubViewport.UPDATE_DISABLED or v.get_camera_3d() == null:
+			continue
+		if v.get_parent() is CanvasItem and not (v.get_parent() as CanvasItem).is_visible_in_tree():
+			continue
+		RenderingServer.viewport_set_measure_render_time(v.get_viewport_rid(), true)   # le temps vient à la ligne suivante
+		var o: Node = v
+		while o.get_parent() != null and o.get_script() == null:
+			o = o.get_parent()
+		var sc := o.get_script() as Script
+		out += " | vue %s %dx%d %.1f ms" % [sc.resource_path.get_file() if sc else str(o.name), v.size.x, v.size.y,
+			RenderingServer.viewport_get_measured_render_time_gpu(v.get_viewport_rid())]
+	return out
+
 func _gpu_ms() -> float:
 	var vp := get_viewport().get_viewport_rid()
 	return RenderingServer.viewport_get_measured_render_time_gpu(vp)
@@ -217,7 +283,10 @@ func _process(delta: float) -> void:
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		str(vp.get_visible_rect().size), vp.scaling_3d_scale,
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, "" if DisplayServer.window_is_focused() else " | fenetre en arriere-plan"]
-	_append([line + " | processeur %d %%" % roundi(100.0 * _probe()) + (" | prise video" if _rec_from > 0.0 else "")])
+	if vp.disable_3d and (SPLIT.live == null or not SPLIT.live.active):
+		line += _menu_views()
+	_watch_pc(_t * 1000.0 / _n)
+	_append([Time.get_time_string_from_system() + " " + line + " | processeur %d %%" % roundi(100.0 * _probe()) + (" | prise video" if _rec_from > 0.0 else "")])
 	_t = 0.0
 	_gpu = 0.0
 	_gpu_sp = 0.0
@@ -345,7 +414,7 @@ static func next_scale(cur: float, want: float, avg: float, over: int, lines: fl
 		return maxf(lo, cur - RS_DOWN)
 	if over >= RS_SOS_WAIT:
 		var h := maxf(lines, 1.0)
-		var f45 := minf(lo, clampf(RS_45_LINES / h, 0.5, RS_MIN))
+		var f45 := minf(lo, clampf(RS_45_LINES / h, 0.39, RS_MIN))
 		if avg > GPU_SOS:
 			var sos := minf(lo, clampf(RS_SOS_LINES / h, 0.33, 0.5))
 			return minf(cur, maxf(sos, maxf(cur * sqrt((GPU_HIGH - 1.0) / avg), cur - RS_DOWN * 2.0)))
@@ -400,8 +469,25 @@ func _append(lines) -> void:
 	var f := FileAccess.open(_path, FileAccess.READ_WRITE)
 	if f == null:
 		return
-	if f.get_length() > 200000:
-		return
+	if f.get_length() > LOG_MAX:
+		f = _trim(f)
+		if f == null:
+			return
 	f.seek_end()
 	for l in lines:
 		f.store_line(l)
+
+## Longue partie : le milieu du journal est coupé, le début et les dernières minutes restent.
+func _trim(f: FileAccess) -> FileAccess:
+	var head := f.get_buffer(LOG_HEAD)
+	f.seek(f.get_length() - LOG_TAIL)
+	var tail := f.get_buffer(LOG_TAIL)
+	f.close()
+	var w := FileAccess.open(_path, FileAccess.WRITE)
+	if w == null:
+		return null
+	# coupé à des fins de ligne, jamais au milieu d'une lettre accentuée
+	w.store_buffer(head.slice(0, head.rfind(10) + 1))
+	w.store_line("# ... milieu de la partie coupé ...")
+	w.store_buffer(tail.slice(tail.find(10) + 1))
+	return w

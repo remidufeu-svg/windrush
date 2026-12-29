@@ -412,7 +412,7 @@ const JB_W := 6.0              # pulsation du ressort de rotation (rad/s) : ~0,3
 const JB_DEC := 1.2            # décélération max de la rotation en fin de courbe (rad/s²)
 const JB_FLIP_LO := -0.05      # racing jibe : zone idéale du flip, en angle après le vent arrière (rad)
 const JB_FLIP_HI := 0.28
-const JB_RACE_LAY := 1.0            # racing jibe : planche plus couchée sur le rail (0 = comme avant, 36° ; 1 = 50° environ)
+const JB_RACE_LAY := 0.6            # racing jibe : planche plus couchée sur le rail (0,6 = 41° et 1 = 45°, mesurés en jeu sur slalom). 41° choisi le 29 déc. : remi trouvait 45° peut-être abusé et a laissé trancher
 const JB_FLIP_RATE := [0.5, 0.8, 1.15]   # remi 26 déc. soir : « accélère un peu le passage » en planant et racing (avant 0,7 / 1,0) ; jibe lent validé, gardé à 0,5 (plus vite, le corps se rapproche du wishbone) ; vitesse du passage de la voile par jibe (JK_SLOW, JK_CARVE, JK_RACE), 1/s ; avant 0,85 / 1,25 / 1,7
 const JB_FLIP_C := 0.115        # centre du moment idéal du flip (rad après le vent arrière)
 const JB_FLIP_CORE := 0.05      # demi-largeur de la zone parfaite

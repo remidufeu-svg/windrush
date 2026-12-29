@@ -20,7 +20,7 @@ extends Node
 
 const RATE := 22050
 const SOUND_DIR := "res://assets/sounds/"
-const LOOPS := ["wind_loop", "water_slow_loop", "planing_loop", "sail_flutter_loop", "board_whistle_loop",
+const LOOPS := ["wind_loop", "water_slow_loop", "planing_loop", "planing_clear_loop", "sail_flutter_loop", "board_whistle_loop",
 	"swell_loop", "swim_loop", "surf_zone_loop", "storm_loop", "gurgle_loop", "storm_surge_loop",
 	"leech_loop", "rig_howl_loop", "sea_rumble_loop"]
 const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gulls", "horn",
@@ -29,7 +29,7 @@ const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gul
 	"land_soft", "land_mid", "land_hard", "gust_whoosh", "bone_break",
 	"rock_crash", "rock_hit", "fall_splash", "body_hit_sand", "body_hit_rock", "body_hit_wood"]
 ## Sons sans générateur : seulement si le fichier existe.
-const FILE_ONLY := ["wind_loop", "planing_loop", "sail_flutter_loop", "swell_loop",
+const FILE_ONLY := ["wind_loop", "planing_loop", "planing_clear_loop", "sail_flutter_loop", "swell_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "surf_zone_loop", "storm_loop",
 	"sail_flap_burst", "breath", "breath_short", "success", "gurgle_loop", "storm_surge_loop", "gulls",
 	"land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "fall_splash", "bone_break",
@@ -134,7 +134,7 @@ var _amb_gain := {}   # nom -> gain linéaire lissé
 var _amb_base := {"wind_loop": -3.0, "wind_lee": -5.0, "swell_loop": 4.0,
 	"surf_zone_loop": -12.0, "storm_loop": -5.0,
 	"storm_surge_loop": -12.0, "gurgle_loop": -27.0, "water_slow_loop": -22.0,
-	"planing_loop": -11.5, "sail_flutter_loop": -4.0,
+	"planing_loop": -13.0, "sail_flutter_loop": -4.0,
 	"board_whistle_loop": 4.0, "swim_loop": -16.0, "leech_loop": -21.0,
 	"rig_howl_loop": -22.0, "sea_rumble_loop": -13.0}
 var _pool: Array = []
@@ -308,11 +308,18 @@ func update(d: Dictionary) -> void:
 	var plane := (0.1 + 0.95 * planing + 0.35 * smoothstep(5.0, 18.5, speed)) * smoothstep(2.0, 6.0, speed) * (1.0 - foil_k)
 	_amb_set("planing_loop", plane * (1.0 + 0.3 * gl) if wet and not swimming else 0.0,
 		1.02, dt, 25.0 if in_air else 5.0, 12.0)
-	# chaque clapot fait enfler cette eau, puis elle retombe en un huitième de seconde
+	# chaque clapot fait enfler et s'éclaircir cette eau, puis elle retombe en un huitième de seconde
 	_surge_g = lerpf(_surge_g, _surge, 1.0 - exp(-dt / 0.015))
 	_surge *= exp(-dt / 0.13)
 	if _amb.has("planing_loop"):
-		_amb["planing_loop"].volume_db += linear_to_db(0.6 + 1.2 * _surge_g)
+		var eau = _amb["planing_loop"]
+		var clair = _amb.get("planing_clear_loop")
+		var enfle := 0.55 + 1.7 * _surge_g
+		if clair != null:
+			# la même eau sans ses graves (900 Hz et plus) : muette au repos, elle porte les aigus à 0,55 + 2,6 x au lieu de 0,55 + 1,7 x (dosage de la page d'écoute)
+			clair.volume_db = eau.volume_db + linear_to_db(maxf(sqrt(maxf(pow(0.55 + 2.6 * _surge_g, 2.0) - enfle * enfle, 0.0)), 0.0001))
+			clair.pitch_scale = eau.pitch_scale
+		eau.volume_db += linear_to_db(enfle)
 	# aileron : simulé, il force avec l'appui de la voile et décroche en spin out
 	if _fin != null:
 		var fk := (1.0 - foil_k) if wet and active and not swimming and pl != null else 0.0
@@ -428,7 +435,7 @@ func update(d: Dictionary) -> void:
 
 
 ## La planche rencontre un clapot (k 0..1,3) : pas de bruit de coup (remi a refusé tous ceux proposés), c'est l'eau sous la planche
-## qui enfle d'un coup puis retombe (_surge, appliqué à planing_loop). La caméra encaisse le même choc.
+## qui enfle, s'éclaircit et retombe (_surge, appliqué à planing_loop et planing_clear_loop). La caméra encaisse le même choc.
 func _hull_slap(k: float) -> void:
 	_slap_cd = 0.07
 	k *= 1.0 + 0.45 * gale   # clapot de tempete : la planche tape plus fort
@@ -1175,7 +1182,7 @@ func _amb2d(n: String, src: String) -> void:
 
 
 ## Couches qui sortent de la planche : suivent sa position, s'éloignent avec la caméra.
-const BOARD_LOOPS := ["gurgle_loop", "planing_loop",
+const BOARD_LOOPS := ["gurgle_loop", "planing_loop", "planing_clear_loop",
 	"sail_flutter_loop", "board_whistle_loop", "swim_loop", "leech_loop", "rig_howl_loop"]
 
 func _amb_board(n: String) -> void:
@@ -1187,7 +1194,7 @@ func _amb_board(n: String) -> void:
 	p.bus = "Ambiance"
 	p.unit_size = 6.0
 	# à moins de 2 m, Godot plafonne le volume à max_db (3 dB par défaut) : au-delà, un son ne varie plus du tout
-	if n == "planing_loop":
+	if n in ["planing_loop", "planing_clear_loop"]:
 		p.max_db = 6.0
 	p.max_distance = 600.0
 	p.panning_strength = 0.9
@@ -1196,6 +1203,8 @@ func _amb_board(n: String) -> void:
 	add_child(p)
 	if SoundTune.SOUNDS.has(n):
 		SoundTune.attach(p, n)
+	elif n == "planing_clear_loop":
+		SoundTune.attach(p, "planing_loop")   # même réglage que l'eau dont elle vient
 	_amb[n] = p
 	_amb_gain[n] = 0.0
 

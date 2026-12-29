@@ -405,7 +405,7 @@ class _RiderPreview extends SubViewportContainer:
 		_vp = SubViewport.new()
 		_vp.own_world_3d = true
 		_vp.transparent_bg = true
-		_vp.msaa_3d = Viewport.MSAA_4X
+		StudioLight.quality(_vp)
 		add_child(_vp)
 		StudioLight.add(_vp, Vector3(-35, 25, 0))
 		_pivot = Node3D.new()
