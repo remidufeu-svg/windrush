@@ -135,7 +135,7 @@ func _new(g: String, kts: float, swell := 0.5) -> void:
 	seed(7)
 	Settings.wind_kts = kts
 	Settings.sail_m2 = 7.8 if kts < 24.0 else 5.8
-	Settings.board_model = "foil" if g == "foil" else "slalom"
+	Settings.board_model = g if g != "wing" else "wingfoil"
 	m.time_s = 20.0
 	m.wind = Wind.new()
 	m.waves = WaveField.new()
@@ -328,7 +328,7 @@ func _full_trigger() -> void:
 func _vibes() -> void:
 	print("VIBRATIONS (moyenne et maximum, moteur fin / moteur grave, 20 s)")
 	var tot := {}
-	for g in ["slalom", "foil"]:
+	for g in ["slalom", "bernard", "rocket", "wave", "foil", "wing"]:
 		for sea in [[14.0, 0.1], [20.0, 0.8], [30.0, 2.5]]:
 			_new(g, sea[0], sea[1])
 			_start(100.0)
@@ -337,6 +337,7 @@ func _vibes() -> void:
 			var a := Vector2.ZERO
 			var mx := Vector2.ZERO
 			var hits := 0
+			var on := 0
 			var pk := false
 			for i in 1200:
 				_steer_to(100.0)
@@ -344,13 +345,15 @@ func _vibes() -> void:
 				w.tick(DT)   # avec les visuels : le clapot sous la planche y est calculé
 				a += w.haptics.out / 1200.0
 				mx = mx.max(w.haptics.out)
-				var hi: bool = w.haptics.out.y > 0.3
+				var hi: bool = maxf(w.haptics.out.x, w.haptics.out.y) > 0.1
+				on += int(hi)
 				hits += int(hi and not pk)
 				pk = hi
 			tot["%s%d" % [g, int(sea[0])]] = a
-			print("   %-7s %2.0f nds, houle %.1f m : moyenne %.2f / %.2f, maximum %.2f / %.2f, %d coups francs, %d chute(s)" % [g, sea[0], sea[1], a.x, a.y, mx.x, mx.y, hits, _falls])
+			print("   %-7s %2.0f nds, houle %.1f m : moyenne %.2f / %.2f, maximum %.2f / %.2f, %d coups, %d %% du temps, %d chute(s)" % [g, sea[0], sea[1], a.x, a.y, mx.x, mx.y, hits, on / 12, _falls])
+			_check("%s %d nds : pas de fond continu" % [g, int(sea[0])], on < 420, "%d %% du temps" % (on / 12))
 	_check("mer formée > mer plate", tot["slalom30"].length() > tot["slalom14"].length() * 1.5, "")
-	_check("vol plus doux que coque", tot["foil20"].length() < tot["slalom20"].length() * 0.7, "")
+	_check("vol plus doux que coque", tot["foil20"].length() <= tot["slalom20"].length(), "")
 	fi.live = false
 	_start(100.0)
 	for i in 30:

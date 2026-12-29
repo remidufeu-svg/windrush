@@ -8,6 +8,7 @@ extends Control
 ## Pas de class_name (preload), comme les autres scripts ajoutés hors éditeur.
 
 const Wallet := preload("res://scripts/core/wallet.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const Progress := preload("res://scripts/game/progress.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const BLUE := ShopStyle.BLUE
@@ -402,6 +403,9 @@ func _build_mosaic(s: float) -> void:
 		t.offset_bottom = t.offset_top + _p(h)
 		t.pressed.connect(Callable(menu, str(calls[str(d[1])])))
 		add_child(t)
+		var pk: int = {"Surf Shop": JOY_BUTTON_Y, "Custom": JOY_BUTTON_X, "Réglages": JOY_BUTTON_START}.get(str(d[1]), -1)
+		if pk >= 0:
+			PadUi.key(t, pk)
 		if str(d[1]) == "Multi":   # bouton principal : il prend le focus à l'ouverture
 			play = t
 	# FINS en haut à droite
@@ -683,8 +687,13 @@ class _PlayButton extends Button:
 		text = ""
 		focus_mode = Control.FOCUS_ALL
 		set_meta("ui_sfx_kind", "play")   # son de validation JOUER (ui_sfx.gd)
+		PadUi.key(self, JOY_BUTTON_X)     # manette : bouton principal de la page
 		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
 			add_theme_stylebox_override(st, StyleBoxEmpty.new())
+
+	func _poly() -> PackedVector2Array:
+		var k := size.y * UITheme.BUTTON_SKEW * 0.5
+		return PackedVector2Array([Vector2(k, 0), Vector2(size.x, 0), Vector2(size.x - k, size.y), Vector2(0, size.y)])
 
 	func _process(dt: float) -> void:
 		var on := is_hovered() or has_focus()

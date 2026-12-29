@@ -4,6 +4,8 @@ extends VBoxContainer
 ## Suppr efface la case, Échap annule. Sauvegarde dans user://controls.cfg (keybinds.gd).
 
 const Keybinds := preload("res://scripts/core/keybinds.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
+const Glyph := preload("res://scripts/ui/pad_glyph.gd")
 const SplitInput := preload("res://scripts/game/split_input.gd")
 
 var m: Node                      # menu (briques : _sec, _note, _label, _white_toggle, _p)
@@ -11,6 +13,7 @@ var _rows: Dictionary = {}       # action -> {"k0": Button, "k1": Button, "pad":
 var _status: Label
 var _msgs: Dictionary = {}       # action -> Label sous la ligne (message visible même en bas de page)
 var _cap := {}                   # {"action", "slot" (0, 1 ou 2 = manette)}
+var _last := ""                  # dernière action ouverte
 var _pending := {}               # {"s", "other"} : conflit en attente de confirmation
 var _t0 := 0.0
 var _combos: Array = []          # [Label, modèle] : combinaisons à réécrire après un remappage
@@ -145,6 +148,10 @@ func _row(action: String, text: String) -> Control:
 		b.pressed.connect(_begin.bind(action, i))
 		r.add_child(b)
 		d["k0" if i == 0 else ("k1" if i == 1 else "pad")] = b
+		if i == 2:   # touche Xbox dessinée au milieu de la case
+			b.draw.connect(func() -> void:
+				if str(b.get_meta("code", "")) != "":
+					Glyph.draw(b, b.get_meta("code"), b.size * 0.5, b.size.y * 0.78))
 	var rst := Button.new()
 	rst.text = "Défaut"
 	rst.custom_minimum_size = Vector2(m._p(110), m._p(42))
@@ -171,8 +178,15 @@ func _refresh() -> void:
 			b.set_pressed_no_signal(false)
 		var pb: Button = d["pad"]
 		var pn := Keybinds.pad_name(Keybinds.pad_of(id))
-		pb.text = pn if pn != "" else "—"
+		var code := Keybinds.pad_of(id)
+		pb.set_meta("code", code if Glyph.known(code) else "")
+		pb.text = "" if Glyph.known(code) else (pn if pn != "" else "—")
+		pb.queue_redraw()
 		(d["rst"] as Button).visible = Keybinds.is_modified(id)
+		# au bout de la ligne, « droite » reste sur la ligne : Godot remontait sinon tout en haut de la page
+		var last: Button = d["rst"] if (d["rst"] as Button).visible else pb
+		pb.focus_neighbor_right = pb.get_path_to(last)
+		last.focus_neighbor_right = NodePath(".")
 
 ## Message : sous la ligne de l'action concernée (visible où que l'on soit dans la page), sinon en haut.
 func _say(t: String, action := "") -> void:
@@ -182,21 +196,34 @@ func _say(t: String, action := "") -> void:
 		var l: Label = _msgs[action]
 		l.text = t
 		l.visible = t != ""
+		_reveal.call_deferred(l)
 		if _status != null:
 			_status.text = ""
 	elif _status != null:
 		_status.text = t
+
+## Le message sous la dernière ligne visible tombait sous le bord de la page.
+func _reveal(l: Control) -> void:
+	await get_tree().process_frame
+	var p := get_parent()
+	while p != null and not p is ScrollContainer:
+		p = p.get_parent()
+	if p != null and is_instance_valid(l) and l.is_visible_in_tree():
+		(p as ScrollContainer).ensure_control_visible(l)
 
 # --- Capture -----------------------------------------------------------------------
 
 func _begin(action: String, slot: int) -> void:
 	_cancel(false)
 	_cap = {"action": action, "slot": slot}
+	_last = action
 	_pending = {}
 	_t0 = Time.get_ticks_msec() / 1000.0
 	var d: Dictionary = _rows[action]
 	var b: Button = d["k0"] if slot == 0 else (d["k1"] if slot == 1 else d["pad"])
 	b.text = "…"
+	b.set_meta("code", "")
+	PadUi.capture = true
 	_say(tr("Appuie sur la nouvelle commande pour « %s ». Échap : annuler. Suppr : effacer.") % tr(Keybinds.label_of(action)), action)
 
 func _cancel(refresh := true) -> void:
@@ -204,6 +231,10 @@ func _cancel(refresh := true) -> void:
 	_pending = {}
 	if refresh:
 		_refresh()
+
+func _process(_dt: float) -> void:
+	if _cap.is_empty() and PadUi.capture:
+		PadUi.capture = false
 
 func _input(e: InputEvent) -> void:
 	if _cap.is_empty() or not is_visible_in_tree():
@@ -232,9 +263,13 @@ func _input(e: InputEvent) -> void:
 		s = "p:%d" % code
 	elif e is InputEventJoypadButton:
 		var jb := e as InputEventJoypadButton
-		if not jb.pressed or slot != 2:
+		if not jb.pressed:
 			return
 		get_viewport().set_input_as_handled()
+		if slot != 2:   # case clavier ouverte à la manette : sans clavier sous la main, on resterait coincé
+			_cancel()
+			_say("Cette case est pour le clavier. Case de droite : manette.", _last)
+			return
 		s = "b:%d" % jb.button_index
 	elif e is InputEventJoypadMotion:
 		var jm := e as InputEventJoypadMotion
@@ -293,3 +328,4 @@ func _apply(action: String, slot: int, s: String) -> void:
 
 func _exit_tree() -> void:
 	_cap = {}
+	PadUi.capture = false

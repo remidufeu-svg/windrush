@@ -17,6 +17,7 @@ extends Control
 ## et stop() en sortant du mode (menu, relance).
 
 const Wallet = preload("res://scripts/core/wallet.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 
 const BUTTONS_AT := 8.0           # apparition des deux boutons (s)
 const SHOT_S := 3.6               # durée d'un plan (temps réel)
@@ -100,6 +101,7 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	focus_mode = Control.FOCUS_NONE
+	PadUi.scope(self, 5)
 	visible = false
 
 
@@ -553,6 +555,26 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e.is_action_pressed("ui_accept"):
 		get_viewport().set_input_as_handled()
 		_choose(_focus)
+
+
+# --- Manette (pad_ui.gd) ---
+
+func pad_active() -> bool:
+	return active and t >= BUTTONS_AT and not main.paused
+
+
+func pad_focus_rect() -> Rect2:
+	return get_global_transform() * (_btn_rects[_focus] as Rect2)
+
+
+func pad_shape(g: float) -> PackedVector2Array:
+	var r := pad_focus_rect().grow(g)
+	var k := r.size.y * 0.32
+	return PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end - Vector2(k, 0), Vector2(r.position.x - k, r.end.y)])
+
+
+func pad_hints() -> Array:
+	return []
 
 
 func _btn_at(p: Vector2) -> int:

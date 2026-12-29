@@ -8,6 +8,7 @@ extends Control
 signal back
 
 const StudioLight := preload("res://scripts/ui/studio_light.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const SailDesign := preload("res://scripts/player/sail_design.gd")
 const GearPage := preload("res://scripts/ui/gear_page.gd")
 const Custom := preload("res://scripts/core/custom.gd")
@@ -166,6 +167,7 @@ func build(s: float) -> void:
 	for i in 3:
 		var k := i
 		_sub_btns.append(_toggle(subs, ["Couleurs", "Gréement", "Détails"][i], func() -> void: _set_sub(k)))
+	PadUi.tab_row(subs, _sub_btns, func() -> int: return _sub, _set_sub)
 	var scroll := ScrollContainer.new()
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -686,6 +688,7 @@ class _Swatches extends Control:
 	var taken := Callable()   # {clé: couleur} -> voile qui porte déjà ce coloris
 	var sc := 1.0
 	var _hover := -1
+	var _cur := 0             # couleur visée aux flèches et à la manette
 	const PER_ROW := 13
 	const W := 36.0
 	const H := 30.0
@@ -695,10 +698,17 @@ class _Swatches extends Control:
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		focus_mode = Control.FOCUS_NONE
+		focus_mode = Control.FOCUS_ALL
 		mouse_exited.connect(func() -> void:
 			_hover = -1
 			queue_redraw())
+		focus_entered.connect(func() -> void:
+			_cur = 0
+			for i in _count():
+				if _val(i).trim_prefix("#") == value.to_lower().trim_prefix("#"):
+					_cur = i
+			queue_redraw())
+		focus_exited.connect(queue_redraw)
 		var rows := ceili(float(_count()) / PER_ROW)
 		custom_minimum_size = Vector2(0, (rows * H + (rows - 1) * GY) * sc)
 
@@ -734,6 +744,31 @@ class _Swatches extends Control:
 			if i >= 0:
 				picked.emit(key, _val(i))
 				accept_event()
+		elif e.is_action_pressed("ui_accept"):
+			if _cur >= SailDesign.PALETTE.size() or Shop.color_unlocked(_cur):
+				picked.emit(key, _val(_cur))
+			accept_event()
+		else:
+			# flèches dans la palette ; au bord, elles passent à la ligne de réglage suivante
+			var n := _cur
+			if e.is_action_pressed("ui_left", true) and _cur % PER_ROW > 0:
+				n -= 1
+			elif e.is_action_pressed("ui_right", true) and _cur % PER_ROW < PER_ROW - 1:
+				n += 1
+			elif e.is_action_pressed("ui_up", true):
+				n -= PER_ROW
+			elif e.is_action_pressed("ui_down", true):
+				n += PER_ROW
+			if n != _cur and n >= 0 and n < _count():
+				_cur = n
+				queue_redraw()
+				accept_event()
+
+	func pad_focus_rect() -> Rect2:
+		return get_global_transform() * _rect(_cur)
+
+	func pad_shape(g: float) -> PackedVector2Array:
+		return _para(pad_focus_rect(), -g)
 
 	func _name(i: int) -> String:
 		if i >= SailDesign.PALETTE.size():
@@ -752,7 +787,7 @@ class _Swatches extends Control:
 			var r := _rect(i)
 			var v := _val(i).trim_prefix("#")
 			var on := v == sel
-			if on or i == _hover:
+			if on or i == _hover or (has_focus() and i == _cur):
 				draw_colored_polygon(_para(r, 0.0), Color(1, 1, 1, 1.0 if on else 0.45))
 			var q := _para(r, 3.0 * sc if on else 0.0)
 			if v == SailDesign.CARBON:
@@ -789,7 +824,8 @@ class _PatternTile extends Button:
 	func _ready() -> void:
 		toggle_mode = true
 		flat = true
-		focus_mode = Control.FOCUS_NONE
+		focus_entered.connect(queue_redraw)
+		focus_exited.connect(queue_redraw)
 		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
 			add_theme_stylebox_override(st, StyleBoxEmpty.new())
 		_mat = ShaderMaterial.new()
@@ -821,7 +857,7 @@ class _PatternTile extends Button:
 
 	func _draw() -> void:
 		var on := button_pressed
-		var hot := is_hovered()
+		var hot := is_hovered() or has_focus()
 		draw_rect(Rect2(Vector2.ZERO, size), Color(1, 1, 1, 0.16 if on else (0.1 if hot else 0.05)))
 		if on:
 			draw_rect(Rect2(Vector2.ZERO, size).grow(-1.0 * sc), Color.WHITE, false, maxf(2.0, 2.0 * sc))
@@ -852,6 +888,7 @@ class _Preview extends SubViewportContainer:
 	func _ready() -> void:
 		stretch = true
 		mouse_filter = Control.MOUSE_FILTER_STOP
+		add_to_group("pad_spin")
 		_vp = SubViewport.new()
 		_vp.own_world_3d = true
 		_vp.transparent_bg = true

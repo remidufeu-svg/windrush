@@ -207,6 +207,7 @@ class WindDial extends Control:
 	var _shown := 0.0
 
 	func _ready() -> void:
+		set_meta("pad_side", true)
 		focus_mode = Control.FOCUS_NONE if locked else Control.FOCUS_ALL
 		mouse_default_cursor_shape = Control.CURSOR_ARROW if locked else Control.CURSOR_POINTING_HAND
 		_shown = deg_to_rad(deg)

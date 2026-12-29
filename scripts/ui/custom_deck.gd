@@ -7,6 +7,7 @@ extends VBoxContainer
 ## Pas de class_name : chargé par load() depuis custom_page.gd.
 
 const DeckDesign := preload("res://scripts/player/deck_design.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const CustomBoard := preload("res://scripts/ui/custom_board.gd")
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
 const Shop := preload("res://scripts/core/shop.gd")
@@ -65,6 +66,7 @@ func build(s: float) -> void:
 	_page().call("adv", subs)
 	for i in 3:
 		_sub_btns.append(_toggle(subs, ["Pont", "Carène", "Pads et straps"][i], func() -> void: _set_sub(i)))
+	PadUi.tab_row(subs, _sub_btns, func() -> int: return _sub, _set_sub)
 	var scroll := ScrollContainer.new()
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL

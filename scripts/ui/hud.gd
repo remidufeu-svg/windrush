@@ -2,6 +2,7 @@ class_name Hud
 extends Control
 ## Monnaie FINS : preload (pas de class_name global, non enregistré hors éditeur)
 const Keybinds := preload("res://scripts/core/keybinds.gd")
+const Glyph := preload("res://scripts/ui/pad_glyph.gd")
 const Wallet = preload("res://scripts/core/wallet.gd")
 ## Affichage tête haute épuré : texte et traits blancs, sans fond, dans les quatre coins.
 ## Un seul nœud dessiné dans _draw. main.gd appelle update_data(d) à chaque image.
@@ -1520,11 +1521,17 @@ func _build_hints() -> void:
 		var label := keys
 		if arrows != "":
 			label = arrows if keys == "" else (arrows + "  " + keys)
+		var codes: Array = []
+		if Keybinds.pad_names:
+			codes = (h[0] as Array).map(func(x: String) -> String: return Keybinds.pad_of(x))
+			if h[0][0] in ["gauche", "abattre"]:
+				codes = ["stick_l"]
+			codes = codes.filter(func(x: String) -> bool: return Glyph.known(x))
 		if label != "":
-			_hints.append([label, h[2]])
+			_hints.append([label, h[2], codes])
 	var hk := UITheme.key_label("aide")
 	if hk != "":
-		_hints.append([hk, "Aide"])
+		_hints.append([hk, "Aide", []])
 
 func _on_setting_changed(key: String) -> void:
 	if key == "controls" or key == "keys":
@@ -1551,6 +1558,15 @@ func _draw_hints(vp: Vector2) -> void:
 	var sk := _p(4)
 	for h in _hints:
 		var key := str(h[0])
+		if not (h[2] as Array).is_empty():      # manette : les touches Xbox dessinées
+			var gx := x
+			for ci in range((h[2] as Array).size() - 1, -1, -1):
+				var gw := Glyph.width(h[2][ci], _p(20))
+				Glyph.draw(self, h[2][ci], Vector2(gx - gw * 0.5, y - _p(4.5)), _p(20), minf(1.0, a * 1.7))
+				gx -= gw + _p(5)
+			_t(Vector2(gx - _p(5), y), str(h[1]), 12, Color(WHITE, 0.75 * a), 1, 0)
+			y += row
+			continue
 		var kw := UITheme.font_hud().get_string_size(tr(key).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(11)).x + _p(12)
 		var x1 := x
 		var x0 := x - kw
@@ -1610,7 +1626,13 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 		_key_box(box, a)
 		# manette : les gâchettes pour la voile, le stick pour tourner
 		if Keybinds.pad_names and not classic and dir.y != 0.0:
-			_t(kc + Vector2(0, _p(7)), UITheme.key_label("border" if dir == Vector2.UP else "deborder"), 17, col, 0, 1)
+			var pc := Keybinds.pad_of("border" if dir == Vector2.UP else "deborder")
+			if Glyph.known(pc):
+				Glyph.draw(self, pc, kc, _p(32), a)
+			else:
+				_t(kc + Vector2(0, _p(7)), Keybinds.pad_name(pc), 17, col, 0, 1)
+		elif Keybinds.pad_names and not classic:
+			Glyph.draw(self, Keybinds.pad_of("gauche" if dir == Vector2.LEFT else "droite"), kc, _p(26), a)
 		else:
 			# flèche à la taille de la lettre « E » de l'aide
 			_arrow(kc, dir, _p(19), _p(7.5), col)

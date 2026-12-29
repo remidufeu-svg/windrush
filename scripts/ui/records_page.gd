@@ -6,6 +6,7 @@ extends Control
 ## Construit par menu.gd (preload, pas de class_name) ; refresh() à chaque ouverture.
 
 const Progress = preload("res://scripts/game/progress.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const Wallet = preload("res://scripts/core/wallet.gd")
 const BadgesView = preload("res://scripts/ui/badges_view.gd")
 const Achievements = preload("res://scripts/game/achievements.gd")
@@ -67,11 +68,15 @@ func build(scl: float) -> void:
 	for i in 4:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_ALL
+		b.set_meta("pad_rect", true)
 		b.pressed.connect(func() -> void:
 			_tab = i
 			refresh())
 		tabs.add_child(b)
 		_tab_btns.append(b)
+	PadUi.tab_row(tabs, _tab_btns, func() -> int: return _tab, func(i: int) -> void:
+		_tab = i
+		refresh())
 	v.add_child(tabs)
 	_content = Control.new()
 	_content.custom_minimum_size = Vector2(0, _p(470))

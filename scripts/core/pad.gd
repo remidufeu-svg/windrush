@@ -19,21 +19,25 @@ const NAV_ON := 0.55         # menus : stick considéré comme une flèche
 const NAV_OFF := 0.35
 const NAV_DELAY := 0.38      # répétition quand la direction reste tenue
 const NAV_REPEAT := 0.11
+const MOUSE_WAKE := 24.0      # px : un vrai mouvement de souris dans un menu rend la main à la souris
 const NAV := ["ui_left", "ui_right", "ui_up", "ui_down"]
 const GAME_BUTTONS := ["saut", "pomper", "manoeuvre", "harnais", "figure"]
 
 static var on := false
 static var dev := 0
+static var menu := false              # une page est à l'écran (pad_ui.gd)
 static var sent := Vector2.ZERO        # dernier niveau envoyé aux moteurs (faible, fort), pour les bancs
 static var _mute_until := 0
 static var _binds := {}                # action -> événements manette (relus après un remappage)
 
 var _nav := -1
 var _nav_t := 0.0
+var _mouse := 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_menu_actions()
+	get_tree().root.add_child.call_deferred(load("res://scripts/ui/pad_ui.gd").new())
 	get_tree().root.window_input.connect(_seen)
 	Input.joy_connection_changed.connect(_connected)
 	Settings.changed.connect(func(k: String) -> void:
@@ -50,6 +54,10 @@ func _seen(e: InputEvent) -> void:
 	if e is InputEventKey:
 		if on and e.pressed and not e.echo:
 			_switch(false, dev)
+	elif e is InputEventMouseMotion:
+		_mouse += (e as InputEventMouseMotion).relative.length() if on and menu else 0.0
+		if _mouse > MOUSE_WAKE:
+			_switch(false, dev)
 	elif e is InputEventMouseButton:
 		if on and e.pressed and not _in_game():
 			_switch(false, dev)
@@ -65,6 +73,7 @@ func _switch(p_on: bool, p_dev: int) -> void:
 		Input.stop_joy_vibration(dev)
 	var changed := on != p_on
 	on = p_on
+	_mouse = 0.0
 	dev = maxi(p_dev, 0)
 	if changed:
 		Keybinds.pad_names = p_on
@@ -162,19 +171,20 @@ static func rumble(d: int, weak: float, strong: float, dur: float) -> void:
 		Input.start_joy_vibration(d, sent.x, sent.y, dur)
 
 # --- Menus -------------------------------------------------------------------------
-# Godot ne met plus la manette dans ses actions ui_* : A valide, B revient, LB / RB changent d'onglet.
+# Godot ne met plus la manette dans ses actions ui_* : A valide, B revient. LB / RB (onglets) passent par pad_ui.gd :
+# branchés sur ui_focus_next, un bouton resté sélectionné en jeu avalait RB, et la vue ne changeait pas.
 # Croix et stick gauche envoient une flèche par cran (avec répétition) : branché directement, un stick envoie
 # des dizaines d'événements par seconde et les pages défilent toutes seules.
 
 func _menu_actions() -> void:
-	for p in [["ui_accept", JOY_BUTTON_A], ["ui_cancel", JOY_BUTTON_B], ["ui_focus_next", JOY_BUTTON_RIGHT_SHOULDER], ["ui_focus_prev", JOY_BUTTON_LEFT_SHOULDER]]:
+	for p in [["ui_accept", JOY_BUTTON_A], ["ui_cancel", JOY_BUTTON_B]]:
 		var e := InputEventJoypadButton.new()
 		e.device = -1
 		e.button_index = p[1]
 		if InputMap.has_action(p[0]):
 			_strip_pad(p[0])
 			InputMap.action_add_event(p[0], e)
-	for a in NAV:
+	for a in NAV + ["ui_focus_next", "ui_focus_prev"]:
 		if InputMap.has_action(a):
 			_strip_pad(a)
 
@@ -196,6 +206,7 @@ func _nav_dir() -> int:
 func _process(dt: float) -> void:
 	if not on:
 		return
+	_mouse = maxf(0.0, _mouse - 60.0 * dt)   # une table qui vibre ne compte pas
 	var n := _nav_dir()
 	if n != _nav:
 		_nav = n

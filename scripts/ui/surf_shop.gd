@@ -9,6 +9,7 @@ extends Control
 signal back
 
 const Shop := preload("res://scripts/core/shop.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 const Wallet := preload("res://scripts/core/wallet.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const DarkCard := preload("res://scripts/ui/dark_card.gd")
@@ -128,6 +129,26 @@ func build(s: float) -> void:
 	if not sb.changed.is_connected(_on_changed):
 		sb.changed.connect(_on_changed)
 	set_process(false)
+	PadUi.tabs(self, _step_tab, func() -> Rect2:
+		if _tabs.is_empty():
+			return Rect2()
+		return get_global_transform() * _pr((_tabs[0].r as Rect2).merge(_tabs[-1].r)))
+
+
+## Manette : carte sélectionnée, telle qu'elle est dessinée.
+func pad_focus_rect() -> Rect2:
+	if _cards.is_empty():
+		return Rect2()
+	return get_global_transform() * _pr(_cards[_focus].r)
+
+
+func pad_shape(g: float) -> PackedVector2Array:
+	var feat := str(_cards[_focus].kind) == "feat"
+	return ShopStyle.para(pad_focus_rect().grow(g), (22.0 if feat else 12.0) * _sc)
+
+
+func pad_scroll(d: float) -> void:
+	_scroll_by(d)
 
 
 func _on_pop_closed() -> void:

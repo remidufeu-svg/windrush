@@ -92,6 +92,7 @@ const PAD_FIXED := [
 	["Stick G ↓ / ↑", "En l'air : backflip / frontflip"],
 	["LT à fond, voile choquée", "Voile à contre : freiner"],
 	["LB / RB", "Menus : changer d'onglet"],
+	["Palettes au dos", "Saut, virement / jibe, pomper, harnais (selon la manette)"],
 ]
 
 ## Écran partagé : actions lues au clavier par joueur (touches fixes de split_input.gd).
@@ -135,6 +136,11 @@ static func _ensure_defaults() -> void:
 	_mk("radio_prec", [["p", KEY_Y]], [["b", JOY_BUTTON_DPAD_LEFT]])
 	_mk("bordure_plus", [["p", KEY_PAGEUP]], [["b", JOY_BUTTON_DPAD_UP]])
 	_mk("bordure_moins", [["p", KEY_PAGEDOWN]], [["b", JOY_BUTTON_DPAD_DOWN]])
+	# palettes sous la manette (Elite) : les quatre touches de façade, sans lâcher les sticks. Droite haut, gauche haut,
+	# droite bas, gauche bas. Beaucoup de manettes ne les déclarent pas : elles recopient une touche, réglée sur la manette
+	for p in [["saut", JOY_BUTTON_PADDLE1], ["manoeuvre", JOY_BUTTON_PADDLE2], ["pomper", JOY_BUTTON_PADDLE3], ["harnais", JOY_BUTTON_PADDLE4]]:
+		if InputMap.has_action(p[0]):
+			InputMap.action_add_event(p[0], from_str("b:%d" % p[1]))
 
 static func _mk(action: String, keys: Array, pads: Array) -> void:
 	if InputMap.has_action(action):
@@ -276,7 +282,7 @@ static func key_name(s: String) -> String:
 	return OS.get_keycode_string(code as Key).to_upper()
 
 const PAD_BUTTONS := {0: "A", 1: "B", 2: "X", 3: "Y", 4: "Back", 6: "Start", 7: "Clic stick G", 8: "Clic stick D",
-	9: "LB", 10: "RB", 11: "Croix haut", 12: "Croix bas", 13: "Croix gauche", 14: "Croix droite"}
+	9: "LB", 10: "RB", 16: "Palette 1", 17: "Palette 2", 18: "Palette 3", 19: "Palette 4", 11: "Croix haut", 12: "Croix bas", 13: "Croix gauche", 14: "Croix droite"}
 
 static func _t(x: String) -> String:
 	return String(TranslationServer.translate(x))

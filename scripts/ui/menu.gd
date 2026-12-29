@@ -24,6 +24,8 @@ signal open_photo
 
 ## sons d'interface (préchargé : ne dépend pas du cache des classes globales de l'éditeur)
 const UI_SFX := preload("res://scripts/audio/ui_sfx.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
+const Pad := preload("res://scripts/core/pad.gd")
 const CustomPage := preload("res://scripts/ui/custom_page.gd")
 ## SURF SHOP : page à part de CUSTOM (surf_shop.gd, style partagé shop_style.gd)
 const SurfShop := preload("res://scripts/ui/surf_shop.gd")
@@ -140,6 +142,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
+	PadUi.scope(self, 10)
 	resized.connect(_on_resized)
 	get_viewport().size_changed.connect(_on_viewport_changed)
 	var st := UITheme.settings()
@@ -153,6 +156,33 @@ func _ready() -> void:
 ## true : _ready ne construit pas, l'appelant attend _build(step) (voir main._build).
 var defer_build := false
 var _building := false
+
+# --- Manette (pad_ui.gd) ---------------------------------------------------
+
+func pad_active() -> bool:
+	return visible and _page != Page.NONE and not _building
+
+func pad_first() -> Control:
+	match _page:
+		Page.MAIN:
+			return _first_button(_main_box)
+		Page.SETTINGS:
+			return _tab_btns[_set_tab] if _set_tab < _tab_btns.size() else null
+		Page.SPORT:
+			var l: Array = _sport_box.call("cards")
+			return l[0] if not l.is_empty() else null
+		Page.SHOP:
+			return _shop_box
+	return null
+
+func pad_hints() -> Array:
+	if _page == Page.MAIN:
+		return [["b:0", "Valider"]]
+	if _page == Page.SETTINGS:
+		return [["b:0", "Valider"], ["b:1", "Retour"], ["stick_r", "Défiler"]]
+	if _page == Page.CUSTOM:
+		return [["b:0", "Valider"], ["b:1", "Retour"], ["stick_r", "Tourner l'objet"]]
+	return [["b:0", "Valider"], ["b:1", "Retour"]]
 
 # --- API (contrat) -------------------------------------------------------
 
@@ -1167,9 +1197,14 @@ func _make_settings() -> Control:
 		b.custom_minimum_size = Vector2(0, _p(58))
 		b.set_pressed_no_signal(i == _set_tab)
 		b.pressed.connect(_set_tab_show.bind(i))
+		b.pressed.connect(func() -> void:   # manette : A entre dans l'onglet
+			var f := PadUi.first_in(_tab_pages[i]) if Pad.on else null
+			if f != null:
+				f.grab_focus())
 		_white_toggle(b)
 		tabs.add_child(b)
 		_tab_btns.append(b)
+	PadUi.tab_row(tabs, _tab_btns, func() -> int: return _set_tab, _set_tab_show)
 	var stack := Control.new()
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2115,14 +2150,6 @@ func _first_focusable(n: Node) -> Control:
 func _input(e: InputEvent) -> void:
 	if not visible:
 		return
-	# LB / RB : onglet précédent / suivant des réglages
-	if _page == Page.SETTINGS and e is InputEventJoypadButton and e.pressed and not _tab_btns.is_empty():
-		var bt := (e as InputEventJoypadButton).button_index
-		if bt == JOY_BUTTON_LEFT_SHOULDER or bt == JOY_BUTTON_RIGHT_SHOULDER:
-			_set_tab_show(posmod(_set_tab + (1 if bt == JOY_BUTTON_RIGHT_SHOULDER else -1), _tab_btns.size()))
-			(_tab_btns[_set_tab] as Button).grab_focus()
-			get_viewport().set_input_as_handled()
-			return
 	# rien de sélectionné (page ouverte à la souris, ou qui n'a pas de choix par défaut) : la première flèche
 	# sélectionne le premier bouton visible, sinon la manette et le clavier ne peuvent rien atteindre
 	if _page != Page.SPORT and _page != Page.NONE and get_viewport().gui_get_focus_owner() == null:

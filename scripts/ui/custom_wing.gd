@@ -153,6 +153,7 @@ class _WingPreview extends SubViewportContainer:
 	func _ready() -> void:
 		stretch = true
 		mouse_filter = Control.MOUSE_FILTER_STOP
+		add_to_group("pad_spin")
 		_vp = SubViewport.new()
 		_vp.own_world_3d = true
 		_vp.transparent_bg = true

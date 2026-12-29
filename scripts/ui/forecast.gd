@@ -10,6 +10,10 @@ extends Control
 signal apply_conditions(wind_kts: float, wind_from_deg: float, gust_pct: float, swell_m: float)
 signal closed
 
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
+const Pad := preload("res://scripts/core/pad.gd")
+const Glyph := preload("res://scripts/ui/pad_glyph.gd")
+
 const MAP_NAME := "Baie du Phare"
 const MAP_REGION := "Bretagne nord"
 const HOURS := [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
@@ -97,6 +101,8 @@ var _cam_z := 0.5              # pixels par mètre
 var _tc := Vector2.ZERO
 var _tz := 0.5
 var _dragging := false
+var _cur := Vector2.INF         # manette : viseur, en pixels
+var _cur_me := 0.0             # s pendant lesquelles le viseur reste sur le joueur (ouverture, « Revenir sur toi »)
 var _press_pos := Vector2.INF   # appui souris sur la carte (clic sans glisser = téléportation)
 var _tp_marks: Array = []       # {p: Vector2 monde, t: float, ok: bool} retours visuels de téléportation
 var _last_click_ms := 0
@@ -157,6 +163,7 @@ class _Layer extends Control:
 			host.call(fn, self)
 
 func _ready() -> void:
+	PadUi.scope(self, 30)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -215,6 +222,8 @@ func open() -> void:
 		_t = 0.0
 		_reset_view()
 	_closing = false
+	_cur = size * 0.5
+	_cur_me = 0.6
 	visible = true
 	set_process(true)
 	_prev_mouse = Input.mouse_mode
@@ -788,18 +797,74 @@ func _pan_inputs(dt: float) -> void:
 		zin += 1.0
 	if Input.is_physical_key_pressed(KEY_MINUS) or Input.is_physical_key_pressed(KEY_KP_SUBTRACT):
 		zin -= 1.0
-	for dev in Input.get_connected_joypads():
-		var st := Vector2(Input.get_joy_axis(dev, JOY_AXIS_LEFT_X), Input.get_joy_axis(dev, JOY_AXIS_LEFT_Y))
-		if st.length() > 0.2:
-			v += st
-		var rs := Vector2(Input.get_joy_axis(dev, JOY_AXIS_RIGHT_X), Input.get_joy_axis(dev, JOY_AXIS_RIGHT_Y))
-		if rs.length() > 0.2:
-			v += rs
-		zin += Input.get_joy_axis(dev, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(dev, JOY_AXIS_TRIGGER_LEFT)
+	var at := size * 0.5
+	if Pad.on:
+		_move_cursor(dt)
+		at = _cur
+		v += Pad.look(Pad.dev) * Vector2(1, -1)
+		zin += Input.get_joy_axis(Pad.dev, JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(Pad.dev, JOY_AXIS_TRIGGER_LEFT)
 	if v.length_squared() > 0.0:
 		_tc = _clamp_center(_tc + v.limit_length(1.0) * dt * 900.0 * _s / _tz, _tz)
 	if absf(zin) > 0.15:
-		_zoom_at(size * 0.5, exp(zin * dt * 2.2))
+		_zoom_at(at, exp(zin * dt * 2.2))
+
+# --- Manette ------------------------------------------------------------------------
+# Un viseur mené au stick gauche, comme un curseur : la carte défile quand il approche des bords, et il va jusqu'au
+# bord de l'écran quand elle est en butée (sinon les coins de la carte étaient inaccessibles). A téléporte au viseur.
+
+const CUR_SPEED := 760.0     # px/s à 1080p, stick à fond
+const CUR_EDGE := 0.24       # part de l'écran, sur chaque bord, où la carte défile
+
+func pad_active() -> bool:
+	return visible and not _closing
+
+func pad_first() -> Control:
+	return self
+
+func _can_tp() -> bool:
+	return _main != null and str(_main.get("mode")) in ["free", "race"] and _player() != null
+
+func pad_hints() -> Array:
+	var l: Array = [["b:0", "Se téléporter"]] if _can_tp() else []
+	return l + [["b:2", "Appliquer cette météo"], ["b:9", ""], ["b:10", "Heure"], ["a:4:1", ""], ["a:5:1", "Zoom"], ["b:3", "Revenir sur toi"], ["b:1", "Fermer"]]
+
+func _move_cursor(dt: float) -> void:
+	if _cur == Vector2.INF:
+		_cur = size * 0.5
+	var st := Vector2(Pad.dead(Input.get_joy_axis(Pad.dev, JOY_AXIS_LEFT_X), 0.16), Pad.dead(Input.get_joy_axis(Pad.dev, JOY_AXIS_LEFT_Y), 0.16)).limit_length(1.0)
+	st *= st.length()            # fin au centre, rapide en butée
+	for d in [[JOY_BUTTON_DPAD_LEFT, Vector2.LEFT], [JOY_BUTTON_DPAD_RIGHT, Vector2.RIGHT], [JOY_BUTTON_DPAD_UP, Vector2.UP], [JOY_BUTTON_DPAD_DOWN, Vector2.DOWN]]:
+		if Input.is_joy_button_pressed(Pad.dev, d[0]):
+			st += (d[1] as Vector2) * 0.35
+	_cur_me -= dt
+	if st == Vector2.ZERO:
+		if _cur_me > 0.0 and _player_pos() != Vector2.INF:
+			_cur = _to_px(_player_pos()).clamp(Vector2.ZERO, size)
+		return
+	_cur_me = 0.0
+	var step := st * CUR_SPEED * _s * dt
+	var want := _cur + step
+	var lim := step.abs()
+	var over := (want - want.clamp(size * CUR_EDGE, size * (1.0 - CUR_EDGE))).clamp(-lim, lim)
+	# seulement vers le bord : revenir au centre ne fait pas défiler
+	over = Vector2(over.x if over.x * step.x > 0.0 else 0.0, over.y if over.y * step.y > 0.0 else 0.0)
+	var was := _tc
+	_tc = _clamp_center(_tc + over / _tz, _tz)
+	want -= (_tc - was) * _tz
+	_cur = want.clamp(Vector2.ONE * 16.0 * _s, size - Vector2.ONE * 16.0 * _s)
+
+## Viseur : quatre traits blancs cernés de sombre et un point, le centre reste lisible.
+func _paint_cursor(ci: CanvasItem) -> void:
+	if not Pad.on or _cur == Vector2.INF or _t < 0.6:
+		return
+	var ok := not _can_tp() or not _land_at(_to_world(_cur))
+	for pass_i in 2:
+		var col := Color(0.02, 0.05, 0.1, 0.8) if pass_i == 0 else (Color.WHITE if ok else Color(1.0, 0.62, 0.55))
+		var w := (6.5 if pass_i == 0 else 3.0) * _s
+		for i in 4:
+			var d := Vector2.from_angle(PI * 0.5 * i)
+			ci.draw_line(_cur + d * (13.0 - (1.5 if pass_i == 0 else 0.0)) * _s, _cur + d * (28.0 + (1.5 if pass_i == 0 else 0.0)) * _s, col, w, true)
+		ci.draw_circle(_cur, (4.0 if pass_i == 0 else 2.4) * _s, col, true, -1.0, true)
 
 # --- Filets de vent ----------------------------------------------------------------
 
@@ -1277,9 +1342,9 @@ func _paint_player_edge(ci: CanvasItem, a: float) -> void:
 
 ## Bas droite : rappel de la touche qui ramène la carte sur le joueur (voir _input).
 func _paint_hint(ci: CanvasItem, a: float) -> void:
-	if _player() == null:
+	if _player() == null or Pad.on:      # manette : rappel des touches en bas (pad_hints)
 		return
-	var key := "C" if Input.get_connected_joypads().is_empty() else "C / Y"
+	var key := "C"
 	var txt := str(TranslationServer.translate("Revenir sur toi"))
 	var y := size.y - 56.0 * _s
 	var x := size.x - 40.0 * _s
@@ -1334,6 +1399,7 @@ func _paint_ui(ci: CanvasItem) -> void:
 	_paint_prophet(ci, _slide(0.3))
 	_paint_player_edge(ci, _slide(0.35))
 	_paint_hint(ci, _slide(0.35))
+	_paint_cursor(ci)
 
 ## Dégradé noir sur toute la largeur du haut de l'écran (comme l'écran Matériel) : titre, mode et
 ## légende posés dessus, sans boîte.
@@ -1636,11 +1702,16 @@ func _input(e: InputEvent) -> void:
 		match (e as InputEventJoypadButton).button_index:
 			JOY_BUTTON_Y:
 				_recenter()
+				_cur_me = 0.9
 			JOY_BUTTON_RIGHT_SHOULDER:
 				_step_hour(1)
 			JOY_BUTTON_LEFT_SHOULDER:
 				_step_hour(-1)
 			JOY_BUTTON_A:
+				_teleport_at(_cur)
+				if not _tp_marks.is_empty() and float(_tp_marks[-1].t) == 0.0:
+					Pad.rumble(Pad.dev, 0.12, 0.3 if bool(_tp_marks[-1].ok) else 0.0, 0.08)
+			JOY_BUTTON_X:
 				_apply(_shown())
 		handled = true
 	elif e is InputEventJoypadMotion:
