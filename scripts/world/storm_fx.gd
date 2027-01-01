@@ -48,13 +48,26 @@ func setup(p_main: Node) -> void:
 	var fn := FastNoiseLite.new()
 	fn.frequency = 0.035
 	nt.noise = fn
-	mat.set_shader_parameter("noise_tex", nt)
+	# matière fine de l'embrun : filaments, bords déchiquetés. Le bruit de 128 px agrandi donnait un flou.
+	var mt := NoiseTexture2D.new()
+	mt.width = 512
+	mt.height = 512
+	mt.seamless = true
+	mt.generate_mipmaps = true
+	var mn := FastNoiseLite.new()
+	mn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	mn.frequency = 0.014
+	mn.fractal_octaves = 6
+	mn.fractal_gain = 0.55
+	mt.noise = mn
+	mat.set_shader_parameter("noise_tex", mt)
 	q.material = mat
 	for i in POOL:
 		_puffs.append(_puff(q))
 	_veil_mat = ShaderMaterial.new()
 	_veil_mat.shader = load("res://shaders/storm_veil.gdshader")
 	_veil_mat.set_shader_parameter("noise_tex", nt)
+	_veil_mat.set_shader_parameter("mist_tex", mt)
 	var vq := QuadMesh.new()
 	_veil_mat.render_priority = -2   # après la mer (-100), avant la voile et les gerbes du planchiste
 	vq.material = _veil_mat
@@ -172,6 +185,8 @@ func _air(dt: float, cam: Camera3D) -> void:
 	_veil.visible = true
 	_veil.global_position = Vector3(cp.x, 0.0, cp.z)
 	_veil_mat.set_shader_parameter("time_s", float(main.time_s))
+	if main.get("player") != null:
+		_veil_mat.set_shader_parameter("rider", main.player.pos + Vector3(0.0, 2.0, 0.0))
 	var first := _veil_p.is_empty()
 	var la: Vector4 = w.a_list[0]
 	var cel: float = w.b_list[0].w   # vitesse de la lame
