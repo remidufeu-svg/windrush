@@ -583,9 +583,23 @@ func rage_grp(along: float, perp: float, L: float, sd: float) -> float:
 
 ## sample() pendant la tempête. Les lames déplacent l'eau de 10 m et plus à l'horizontale : une seule
 ## correction de Gerstner laissait la planche à plus d'un mètre de l'eau dessinée. On cherche donc le point
-## du maillage qui arrive en (x, z) avec les lames seules (RAGE_IT tours), puis on y ajoute clapot et
+## du maillage qui arrive en (x, z) avec les lames (RAGE_IT tours, trois fois), puis on y ajoute clapot et
 ## vagues de bord. La pente tient compte du pincement des crêtes (jacobien), comme dans le shader.
-const RAGE_IT := 6
+const RAGE_IT := 3
+func _rage_solve(x: float, z: float, qx: float, qz: float, t: float, big: int, bk: float) -> Vector2:
+	for it in RAGE_IT:
+		var dx := 0.0
+		var dz := 0.0
+		for c in big:
+			var a := a_list[_cI[c]]
+			var b := b_list[_cI[c]]
+			var cc := cos(TAU / a.z * (a.x * qx + a.y * qz - b.w * t) + b.y) * b.x * _cA[c] * bk
+			dx += a.x * cc
+			dz += a.y * cc
+		qx = x - dx
+		qz = z - dz
+	return Vector2(qx, qz)
+
 func _sample_rage(x: float, z: float, t: float) -> Vector4:
 	var p := Vector2(x, z)
 	var dep := _depth(x, z)
@@ -597,35 +611,28 @@ func _sample_rage(x: float, z: float, t: float) -> Vector4:
 	var km2 := shore_depth_k(dep) * co.z * (1.0 - lg) * (1.0 - PORT_SWELL * pk) if shore_on else 0.0
 	var amp_sum := 0.0
 	var n := 0
-	# lames : amplitude au point, puis point du maillage qui vient ici
+	# lames : point du maillage qui vient ici ; leur amplitude (les séries) se lit à ce point, comme dans le shader
 	for i in MAX_WAVES:
-		var a := a_list[i]
-		var b := b_list[i]
-		if a.w <= 0.0 or b.z > 0.5:
-			continue
-		var g := rage_grp(a.x * x + a.y * z - b.w * 0.5 * t, a.x * z - a.y * x, a.z, b.y * 7.0)
-		_cA[n] = shore_sat(a.w * km0 * g, dep)
-		_cI[n] = i
-		amp_sum += _cA[n]
-		n += 1
+		if a_list[i].w > 0.0 and b_list[i].z < 0.5:
+			_cI[n] = i
+			n += 1
 	var big := n
-	var bk0 := _bottom_k(amp_sum, dep)
 	var qx := x
 	var qz := z
-	for it in RAGE_IT:
-		var dx := 0.0
-		var dz := 0.0
+	var bk0 := 1.0
+	for pass_i in 2:
+		amp_sum = 0.0
 		for c in big:
 			var a := a_list[_cI[c]]
 			var b := b_list[_cI[c]]
-			var k := TAU / a.z
-			var cc := cos(k * (a.x * qx + a.y * qz - b.w * t) + b.y) * b.x * _cA[c] * bk0
-			dx += a.x * cc
-			dz += a.y * cc
-		qx = x - dx
-		qz = z - dz
+			_cA[c] = shore_sat(a.w * km0 * rage_grp(a.x * qx + a.y * qz - b.w * 0.5 * t, a.x * qz - a.y * qx, a.z, b.y * 7.0), dep)
+			amp_sum += _cA[c]
+		bk0 = _bottom_k(amp_sum, dep)
+		var qq := _rage_solve(x, z, qx, qz, t, big, bk0)
+		qx = qq.x
+		qz = qq.y
 	# clapot et vagues de bord, autour de ce point
-	var zn := zone(p, t)
+	var zn := zone(Vector2(qx, qz), t)
 	var gust_amt := Settings.gust_pct / 100.0 if Settings else 0.25
 	var gz := (0.65 + 0.7 * zn.x) * (1.0 + 0.6 * gust_amt * (2.0 * zn.z - 1.0))
 	var gz_side := 0.7 * (zn.y * 2.0 - 1.0)
@@ -670,8 +677,10 @@ func _sample_rage(x: float, z: float, t: float) -> Vector4:
 		sx += kd.x * cc
 		sz += kd.y * cc
 	var bk := _bottom_k(amp_sum, dep)
-	qx -= sx * bk
-	qz -= sz * bk
+	# le clapot décale encore ce point : on recale les lames dessus
+	var q2 := _rage_solve(x - sx * bk, z - sz * bk, qx - sx * bk, qz - sz * bk, t, big, bk)
+	qx = q2.x
+	qz = q2.y
 	if km2 > 0.0:
 		co = _coast(qx, qz)
 	var h := 0.0
