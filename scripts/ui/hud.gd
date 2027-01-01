@@ -1756,8 +1756,6 @@ func _draw_start_count(vp: Vector2) -> void:
 		draw_set_transform(c, 0.0, Vector2(pop, pop))
 		_t(Vector2.ZERO, str(n), sz, Color(WHITE, a), 0, 0, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		var y := c.y + _p(20)
-		_draw_start_bar(Vector2(c.x, y), cd)
 	elif ph == "racing" and int(race.get("leg", 0)) == 0:
 		var e := float(race.get("elapsed_s", 0.0))
 		if e < 2.0:
@@ -1768,25 +1766,7 @@ func _draw_start_count(vp: Vector2) -> void:
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## Barre du départ, même style que les jauges d'énergie et de toilage : un segment penché par
-## seconde. Celui de la seconde en cours se vide, les autres sont pleins ou éteints.
-## top : milieu du bord haut ; cd : secondes restantes.
-const START_N := 20
-func _draw_start_bar(top: Vector2, cd: float) -> void:
-	var gap := _p(3.5)
-	var sw := _p(8.5)
-	var sh := _p(9)
-	var sk := _p(3)
-	var x0 := top.x - (sw * START_N + gap * (START_N - 1)) * 0.5
-	for i in START_N:
-		var x := x0 + (sw + gap) * i
-		# éteint : sombre, et qui déborde un peu en bas pour cerner le blanc sur un ciel clair
-		_start_seg(Vector2(x + _p(0.5), top.y + _p(1.5)), sw, sh, sk, Color(SHADE, 0.5))
-		var f := clampf(cd - i, 0.0, 1.0)
-		# segment presque vide : polygone trop fin, la triangulation de Godot échoue
-		if sw * f >= 0.75:
-			_start_seg(Vector2(x, top.y), sw * f, sh, sk, WHITE)
-
+## Segment penché des jauges.
 func _start_seg(p: Vector2, w: float, h: float, sk: float, col: Color) -> void:
 	draw_colored_polygon(PackedVector2Array([p + Vector2(sk, 0), p + Vector2(w + sk, 0), p + Vector2(w - sk, h), p + Vector2(-sk, h)]), col)
 
@@ -1984,31 +1964,38 @@ func _draw_mark_pointer() -> void:
 				dtxt = "%d M" % ceili(over)
 			_draw_mark_tag(cam, vp, race.next_xz, dtxt, 0, true)
 
+const MARK_SZ := 22.5   # corps de la distance
+
 ## Distance du repère, précédée du picto de la ligne (deux bouées reliées) pour le départ.
 ## pos : milieu, ligne de base. Renvoie la demi-largeur.
 func _mark_label(pos: Vector2, label: String, line: bool, draw := true) -> float:
-	var lw := UITheme.font_game(0).get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(26)).x
-	var iw := _p(34) if line else 0.0
+	var lw := UITheme.font_game(0).get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(MARK_SZ)).x
+	var iw := _p(30) if line else 0.0
 	var gap := _p(14) if line else 0.0
 	var half := (lw + iw + gap) * 0.5
 	if not draw:
 		return half
-	_t(Vector2(pos.x + half, pos.y), label, 26, WHITE, 1, 0)
+	_t(Vector2(pos.x + half, pos.y), label, MARK_SZ, Color(WHITE, _mark_alpha()), 1, 0)
 	if line:
 		var a := Vector2(pos.x - half + _p(4), pos.y - _p(6))
 		var b := a + Vector2(iw - _p(8), 0)
 		for pass_i in 2:
-			var col := Color(SHADE, 0.8) if pass_i == 0 else WHITE
+			var col := Color(SHADE, 0.8 * _mark_alpha()) if pass_i == 0 else Color(WHITE, _mark_alpha())
 			var g := _p(3) if pass_i == 0 else 0.0
 			draw_line(a, b, col, _p(3) + g, true)
 			for q: Vector2 in [a, b]:
-				draw_colored_polygon(PackedVector2Array([q + Vector2(0, -_p(15) - g), q + Vector2(_p(6) + g, _p(5) + g * 0.5), q + Vector2(-_p(6) - g, _p(5) + g * 0.5)]), col)
+				draw_colored_polygon(PackedVector2Array([q + Vector2(0, -_p(13) - g), q + Vector2(_p(5) + g, _p(4) + g * 0.5), q + Vector2(-_p(5) - g, _p(4) + g * 0.5)]), col)
 	return half
 
 ## Taille de la pointe : grande à l'arrivée d'une nouvelle bouée, puis stable.
 func _mark_scale() -> float:
 	var k := clampf(_mark_age / MARK_POP_S, 0.0, 1.0)
 	return 1.0 + 0.8 * (1.0 - ease(k, 0.3))
+
+## Opacité du repère : plein à l'arrivée d'une nouvelle bouée, puis un peu en retrait (remi 1er janv. :
+## « un poil trop visible »).
+func _mark_alpha() -> float:
+	return lerpf(1.0, 0.82, clampf((_mark_age - MARK_POP_S) / 0.6, 0.0, 1.0))
 
 ## Point écran d'un point du monde ; hors champ ou derrière : null.
 func _onscreen(cam: Camera3D, vp: Vector2, wp: Vector3, pad: float) -> Variant:
@@ -2036,10 +2023,10 @@ func _draw_edge_arrow(cam: Camera3D, vp: Vector2, wp: Vector3, label: String, li
 	var at := c + dir * k
 	# jamais dans les coins : chrono et FINS en haut, vitesse et vent en bas
 	at.y = clampf(at.y, _p(190), maxf(_p(190), vp.y - _p(270)))
-	var r := _p(27) * _mark_scale()
+	var r := _p(24) * _mark_scale()
 	# petit va-et-vient vers le bord : le mouvement attire l'oeil sans clignoter
 	var tip := at + dir * (r * 0.85 + _p(7) * sin(_time * 5.0))
-	UITheme.mark_pointer(self, tip, dir, r)
+	UITheme.mark_pointer(self, tip, dir, r, _mark_alpha())
 	# distance sous la flèche (au-dessus si elle est en bas), gardée dans l'écran
 	label = tr(label).to_upper()
 	var half := _mark_label(Vector2.ZERO, label, line, false)
@@ -2055,13 +2042,13 @@ func _draw_mark_tag(cam: Camera3D, vp: Vector2, xz: Vector2, label: String, side
 		return
 	var p: Vector2 = sp
 	var dist := cam.global_position.distance_to(wp)
-	var r := _p(lerpf(25.0, 20.0, clampf(dist / 350.0, 0.0, 1.0))) * _mark_scale()
+	var r := _p(lerpf(21.5, 17.5, clampf(dist / 350.0, 0.0, 1.0))) * _mark_scale()
 	p.y -= _p(6) * (0.5 + 0.5 * sin(_time * 4.0))
-	UITheme.mark_pointer(self, p, Vector2.DOWN, r)
+	UITheme.mark_pointer(self, p, Vector2.DOWN, r, _mark_alpha())
 	var top := p.y - r * 1.7
 	if side != 0:
 		var a := _round_alpha()
-		_draw_round_arrow(Vector2(p.x, top + r * 0.5), r, side, a)
+		_draw_round_arrow(Vector2(p.x, top + r * 0.5), r, side, a * _mark_alpha())
 		top -= r * 1.0 * a
 	_mark_label(Vector2(p.x, top - _p(10)), label, line)
 
@@ -2070,15 +2057,15 @@ func _draw_gate(cam: Camera3D, vp: Vector2, ga: Vector2, gb: Vector2, label: Str
 	var mid := (ga + gb) * 0.5
 	var pa = _onscreen(cam, vp, Vector3(ga.x, 3.0, ga.y), _p(40))
 	var pb = _onscreen(cam, vp, Vector3(gb.x, 3.0, gb.y), _p(40))
-	var r := _p(20)
+	var r := _p(17.5)
 	if pa == null or pb == null or absf((pa as Vector2).x - (pb as Vector2).x) < r * 6.0:
 		_draw_mark_tag(cam, vp, mid, label, 0)
 		return
 	r *= _mark_scale()
 	var bob := Vector2(0, -_p(6) * (0.5 + 0.5 * sin(_time * 4.0)))
-	UITheme.mark_pointer(self, (pa as Vector2) + bob, Vector2.DOWN, r)
-	UITheme.mark_pointer(self, (pb as Vector2) + bob, Vector2.DOWN, r)
-	_t(((pa as Vector2) + (pb as Vector2)) * 0.5, label, 26, WHITE, 0, 0)
+	UITheme.mark_pointer(self, (pa as Vector2) + bob, Vector2.DOWN, r, _mark_alpha())
+	UITheme.mark_pointer(self, (pb as Vector2) + bob, Vector2.DOWN, r, _mark_alpha())
+	_t(((pa as Vector2) + (pb as Vector2)) * 0.5, label, MARK_SZ, Color(WHITE, _mark_alpha()), 0, 0)
 
 ## Flèche courbe : à chaque nouvelle bouée puis en approche, masquée pendant le passage de la bouée.
 func _round_alpha() -> float:
