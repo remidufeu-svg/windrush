@@ -15,11 +15,14 @@ const TAIL_HALF_W := 0.135
 ## remi 15 déc. : aileron affiché plus petit (44 cm -> 33 cm), physique inchangée.
 const FIN_VIS := 0.75
 
-## Pied de mât (dessus du pont, axe du cardan), à 1,30 m du tableau arrière.
-const MAST_FOOT := Vector3(0.0, 0.141, -0.135)
+## Pied de mât (dessus du pont, axe du cardan), à 1,30 m du tableau arrière. Pont à 0,121 - 0,125 selon la
+## planche : à 0,141 l'embase flottait 2 cm au-dessus (remi, 1er janv. 2027 : pied de mât trop haut).
+const MAST_FOOT := Vector3(0.0, 0.124, -0.135)
+## Haut du pied de mât au-dessus de son embase (m), là où commence la rallonge du mât.
+const FOOT_TOP := 0.035
 ## Rail de pied de mât (course de 24 cm) : MAST_FOOT est au milieu.
-const MAST_TRACK_BACK := Vector3(0.0, 0.141, -0.015)
-const MAST_TRACK_FRONT := Vector3(0.0, 0.141, -0.255)
+const MAST_TRACK_BACK := Vector3(0.0, 0.124, -0.015)
+const MAST_TRACK_FRONT := Vector3(0.0, 0.124, -0.255)
 ## Centre des straps tribord, à la surface du pad (bâbord : x opposé).
 ## Avant à 80 cm du tableau, arrière à 30 cm, collé au rail.
 const STRAP_FRONT := Vector3(0.19, 0.141, 0.34)
@@ -1268,13 +1271,12 @@ static func _build_mast_foot(st: SurfaceTool) -> void:
 	for j in NA:
 		_tri(st, inner[j + 1], inner[j], well[j])
 		_tri(st, inner[j + 1], well[j], well[j + 1])
-	# partie basse du joint (fixe sur la base) avec sa vis inox
+	# partie basse du joint (fixe sur la base), presque entière dans le puits
 	var xf := Transform3D()
 	var joint := Color(0.045, 0.045, 0.05)
-	loft(st, [Vector4(0.008, 0.0175, 0.0175, 0.0), Vector4(0.03, 0.0175, 0.0175, 0.0),
-			Vector4(0.034, 0.0165, 0.0165, 0.0), Vector4(0.036, 0.013, 0.013, 0.0)], 24, xf,
+	loft(st, [Vector4(0.008, 0.0175, 0.0175, 0.0), Vector4(0.016, 0.0175, 0.0175, 0.0),
+			Vector4(0.0185, 0.0165, 0.0165, 0.0), Vector4(0.02, 0.013, 0.013, 0.0)], 24, xf,
 			func(_y: float, _a: float) -> Color: return joint, Callable(), true)
-	_mf_screw(st, Vector3(0.0, 0.021, 0.0), 0.0175, PI * 0.25)
 
 
 ## Hauteur du dessus de la base (r normalisé 0.26..1, angle a).
@@ -1311,13 +1313,13 @@ static func build_foot_joint() -> ArrayMesh:
 	var xf := Transform3D()
 	var joint := Color(0.045, 0.045, 0.05)
 	# col souple entre les deux parties
-	loft(st, [Vector4(0.033, 0.0125, 0.0125, 0.0), Vector4(0.038, 0.0128, 0.0128, 0.0)], 20, xf,
+	loft(st, [Vector4(0.018, 0.0125, 0.0125, 0.0), Vector4(0.0205, 0.0128, 0.0128, 0.0)], 20, xf,
 			func(_y: float, _a: float) -> Color: return Color(0.02, 0.02, 0.022), Callable(), false)
 	# cône qui s'évase jusqu'à la rondelle
 	var rings := []
 	for i in 9:
 		var t := float(i) / 8.0
-		var y := lerpf(0.037, 0.064, t)
+		var y := lerpf(0.02, 0.0315, t)
 		var r := lerpf(0.0155, 0.0235, pow(t, 1.3))
 		if i == 0:
 			r = 0.014
@@ -1332,10 +1334,10 @@ static func build_foot_joint() -> ArrayMesh:
 		var ang := a0 + 0.9 * (t - 0.5)
 		var bulge := sin(t * PI)
 		var rr := 0.0165 + 0.009 * bulge
-		path.append(Vector3(cos(ang) * rr, 0.036 - 0.012 * bulge + 0.006 * (t - 0.5), sin(ang) * rr))
+		path.append(Vector3(cos(ang) * rr, 0.021 - 0.003 * bulge + 0.003 * (t - 0.5), sin(ang) * rr))
 		radii.append(Vector2(0.0016, 0.0016))
 	sweep(st, path, radii, Vector3.UP, 6, xf, func(_i: int, _a: float) -> Color: return Color(0.86, 0.86, 0.82), true)
-	_mf_screw(st, Vector3(0.0, 0.049, 0.0), 0.019, PI * 0.25)
+	_mf_screw(st, Vector3(0.0, 0.0262, 0.0), 0.019, PI * 0.25)
 	st.generate_normals()
 	st.index()
 	var mat := StandardMaterial3D.new()
@@ -1347,8 +1349,8 @@ static func build_foot_joint() -> ArrayMesh:
 	var sm := SurfaceTool.new()
 	sm.begin(Mesh.PRIMITIVE_TRIANGLES)
 	sm.set_smooth_group(0)
-	loft(sm, [Vector4(0.0636, 0.0238, 0.0238, 0.0), Vector4(0.0686, 0.0242, 0.0242, 0.0),
-			Vector4(0.0702, 0.0232, 0.0232, 0.0)], 32, xf,
+	loft(sm, [Vector4(FOOT_TOP - 0.004, 0.0238, 0.0238, 0.0), Vector4(FOOT_TOP - 0.001, 0.0242, 0.0242, 0.0),
+			Vector4(FOOT_TOP + 0.0002, 0.0232, 0.0232, 0.0)], 32, xf,
 			func(_y: float, _a: float) -> Color: return Color(0.78, 0.79, 0.8), Callable(), true)
 	sm.generate_normals()
 	sm.index()

@@ -20,7 +20,7 @@ const G_AIR := 8.6         # un peu plus planant que 9,81
 const PRE := 2.6           # s de jeu avant le plan : sillages, voile et corps en place
 const PRE_SEEN := 0.9      # dont s dessinées (embruns), sous un écran noir
 const MAX_AUTRES := 5
-const SIZES := {"2160": Vector2i(3840, 2160), "1440": Vector2i(2560, 1440), "1080": Vector2i(1920, 1080)}
+static var SIZES := {"2160": Vector2i(3840, 2160), "1440": Vector2i(2560, 1440), "1080": Vector2i(1920, 1080)}
 const DIR_N := Vector2(0.5, -0.866)      # les deux bords au travers du vent de 300 degrés
 const DIR_S := Vector2(-0.5, 0.866)
 
@@ -62,6 +62,7 @@ class Track:
 		var k := int(_k(t))
 		return (a[k + 1] - a[k]) * HZ
 
+const Smooth := preload("res://scripts/player/film_smooth.gd")
 const Style := preload("res://scripts/player/trailer_style.gd")
 const WingMode := preload("res://scripts/player/wing_mode.gd")
 const Surf := preload("res://scripts/player/trailer_surf.gd")
@@ -73,12 +74,17 @@ var active := false
 var C := {"act": "grand_saut", "cam": "tour360", "ryt": "rampe", "lieu": "phare_rouge", "lum": "soleil", "sport": "windsurf",
 		"kd": 1.0, "ky": 1.0, "kf": 1.0, "kh": 1.0, "ks": 1.0, "cote": false, "raccord": false, "recul": 0.0, "tremble": true, "fond": true,
 		"looks": {}, "autres": 0}      # looks : sport -> style porté (trailer_style.gd), absent = matériel du joueur
-var X := {"res": "2160", "fps": 60, "fmt": "16:9", "fin": true, "qmax": true, "son": false}
+var X := {"res": "2160", "fps": 60, "fmt": "16:9", "fin": true, "qmax": true, "son": false, "lisse": 8, "net": false}      # lisse : passes par image (film_smooth.gd)
 var liste: Array = []          # plans choisis par le joueur, dans l'ordre
+
+var _sm := Smooth.new()
 
 # --- plan en cours
 var phase := ""                # "", "pre", "vue", "film", "fin", "son"
 var t := 0.0                   # temps de jeu du plan
+var _net_on := false
+var _film_ms := 0              # début de la prise en cours (temps restant)
+var _ts_k := 60.0              # 1 / durée réelle d'une image
 var ev := {}
 var actors: Array = []
 var _by := {}
@@ -173,6 +179,7 @@ func close() -> void:
 		stop_film()
 	_save()
 	_end_shot()
+	_apercu(false)
 	surf.off()
 	_filets(true)
 	Settings.set_value("wind_from_deg", _saved.vent)
@@ -250,6 +257,7 @@ func _load() -> void:
 				if pair[0].has(k):
 					pair[0][k] = pair[1][k]
 	X.fps = int(X.fps)
+	X.lisse = int(X.lisse)
 	if d.get("liste") is Array:
 		liste = d.liste.filter(func(e): return e is Dictionary)
 	if d.get("styles") is Dictionary:
@@ -959,8 +967,23 @@ func _warm(reste := PRE_SEEN) -> void:
 		main.player.tick(dt)
 		tick(dt)
 
+## Aperçu sans agrandissement : la résolution dynamique du jeu s'arrête tant que l'option est cochée.
+func _apercu(on: bool) -> void:
+	if on:
+		main.perf.hold = true
+		var vp := get_viewport()
+		if not is_equal_approx(vp.scaling_3d_scale, 1.0):
+			vp.scaling_3d_scale = 1.0
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	elif _net_on:
+		main.perf.hold = false
+		main._apply_quality()
+	_net_on = on
+
 ## Pas de jeu de cette image ; règle aussi l'horloge du jeu.
 func frame_dt() -> float:
+	if _queue.is_empty() and phase in ["pre", "vue"] and (X.net or _net_on):
+		_apercu(X.net)
 	if phase == "banc":
 		main.time_s = _base + t - _dt      # tools/trailer_test.gd mène le temps lui-même
 		return _dt
@@ -1011,10 +1034,34 @@ func frame_dt() -> float:
 	_dt = maxf(t - old, 0.0)
 	main.time_s = _base + t - _dt
 	# particules et animations des shaders : au même ralenti que le jeu (Godot borne une image à 8/60 s)
-	Engine.time_scale = clampf(_dt / minf(real, 8.0 / 60.0), 0.001, 4.0)
+	_ts_k = 1.0 / minf(real, 8.0 / 60.0)
+	Engine.time_scale = clampf(_dt * _ts_k, 0.001, 4.0)
+	if phase == "film" and _sm.on():
+		_sm.k = 0
+		Engine.time_scale = 0.001
 	if _black != null:
 		_black.visible = phase == "pre"
 	return _dt
+
+## Passes de lissage : la même image du jeu redessinée, caméra décalée d'une fraction de pixel. Vrai = rien d'autre
+## ne doit avancer à cette image (appelé en tête de main._process).
+func sub_step() -> bool:
+	if phase != "film" or not _sm.on():
+		return false
+	if _sm.k + 1 >= _sm.n:
+		return false      # moyenne finie : l'image suivante du film peut être calculée
+	_sm.k += 1
+	_last_us = Time.get_ticks_usec()
+	main.rec.hold = true
+	_film_scale()
+	_sm.aim(camera, float(_out().y))
+	# le temps ne reprend (particules, animations des shaders) qu'au dessin de l'image suivante
+	Engine.time_scale = clampf(_dt * _ts_k, 0.001, 4.0) if _sm.k + 1 >= _sm.n else 0.001
+	return true
+
+func _drawn() -> void:
+	if phase == "film" and _sm.on():
+		_sm.add(get_viewport().get_texture())
 
 func _begin() -> void:
 	_scr = 0.0
@@ -1041,6 +1088,7 @@ func _begin() -> void:
 	rec.nom = _file_name()
 	if rec.start():
 		phase = "film"
+		_film_ms = Time.get_ticks_msec()
 	else:
 		stop_film()
 
@@ -1286,6 +1334,8 @@ func camera_tick(dt: float) -> void:
 	if _cam.has("jeu"):
 		camera.follow(dt)
 		_lens(0.0, 0.0)
+		if phase == "film" and _sm.on():
+			_sm.aim(camera, float(_out().y))
 		return
 	var tr: Track = actors[0].tr
 	var s := _scr
@@ -1345,6 +1395,8 @@ func camera_tick(dt: float) -> void:
 	camera.far = 6000.0
 	camera.fov = fov
 	camera.global_transform = Transform3D(b.orthonormalized(), p)
+	if phase == "film" and _sm.on():
+		_sm.aim(camera, float(_out().y))
 	camera._update_underwater(p)
 	if camera.streaks != null:
 		camera.streaks.emitting = false
@@ -1447,6 +1499,8 @@ func _film_scale() -> void:
 	if not is_equal_approx(vp.scaling_3d_scale, sc):
 		vp.scaling_3d_scale = sc
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if X.fin else Viewport.SCALING_3D_MODE_FSR
+	if _sm.on():
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED      # la moyenne lisse mieux, et garde le détail
 
 ## Rendu de la prise : l'image est calculée à la taille du film, quelle que soit la fenêtre.
 func _film_look(on: bool) -> void:
@@ -1473,10 +1527,20 @@ func _film_look(on: bool) -> void:
 		win.content_scale_size = _out()
 		Engine.max_fps = 0
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		if _sm.begin(int(X.lisse), _out()):
+			RenderingServer.frame_post_draw.connect(_drawn)
+			main.rec.source = _sm.texture()
+		elif int(X.lisse) > 1:
+			_msg("Lissage impossible sur cette carte : prise normale")
 		_film_scale()
 		main.post_mat.set_shader_parameter("grain_on", 0.0)
 		main.post_mat.set_shader_parameter("mblur_on", 0.0)
 	else:
+		if RenderingServer.frame_post_draw.is_connected(_drawn):
+			RenderingServer.frame_post_draw.disconnect(_drawn)
+		main.rec.source = RID()
+		_sm.end()
+		Smooth.release(camera)
 		win.content_scale_mode = _saved.cs[0]
 		win.content_scale_size = _saved.cs[1]
 		win.content_scale_aspect = _saved.cs[2]
@@ -1505,6 +1569,7 @@ func _rec_end() -> void:
 	rec.locked = false
 
 func _film_end() -> void:
+	Smooth.release(camera)
 	var rec: Control = main.rec
 	_rec_end()
 	var out: String = rec.last_out()
@@ -1599,6 +1664,8 @@ func _process(_d: float) -> void:
 		return
 	if phase in ["film", "fin"]:
 		main.rec.note = "%s %d/%d  |  %d %%  |  %s" % [tr("plan"), _qi + 1, _queue.size(), int(100.0 * _fi / maxf(_n, 1.0)), tr("Échap : arrêter")]
+		if _fi > 5 and _fi < _n:
+			main.rec.note += "  |  %s %d min" % [tr("reste environ"), ceili(float(Time.get_ticks_msec() - _film_ms) / _fi * (_n - _fi) / 60000.0)]
 	elif _info != null and is_instance_valid(_info):
 		var s := "%.1f s  ·  x%.2f" % [duration(), _speed_now()]
 		_info.text = s if _suite.is_empty() else "%d/%d  %s  ·  %s" % [_si + 1, _suite.size(), tr(label(C)), s]
@@ -1846,7 +1913,11 @@ func _fill() -> void:
 			_seg(X, "fmt", [["16:9", "16:9"], ["9:16", "9:16 TIKTOK"]])
 			_head("IMAGES PAR SECONDE")
 			_seg(X, "fps", [[60, "60"], [30, "30"]])
+			_head("LISSAGE DU LOINTAIN")
+			_seg(X, "lisse", [[1, "AUCUN"], [4, "x4"], [8, "x8"], [16, "x16"]])
+			_text(_body, "Chaque image est dessinée 4, 8 ou 16 fois et la moyenne enlève le tremblement des phares, des îles et des bateaux. La prise dure d'autant plus longtemps.")
 			_head("RENDU")
+			_switch("Aperçu en pleine résolution (plus net, plus lent)", X, "net", false)
 			_switch("Rendu sans agrandissement (plus net, plus de mémoire)", X, "fin", false)
 			_switch("Graphismes au maximum pendant la prise", X, "qmax", false)
 			_switch("Enregistrer aussi le son du jeu (fichier .wav à part)", X, "son", false)

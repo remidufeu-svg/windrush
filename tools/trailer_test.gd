@@ -5,6 +5,7 @@ extends Node
 ##   image : xvfb-run godot --path . --resolution 640x360 res://tools/trailer_test.tscn -- film=/dossier plans=0 [taille=960x540] [fps=30] [de=0] [a=99]
 ##   ui film=/dossier : la page par les vraies touches (F8, onglets, H, Échap), une image par onglet
 ##   styles (un plan par style tout fait), hasard=sport, reglages (onglet STYLE : chaque valeur posée, relue, et rendue au joueur)
+##   avec export : lisse=8 (passes), images=45 (début du plan seulement), rendu (vraie image 3D au lieu du code-barres ; export=360 possible), nofond (lointain net)
 ##   raccord : le premier plan choisi sous cinq temps ; export=1080 [son] : vraie prise, relue par trailer_export.py
 ##   instants=0.2,0.5,0.8 : seulement ces images de chaque plan (part de sa durée), pour juger le cadre
 ## Mesures par plan : hauteur et durée du vol, état à la réception, saccade de caméra (degrés par image au carré), rider hors cadre,
@@ -385,6 +386,19 @@ func _ui() -> void:
 	await _key(KEY_H)
 	print("H, panneau visible : ", tr._root.visible)
 	await _key(KEY_H)
+	var q62: Dictionary = {"s": Settings.q.get("render_scale"), "a": Settings.q.get("render_auto")}
+	Settings.q["render_scale"] = 0.62      # sinon l'échelle vaut déjà 1 et l'essai ne prouve rien
+	Settings.q["render_auto"] = false
+	main._apply_quality()
+	var ech := get_viewport().scaling_3d_scale
+	for on in [true, false]:
+		tr.X.net = on
+		for i in 5:
+			await get_tree().process_frame
+		print("aperçu net %s : echelle %.2f (avant %.2f), tenue %s" % [on, get_viewport().scaling_3d_scale, ech, main.perf.hold])
+	Settings.q["render_scale"] = q62.s
+	Settings.q["render_auto"] = q62.a
+	main._apply_quality()
 	tr._five()
 	print("cinq temps, liste : ", tr.liste.size())
 	tr.liste.clear()
@@ -399,6 +413,15 @@ func _export_run() -> void:
 	tr.X.res = _export
 	tr.X.fps = _fps if _fps != 30 else 60
 	tr.X.son = OS.get_cmdline_user_args().has("son")
+	tr.X.lisse = 1
+	tr.SIZES["360"] = Vector2i(640, 360)
+	var nmax := 1 << 30
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("lisse="):
+			tr.X.lisse = int(a.substr(6))
+		elif a.begins_with("images="):
+			nmax = int(a.substr(7))
+	var rendu := OS.get_cmdline_user_args().has("rendu")
 	var cl := CanvasLayer.new()
 	cl.layer = 120
 	add_child(cl)
@@ -406,6 +429,7 @@ func _export_run() -> void:
 	bar.tr = tr
 	bar.set_anchors_preset(Control.PRESET_FULL_RECT)
 	cl.add_child(bar)
+	cl.visible = not rendu
 	get_window().mode = Window.MODE_WINDOWED
 	get_window().size = Vector2i(1280, 800)
 	RenderingServer.render_loop_enabled = true
@@ -414,16 +438,19 @@ func _export_run() -> void:
 	var l := []
 	for i in _plans.size():
 		l.append(_cfg(i).duplicate())
+		if OS.get_cmdline_user_args().has("nofond"):
+			l[-1]["fond"] = false
 	var avant := [get_window().content_scale_mode, get_window().content_scale_size, Engine.max_fps, Settings.q.duplicate(true)]
 	tr.film(l)
 	var sc := 9.0
 	var t0 := Time.get_ticks_msec()
 	var i := 0
-	while tr.phase != "" and Time.get_ticks_msec() - t0 < 400000:
-		get_viewport().disable_3d = true
+	while tr.phase != "" and Time.get_ticks_msec() - t0 < 1500000:
+		get_viewport().disable_3d = not (rendu and tr.phase == "film")
 		if tr.phase == "film":
+			tr._n = mini(tr._n, nmax)
 			sc = minf(sc, get_viewport().scaling_3d_scale)
-			if i % 37 == 0:
+			if i % 37 == 0 and not rendu:
 				OS.delay_msec(300)      # à-coups du PC : la vidéo ne doit pas les voir
 		i += 1
 		await get_tree().process_frame
