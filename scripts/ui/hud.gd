@@ -780,7 +780,7 @@ func _cata_word(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k
 		_cata_word_old(c, sz, col, a_txt, a_bar, k)
 		return
 	var sp := UITheme.px(2, _s)
-	var f: Font = UITheme.font_title(sp)
+	var f: Font = UITheme.font_game(sp)
 	var text := tr("CHOQUEZ").to_upper()
 	var fs := _fs(sz)
 	var tw := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -807,7 +807,7 @@ func _cata_word(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k
 		draw_colored_polygon(PackedVector2Array([Vector2(x0 + sk, yt), Vector2(xf + sk, yt), Vector2(xf - sk, yb), Vector2(x0 - sk, yb)]), Color(CATA_RED, 0.85 * a_bar))
 	var outl := PackedVector2Array([Vector2(x0 + sk, yt), Vector2(x1 + sk, yt), Vector2(x1 - sk, yb), Vector2(x0 - sk, yb), Vector2(x0 + sk, yt)])
 	draw_polyline(outl, Color(1, 1, 1, KEY_LINE_A * a_bar), maxf(1.5, _p(KEY_LINE_W * 0.8)), true)
-	draw_string(f, Vector2(c.x - tw * 0.5, c.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, a_txt))
+	UITheme.game_text(self, f, Vector2(c.x - tw * 0.5, c.y), text, fs, Color(1, 1, 1, a_txt))
 
 func _cata_word_old(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k: float) -> void:
 	_t_flat(c, "CHOQUEZ", sz, Color(col, a_txt), true)
