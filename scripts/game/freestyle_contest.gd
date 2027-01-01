@@ -51,7 +51,6 @@ var done := false
 var left := HEAT_S
 var best := 0
 var last := 0
-var _warned := {}
 var counts := {}
 # figure en cours
 var move := ""
@@ -96,7 +95,6 @@ func start() -> void:
 	active = true
 	done = false
 	left = HEAT_S
-	_warned = {}
 	counts = {}
 	move = ""
 	_last_move = ""
@@ -141,10 +139,6 @@ func update(dt: float, p: Windsurfer) -> void:
 	_fail_cd -= dt
 	if not done and not embedded:
 		left = maxf(left - dt, 0.0)
-		for mark in [60, 30, 10]:
-			if left <= float(mark) and not _warned.has(mark):
-				_warned[mark] = true
-				message.emit("Plus que %d s" % mark, "info")
 		if left <= 0.0:
 			_finish(p)
 	if _chain_t > 0.0:

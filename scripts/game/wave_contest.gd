@@ -26,7 +26,6 @@ var rides: Array = []         # notes des vagues (sur 10)
 var jumps: Array = []         # notes des sauts (sur 10)
 var figures: Array = []       # notes des figures freestyle (sur 10)
 const FIG_PTS_PER_10 := 1200.0   # points de figure (combo compris) pour un 10
-var _warned := {}
 # vague en cours
 var riding := false
 var ride_pts := 0.0
@@ -60,7 +59,6 @@ func start() -> void:
 	rides.clear()
 	jumps.clear()
 	figures.clear()
-	_warned = {}
 	_reset_ride()
 	_air = false
 	message.emit("2 vagues  ·  1 saut  ·  1 figure", "info")
@@ -112,10 +110,6 @@ func update(dt: float, p: Windsurfer) -> void:
 		return
 	if not done:
 		left = maxf(left - dt, 0.0)
-		for mark in [60, 30, 10]:
-			if left <= float(mark) and not _warned.has(mark):
-				_warned[mark] = true
-				message.emit("Plus que %d s" % mark, "info")
 	var st: int = p.state
 	var fwd := Vector3(-sin(p.yaw), 0.0, -cos(p.yaw))
 	var ws: Vector4 = p._last_ws
@@ -152,7 +146,6 @@ func _track_ride(dt: float, st: int, p: Windsurfer, slope_f: float, grad: float,
 				ride_t = 0.0
 				ride_pts = 0.0
 				ride_moves = []
-				message.emit("Vague prise", "info")
 		else:
 			_ride_in = maxf(_ride_in - dt * 2.0, 0.0)
 		return
