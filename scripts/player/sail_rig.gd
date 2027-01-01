@@ -15,8 +15,11 @@ const Uphaul := preload("res://scripts/player/uphaul.gd")
 ## Wishbone détaillé (remi 21 déc.) : tête, mousse, extension graduée, embout, palan de bordure.
 const BoomBuild := preload("res://scripts/player/boom_build.gd")
 
-const EXT_Y0 := 0.07          # bas de la rallonge (au-dessus du cardan)
-const TACK_Y := 0.10          # point d'amure : la voile descend jusqu'au pont
+const EXT_Y0 := G.FOOT_TOP    # bas de la rallonge (au-dessus du cardan)
+## Point d'amure : la voile descend avec le pied de mât. remi, 1er janv. 2027 : pied de mât raccourci de
+## 3,5 cm pour rapprocher la voile de la planche ; le wishbone (BOOM_H) et donc les mains ne bougent pas.
+const TACK_Y := G.FOOT_TOP + 0.03
+const FOOT_LOW := 0.10 - TACK_Y   # m : toute la bordure descend d'autant
 ## Hauteur du wishbone sur le mât (identique pour toutes les tailles) : réglable dans Matériel
 ## (Settings.boom_h 0..1 -> BOOM_LO..BOOM_HI), 1,44 m au milieu.
 const BOOM_LO := 1.29
@@ -37,9 +40,10 @@ const COL_U := [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.78, 0.86, 0.885, 0.93,
 ## Coins de la bordure : bas de l'encoche (FOOT_U2) et haut de l'encoche (FOOT_U1).
 const FOOT_U2 := 0.86
 const FOOT_U1 := 0.93
-## Creux de la bordure vers le pont, en m pour la voile de référence (0 = ligne droite d'avant).
-const FOOT_SAG := 0.38
-const FOOT_SAG_FOIL := 0.10
+## Creux de la bordure vers le pont, en m pour la voile de référence (0 = ligne droite).
+## Le même sur toutes les voiles que sur la foil race : à 0,38 m, un rabat pendait et traversait la
+## planche (remi, 1er janv. 2027).
+const FOOT_SAG := 0.10
 ## Part du creux gardée (0..1) : la planche la réduit quand le mât se couche, pour que la bordure
 ## ne traverse pas le pont (racing jibe, sauts).
 var foot_sag_k := 1.0
@@ -1345,7 +1349,7 @@ func _harness_apply(li: int, ms: Dictionary, side: float) -> void:
 func _step_uphaul(down: Vector3) -> void:
 	if _uphaul == null or not is_inside_tree() or not is_visible_in_tree():
 		return
-	var fy := 0.078
+	var fy := EXT_Y0 + 0.008
 	var top := Vector3(0.0, BOOM_H - 0.012, mast_z(BOOM_H) - HEAD_OFF + 0.014)
 	var bot := Vector3(0.0, fy, mast_z(fy) - Uphaul.FOOT_MAST_R - Uphaul.CORD_R)
 	_uphaul.lod = 0 if follow_player else 1
@@ -1372,12 +1376,12 @@ func _step_uphaul(down: Vector3) -> void:
 
 ## Demi-largeur avant du fourreau (collision du tire-veille) : zone réduite au pied, puis fourreau.
 func _uh_front(y: float) -> float:
-	if y < 0.07:
+	if y < EXT_Y0:
 		return 0.0275
 	var s := clampf((y - TACK_Y) / (_head_y - TACK_Y), 0.0, 1.0)
 	var h := _sleeve_half(maxf(y, TACK_Y), s)
 	if y < TACK_Y:
-		return lerpf(0.0275, h, (y - 0.07) / (TACK_Y - 0.07))
+		return lerpf(0.0275, h, (y - EXT_Y0) / (TACK_Y - EXT_Y0))
 	return h
 
 
@@ -1810,13 +1814,12 @@ func _luff_v(v: float, leech_y: float) -> float:
 ## point d'écoute.
 func _foot(u: float, tack: Vector3, clew: Vector3) -> Vector3:
 	var p1 := clew + Vector3(0.0, -0.02 * _k, -0.1 * _boom_len)
-	var p2 := p1 + Vector3(0.0, -0.62 * _k, -0.07 * _k)
+	var p2 := p1 + Vector3(0.0, -0.62 * _k - FOOT_LOW, -0.07 * _k)
 	if u <= FOOT_U2:
 		# 1er janv. 2027, remi : « trop d'espace entre la voile et la planche ». La bordure ne monte plus
-		# en ligne droite de l'amure à l'encoche : elle reste basse le long du pont puis remonte (voiles
-		# de slalom actuelles, bordure qui ferme l'espace avec la planche).
+		# tout à fait en ligne droite de l'amure à l'encoche : elle est à peine creusée vers le pont.
 		var t := u / FOOT_U2
-		var sag := (FOOT_SAG_FOIL if _foil else FOOT_SAG) * foot_sag_k
+		var sag := FOOT_SAG * foot_sag_k
 		return tack.lerp(p2, t) + Vector3(0.0, -sag * _k * pow(sin(PI * pow(t, 0.62)), 1.15), 0.0)
 	if u <= FOOT_U1:
 		return p2.lerp(p1, (u - FOOT_U2) / (FOOT_U1 - FOOT_U2))
@@ -1871,9 +1874,9 @@ func _spars_arrays() -> Array:
 			12, id, func(y: float, _a: float) -> Color: return alu if y > _mast_base_y - 0.06 else carbon,
 			Callable(), true)
 	# collier de pied de mât en carbone, chanfreiné, avec un jonc alu fin en haut
-	G.loft(st, [Vector4(0.088, 0.0235, 0.0235, 0.0), Vector4(0.094, 0.029, 0.029, 0.0),
-			Vector4(0.124, 0.029, 0.029, 0.0), Vector4(0.13, 0.0235, 0.0235, 0.0)], 24, id,
-			func(y: float, _a: float) -> Color: return alu if y > 0.127 else carbon, Callable(), true)
+	G.loft(st, [Vector4(EXT_Y0 + 0.018, 0.0235, 0.0235, 0.0), Vector4(EXT_Y0 + 0.024, 0.029, 0.029, 0.0),
+			Vector4(EXT_Y0 + 0.054, 0.029, 0.029, 0.0), Vector4(EXT_Y0 + 0.06, 0.0235, 0.0235, 0.0)], 24, id,
+			func(y: float, _a: float) -> Color: return alu if y > EXT_Y0 + 0.057 else carbon, Callable(), true)
 
 	# Mât cintré.
 	var path := PackedVector3Array()

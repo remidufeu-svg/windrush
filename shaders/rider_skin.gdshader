@@ -154,7 +154,8 @@ float fold_h(vec3 r, float n) {
 // oc : point de la peau depuis le centre du globe ; vd : direction du regard de la caméra (repère de repos).
 // L'iris est posé sur un vrai globe, derrière les paupières : peint à plat sur le visage, il glissait
 // différemment dans chaque oeil vu de trois quarts (remi 1er janv. 2027 : « les yeux ont pas la même orientation »).
-float eye(vec2 p, float px, vec4 e, vec3 oc, vec3 vd, out vec3 c, out float g, out float s) {
+float eye(vec2 p, float px, vec4 e, vec3 oc, vec3 vd, out vec3 c, out float g, out float s, out float ld) {
+	ld = 1.0;
 	c = vec3(0.0);
 	g = 0.0;
 	s = 0.0;
@@ -171,6 +172,8 @@ float eye(vec2 p, float px, vec4 e, vec3 oc, vec3 vd, out vec3 c, out float g, o
 	float up = mix(top, bot, lid.x);            // bord de la paupière du haut
 	float lo = mix(bot, top, lid.y * 0.45);     // la paupière du bas ne monte que peu
 	lo = min(lo, up);
+	// paupière bombée : sombre dans le pli du haut et aux coins (avant, un aplat clair)
+	ld = mix(0.50, 0.92, smoothstep(0.0, 0.55, (top - p.y) / max(top - bot, 1e-5))) * mix(1.0, 0.72, smoothstep(0.45, 1.0, abs(u)));
 	// blanc de l'oeil : jamais blanc pur, rosé aux coins, ombré sous la paupière
 	c = vec3(0.50, 0.47, 0.44) * mix(vec3(1.0), vec3(0.95, 0.66, 0.60), smoothstep(0.55, 1.0, abs(u)));
 	float ob = dot(oc, vd);
@@ -191,7 +194,10 @@ float eye(vec2 p, float px, vec4 e, vec3 oc, vec3 vd, out vec3 c, out float g, o
 	s = 1.0 - smoothstep(-px, px, up - p.y) * smoothstep(-px, px, p.y - lo);
 	c = mix(c, vec3(0.012, 0.008, 0.006), lash * 0.85 * (1.0 - s));
 	// fermée : trait des cils en bas, pli de la paupière en haut
-	s *= 1.0 - 0.8 * lash * smoothstep(0.5, 0.9, lid.x);
+	// (le blanc de l'oeil réapparaissait sous ce trait : ligne claire au bas de l'oeil fermé)
+	float shut = smoothstep(0.5, 0.9, lid.x);
+	c = mix(c, vec3(0.012, 0.008, 0.006), shut * lash);
+	s *= 1.0 - 0.8 * lash * shut;
 	g *= 1.0 - max(s, lash);
 	return cov;
 }
@@ -232,10 +238,11 @@ void fragment() {
 		vec3 ray = normalize(VERTEX);
 		vec3 vd = normalize((dot(cross(ray, t2), tn) * r1x + dot(cross(t1, ray), tn) * r2x + dot(ray, tn) * cross(r1x, r2x)) / max(dot(tn, tn), 1e-24));
 		bool lf = rest.x > 0.0;
-		ek = eye(rest.xy, pxe, lf ? eye_l : eye_r, rest - (lf ? ball_l : ball_r), vd, ec, eg, es);
+		float ld;
+		ek = eye(rest.xy, pxe, lf ? eye_l : eye_r, rest - (lf ? ball_l : ball_r), vd, ec, eg, es, ld);
 		// paupière fermée : couleur de la peau juste au-dessus, un peu plus rosée
 		lidn = ek * es;
-		a.rgb = mix(a.rgb, textureLod(albedo_tex, lid_uv, 3.0).rgb * vec3(0.88, 0.76, 0.73), lidn);
+		a.rgb = mix(a.rgb, textureLod(albedo_tex, lid_uv, 3.0).rgb * vec3(0.88, 0.76, 0.73) * ld, lidn);
 		mk = mix(mk, vec4(1.0, 0.0, 0.0, 1.0), ek);
 		ek *= 1.0 - es;
 	}

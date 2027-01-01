@@ -1469,7 +1469,7 @@ func _gaze(s: float, nose: Vector3, head_p: Vector3, chest_f: Vector3) -> Vector
 	# remi 20 déc. : la tête tourne plus souvent, avec de plus petits angles, parfois un peu plus fort
 	# sans raison (battements de sinus : l'amplitude monte et redescend toute seule)
 	var beat := 0.5 + 0.5 * sin(_gz_t * 0.21 + 0.6) * sin(_gz_t * 0.17 + 2.0)
-	yaw_t += a * SUPPLE * (0.5 * sin(_gz_t * 1.9 + 0.2) + 0.4 * sin(_gz_t * 2.9 + 1.1)) * (0.4 + 1.1 * beat)
+	yaw_t += a * SUPPLE * (0.5 * sin(_gz_t * 1.9 + 0.2) + 0.4 * sin(_gz_t * 2.9 + 1.1)) * (0.4 + 1.1 * beat) * (1.0 - 0.8 * _nl_w)   # en navigation il regarde quelque chose (rider_face)
 	pitch_t += a * 0.4 * SUPPLE * sin(_gz_t * 1.4 + 0.9) * (0.4 + beat)
 	pitch_t += a * 0.35 * sin(_gz_t * 0.53 + 2.1)
 	# planchiste frôlé : coup d'œil quand il entre dans le rayon, puis la tête revient
@@ -1500,6 +1500,15 @@ func _gaze(s: float, nose: Vector3, head_p: Vector3, chest_f: Vector3) -> Vector
 			# par-dessus l'épaule arrière, puis un petit balayage
 			yaw_t = lerpf(yaw_t, s * (2.5 + 0.12 * sin(_ge_t * 2.6)), _ge_head)
 			pitch_t = lerpf(pitch_t, -0.06, _ge_head)
+		elif _ge == "voile":
+			# le haut de sa voile, puis le long de la chute
+			yaw_t = lerpf(yaw_t, s * (0.75 + 0.14 * sin(_ge_t * 1.7)), _ge_head)
+			pitch_t = lerpf(pitch_t, 0.42 - 0.16 * smoothstep(1.3, 2.3, _ge_t / _ge_len), _ge_head)
+		elif _ge == "etire":
+			pitch_t = lerpf(pitch_t, -0.22, _ge_head)
+		elif _ge == "visage":
+			yaw_t = lerpf(yaw_t, s * 0.25, _ge_head)
+			pitch_t = lerpf(pitch_t, -0.34, _ge_head)
 		elif _ge_look != Vector3.INF:
 			var gd := _ge_look - head_p
 			var gy := atan2(-gd.x, -gd.z)
@@ -1902,8 +1911,15 @@ func _drive() -> void:
 		else:
 			_bp[sk] = float(_bp.get(sk, 0.0)) + float(_style[sk])
 	_ge_step(on_board)
+	_nav_life()
 	if _ge_body > 0.0:
 		match _ge:
+			"voile":
+				_style_lean -= deg_to_rad(3.0) * _ge_body
+			"etire":
+				_style_lean -= deg_to_rad(4.0) * _ge_body
+			"visage":
+				_style_lean -= deg_to_rad(3.0) * _ge_body
 			"derriere", "montre":
 				_style_lean -= deg_to_rad(5.0) * _ge_body     # il se redresse un peu
 			"harnais":
@@ -2882,7 +2898,9 @@ func _drive() -> void:
 	if absf(_air_twist) > 0.01:
 		r_chest = Basis(Vector3.UP, 0.7 * _air_twist) * r_chest
 	if _ge_body > 0.0:
-		r_chest = Basis(Vector3.UP, s * {"derriere": 0.5, "montre": -0.1, "harnais": 0.06, "eau": 0.42}.get(_ge, 0.0) * _ge_body) * r_chest
+		r_chest = Basis(Vector3.UP, s * {"derriere": 0.5, "montre": -0.1, "harnais": 0.06, "eau": 0.42, "etire": 0.10 * sin(_ge_t * 2.4)}.get(_ge, 0.0) * _ge_body) * r_chest
+	if _nl_w > 0.0:
+		r_chest = Basis(Vector3.UP, 0.18 * _nl_w * _nl_turn) * r_chest      # les épaules accompagnent un peu la tête
 	if absf(_air_ctr.x) > 0.002 or absf(_air_ctr.y) > 0.002:
 		r_chest = Basis(Vector3.BACK, _air_ctr.x) * Basis(Vector3.RIGHT, _air_ctr.y * (1.0 - air_k)) * r_chest
 	if _tw > 0.0:
@@ -2898,7 +2916,10 @@ func _drive() -> void:
 		var hed := _rx(_head_mi)
 		look = -hed.basis.z
 		hup = hed.basis.y
-	elif _ge_head > 0.0 and _ge != "derriere":
+	elif _ge_head > 0.0 and _ge == "etire":
+		# la nuque s'étire d'une épaule à l'autre
+		hup = hup.rotated(look.normalized(), 0.30 * sin(_ge_t / _ge_len * TAU / 3.2) * _ge_head)
+	elif _ge_head > 0.0 and _ge != "derriere" and _ge != "voile":
 		# geste : la nuque se penche vraiment vers ce qu'il regarde (d'habitude la tête reste droite et pivote)
 		var hq := hup - look * hup.dot(look)
 		if hq.length_squared() > 1e-4:
@@ -2907,6 +2928,8 @@ func _drive() -> void:
 	if _tw > 0.0:
 		r_head = _tune_r("tete") * r_head
 	var q_hd := _clamp_rel(q_c, Quaternion(r_head.orthonormalized()), HEAD_MAX_TURN)
+	head_dir = Basis(q_hd)
+	head_rel = wrapf(atan2(head_dir.z.x, head_dir.z.z) - atan2(r_chest.z.x, r_chest.z.z), -PI, PI)
 	var rot := {
 		"Spine02": Basis(q_h.slerp(q_c, 0.35)),
 		"Spine01": Basis(q_h.slerp(q_c, 0.7)),
@@ -3674,7 +3697,13 @@ func _drive() -> void:
 		var pi := _par[i]
 		var loc := _g[i] if pi < 0 else _g[pi].affine_inverse() * _g[i]
 		_sk.set_bone_pose_position(i, loc.origin)
-		_sk.set_bone_pose_rotation(i, Quaternion(loc.basis.orthonormalized()))
+		var lq := Quaternion(loc.basis.orthonormalized())
+		_sk.set_bone_pose_rotation(i, lq)
+		if i == _idx.get("Head", -1):
+			head_q = lq
+		elif i == _idx.get("neck", -1):
+			neck_q = lq
+	pose_rev += 1
 	_scale_head()
 	# bout de harnais accroché : V du crochet aux deux attaches du wishbone
 	var vis := _hooked and on_board and _flail_k < 0.05 and _ha != _hb
@@ -3857,7 +3886,8 @@ func _palm(sd: String) -> Vector3:
 ## Regarder derrière, regarder sa montre, régler son harnais, effleurer l'eau. Une seule main lâche le
 ## wishbone, toujours l'arrière ; l'avant et le harnais tiennent la voile. La tête part la première, la main
 ## suit en arc autour du corps, le buste accompagne. Joueur : jamais lancé, tout reste à zéro.
-const GEST_DUR := {"derriere": 2.9, "montre": 3.1, "harnais": 3.7, "eau": 6.1}
+const GEST_DUR := {"derriere": 2.9, "montre": 3.1, "harnais": 3.7, "eau": 6.1, "voile": 3.0, "etire": 3.6, "visage": 3.0}
+const GEST_HOLD := ["derriere", "voile", "etire"]     # gestes où les deux mains restent au wishbone
 const GE_LEAN := 25.0          # ° : buste couché en plus, main dans l'eau
 const GE_WATER_UP := 0.035     # m : poignet au-dessus de l'eau, doigts dedans
 const GE_CUT := 1.5            # 1/s : retour de la main quand le geste est interrompu
@@ -3893,6 +3923,69 @@ func gesture(kind: String, slow := 1.0) -> bool:
 	_ge_ep = Vector3.ZERO
 	_ge_fp = 0.0
 	return true
+
+# --- Vie en navigation (remi 1er janv. 2027 : « plus les animations de corps ») ------------------------------
+# Respiration et changements d'appui lents (toutes les 5 à 11 s), par-dessus la posture. Rien en première
+# personne (nausée), en manoeuvre, en l'air ni pendant un geste. Amplitude : curseur F4 « head_life ».
+const NL_LEAN := 2.6           # ° : buste, d'un appui à l'autre
+const NL_AFT := 0.05           # bassin vers un pied ou l'autre (part de l'écart des pieds)
+const NL_LEG := 0.035          # jambes un peu plus pliées
+const NL_BREATH := 0.6         # ° : respiration
+const NL_W := 1.7              # douceur du changement d'appui (environ 2 s)
+const VIS_UP := 0.125          # m : main devant le front, depuis l'os de la tête
+const VIS_OUT := 0.135
+var head_q := Quaternion.IDENTITY     # pose de la tête et du cou avant les regards de rider_face.gd
+var neck_q := Quaternion.IDENTITY
+var head_dir := Basis.IDENTITY
+var head_rel := 0.0            # rad : lacet de la tête par rapport aux épaules
+var pose_rev := 0
+var _nl_w := 0.0
+var _nl_turn := 0.0            # rad : regard en cours (rider_face.gd)
+var _nl_cd := 3.0
+var _nl_to := Vector3.ZERO
+var _nl := Vector3.ZERO
+var _nl_v := Vector3.ZERO
+var _nl_t := 0.0
+var _nl_rng := RandomNumberGenerator.new()
+static var _nl_n := 0
+
+func head_life() -> float:
+	return float(_bp.get("head_life", 1.0))
+
+## Vrai quand il navigue sans rien faire de particulier : il peut regarder autour de lui.
+func head_calm() -> bool:
+	return _ge == "" and head_calm_base()
+
+func head_calm_base() -> bool:
+	return _fall_kind == "" and _man == "" and _tack_w <= 0.0 and _air_w <= 0.0 and absf(_look_turn) < 0.35 and not hide_head
+
+func _nav_life() -> void:
+	if _nl_n == 0 or _nl_t == 0.0:
+		_nl_n += 1
+		_nl_rng.seed = _nl_n * 7919
+		_nl_t = _nl_rng.randf_range(1.0, 60.0)
+	var dt := maxf(_sm_dt, 0.0)
+	var on := _fall_kind == "" and _man == "" and _tack_w <= 0.0 and _air_w <= 0.0 and _tune_w == 0 and not hide_head
+	_nl_w = move_toward(_nl_w, minf(head_life(), 1.0) if on else 0.0, dt * (0.5 if on else 2.5))
+	if _nl_w <= 0.0:
+		_nl_turn = 0.0
+		return
+	_nl_t += dt
+	_nl_cd -= dt
+	if _nl_cd <= 0.0:
+		_nl_cd = _nl_rng.randf_range(5.0, 11.0)
+		_nl_to = Vector3(_nl_rng.randf_range(-1.0, 1.0), _nl_rng.randf_range(-1.0, 1.0), _nl_rng.randf_range(0.0, 1.0))
+	_nl_v += ((_nl_to - _nl) * NL_W * NL_W - _nl_v * 2.0 * NL_W) * minf(dt, 0.05)
+	_nl += _nl_v * minf(dt, 0.05)
+	var k := smoothstep(0.0, 1.0, _nl_w) * maxf(head_life(), 1.0)
+	_style_lean += deg_to_rad(NL_LEAN * _nl.x + NL_BREATH * sin(_nl_t * 1.55)) * k
+	_bp["hip_back"] = float(_bp.get("hip_back", 0.5)) + NL_AFT * _nl.y * k
+	_bp["leg_ext"] = float(_bp.get("leg_ext", 0.9)) - NL_LEG * _nl.z * k
+	var face := _sk.get_parent().get_node_or_null("RiderFace") if _nl_face == null else _nl_face
+	_nl_face = face
+	_nl_turn = float(face._hd.x) if face != null else 0.0
+
+var _nl_face: Node
 
 func gesture_name() -> String:
 	return _ge
@@ -3943,6 +4036,16 @@ func _ge_step(on_board: bool) -> void:
 			_ge_body = _ge_env(0.0, 1.6, 4.3, 6.0)
 			_ge_head = _ge_env(0.3, 1.3, 3.0, 4.0)
 			_ge_hand = _ge_env(0.5, 1.8, 4.3, 5.8)
+		"voile":
+			_ge_head = _ge_env(0.0, 0.9, 2.0, 2.9)
+			_ge_body = _ge_env(0.1, 1.1, 1.9, 3.0)
+		"etire":
+			_ge_head = _ge_env(0.0, 0.7, 2.7, 3.5)
+			_ge_body = _ge_env(0.0, 0.9, 2.5, 3.6)
+		"visage":
+			_ge_hand = _ge_env(0.0, 0.95, 1.9, 2.9)
+			_ge_head = _ge_env(0.25, 0.95, 1.8, 2.6)
+			_ge_body = _ge_env(0.0, 0.9, 1.9, 3.0)
 	var c := smoothstep(0.0, 1.0, _ge_cut)
 	_ge_hand *= c
 	_ge_head *= c
@@ -3970,6 +4073,14 @@ func _ge_target(sh: Vector3, mid: Vector3, chest: Basis, s: float) -> Array:
 			var tug := exp(-pow((t - 1.45) / 0.16, 2.0)) + 0.65 * exp(-pow((t - 2.1) / 0.14, 2.0))
 			var w := hk + up * (0.055 + 0.04 * tug) + out * (0.085 + 0.012 * sin(t * 5.0)) + fw * (0.05 + 0.012 * tug)
 			return [w, (-up * 0.72 - out * 0.62 - fw * 0.1).normalized(), -fw, out * 0.85 - fw * 0.35 - up * 0.1, (sh + w) * 0.5 + fw * 0.22 + out * 0.08]
+		"visage":
+			# le dos de la main essuie le front et les yeux, de l'extérieur vers le nez et retour
+			var hx := _g[_idx["Head"]]
+			var hb := (hx.basis * _rest[_idx["Head"]].basis.inverse()).orthonormalized()
+			var sx := 1.0 if _back_sd() == "Left" else -1.0
+			var wipe := smoothstep(0.9, 1.35, t) - 0.8 * smoothstep(1.4, 1.9, t)
+			var w := hx.origin + hb * Vector3(sx * lerpf(0.165, 0.085, wipe), VIS_UP - 0.03 * wipe, VIS_OUT + 0.012 * wipe)
+			return [w, (hb * Vector3(-sx * 0.97, 0.16, 0.06)).normalized(), (hb * Vector3(sx * 0.10, 0.10, 0.98)).normalized(), out * 0.8 - up * 0.55, (sh + w) * 0.5 + fw * 0.26 + out * 0.06]
 		_:
 			var n := ge_plane.normal if ge_plane.normal != Vector3.ZERO else Vector3.UP
 			var w := sh + Vector3(s * 0.16, 0.0, 0.2)
@@ -3999,7 +4110,7 @@ func _ge_elbow(u: Vector3, e0: Vector3, goal: Vector3, f: float) -> Vector3:
 
 ## Doigts de la main libre : elle s'ouvre en lâchant le tube, puis prend la forme du geste (1 = poing).
 func _ge_curl() -> float:
-	return lerpf(0.45, {"montre": 0.75, "harnais": 0.8, "eau": 0.12}.get(_ge, 0.6), smoothstep(0.2, 0.9, _ge_hand))
+	return lerpf(0.45, {"montre": 0.75, "harnais": 0.8, "eau": 0.12, "visage": 0.14}.get(_ge, 0.6), smoothstep(0.2, 0.9, _ge_hand))
 
 ## Petite montre de sport, au poignet demandé (adversaires).
 func set_watch(sd: String) -> void:
