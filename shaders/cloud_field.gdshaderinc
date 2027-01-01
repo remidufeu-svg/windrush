@@ -54,7 +54,10 @@ float cloud_form(vec3 q, float tow_k) {
 // type basse fréquence) : strato-cumulus étirés par le vent en rouleaux, cumulus classiques,
 // cumulus congestus hauts ; déformation de domaine (formes non répétitives), cisaillement du
 // vent (les sommets penchent sous le vent), 2e octave de forme (lobes moyens).
-float cloud_coarse(vec3 p, vec3 drift, out float hh) {
+// marge : ce qui manque à la forme pour devenir un nuage (0 = bord, 1 = loin de tout nuage) ; le ciel
+// s'en sert pour raccourcir ses pas près d'un bord.
+float cloud_coarse_m(vec3 p, vec3 drift, out float hh, out float marge) {
+	marge = 1.0;
 	float lay = max(cloud_top - cloud_base, 0.05);
 	float h = (p.y - cloud_base) / lay;
 	hh = h;
@@ -105,6 +108,7 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	t0 = mix(t0, 0.08, sheet);
 	// perfs : la forme (0..1) ne fait que réduire le profil ; sous le seuil la densité est nulle
 	// quoi qu'il arrive, inutile de lire les deux textures 3D (résultat identique)
+	marge = t0 - prof + 0.05;
 	if (prof <= t0) return 0.0;
 	// cisaillement : les sommets penchent sous le vent (jusqu'à ~450 m), irrégulièrement
 	vec2 wd = normalize(wind_dir + vec2(1e-4));
@@ -129,10 +133,15 @@ float cloud_coarse(vec3 p, vec3 drift, out float hh) {
 	}
 	shp = clamp((shp - 0.5) * 1.18 + 0.5, 0.0, 1.0);
 	float sd = shp * prof;
+	marge = max(t0 - sd, 0.0);
 	float d = smoothstep(t0, t0 + 0.12, sd);
 	// densité : plus forte au coeur bas, plus légère vers le sommet
 	d *= mix(0.7, 1.0, smoothstep(0.0, 0.2, h)) * mix(1.0, 0.65, smoothstep(0.45, 1.0, h));
 	return d * 0.8;
+}
+float cloud_coarse(vec3 p, vec3 drift, out float hh) {
+	float marge;
+	return cloud_coarse_m(p, drift, hh, marge);
 }
 
 // Érosion fine des bords (bulles de Worley) appliquée à une densité grossière d > 0.

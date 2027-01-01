@@ -61,7 +61,7 @@ const DEFS := [
 	["daily_3", "Inarrêtable", "Réussir 100 défis du jour", 2, "stat", "daily_done", 100, 2000, "Défis"],
 	["lvl_1", "Rider confirmé", "Atteindre le niveau 10", 0, "level", "", 10, 300, "Progression"],
 	["lvl_2", "Rider d'élite", "Atteindre le niveau 20", 1, "level", "", 20, 1000, "Progression"],
-	["lvl_3", "Légende WINDRUSH", "Atteindre le niveau 30", 2, "level", "", 30, 3000, "Progression"],
+	["lvl_3", "Légende WINDCHASERS", "Atteindre le niveau 30", 2, "level", "", 30, 3000, "Progression"],
 	["fins_1", "Économe", "Gagner 5 000 FINS en tout", 0, "fins", "", 5000, 200, "Progression"],
 	["fins_2", "Pactole", "Gagner 50 000 FINS en tout", 1, "fins", "", 50000, 1000, "Progression"],
 	["gear_1", "Collectionneur", "Posséder 4 objets de la boutique", 0, "owned", "", 4, 300, "Progression"],

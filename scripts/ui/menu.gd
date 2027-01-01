@@ -793,6 +793,12 @@ func _open_studio() -> void:
 	if m != null and m.has_method("open_studio_mode"):
 		m.call("open_studio_mode", true, "video")
 
+## Mode trailer (plans de bande-annonce), aussi sur F8 en jeu.
+func _open_trailer() -> void:
+	var m := _main()
+	if m != null and m.has_method("open_trailer"):
+		m.call("open_trailer")
+
 ## Debug de l'accueil (caméra, ciel, mer, bord de l'eau, planchiste, matériel), aussi sur Ctrl+H.
 func _open_home_debug() -> void:
 	var m := _main()
@@ -1209,6 +1215,9 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	var studio_btn := _button("Ouvrir le Studio Mode (vidéo)", _open_studio)
 	studio_btn.custom_minimum_size.x = _p(380)
 	c.add_child(studio_btn)
+	var trailer_btn := _button("Ouvrir le mode trailer", _open_trailer)
+	trailer_btn.custom_minimum_size.x = _p(380)
+	c.add_child(trailer_btn)
 	var photo_btn := _button("Ouvrir le mode photo", _open_photo_mode)
 	photo_btn.custom_minimum_size.x = _p(380)
 	c.add_child(photo_btn)
@@ -1217,6 +1226,8 @@ func _tab_jeu(c: VBoxContainer) -> void:
 		var off: bool = m == null or not (str(m.get("mode")) in ["free", "race"])
 		if is_instance_valid(studio_btn):
 			studio_btn.disabled = m == null or str(m.get("mode")) in ["menu", "setup"]
+		if is_instance_valid(trailer_btn):
+			trailer_btn.disabled = off
 		if is_instance_valid(photo_btn):
 			photo_btn.disabled = off)
 	_sec(c, "Interface")
@@ -1232,6 +1243,7 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_check(c, "Fenêtre de contrôle pendant la prise (FPS hors vidéo)", "rec_monitor")
 	_check(c, "Lignes de vitesse", "speed_lines")
 	_check(c, "Tremblement de caméra", "camera_shake")
+	_check(c, "Première personne confortable (horizon stable, anti-nausée)", "pov_comfort")
 	_sec(c, "Effets autour du planchiste")
 	_check(c, "Pluie, embruns et gouttes", "weather_fx")
 	_check(c, "Gouttelettes", "droplets")

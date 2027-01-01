@@ -13,3 +13,4 @@ Les fichiers Artlist utilisés ici sont les écoutes du catalogue, à remplacer 
 | rock_crash, rock_hit, land_*, fall_splash, body_hit_* | Artlist, plusieurs prises empilées |
 | bone_break | Artlist : Krotos, Bjorn Lynne, Tomas Herudek, Borrtex, par-dessus body_hit_rock |
 | ferry_loop, ferry_horn, zodiac_loop, gulls | enregistrements fournis par remi, origine à préciser |
+| thunder, thunder_1, thunder_2 | Wikimedia Commons, « Thunder.ogg » de Bidgee, licence CC BY 3.0 (créditer l'auteur dans le jeu), découpé et filtré |

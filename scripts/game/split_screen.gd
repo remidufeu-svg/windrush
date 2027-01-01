@@ -11,7 +11,8 @@ extends Node
 ##   le même monde. Calques de rendu : mer J1 sur L_OCEAN_A, mer J2 sur L_OCEAN_B, traits de vent
 ##   de chaque caméra sur leur calque ; chaque caméra ignore ceux de l'autre.
 ## - Qualité réduite (deux images par image) : échelle de rendu plafonnée (RS_MAX), FXAA, sans MSAA.
-## - HUD réduit dessiné ici (vitesse, consigne, messages, course) ; le HUD complet est masqué.
+## - HUD : le même que dans le jeu normal (scripts/ui/hud.gd), un exemplaire réduit par moitié d'écran ;
+##   celui de main est masqué. Toute retouche de hud.gd vaut donc aussi ici.
 
 const SplitInput := preload("res://scripts/game/split_input.gd")
 
@@ -46,14 +47,13 @@ var cam_a: Camera3D
 var _layer: CanvasLayer
 var _vpc: Array = []      # SubViewportContainer x2
 var _vp: Array = []       # SubViewport x2
-var _hud: Control
+var _hud: Control         # séparation et fondus au noir, par-dessus les deux HUD
+var _huds: Array = []     # Hud x2
 var _saved := {}
 var _skip := {}
 var _uniforms: Array = []
-var _msgs := [[], []]     # par joueur : [texte, genre, âge]
 var _p2_dead_t := -1.0
 var _built := false
-var _help_t := 0.0       # rappel des touches clavier au départ (s)
 var test_ai := false      # banc conteneur : les deux planchistes pilotés par AiPilot
 var _pilots: Array = []
 
@@ -141,6 +141,24 @@ func _build_once() -> void:
 	var hl := CanvasLayer.new()
 	hl.layer = 1
 	add_child(hl)
+	for i in 2:
+		var half := Control.new()
+		half.clip_contents = true    # rien ne déborde chez l'autre joueur
+		half.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		half.anchor_left = 0.5 * i
+		half.anchor_right = 0.5 * (i + 1)
+		half.anchor_bottom = 1.0
+		hl.add_child(half)
+		var h := Hud.new()
+		h.view_cam = cam_a if i == 0 else rig2
+		h.view_rig = main.camera if i == 0 else rig2
+		h.view_player = main.player if i == 0 else p2
+		h.view_tag = "J%d" % (i + 1)
+		h.view_fins = i == 0
+		h.view_shade = i == 0
+		half.add_child(h)
+		h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)   # après add_child : Hud._ready pose ses ancres
+		_huds.append(h)
 	_hud = _SplitHud.new()
 	_hud.split = self
 	_hud.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -191,14 +209,24 @@ func start() -> void:
 	p2.apply_gear()
 	if main.crowd != null and main.crowd.has_method("_sail_material"):
 		main.crowd._sail_material(p2, {"sail_design": SailDesign.preset(P2_SAIL)})
+	_views_big(true)
 	_layer.visible = true
 	_hud.get_parent().visible = true
 	apply_quality()
-	_msgs = [[], []]
 	r2 = {}
-	_help_t = 10.0
+	main.hud.mirrors = _huds
+	for h: Hud in _huds:
+		h.split_reset()
 	if test_ai:
 		_setup_test_ai()
+
+## Hors écran partagé, les deux vues tiennent dans 2 pixels : arrêtées à leur taille, elles gardaient 250 à 350 Mo de
+## mémoire vidéo en 4K jusqu'à la fermeture du jeu.
+func _views_big(on: bool) -> void:
+	for i in _vp.size():
+		(_vpc[i] as SubViewportContainer).stretch = on
+		if not on:
+			(_vp[i] as SubViewport).size = Vector2i(2, 2)
 
 func stop() -> void:
 	if not active:
@@ -222,8 +250,10 @@ func stop() -> void:
 		p2.wake.clear()
 	_layer.visible = false
 	_hud.get_parent().visible = false
+	main.hud.mirrors = []
 	for v in _vp:
 		(v as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_views_big(false)
 	main.get_viewport().disable_3d = false
 	if main.hud and main.mode != "menu" and main.mode != "setup":
 		main.hud.visible = true
@@ -249,6 +279,9 @@ func _assign_inputs() -> void:
 	main.player.inp = in1
 	if p2 != null:
 		p2.inp = in2
+	if _huds.size() == 2:
+		_huds[0].view_inp = in1
+		_huds[1].view_inp = in2
 
 ## Qualité des deux vues : échelle de rendu plafonnée, FXAA, pas de MSAA ni de TAA.
 func apply_quality() -> void:
@@ -339,7 +372,6 @@ func _process(delta: float) -> void:
 			main.camera.cycle()
 		if in2.tapped("vue"):
 			rig2.cycle()
-		_help_t = maxf(_help_t - delta, 0.0)
 		PerfLog.b()
 		rig2.follow(dt)
 		PerfLog.e("camera_j2")
@@ -347,12 +379,31 @@ func _process(delta: float) -> void:
 	PerfLog.b()
 	_sync_ocean2()
 	PerfLog.e("ocean_j2")
-	for m in _msgs:
-		for e in m:
-			e[2] += delta
-		while not m.is_empty() and float(m[0][2]) > 3.2:
-			m.pop_front()
+	PerfLog.b()
+	_update_huds()
+	PerfLog.e("hud_duo")
 	_hud.queue_redraw()
+
+## Les deux HUD : mêmes données que dans main._process, course du joueur 2 comprise.
+func _update_huds() -> void:
+	var photo: bool = main.photo != null and main.photo.active
+	var racing: bool = main.mode == "race" and main.race.active
+	var rk: Array = ranks() if racing else []
+	for i in 2:
+		var h: Hud = _huds[i]
+		var rig: CameraRig = main.camera if i == 0 else rig2
+		h.visible = not main.paused and not photo and rig.mode != 5 and bool(Settings.q.get("dbg_hud", true))
+		if not h.visible:
+			continue
+		var d: Dictionary = (main.player if i == 0 else p2).hud_data()
+		d["race"] = {}
+		if racing:
+			d["race"] = main.race.hud_data() if i == 0 else _race_hud2()
+			d["race"].merge({"rank": rk[i], "field": rk[2]}, true)
+		d["fps"] = Engine.get_frames_per_second()
+		h.hold_override = main.hud.hold_override if i == 0 else ({"id": "restart", "action": "recommencer",
+				"text": "Retour au départ", "fill": clampf(_r2_hold / 0.9, 0.0, 1.0), "urgent": false} if _r2_hold > 0.08 else {})
+		h.update_data(d)
 
 func _rules(p: Windsurfer) -> void:
 	var cap := float(Settings.max_speed_kts)
@@ -405,14 +456,12 @@ func _sync_ocean2() -> void:
 # --- Événements du joueur 2 ---------------------------------------------------------------------
 
 func notify(who: int, text: String, kind: String) -> void:
-	var m: Array = _msgs[who]
-	m.append([text, kind, 0.0])
-	while m.size() > 2:
-		m.pop_front()
+	if who < _huds.size():
+		_huds[who].notify(text, kind)
 
 ## La cause de la chute disparaît pendant le noir.
 func _clear_fall(who: int) -> void:
-	_msgs[who] = (_msgs[who] as Array).filter(func(e: Array) -> bool: return e[1] != "bad")
+	_huds[who].clear_fall()
 
 func _p2_sound(snd: String) -> void:
 	var heard: String = p2.rock_sound(snd)
@@ -480,7 +529,7 @@ func _race_tick(dt: float) -> void:
 		return
 	if r2.is_empty():
 		r2 = {"leg": 0, "trk": Race.new_tracker(), "have": false, "ps": 0.0, "pl": 0.0, "t": 0.0,
-				"started": false, "ocs": false, "fin": -1.0, "line_start": true}
+				"started": false, "ocs": false, "fin": -1.0, "fin_t": 0.0, "side": -1.0, "line_start": true}
 	var pp := Vector2(p2.pos.x, p2.pos.z)
 	var n := race.headings.size()
 	var leg := int(r2.leg)
@@ -491,6 +540,9 @@ func _race_tick(dt: float) -> void:
 	if not bool(r2.have) or (leg == n and bool(r2.line_start)):
 		r2.ps = side
 		r2.pl = lat
+	r2.side = side
+	if float(r2.fin) >= 0.0:
+		r2.fin_t += dt
 	if not bool(r2.started) and race.phase != "prep":
 		r2.started = true
 		r2.t = race.elapsed
@@ -502,18 +554,19 @@ func _race_tick(dt: float) -> void:
 		if bool(r2.ocs):
 			if side < 0.0:
 				r2.ocs = false
-				notify(1, "Départ réparé : partez", "info")
+				notify(1, "Partez !", "good")
 		elif leg == 0:
 			if _crossed2(side, lat):
 				r2.leg = 1
-				notify(1, "Cap sur la bouée 1", "good")
 		elif leg < n:
 			if race.track_mark(r2.trk, leg - 1, pp):
 				r2.leg = leg + 1
-				notify(1, ("Bouée %d passée" % leg) + ("  ·  arrivée" if leg + 1 == n else ""), "good")
+				notify(1, "Bouée %d" % leg, "good")
+				if leg + 1 == n:
+					notify(1, "Dernier bord", "info")
 		elif _crossed2(side, lat):
 			r2.fin = r2.t
-			notify(1, "ARRIVÉE  ·  " + _fmt_t(float(r2.fin)), "good")
+			notify(1, "Arrivée  ·  " + Race._fmt(float(r2.fin)), "good")
 	r2.ps = side
 	r2.pl = lat
 	r2.have = true
@@ -537,6 +590,49 @@ func _target2() -> Vector2:
 	if leg >= n:
 		return race.finish_c
 	return race.gybe_marks[leg - 1]
+
+## Données de course du joueur 2, au format de Race.hud_data (le reste du parcours est commun).
+func _race_hud2() -> Dictionary:
+	var race: Race = main.race
+	var d := race.hud_data()
+	if r2.is_empty():
+		return d
+	var n := race.headings.size()
+	var leg := int(r2.leg)
+	var k := leg - 1
+	var phase := "prep"
+	if float(r2.fin) >= 0.0:
+		phase = "finished"
+	elif bool(r2.started):
+		phase = "ocs" if bool(r2.ocs) else "racing"
+	var nk := "line"
+	var side := 0
+	if leg >= n:
+		nk = "finish"
+	elif leg >= 1:
+		nk = race._kind(k)
+		side = race.mark_side(k)
+		if nk == "gate":
+			var gp := Vector2(-race._t.y, race._t.x) * Race.GATE_HALF
+			d["gate_a"] = race.gybe_marks[k] - gp
+			d["gate_b"] = race.gybe_marks[k] + gp
+	var on_mark: bool = int(r2.trk.get("k", -1)) == k
+	var tgt := _target2()
+	d.merge({
+		"phase": phase,
+		"leg": leg,
+		"elapsed_s": float(r2.t),
+		"line_side": float(r2.side),
+		"fin_t": float(r2.fin_t),
+		"best_s": 0.0,          # le record enregistré est celui du joueur 1
+		"next_kind": nk,
+		"next_side": side,
+		"next_xz": tgt,
+		"next_dist": tgt.distance_to(Vector2(p2.pos.x, p2.pos.z)),
+		"round_stage": int(r2.trk.get("stage", 0)) if on_mark else 0,
+		"round_wrong": on_mark and bool(r2.trk.get("wrong", false)),
+	}, true)
+	return d
 
 ## Classement des deux joueurs parmi les IA : [rang J1, rang J2, partants].
 func ranks() -> Array:
@@ -567,9 +663,6 @@ func ranks() -> Array:
 			r[int(e[i][0])] = i + 1
 	return r
 
-static func _fmt_t(s: float) -> String:
-	return "%d:%04.1f" % [int(s) / 60, fmod(s, 60.0)]
-
 # --- Banc conteneur ------------------------------------------------------------------------------
 
 func _setup_test_ai() -> void:
@@ -584,7 +677,7 @@ func _setup_test_ai() -> void:
 		p.set_goal(Vector2(w.pos.x, w.pos.z) + fw * 600.0)
 		_pilots.append(p)
 
-# --- HUD réduit (une colonne par joueur) ---------------------------------------------------------
+# --- Par-dessus les deux HUD : séparation et fondus au noir ---------------------------------------
 
 class _SplitHud extends Control:
 	var split: Node
@@ -593,171 +686,9 @@ class _SplitHud extends Control:
 	func _draw() -> void:
 		if split == null or not split.active:
 			return
-		var vs := size
-		var half := vs.x * 0.5
-		var s := vs.y / 1080.0
-		# séparation fine entre les deux vues
-		draw_rect(Rect2(half - 1.5 * s, 0, 3.0 * s, vs.y), Color(0.02, 0.03, 0.05, 1.0))
-		var rk: Array = split.ranks() if split.main.mode == "race" and split.main.race.active else []
+		var half := size.x * 0.5
+		var s := size.y / 1080.0
 		for who in 2:
-			var x0 := half * who
-			var r := Rect2(x0, 0, half, vs.y)
 			if fade[who] > 0.001:
-				draw_rect(r, Color(0, 0, 0, fade[who]))
-			_player(who, r, s, rk)
-
-	func _txt(font: Font, pos: Vector2, text: String, fs: int, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
-		text = tr(text)   # mode anglais (lang_en.gd) : les textes arrivent en français
-		draw_string(font, pos + Vector2(1.5, 1.5), text, align, w, fs, Color(0, 0, 0, col.a * 0.45))
-		draw_string(font, pos, text, align, w, fs, col)
-
-	func _player(who: int, r: Rect2, s: float, rk: Array) -> void:
-		var p: Windsurfer = split.main.player if who == 0 else split.p2
-		var inp = split.in1 if who == 0 else split.in2
-		var fn := UITheme.font_num()
-		var ft := UITheme.font_title(1)
-		var fh := UITheme.font_hud()
-		var m := 34.0 * s
-		var white := Color(1, 1, 1, 0.95)
-		var dim := Color(1, 1, 1, 0.6)
-		# étiquette du joueur
-		_txt(ft, r.position + Vector2(m, m + 30.0 * s), "J%d" % (who + 1), int(34 * s), white)
-		_txt(fh, r.position + Vector2(m + 46.0 * s, m + 28.0 * s), str(inp.label()).to_upper() if inp else "", int(18 * s), dim)
-		if split._help_t > 0.0 and inp != null and bool(inp.keyboard):
-			_help(inp, r, s, minf(split._help_t, 1.0))
-		var d := p.hud_data()
-		# vitesse en bas à gauche
-		var by := r.end.y - m
-		var kts := float(d.get("speed_kts", 0.0))
-		_txt(fn, Vector2(r.position.x + m, by - 26.0 * s), "%.1f" % kts, int(72 * s), white)
-		_txt(fh, Vector2(r.position.x + m + 4.0 * s, by), "NDS  ·  MAX %.1f" % float(d.get("max_speed_kts", 0.0)), int(20 * s), dim)
-		# énergie : barre fine au-dessus de la vitesse
-		var en = d.get("energy", {})
-		if en is Dictionary and bool(en.get("on", false)):
-			var bw := 180.0 * s
-			var bp := Vector2(r.position.x + m, by - 110.0 * s)
-			draw_rect(Rect2(bp, Vector2(bw, 5.0 * s)), Color(1, 1, 1, 0.18))
-			draw_rect(Rect2(bp, Vector2(bw * clampf(float(en.get("v", 0.0)), 0.0, 1.0), 5.0 * s)), Color(0.08, 0.47, 1.0, 0.95))
-		# consigne du moment (jibe, waterstart, harnais...) au centre bas
-		var pr = d.get("prompt", {})
-		if pr is Dictionary and not pr.is_empty() and str(pr.get("text", "")) != "":
-			var t := tr(str(pr.text))
-			var key := _key_name(str(pr.get("action", "")), inp)
-			if key != "":
-				t = key + "  " + t
-			var col := Color(1, 1, 1, 1) if not bool(pr.get("urgent", false)) else Color(0.55, 0.78, 1.0, 1)
-			var py := r.end.y - 150.0 * s
-			_txt(ft, Vector2(r.position.x, py), t.to_upper(), int(28 * s), col, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
-			var fill := clampf(float(pr.get("fill", 0.0)), 0.0, 1.0)
-			if fill > 0.0:
-				var w := 220.0 * s
-				var x := r.get_center().x - w * 0.5
-				draw_rect(Rect2(x, py + 10.0 * s, w, 4.0 * s), Color(1, 1, 1, 0.2))
-				draw_rect(Rect2(x, py + 10.0 * s, w * fill, 4.0 * s), Color(1, 1, 1, 0.9))
-		# messages (chute, figure, course)
-		var msgs: Array = split._msgs[who]
-		var y := r.position.y + r.size.y * 0.24
-		for e in msgs:
-			var a := clampf(1.0 - (float(e[2]) - 2.6) / 0.6, 0.0, 1.0)
-			var c := Color(1, 1, 1, a)
-			if str(e[1]) == "bad":
-				c = Color(1.0, 0.45, 0.4, a)
-			elif str(e[1]) == "good":
-				c = Color(0.6, 0.85, 1.0, a)
-			_txt(ft, Vector2(r.position.x, y), tr(str(e[0])).to_upper(), int(30 * s), c, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
-			y += 38.0 * s
-		# course : compte à rebours, bord, classement, cap vers la bouée
-		if split.main.mode == "race" and split.main.race.active:
-			_race(who, p, r, s, rk)
-
-	func _race(who: int, p: Windsurfer, r: Rect2, s: float, rk: Array) -> void:
-		var race: Race = split.main.race
-		var ft := UITheme.font_title(1)
-		var fn := UITheme.font_num()
-		var fh := UITheme.font_hud()
-		var m := 34.0 * s
-		var x1 := r.end.x - m
-		var white := Color(1, 1, 1, 0.95)
-		var dim := Color(1, 1, 1, 0.6)
-		var n := race.headings.size()
-		var leg := race.leg if who == 0 else int(split.r2.get("leg", 0))
-		var fin: float = (race.elapsed if race.phase == "finished" else -1.0) if who == 0 else float(split.r2.get("fin", -1.0))
-		var t: float = race.elapsed if who == 0 else float(split.r2.get("t", 0.0))
-		var big := ""
-		var sub := ""
-		if race.phase == "prep":
-			big = "%d" % ceili(race.countdown)
-			sub = tr("DÉPART DANS")
-		elif fin >= 0.0:
-			big = split._fmt_t(fin)
-			sub = tr("ARRIVÉE")
-		else:
-			big = split._fmt_t(maxf(t, 0.0))
-			sub = ("BORD %d / %d" % [leg, n]) if leg > 0 else tr("FRANCHISSEZ LA LIGNE")
-		_txt(fh, Vector2(r.position.x, m + 22.0 * s), sub, int(18 * s), dim, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - m)
-		_txt(fn, Vector2(r.position.x, m + 70.0 * s), big, int(48 * s), white, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - m)
-		if rk.size() == 3:
-			var pos := int(rk[who])
-			_txt(ft, Vector2(r.position.x, m + 112.0 * s), ("%de" % pos if pos > 1 else "1er") + " / %d" % int(rk[2]), int(30 * s), white, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - m)
-		if fin >= 0.0:
-			return
-		# flèche vers le prochain objectif, relative au cap de la planche
-		var tgt: Vector2 = race._target_point() if who == 0 else split._target2()
-		var pp := Vector2(p.pos.x, p.pos.z)
-		var to := tgt - pp
-		var dist := to.length()
-		var fw := Vector2(-sin(p.yaw), -cos(p.yaw))
-		var ang := fw.angle_to(to)
-		var c := Vector2(x1 - 30.0 * s, m + 170.0 * s)
-		var dir := Vector2(sin(ang), -cos(ang))
-		var nrm := Vector2(-dir.y, dir.x)
-		var L := 22.0 * s
-		draw_colored_polygon(PackedVector2Array([c + dir * L, c - dir * L * 0.6 + nrm * L * 0.7, c - dir * L * 0.25, c - dir * L * 0.6 - nrm * L * 0.7]), white)
-		_txt(fh, Vector2(r.position.x, c.y + 8.0 * s), "%d m" % roundi(dist), int(22 * s), white, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - m - 66.0 * s)
-		x1 = x1
-
-	## Rappel des touches du clavier de ce joueur, quelques secondes au départ.
-	func _help(inp, r: Rect2, s: float, a: float) -> void:
-		var fh := UITheme.font_hud()
-		var rows := [["border", "BORDER"], ["deborder", "DÉBORDER"], ["gauche", "GAUCHE"], ["droite", "DROITE"],
-				["saut", "SAUT"], ["manoeuvre", "MANŒUVRE"], ["pomper", "POMPER"], ["harnais", "HARNAIS"], ["vue", "VUE"]]
-		var x := r.position.x + 34.0 * s
-		var y := r.position.y + 120.0 * s
-		var lh := 24.0 * s
-		draw_rect(Rect2(x - 12.0 * s, y - 22.0 * s, 300.0 * s, lh * rows.size() + 16.0 * s), Color(0, 0, 0, 0.35 * a))
-		for row in rows:
-			var k := str(inp.key_label(row[0]))
-			if k == "":
-				continue
-			_txt(fh, Vector2(x, y), k, int(18 * s), Color(1, 1, 1, 0.95 * a))
-			_txt(fh, Vector2(x + 130.0 * s, y), tr(row[1]), int(18 * s), Color(1, 1, 1, 0.65 * a))
-			y += lh
-
-	## Nom court de la touche d'une action pour ce joueur (clavier ou manette).
-	func _key_name(a: String, inp) -> String:
-		if a == "" or not InputMap.has_action(a):
-			return ""
-		if inp != null and bool(inp.keyboard):
-			var kl := str(inp.key_label(a))
-			return ("[" + kl + "]") if kl != "" else ""
-		var pad: bool = inp != null and int(inp.pad) >= 0
-		for e in InputMap.action_get_events(a):
-			if pad and e is InputEventJoypadButton:
-				var names := {JOY_BUTTON_A: "A", JOY_BUTTON_B: "B", JOY_BUTTON_X: "X", JOY_BUTTON_Y: "Y",
-						JOY_BUTTON_LEFT_SHOULDER: "LB", JOY_BUTTON_RIGHT_SHOULDER: "RB", JOY_BUTTON_START: "START",
-						JOY_BUTTON_LEFT_STICK: "L3", JOY_BUTTON_RIGHT_STICK: "R3"}
-				return "[" + str(names.get((e as InputEventJoypadButton).button_index, "?")) + "]"
-			if pad and e is InputEventJoypadMotion:
-				var jm := e as InputEventJoypadMotion
-				if jm.axis == JOY_AXIS_TRIGGER_RIGHT:
-					return "[RT]"
-				if jm.axis == JOY_AXIS_TRIGGER_LEFT:
-					return "[LT]"
-			if not pad and e is InputEventKey:
-				var k := e as InputEventKey
-				var code := k.physical_keycode
-				if code != KEY_NONE:
-					var lk := DisplayServer.keyboard_get_keycode_from_physical(code) if DisplayServer.get_name() != "headless" else code
-					return "[" + OS.get_keycode_string(lk if lk != KEY_NONE else code) + "]"
-				return "[" + OS.get_keycode_string(k.keycode) + "]"
-		return ""
+				draw_rect(Rect2(half * who, 0, half, size.y), Color(0, 0, 0, fade[who]))
+		draw_rect(Rect2(half - 1.5 * s, 0, 3.0 * s, size.y), Color(0.02, 0.03, 0.05, 1.0))

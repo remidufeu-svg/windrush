@@ -102,6 +102,7 @@ const DUO := ["border", "deborder", "gauche", "droite", "pomper", "saut", "manoe
 const FIXED := [
 	["Clic droit (maintenir)", "Regarder autour à la souris"],
 	["Ctrl + K  /  F6", "Ciné Studio"],
+	["F8", "Mode trailer (plans de bande-annonce)"],
 	["Ctrl + J  /  F4", "Mode réglage"],
 	["Ctrl + P", "Mode photo"],
 	["Ctrl + T  /  F7", "Caméra libre (debug)"],

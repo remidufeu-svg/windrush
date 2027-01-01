@@ -27,7 +27,14 @@ const BOTTOM_V := 7.0            # m/s : au-delà, toucher le fond en vol fait c
 const FRONT_Z := 0.34            # pied avant (repère planche)
 const BACK_Z := 0.86             # pied arrière
 const JUMP_SWEET := 0.84         # jauge d'appel : zone parfaite
-const WFH := Vector3(0.3, 1.62, 0.1)   # main avant en navigation (repère planche, x sous le vent)
+## Pose de navigation (remi 1er janv. 2027, d'après des photos) : la wing est tenue DEVANT le rider, sous
+## le vent, mains entre l'épaule et le haut de la tête, bras longs ; elle n'est pas au-dessus de la tête.
+const WFH := Vector3(-0.04, 1.5, 0.12)   # main avant en navigation (repère planche, x sous le vent)
+const HEEL_K := 0.5              # part de l'ancienne contre-gîte gardée (la planche vole presque à plat)
+## Saut : la wing passe à plat au-dessus de la tête, toile vers le bas : elle porte comme un parapente.
+const AIR_OVER_RATE := 3.2       # 1/s : montée de la wing au-dessus de la tête
+const AIR_OVER_H := Vector3(0.06, 1.98, 0.3)   # main avant, wing au-dessus de la tête
+const AIR_LIFT_OVER := 0.76      # part du poids portée au plus, wing au-dessus de la tête et bordée (avant : 0,45)
 const AIR_PIVOT := Vector3(0.0, 1.15, 0.6)   # centre des rotations en l'air (repère planche)
 const TIP_D := 0.12              # profondeur gardée au-dessus de la pointe d'aile la plus haute, en vol
 const HULL_CLEAR := 0.15         # garde mini sous le rail quand la planche est gîtée à fond
@@ -95,6 +102,11 @@ var _sv := 0.0
 var grab := 0.0
 var grab_t := 0.0
 var air_lift := 0.0
+var air_over := 0.0              # 0 wing devant, 1 wing à plat au-dessus de la tête (saut)
+var _land_k := 0.0               # jambes qui encaissent la réception, 1 -> 0
+var _land_p := 0.0
+var _tuck := 0.0                 # m : planche remontée sous le rider en l'air
+var _land_age := 9.0
 var _air_h0 := 0.0
 
 # figures (étape 3)
@@ -266,6 +278,8 @@ func tick(dt: float) -> void:
 	for i in n:
 		_step(dt / n)
 	w._fall_vib_tick(dt)
+	if w.scripted != null:
+		w.scripted.settle(w)
 	_visuals(dt)
 
 ## Planche réglée en F4 (onglet PLANCHE), dans le repère du rider : décalage puis rotation autour
@@ -605,6 +619,8 @@ func _side_check() -> void:
 	flag = 1.0
 
 func _crash(kind: String, msg: String) -> void:
+	if w.scripted != null:
+		return
 	fall_start()
 	w._fall(kind, msg)
 
@@ -968,7 +984,10 @@ func _air_step(dt: float, va: float) -> void:
 	w.air_time = air_t
 	# la wing bordée porte un peu : jusqu'à ~35 % du poids, moins en fin de saut
 	var q := 0.5 * Windsurfer.RHO * va * va * m2
-	air_lift = clampf(q * 1.0 * clampf(w.sheet, 0.2, 1.0) * 0.4 / (mass * G), 0.0, 0.45) * clampf(1.0 - air_t / 3.0, 0.3, 1.0)
+	# wing au-dessus de la tête, toile vers le bas (remi 1er janv.) : elle porte bien plus, le saut plane
+	air_over = move_toward(air_over, 1.0, AIR_OVER_RATE * dt)
+	var lift_max := lerpf(0.45, AIR_LIFT_OVER, smoothstep(0.0, 1.0, air_over))
+	air_lift = clampf(q * 1.0 * clampf(w.sheet, 0.2, 1.0) * lerpf(0.4, 1.0, air_over) / (mass * G), 0.0, lift_max) * clampf(1.0 - air_t / 4.5, 0.3, 1.0)
 	hv -= G * (1.0 - air_lift) * dt
 	h += hv * dt
 	w.vf *= exp(-0.1 * dt)
@@ -1059,6 +1078,9 @@ func _land() -> void:
 		w.haptics.land(clampf(absf(vy) / 9.0 + hm * 0.06, 0.25, 1.2), true)
 	w.sound.emit("land")
 	w.state = Windsurfer.S.SAILING
+	# amorti : rien pour un simple retour sur l'eau, genoux bien pliés après un grand saut
+	_land_p = clampf(absf(vy) * 0.11, 0.0, 0.9) if absf(vy) > 1.5 else 0.0
+	_land_age = 0.0
 	# comme en windfoil : on retombe sur l'aile, pas sur la coque ; le régulateur reprend la hauteur
 	# (trop lent, l'aile ne porte plus et la planche redescend d'elle-même)
 	var bad := clampf((maxf(absf(ep), maxf(absf(er), absf(es))) - 0.2) / 0.6, 0.0, 1.0)
@@ -1109,7 +1131,7 @@ func _visuals(dt: float) -> void:
 	var spd_k := smoothstep(3.5, 11.0, w.vf)
 	if fly:
 		pitch_t = w.foil_pitch   # assiette du régulateur, comme en windfoil
-		roll_t = -s * clampf((0.05 + 0.22 * clampf(pwr, 0.0, 1.2) + 0.38 * spd_k) * heel_k, 0.0, 0.9)
+		roll_t = -s * clampf((0.05 + 0.22 * clampf(pwr, 0.0, 1.2) + 0.38 * spd_k) * heel_k * HEEL_K, 0.0, 0.9)
 	else:
 		var ws: Vector4 = w._last_ws
 		# nez qui monte sur la pente qui monte (le signe était inversé : la planche piquait dans la vague)
@@ -1192,6 +1214,23 @@ func _visuals(dt: float) -> void:
 		# wing à contre : retournée autour de la latte (toile côté vent)
 		var bb := bp * Basis(Vector3.BACK, PI)
 		bt = Basis(bt.get_rotation_quaternion().slerp(bb.get_rotation_quaternion(), fk))
+	# saut : la wing monte à plat au-dessus de la tête, nez vers l'avant, toile vers le bas
+	if st != Windsurfer.S.AIR:
+		air_over = move_toward(air_over, 0.0, dt * 2.4)
+	_land_age += dt
+	_land_k = _land_p * smoothstep(0.0, 0.12, _land_age) * (1.0 - smoothstep(0.2, 0.85, _land_age))
+	var ov := smoothstep(0.0, 1.0, air_over) * (1.0 - flag)
+	var tuck_t := 0.0
+	if st == Windsurfer.S.AIR:
+		var near := smoothstep(0.0, 1.5, -hv) * (1.0 - smoothstep(0.8, 2.2, h))
+		tuck_t = lerpf(lerpf(0.36, 0.12, near), 0.44, grab)
+	_tuck = lerpf(_tuck, tuck_t, 1.0 - exp(-7.0 * dt))
+	if ov > 0.001:
+		var oz := (zc + Vector3(0.0, -0.1, 0.0)).normalized()
+		var oy := (Vector3.UP + nh * 0.18).normalized()
+		oy = (oy - oz * oy.dot(oz)).normalized()
+		var bo := Basis(oy.cross(oz), oy, oz).orthonormalized()
+		bt = Basis(bt.get_rotation_quaternion().slerp(bo.get_rotation_quaternion(), ov))
 	# réglages F4 : ouverture, inclinaison au vent, nez de la wing
 	bt = Basis(Vector3.UP, s * deg_to_rad(float(tw["w_open"]))) * Basis(Vector3.BACK, -s * deg_to_rad(float(tw["w_tilt"]))) * bt * Basis(Vector3.RIGHT, deg_to_rad(float(tw["w_rake"])))
 	# repère planche
@@ -1206,6 +1245,7 @@ func _visuals(dt: float) -> void:
 	# le corps tire en arrière au vent (bassin bas, buste droit) au lieu de se plier dessus
 	var fh := Vector3(-s * (WFH.x + 0.08 * pw), WFH.y + 0.06 * pw, WFH.z)
 	var fh_flag := Vector3(s * 0.02, 1.92, 0.42)
+	fh = fh.lerp(Vector3(-s * AIR_OVER_H.x, AIR_OVER_H.y - _tuck, AIR_OVER_H.z), ov)
 	fh = fh.lerp(fh_flag, flag) + Vector3(-s * pa, -pa * 0.6, 0.0)
 	fh += Vector3(s * float(tw["w_out"]) + fx, float(tw["w_up"]), -float(tw["w_fwd"]) + fz)
 	var wpos := fh - _wb * (wr.call("handle_point", 0) as Vector3)
@@ -1259,7 +1299,7 @@ func _visuals(dt: float) -> void:
 		w.rider.set_fall("back", 1.0)
 	else:
 		w.rider.set_fall("", 0.0)
-		var crouch := (0.42 if fly else 0.3) + 0.2 * smoothstep(0.5, 1.0, w.foil_lift) * (0.0 if fly else 1.0)
+		var crouch := (0.2 if fly else 0.3) + 0.2 * smoothstep(0.5, 1.0, w.foil_lift) * (0.0 if fly else 1.0)
 		if st == Windsurfer.S.WATER:
 			crouch = lerpf(1.0, 0.3, rise)
 		if st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK:
@@ -1267,10 +1307,16 @@ func _visuals(dt: float) -> void:
 		if charge > 0.0:
 			crouch = maxf(crouch, 0.3 + 0.5 * charge)
 		var bh_pose := _bh
+		# réception : les genoux encaissent puis se redéplient
+		crouch = maxf(crouch, _land_k)
 		if st == Windsurfer.S.AIR:
-			crouch = lerpf(0.55, 0.95, grab)
+			# pendu sous la wing : jambes groupées en haut du saut, qui se détendent avant l'eau
+			crouch = lerpf(lerpf(0.75, 0.35, smoothstep(0.0, 1.2, -hv) * (1.0 - smoothstep(0.6, 1.6, h))), 0.95, grab)
 			# grab : la main arrière lâche la wing et attrape le rail au vent
 			bh_pose = _bh.lerp(deck * Vector3(s * 0.2, Gear.deck_y(0.0, 0.62) + 0.06, 0.62), grab)
+		# en l'air le rider pend sous la wing et remonte la planche sous lui (genoux au ventre en haut du
+		# saut, jambes qui se rallongent avant l'eau) ; à la réception le bassin descend pour encaisser
+		var tuck_y := maxf(_land_k * 0.34, _tuck)
 		var front := ff
 		var back := bf
 		var fh_pose := _fh
@@ -1292,6 +1338,7 @@ func _visuals(dt: float) -> void:
 			# changement de pieds : le pied arrière passe devant
 			front = ff.lerp(bf, 0.5 * sin(_tack_k() * PI))
 		w.rider.update_pose({
+			"dt": dt,   # pas du jeu, pas l'horloge réelle (voir Windsurfer._pdt)
 			"side": s,
 			"front_foot": front,
 			"back_foot": back,
@@ -1310,9 +1357,14 @@ func _visuals(dt: float) -> void:
 			"crouch": crouch,
 			"back_lean": 0.18 * pw,
 			# corps sorti au vent avec la vitesse et la puissance (remi 14 déc.), réglable en F4
-			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k), -float(tw.get("b_low", 0.0)), float(tw["b_back"])) * (1.0 - 0.7 * flag) - _pl_off,
+			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k) * (1.0 - 0.6 * ov), -float(tw.get("b_low", 0.0)) - tuck_y, float(tw["b_back"])) * (1.0 - 0.7 * flag) - _pl_off,
 			"torso_add": deg_to_rad(float(tw["b_lean"]) + float(tw["b_lean_speed"]) * body_k) * (1.0 - 0.7 * flag),
 			"absorb": 0.0,
+			# le buste se tord dans le sens de la rotation à plat et contre le roulis / tangage du saut
+			"air_twist": clampf(_sv / 6.8, -1.0, 1.0) if st == Windsurfer.S.AIR else 0.0,
+			"ctr": Vector2(-0.3 * sin(air_r), -0.25 * sin(air_p)) if st == Windsurfer.S.AIR else Vector2.ZERO,
+			"land_abs": _land_k,
+			"fast_crouch": st == Windsurfer.S.AIR,
 			"shake_y": 0.0,
 			"tuck": 0.0,
 			"cruise": 0.0,

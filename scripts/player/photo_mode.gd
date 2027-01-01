@@ -823,11 +823,11 @@ func _notification(what: int) -> void:
 			_q_leave()
 
 func _save(img: Image) -> String:
-	var nm := "windrush_%s.png" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
+	var nm := "windchasers_%s.png" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
 	var dirs: Array = []
 	var pics := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES)
 	if pics != "":
-		dirs.append(pics.path_join("WINDRUSH"))
+		dirs.append(pics.path_join("WINDCHASERS"))
 	dirs.append(ProjectSettings.globalize_path("user://screenshots"))
 	for dir in dirs:
 		if DirAccess.make_dir_recursive_absolute(dir) != OK and not DirAccess.dir_exists_absolute(dir):
