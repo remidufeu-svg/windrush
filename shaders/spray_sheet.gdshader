@@ -62,6 +62,10 @@ varying float v_aer;
 varying float v_dome;
 
 void fragment() {
+	// 23 déc. : jamais de nappe plein cadre collée à l'objectif (flash blanc) : fondu avant 3 m.
+	// 1er janv. : calculé en premier, une nappe invisible couvrait tout l'écran et coûtait quand même ses lectures.
+	float near_k = smoothstep(0.7, 3.0, -VERTEX.z);
+	if (near_k < 0.01) discard;
 	float age = v_age;
 	vec2 q = UV * 2.0 - 1.0;          // y < 0 : bord d'attaque (sens de la vitesse)
 	vec2 o = vec2(v_seed, fract(v_seed * 7.31));
@@ -152,8 +156,7 @@ void fragment() {
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, zd, 1.0);
 	float scene_z = -vp.z / vp.w;
 	alpha *= clamp((scene_z + VERTEX.z) / soft_dist, 0.0, 1.0);
-	// 23 déc. : jamais de nappe plein cadre collée à l'objectif (flash blanc) : fondu avant 3 m
-	alpha *= smoothstep(0.7, 3.0, -VERTEX.z);
+	alpha *= near_k;
 	if (alpha < 0.01) discard;
 	// volume : normale en dôme (lisse, sans facettes de pixel) + un peu de relief du bruit
 	float rq = clamp(length(q), 0.0, 1.0);

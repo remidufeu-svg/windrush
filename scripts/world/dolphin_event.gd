@@ -320,6 +320,7 @@ func _begin(manual: bool) -> void:
 		_note("Pas assez d'eau ici pour les dauphins", "warn")
 		return
 	var n := 2 + _rng.randi() % 3        # 2 à 4
+	PerfLog.mark("arrivée des dauphins")
 	active = true
 	visible = true
 	_tt = 0.0
@@ -674,6 +675,7 @@ func _land(d: Dol, fwd: Vector2) -> void:
 
 ## Gerbe + bruit + ronds et écume dans la mer. exit : sortie de l'eau (plus petite, vers l'avant).
 func _splash(p: Vector3, fwd: Vector2, force: float, exit: bool) -> void:
+	PerfLog.mark("saut de dauphin" if exit else "réception de dauphin")
 	var near: bool = p.distance_to(main.camera.global_position) < 140.0
 	if main.sfx != null and p.distance_to(main.camera.heard_from().origin) < 140.0:
 		main.sfx.play_at("splash_small" if exit else "splash_big", p, -9.0 if exit else -1.0)

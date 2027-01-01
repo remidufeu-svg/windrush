@@ -32,6 +32,7 @@ var _title := ""
 var _old := ""          # titre qui s'en va
 var _title_k := 1.0
 var _dir := 1
+var _unsaved := false
 var _tex: Array[Texture2D] = []
 var _sheen: Texture2D
 var _ctl: Control
@@ -65,7 +66,9 @@ func turn(dir: int) -> void:
 	else:
 		# déjà à l'écran (ou en train de se ranger) : on repart de l'ouverture actuelle
 		_in = minf(_in, (SHOW_S - _t) / OUT_S)
+	PerfLog.mark("radio")
 	Radio.step(dir)
+	_unsaved = true
 	_goal += dir
 	_boost = SCRATCH * dir
 	_dir = dir
@@ -74,6 +77,17 @@ func turn(dir: int) -> void:
 	_title_k = 0.0
 	_t = 0.0
 	set_process(true)
+
+
+## Écrit le morceau choisi dans les réglages, une fois les vinyles rangés (ou si le jeu se ferme avant).
+func _save() -> void:
+	if _unsaved:
+		_unsaved = false
+		Settings.save_cfg()
+
+
+func _exit_tree() -> void:
+	_save()
 
 
 func _process(delta: float) -> void:
@@ -99,6 +113,7 @@ func _process(delta: float) -> void:
 	if _t >= SHOW_S or main.paused or main.mode == "menu" or main.mode == "setup" or main.aids_hidden():
 		_t = SHOW_S
 		set_process(false)
+		_save()
 	_ctl.queue_redraw()
 
 
