@@ -1053,6 +1053,7 @@ func _wing_gear() -> void:
 
 ## Mode trailer : rider mené par trailer_mode.gd (settle), sans chute, points, FINS ni obstacle. null en jeu.
 var scripted: Object = null
+var chute_ok := false            # le mode trailer provoque une chute voulue
 var vague_k := 0.0               # 1 : il surfe la grande vague du mode trailer, la planche épouse la face
 var vague_v := 0.0               # sa vitesse par rapport à l'eau de la vague, m/s
 var _vg_lean := 0.0              # planche, corps et voile couchés ensemble dans le virage
@@ -2146,7 +2147,7 @@ var death_ms := 0.0           # vitesse du choc mortel (écran de mort)
 ## Vrai si ce choc tue le joueur : chute en catapulte, perte de FINS (réduite par le casque et
 ## le gilet) et signal killed (main.gd : écran de mort puis retour au menu principal).
 func _lethal(impact: float, msg: String) -> bool:
-	if ai != null or _dead or dbg_easy or main == null:
+	if ai != null or _dead or dbg_easy or main == null or scripted != null:
 		return false
 	var sp = main.get("split")
 	if sp != null and sp.active:
@@ -2178,7 +2179,7 @@ func _lethal(impact: float, msg: String) -> bool:
 ## Chute ordinaire du joueur : petite perte de FINS, jamais sous 0. Rien pendant un tutoriel, en écran
 ## partagé (solde non affiché) ni en plus de la perte d'une mort.
 func _fall_fee() -> void:
-	if ai != null or _dead or main == null:
+	if ai != null or _dead or main == null or scripted != null:
 		return
 	var sp = main.get("split")
 	if sp != null and sp.active:
@@ -2996,7 +2997,7 @@ func recover() -> void:
 		_fall_restart()
 
 func _fall(kind: String, msg: String) -> void:
-	if scripted != null or state == S.FALL or state == S.WATER:
+	if (scripted != null and not chute_ok) or state == S.FALL or state == S.WATER:
 		return
 	if dbg_easy and _crash_t <= 0.0:
 		return
@@ -3969,7 +3970,7 @@ func _violent_hit(spd: float, msg: String, rocky: bool, vdown: float, dir := Vec
 ## passée à moins de 1,5 m rapporte plus).
 func _wind_farm_check() -> void:
 	var farm = main.props.get("farm") if main != null and main.props != null else null
-	if farm == null or state == S.FALL or state == S.WATER or state == S.WATERSTART:
+	if farm == null or scripted != null or state == S.FALL or state == S.WATER or state == S.WATERSTART:
 		_wt_prev = Vector3(1e9, 0.0, 0.0)
 		return
 	var r: Dictionary = farm.crossing(_wt_prev, pos)
