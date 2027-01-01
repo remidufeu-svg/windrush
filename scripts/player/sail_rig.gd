@@ -37,10 +37,12 @@ const COL_U := [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.78, 0.86, 0.885, 0.93,
 ## Coins de la bordure : bas de l'encoche (FOOT_U2) et haut de l'encoche (FOOT_U1).
 const FOOT_U2 := 0.86
 const FOOT_U1 := 0.93
-## Creux de la bordure vers le pont, en m pour la voile de référence (0 = ligne droite).
-## Le même sur toutes les voiles que sur la foil race : à 0,38 m, un rabat pendait et traversait la
-## planche (remi, 1er janv. 2027).
-const FOOT_SAG := 0.10
+## Bordure droite, à peine creusée vers le pont (m, pour la voile de référence) : tracé de la foil race.
+## Pas plus de 0,2 m environ : à 0,38 un rabat pendait et traversait la planche (remi, 1er janv. 2027).
+const FOOT_SAG_FOIL := 0.10
+## Freeride, slalom et race : même tracé, rapproché de la planche (remi : « rapproche légèrement »).
+const FOOT_SAG := 0.15
+const FOOT_DROP := 0.08        # m : bas de l'encoche descendu
 ## Part du creux gardée (0..1) : la planche la réduit quand le mât se couche, pour que la bordure
 ## ne traverse pas le pont (racing jibe, sauts).
 var foot_sag_k := 1.0
@@ -1811,12 +1813,12 @@ func _luff_v(v: float, leech_y: float) -> float:
 ## point d'écoute.
 func _foot(u: float, tack: Vector3, clew: Vector3) -> Vector3:
 	var p1 := clew + Vector3(0.0, -0.02 * _k, -0.1 * _boom_len)
-	var p2 := p1 + Vector3(0.0, -0.62 * _k, -0.07 * _k)
+	var p2 := p1 + Vector3(0.0, -(0.62 if _foil else 0.62 + FOOT_DROP) * _k, -0.07 * _k)
 	if u <= FOOT_U2:
 		# 1er janv. 2027, remi : « trop d'espace entre la voile et la planche ». La bordure ne monte plus
 		# tout à fait en ligne droite de l'amure à l'encoche : elle est à peine creusée vers le pont.
 		var t := u / FOOT_U2
-		var sag := FOOT_SAG * foot_sag_k
+		var sag := (FOOT_SAG_FOIL if _foil else FOOT_SAG) * foot_sag_k
 		return tack.lerp(p2, t) + Vector3(0.0, -sag * _k * pow(sin(PI * pow(t, 0.62)), 1.15), 0.0)
 	if u <= FOOT_U1:
 		return p2.lerp(p1, (u - FOOT_U2) / (FOOT_U1 - FOOT_U2))

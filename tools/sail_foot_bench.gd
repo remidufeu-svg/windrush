@@ -1,7 +1,6 @@
 extends Node3D
-## Bas des voiles contre le pont : mesure (toutes les voiles, tailles, pieds de mât) et images avant / après.
+## Bas des voiles contre le pont : mesure (toutes les voiles, tailles, pieds de mât) et images.
 ##   xvfb-run godot --path . res://tools/sail_foot_bench.tscn -- <dossier>    [modèle]   (sans dossier : mesures seules)
-## « avant » = creux de 0,38 m du 1er janv. 2027 (foot_sag_k 3,8).
 const Sizes := preload("res://scripts/core/sail_sizes.gd")
 const GS := preload("res://scripts/ui/gear_stage.gd")
 const MODELS := ["slalom", "rafale", "race", "foil"]
@@ -25,7 +24,7 @@ func _ready() -> void:
 	Gear.use_shape("slalom", 0.0)
 	for m: String in models:
 		for rk in [0.0, 12.0, 20.0, 27.0]:
-			var w := [INF, INF, INF]
+			var w := [INF, INF]
 			for m2: float in Sizes.RANGE[m]:
 				var r := SailRig.new()
 				add_child(r)
@@ -34,11 +33,11 @@ func _ready() -> void:
 					r.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(rk)), Gear.MAST_TRACK_BACK.lerp(Gear.MAST_TRACK_FRONT, mf))
 					for sh in [0.05, 0.16, 0.35]:
 						r.set_state(1.0, sh, 0.35, 0.35, 0.0, 0.0)
-						for k in 3:
-							r.foot_sag_k = [3.8, 1.0, 0.0][k]
+						for k in 2:
+							r.foot_sag_k = float(1 - k)
 							w[k] = minf(w[k], _gap(r))
 				r.free()
-			print("%s quête %2.0f° : bordure / pont mini avant %.1f cm, après %.1f cm, toute droite %.1f cm" % [m, rk, w[0], w[1], w[2]])
+			print("%s quête %2.0f° : bordure / pont mini %.1f cm, creux effacé par le garde-fou %.1f cm" % [m, rk, w[0], w[1]])
 	if dir == "":
 		get_tree().quit()
 		return
@@ -65,16 +64,14 @@ func _ready() -> void:
 	vp.add_child(Gear.build_board(Color(1.0, 0.42, 0.18), 44.0, "slalom", -1.0, 0.0))
 	for m: String in models:
 		for rk in [0, 20]:
-			for k in 2:
-				var r := SailRig.new()
-				vp.add_child(r)
-				r.configure(7.8, 0.5, m, 0.5)
-				r.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(rk)), Gear.MAST_TRACK_BACK.lerp(Gear.MAST_TRACK_FRONT, 0.5))
-				r.foot_sag_k = [3.8, 1.0][k]
-				for i in 5:
-					r.set_state(1.0, 0.16, 0.35, 0.35, 0.0, 0.05)
-				for i in 2:
-					await RenderingServer.frame_post_draw
-				vp.get_texture().get_image().save_png("%s/%s_%d_%s.png" % [dir, m, rk, ["avant", "apres"][k]])
-				r.free()
+			var r := SailRig.new()
+			vp.add_child(r)
+			r.configure(7.8, 0.5, m, 0.5)
+			r.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(rk)), Gear.MAST_TRACK_BACK.lerp(Gear.MAST_TRACK_FRONT, 0.5))
+			for i in 5:
+				r.set_state(1.0, 0.16, 0.35, 0.35, 0.0, 0.05)
+			for i in 2:
+				await RenderingServer.frame_post_draw
+			vp.get_texture().get_image().save_png("%s/%s_%d.png" % [dir, m, rk])
+			r.free()
 	get_tree().quit()
