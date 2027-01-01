@@ -1777,7 +1777,10 @@ void fragment() {
 			splash_cov = max(splash_cov, disk * exp(-age * 0.55) * (0.55 + 0.45 * sp4.w));
 		}
 		if (ring_near(p)) splash_cov = max(splash_cov, ring_foam(p, blob));
-		foam_cov = max(max(max(wc_cov, surf_cov * shore_on), max(edge, shoal)), max(max(max(giga_cov, reef_cov), rock_cov), splash_cov));
+		foam_cov = max(max(surf_cov * shore_on, max(edge, shoal)), max(max(max(giga_cov, reef_cov), rock_cov), splash_cov));
+		// ces densités ont été réglées pour une dentelle qui ne blanchissait qu'au-delà d'un tiers ; les moutons, eux,
+		// donnent directement la part d'eau couverte
+		foam_cov = max(smoothstep(0.3, 1.25, foam_cov), wc_cov);
 		foam_cov = max(foam_cov, rg_cov * 0.8);
 		foam_cov = clamp(foam_cov + streak * 0.85 * (1.0 - foam_cov), 0.0, 1.0);
 		// tempête : mer blanchie partout, nappes et traînées d'écume de tailles variées
