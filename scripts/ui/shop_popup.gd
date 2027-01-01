@@ -204,6 +204,11 @@ func pad_spin(dx: float) -> void:
 	_idle = 0.0
 
 
+## La fiche cache tout ce qu'il y a derrière : fond opaque, ouverture finie, fermeture pas commencée.
+func covers() -> bool:
+	return visible and _t > 0.3 and not _closing
+
+
 func close() -> void:
 	if _closing:
 		return

@@ -10,6 +10,9 @@ const PUFF := 36             # particules par bouffée
 const GAP_FIRST := Vector2(6.0, 12.0)   # premier éclair (s)
 const GAP := Vector2(11.0, 26.0)        # puis un toutes les 11 à 26 s
 const FAR := Vector2(700.0, 2600.0)     # distance de la foudre (m) : retard et force du tonnerre
+const VEILS := 11            # nappes d'embruns au ras des crêtes
+const CURTAINS := 4          # rideaux de pluie qui passent
+const VEIL_R := 150.0        # rayon où ils vivent autour de la caméra (m)
 const SHOW_D := 1500.0       # distance du panneau de l'éclair
 var main: Node
 var _puffs: Array[GPUParticles3D] = []
@@ -23,6 +26,11 @@ var _flash_k := 1.0
 var _next_flash := 8.0
 var _thunder: Array = []     # [temps restant, distance]
 var _amb := -1.0
+var _veil: MultiMeshInstance3D   # air chargé : nappes puis rideaux
+var _veil_mat: ShaderMaterial
+var _veil_p: Array = []          # [x, z, tirage, opacité, âge, durée, eau à gauche, au milieu, à droite]
+var _veil_i := 0
+var _veil_j := 0
 var _rng := RandomNumberGenerator.new()
 
 func setup(p_main: Node) -> void:
@@ -44,6 +52,24 @@ func setup(p_main: Node) -> void:
 	q.material = mat
 	for i in POOL:
 		_puffs.append(_puff(q))
+	_veil_mat = ShaderMaterial.new()
+	_veil_mat.shader = load("res://shaders/storm_veil.gdshader")
+	_veil_mat.set_shader_parameter("noise_tex", nt)
+	var vq := QuadMesh.new()
+	_veil_mat.render_priority = -2   # après la mer (-100), avant la voile et les gerbes du planchiste
+	vq.material = _veil_mat
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.use_colors = true
+	mm.mesh = vq
+	mm.instance_count = VEILS + CURTAINS
+	_veil = MultiMeshInstance3D.new()
+	_veil.multimesh = mm
+	_veil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_veil.custom_aabb = AABB(Vector3(-400, -60, -400), Vector3(800, 200, 800))
+	_veil.visible = false
+	add_child(_veil)
 	_flash_mesh = MeshInstance3D.new()
 	var fq := QuadMesh.new()
 	fq.size = Vector2(1500.0, 820.0)
@@ -101,7 +127,12 @@ func warm_up(cam: Transform3D, on: bool) -> void:
 	_flash_mesh.visible = on
 	_flash_mat.set_shader_parameter("flash", 0.02)
 	_flash_mat.set_shader_parameter("bolt", 1.0)
+	_veil.visible = on
 	if on:
+		_veil.global_position = cam.origin
+		for i in _veil.multimesh.instance_count:
+			_veil.multimesh.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(40, 20, 1)), -cam.basis.z * 40.0))
+			_veil.multimesh.set_instance_custom_data(i, Color(0.3, 1.0 if i >= VEILS else 0.0, 0.3))
 		_flash_mesh.global_transform = cam.translated_local(Vector3(0, 0, -900.0))
 		var p := _puffs[0]
 		p.global_position = cam * Vector3(0, 0, -25.0)
@@ -118,13 +149,84 @@ func tick(dt: float, cam: Camera3D) -> void:
 			_light(0.0)
 			_amb = -1.0
 			_flash_mesh.visible = false
+			_veil.visible = false
+			_veil_p.clear()
 			_flash_t = -1.0
 			_thunder.clear()
 			_next_flash = _rng.randf_range(GAP_FIRST.x, GAP_FIRST.y)
 		return
 	_amb = maxf(_amb, 0.0)
+	_air(dt, cam)
 	_spindrift(dt, cam)
 	_lightning(dt, cam)
+
+## Air chargé : nappes d'embruns et rideaux de pluie poussés par le vent. Chacun naît et meurt en fondu, devant la
+## caméra de préférence ; il file à la vitesse du vent, donc il dépasse le planchiste.
+func _air(dt: float, cam: Camera3D) -> void:
+	var cp := cam.global_position
+	var f := -cam.global_transform.basis.z
+	var wd := Settings.wind_to_dir()
+	var sp := Settings.wind_ms()
+	var w: WaveField = main.waves
+	var mm := _veil.multimesh
+	_veil.visible = true
+	_veil.global_position = Vector3(cp.x, 0.0, cp.z)
+	_veil_mat.set_shader_parameter("time_s", float(main.time_s))
+	var first := _veil_p.is_empty()
+	var la: Vector4 = w.a_list[0]
+	var cel: float = w.b_list[0].w   # vitesse de la lame
+	for i in mm.instance_count:
+		if first:
+			_veil_p.append([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+		var e: Array = _veil_p[i]
+		var rain_k := i >= VEILS
+		var born := false
+		e[4] += dt
+		if e[4] >= e[5] or Vector2(e[0] - cp.x, e[1] - cp.z).length() > VEIL_R * 1.5:
+			var ang := atan2(f.x, f.z) + _rng.randfn(0.0, 0.7)
+			var r := _rng.randf_range(45.0, VEIL_R) if rain_k else _rng.randf_range(26.0, VEIL_R * 0.8)
+			e[5] = _rng.randf_range(5.0, 9.0)
+			e[4] = _rng.randf() * float(e[5]) if first else 0.0
+			# le rideau vient du vent : il naît en amont de l'endroit où on veut le voir
+			var up := sp * 2.0 if rain_k else 0.0
+			e[0] = cp.x + sin(ang) * r - wd.x * up
+			e[1] = cp.z + cos(ang) * r - wd.y * up
+			e[2] = _rng.randf()
+			e[3] = _rng.randf_range(0.3, 0.5) if rain_k else _rng.randf_range(0.5, 0.8)
+			if not rain_k:
+				# nappe d'embruns : accrochée à la crête la plus proche, qu'elle accompagne
+				var ph: Vector4 = w.phase_of(0, e[0], e[1], main.time_s)
+				var d := (PI * 0.5 - atan2(ph.x, ph.y)) * la.z / TAU
+				e[0] += la.x * d
+				e[1] += la.y * d
+				if ph.z < 3.5:
+					e[3] *= 0.4
+			born = true
+		if rain_k:
+			e[0] += wd.x * sp * 0.75 * dt
+			e[1] += wd.y * sp * 0.75 * dt
+		else:
+			e[0] += la.x * cel * dt
+			e[1] += la.y * cel * dt
+		# hauteur de l'eau dessous : un seul point relu par image, c'est un calcul cher
+		if born or i == _veil_i:
+			var side := Vector2(cp.z - e[1], e[0] - cp.x).normalized() * (47.0 if rain_k else 35.0)
+			for j in ([0, 1, 2] if born else [_veil_j]):
+				var q := Vector2(e[0], e[1]) + side * float(j - 1)
+				var h := w.sample(q.x, q.y, main.time_s).x
+				e[6 + j] = h if born else lerpf(e[6 + j], h, 0.7)
+		var u: float = e[4] / maxf(e[5], 0.01)
+		var op: float = e[3] * smoothstep(0.0, 0.3, u) * (1.0 - smoothstep(0.65, 1.0, u))
+		var sz := Vector2(95.0, 62.0) if rain_k else Vector2(70.0, 20.0)
+		var y: float = 24.0 if rain_k else maxf(e[7], (e[6] + e[8]) * 0.5) + 6.5
+		# 3e axe : sens du vent, lu par le shader pour coucher la pluie et faire filer les volutes
+		var bs := Basis(Vector3(sz.x, 0, 0), Vector3(0, sz.y, 0), Vector3(wd.x, 0.0, wd.y))
+		mm.set_instance_transform(i, Transform3D(bs, Vector3(e[0] - cp.x, y, e[1] - cp.z)))
+		mm.set_instance_custom_data(i, Color(e[2], 1.0 if rain_k else 0.0, op))
+		mm.set_instance_color(i, Color((e[6] - y + 30.0) / 60.0, (e[7] - y + 30.0) / 60.0, (e[8] - y + 30.0) / 60.0))
+	_veil_i = (_veil_i + 1) % mm.instance_count
+	if _veil_i == 0:
+		_veil_j = (_veil_j + 1) % 3
 
 func _spindrift(dt: float, cam: Camera3D) -> void:
 	_puff_cd -= dt
