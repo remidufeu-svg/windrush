@@ -921,16 +921,12 @@ func _rx(mi: MeshInstance3D) -> Transform3D:
 ## Mode réglage : repère des décalages (X vers le vent, Y haut, Z vers le nez), qui suit le
 ## bord du rider. _tw = poids (0 si aucun décalage), _tk = part « planing ».
 ## Pose de vol en windfoil (remi 1er janv. 2027) : appliquée par-dessus la pose de navigation, quel
-## que soit son calcul (assis au harnais ou « corps détaché »). Le bassin revient au-dessus des pieds
-## et vers le pied avant, le corps se redresse, le buste ne part plus vers l'arrière.
-const FOIL_OUT := 0.4          # part de l'écart au vent du bassin gardée en vol
-const FOIL_FWD := 0.08         # m : bassin avancé vers le pied avant
-const FOIL_FWD_MIN := 0.03     # m : et jamais derrière le milieu des pieds (remi 1er janv. : « le cul est trop vers l'arrière »)
-const FOIL_LEG := 0.93         # jambes au moins aussi tendues (part de leur longueur)
-const FOIL_TORSO_OUT := 0.4    # part de l'inclinaison au vent du buste gardée
-const FOIL_TORSO_FWD := 8.0    # deg : buste penché au plus vers le nez de la planche
-const FOIL_TORSO_AFT := 10.0   # deg : et au plus vers l'arrière (en aileron : 17 à 30)
-const FOIL_SH_FWD := 0.04      # m : épaules en avant du milieu des deux mains
+## que soit son calcul (assis au harnais ou « corps détaché ») : jambes et bras tendus, corps gainé qui pend en
+## arrière de la voile (remi : « bras tendus, corps en arrière »), calculé par _ai_hang.
+const FOIL_FLEX := -15.0       # deg entre les jambes et le buste (négatif = buste plus couché que les jambes : fesses rentrées)
+const FOIL_FORE := -8.0        # deg : buste vers le nez (négatif = vers l'arrière)
+const FOIL_PEL_FWD := 0.16     # m : bassin en avant du milieu des pieds, au plus
+const FOIL_ARM_AFT := 0.08    # m : bras arrière plus plié que l'avant (les épaules reculent derrière les mains)
 const FOIL_W_RATE := 2.5       # 1/s
 var _foil_t := 0.0             # pose de vol demandée par la planche, 0..1
 var _foil_w := 0.0             # lissée ; coupée pendant les manœuvres et le saut
@@ -1711,13 +1707,13 @@ const AH_FIX := 5.0                      # 1/s : vitesse de la correction des br
 var _ah_w := 0.0
 var _ah_lat := 0.0
 var _ah_out := 0.0
-func _ai_hang(s: float, ank: Array[Vector3], grip: Array[Vector3], legs: float, arm: float, lft: Vector3, nose: Vector3) -> Array:
+func _ai_hang(s: float, ank: Array[Vector3], grip: Array[Vector3], legs: float, arm: float, lft: Vector3, nose: Vector3, foil := 0.0) -> Array:
 	var ax := _hflat(ank[0] - ank[1], nose)
 	var wd := Vector3(s, 0.0, 0.0) - ax * (ax.x * s)
 	wd = wd.normalized() if wd.length_squared() > 1e-6 else Vector3(s, 0.0, 0.0)
 	var eau := _ge_body if _ge == "eau" else 0.0
 	var e := clampf(AH_LEG + 0.2 * float(_style.get("leg_ext", 0.0)) - 0.05 * eau, 0.92, 0.99)
-	var flex := clampf(deg_to_rad(AH_FLEX) - 0.6 * _style_lean, deg_to_rad(-8.0), deg_to_rad(17.0)) - deg_to_rad(AH_EAU) * eau
+	var flex := clampf(deg_to_rad(lerpf(AH_FLEX, FOIL_FLEX, foil)) - 0.6 * _style_lean, deg_to_rad(lerpf(-8.0, -20.0, foil)), deg_to_rad(17.0)) - deg_to_rad(AH_EAU) * eau
 	var fm := (ank[0] + ank[1]) * 0.5
 	var wm := (grip[0] + grip[1]) * 0.5
 	var hh := maxf((grip[0] - grip[1]).length() * 0.5 - M_SHOULDER_HALF, 0.0)
@@ -1730,7 +1726,7 @@ func _ai_hang(s: float, ank: Array[Vector3], grip: Array[Vector3], legs: float, 
 		var lf := _g[_idx[f + "Arm"]].origin.distance_to(_g[_idx[f + "Hand"]].origin)
 		var lb := _g[_idx[bk + "Arm"]].origin.distance_to(_g[_idx[bk + "Hand"]].origin)
 		var q := 1.0 - exp(-AH_FIX * minf(_sm_dt, 0.1))
-		_ah_lat = clampf(_ah_lat + (lf - lb) * 0.7 * q, -0.3, 0.3)
+		_ah_lat = clampf(_ah_lat + (lf - lb - foil * FOIL_ARM_AFT) * 0.7 * q, -0.3, 0.3)
 		_ah_out = clampf(_ah_out + (arm * AH_ARM - maxf(lf, lb)) * q * 2.0, -0.1, 0.25)
 	r += _ah_out
 	# main dans l'eau : il pend à la seule main avant, bras tendu, et le buste se couche vers l'eau
@@ -1741,6 +1737,8 @@ func _ai_hang(s: float, ank: Array[Vector3], grip: Array[Vector3], legs: float, 
 	# (et un peu en face des attaches du bout de harnais, sinon il part de travers et s'allonge)
 	var ap := clampf(aw * 0.55 + 0.45 * clampf(((_ha + _hb) * 0.5 - wm).dot(ax), -0.2, 0.2), -AH_BACK, AH_FORE) - 0.25 * float(_style.get("hip_back", 0.0))
 	ap = clampf(ap, -AH_BACK, AH_FORE)
+	# windfoil : bassin en face des épaules, entre les pieds et vers l'avant, le buste ne pique pas vers le nez
+	ap = lerpf(ap, clampf(aw - TORSO_LEN * sin(deg_to_rad(FOIL_FORE)), -AH_BACK, FOIL_PEL_FWD), foil)
 	var tl := asin(clampf((aw - ap) / TORSO_LEN, -0.42, 0.42))
 	var pel := fm
 	var top := Vector3.UP
@@ -2490,32 +2488,6 @@ func _drive() -> void:
 	var foil_t := _foil_t if (on_board and _man == "" and _tune_w == 0 and _air_t <= 0.0) else 0.0
 	_foil_w = move_toward(_foil_w, foil_t, FOIL_W_RATE * _sm_dt) if _sm_dt > 0.0 else foil_t
 	var foil_k := smoothstep(0.0, 1.0, _foil_w) * (1.0 - _tack_w) * (1.0 - _carve) * (1.0 - air_k) if on_board else 0.0
-	if foil_k > 0.001:
-		var f_ax := _hflat(ank[0] - ank[1], nose)                 # vers le pied avant
-		var f_wd := Vector3(s, 0.0, 0.0) - f_ax * (f_ax.x * s)    # au vent, en travers des pieds
-		f_wd = f_wd.normalized() if f_wd.length_squared() > 1e-6 else Vector3(s, 0.0, 0.0)
-		var f_m := (ank[0] + ank[1]) * 0.5
-		var f_v := pelvis - f_m
-		var f_o := f_v.dot(f_wd) * FOIL_OUT
-		var f_a := maxf(f_v.dot(f_ax) + FOIL_FWD, FOIL_FWD_MIN)
-		var f_len := maxf(f_v.length(), legs * FOIL_LEG)
-		var f_p := f_m + f_wd * f_o + f_ax * f_a + Vector3.UP * sqrt(maxf(f_len * f_len - f_o * f_o - f_a * f_a, pow(0.4 * legs, 2.0)))
-		var f_tw := atan2(tup.dot(f_wd), maxf(tup.y, 0.05)) * FOIL_TORSO_OUT
-		# épaules en face du milieu des deux prises, le long de la planche : les deux bras restent longs
-		# (trop en avant, le bras avant se plie et l'autre tire le buste en arrière)
-		var f_sa := ((grip[0] + grip[1]) * 0.5 - f_m).dot(f_ax) + FOIL_SH_FWD
-		var f_tp := asin(clampf((f_sa - f_a) / TORSO_LEN, -sin(deg_to_rad(FOIL_TORSO_AFT)), sin(deg_to_rad(FOIL_TORSO_FWD))))
-		var f_t := (Vector3.UP + f_wd * tan(f_tw) + f_ax * tan(f_tp)).normalized()
-		pelvis = pelvis.lerp(f_p, foil_k)
-		tup = tup.slerp(f_t, foil_k).normalized()
-		var f_rh := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
-		for _i in 2:
-			for i in 2:
-				var f_dl := pelvis + f_rh * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
-				var f_ln := f_dl.length()
-				if f_ln > legs * 0.99:
-					pelvis -= f_dl / f_ln * (f_ln - legs * 0.99)
-
 	# distance mini buste / tête - wishbone : le haut du corps ne traverse jamais le tube
 	boom_push = 0.0
 	if on_board and boom_w > 0.0:
@@ -2670,10 +2642,12 @@ func _drive() -> void:
 
 	# --- adversaires au planing : pendus au harnais, jambes et bras tendus --------------------------
 	var hang_t := _tk if (on_board and not _style.is_empty() and _man == "" and _tune_w == 0 and _air_t <= 0.0 and _foil_t <= 0.0 and _pel_add == Vector3.ZERO) else 0.0
+	# windfoil en vol, joueur compris (remi 1er janv. : « bras tendus, corps en arrière ») : même posture gainée
+	hang_t = maxf(hang_t, foil_t)
 	_ah_w = move_toward(_ah_w, hang_t, AH_RATE * _sm_dt) if _sm_dt > 0.0 else hang_t
-	var hang_k := smoothstep(0.0, 1.0, _ah_w) * (1.0 - _tack_w) * (1.0 - _carve) * (1.0 - air_k) * (1.0 - _jb_hang) * (1.0 - ws_k) * (1.0 - foil_k) if on_board else 0.0
+	var hang_k := smoothstep(0.0, 1.0, _ah_w) * (1.0 - _tack_w) * (1.0 - _carve) * (1.0 - air_k) * (1.0 - _jb_hang) * (1.0 - ws_k) if on_board else 0.0
 	if hang_k > 0.001:
-		var ho: Array = _ai_hang(s, ank, grip, legs, arm, lft, nose)
+		var ho: Array = _ai_hang(s, ank, grip, legs, arm, lft, nose, foil_k)
 		pelvis = pelvis.lerp(ho[0] + (sway_p * 0.35).limit_length(0.03), hang_k)
 		tup = tup.slerp((ho[1] + sway_t * 0.5).normalized(), hang_k).normalized()
 		var h_rh := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
