@@ -399,6 +399,7 @@ const BODY_G_PARAMS := [
 	["head_glance", "Regarde un planchiste frôlé (durée, 0 = jamais)", 0.0, 4.0, 0.1, "s"],
 	["head_glance_dist", "Distance du coup d'œil", 2.0, 20.0, 0.5, "m"],
 	["head_speed", "Vitesse de la tête (douceur)", 0.5, 3.5, 0.05, "/s"],
+	["head_life", "Regards, visage et corps vivants (0 = figé)", 0.0, 1.5, 0.05, "x"],
 	["__", "Mains sur le wishbone (prise)", 0, 0, 0, ""],
 	["hg_rate", "Collage des mains au tube (haut = collé sans retard)", 6.0, 120.0, 1.0, "/s"],
 	["hg_follow", "La main suit l'avant-bras (0 = fixe sur le tube)", 0.0, 1.0, 0.01, ""],
@@ -417,7 +418,7 @@ const BODY_G_PARAMS := [
 const BODY_G_DEFAULTS := {"nat_lay": 1.0, "nat_low": 1.0, "nat_look": 1.0, "nat_pose": 0.0, "line_pos": 0.0, "line_gap": 0.0, "harness_len": 0.5, "harness_k": 1.0, "free_body": 0.0,
 	"pose_v2": 1.0, "seat_len": 0.36, "body_line": 1.0, "seat_torso": -12.0, "seat_aft": 12, "limb_arms": 1.0, "limb_legs": 1.0, "seat_arms": 1.0, "v2_man": 1, "seat_reach": 1.0,
 	"ws_out": 0.75, "ws_depth": 0.45, "ws_lean": 62.0,
-	"head_turn": 1.0, "head_var": 7.0, "head_glance": 1.6, "head_glance_dist": 9.0, "head_speed": 2.4,
+	"head_turn": 1.0, "head_var": 7.0, "head_glance": 1.6, "head_glance_dist": 9.0, "head_speed": 2.4, "head_life": 1.0,
 	"hg_rate": 90.0, "hg_follow": 0.35, "hg_smooth": 4.0, "hg_supple": 0.7, "hg_tilt": 2.9,
 	"hg_roll_av": 0.0, "hg_yaw_av": 0.0, "hg_lift_av": 0.0, "hg_slide_av": 0.0,
 	"hg_roll_ar": 0.0, "hg_yaw_ar": 0.0, "hg_lift_ar": 0.0, "hg_slide_ar": 0.0}
