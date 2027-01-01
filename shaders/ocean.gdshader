@@ -670,6 +670,8 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	h += bstr * 0.007 * rwave * exp(-pow(abs(ad - off) / (0.28 + 0.22 * bage), 2.0)) * exp(-bage / 2.2) * smoothstep(0.35, 1.1, dh) * (0.6 + 0.4 * n3);
 	h *= (1.0 - fk) * env;   // le foil ne déforme pas l'eau
 	if (!full) return vec2(h, 0.0);
+	// hors de portée de la mousse (flocons compris) : on s'arrête avant les lectures de bruit
+	if (ad - off > 0.6 + 2.4 * max((0.04 + 0.05 * near + bage * 0.16) * 1.3 * (1.0 + 1.6 * kc), 0.55 + 0.75 * min(bage, 2.0) * (0.6 + 0.4 * kc))) return vec2(h, 0.0);
 	// Écume : on ne renvoie qu'une DENSITÉ douce (0..1) ; la dentelle est découpée dans fragment() avec la
 	// même texture que l'écume de la mer (pleine quand c'est dense, trouée puis effilochée en vieillissant).
 	// Tous les motifs sont accrochés à l'eau (p, along) : la traînée se dissout sur place, sans sauter.
