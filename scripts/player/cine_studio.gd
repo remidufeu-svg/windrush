@@ -771,7 +771,10 @@ func _export_start() -> void:
 	if bool(F["hq"]):
 		_direct_begin()
 		var vp := get_viewport()
-		vp.scaling_3d_scale = 1.0
+		# phares et îles au loin qui tremblent (remi, 1er janv.) : 3D calculée 1,5 fois plus grande puis réduite.
+		# Seulement jusqu'au 1080p : au-delà, trop lourd pour une prise avec le son
+		var vs := Vector2(get_window().content_scale_size) if not _win_saved.is_empty() else get_viewport_rect().size
+		vp.scaling_3d_scale = 1.5 if vs.x * vs.y < 2.2e6 else 1.0
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		main.perf.hold = true   # sinon la résolution dynamique reprend la main pendant la prise
 	main.paused = false

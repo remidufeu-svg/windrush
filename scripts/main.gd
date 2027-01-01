@@ -2734,6 +2734,8 @@ func aids_hidden() -> bool:
 func _process(delta: float) -> void:
 	if not built:
 		return
+	if trailer != null and trailer.active and trailer.sub_step():
+		return
 	_enforce_debug_blocks()
 	_sync_pause()
 	if camera.mode == 5 and hud.visible:
