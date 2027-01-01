@@ -53,6 +53,8 @@ static func build() -> Node3D:
 	var o := ReflectionProbe.new()
 	o.name = "Penombre"
 	o.interior = true
+	# La première sonde affichée réserve la place de toutes : 64 reflets de 256 pixels, 490 Mo d'un coup en pleine
+	# partie. Celle-ci ne filme rien : réglé à 2 reflets de 64 pixels dans project.godot (reflection_atlas).
 	o.update_mode = ReflectionProbe.UPDATE_ONCE
 	o.cull_mask = 0                       # rien à filmer : reflet noir
 	o.reflection_mask = 0xFFFFF

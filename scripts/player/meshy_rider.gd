@@ -72,10 +72,15 @@ const TACK_R := 0.40              # virement : distance du bassin à l'axe du m�
 const TACK_LEG := 0.93            # virement : extension des jambes pendant le tour
 const TACK_RATE := 6.0            # 1/s : vitesse maxi du fondu navigation <-> tour du mât
 const SUPPLE := 1.0              # souplesse globale (0 = rigide)
-const SUS_FY := 2.1
-const SUS_ZY := 0.28
-const SUS_FX := 1.3
-const SUS_ZX := 0.35
+# remi 1er janv. (« le personnage tremblote, l'amorti doit être plus ample et plus doux ») : ressorts du
+# bassin plus lents et bien amortis (avant 2,1 Hz amorti 0,28 et 1,3 Hz amorti 0,35 : ils oscillaient)
+const SUS_FY := 1.25
+const SUS_ZY := 0.55
+const SUS_FX := 0.9
+const SUS_ZX := 0.6
+const SUS_GY := 0.36            # course pour 1 m/s² (avant 0,55 ; ressort plus souple : 1,8 fois plus de course)
+const SUS_GX := 0.19            # (avant 0,30 : 1,3 fois plus de course)
+const SUS_ACC := 6.0            # 1/s : lissage de l'accélération ressentie (avant 12)
 const BOOM_MIN_CHEST := 0.2   # distance mini poitrine/épaules - tube du wishbone (m)
 const FEET_MIN_GAP := 0.3      # écart mini pied avant / pied arrière le long de la planche (m)
 const BOOM_MIN_HEAD := 0.18    # distance mini tête - tube
@@ -754,6 +759,12 @@ func update_pose(p: Dictionary) -> void:
 	_tune_w = 1 if bool(p.get("tune_wing", false)) else 0
 	var now := Time.get_ticks_usec()
 	_sm_dt = clampf(float(now - _sm_us) / 1e6, 0.0, 0.1) if _sm_us > 0 else 0.0
+	# 1er janv. : le pas du jeu quand il est donné (celui dont la planche vient d'avancer). L'horloge
+	# réelle s'en écarte de quelques ms à chaque image : vitesses et accélérations du bassin faussées,
+	# le corps tremblait alors que la planche bougeait régulièrement.
+	var gdt := float(p.get("dt", 0.0))
+	if gdt > 0.0 and _sm_us > 0:
+		_sm_dt = minf(gdt, 0.1)
 	_sm_us = now
 	_wet_tick(_sm_dt)
 	if _fall_kind == "":
@@ -956,7 +967,7 @@ func _suspension(dt: float) -> void:
 	var acc := (vel - _sus_v) / dt
 	_sus_gp = gp
 	_sus_v = vel
-	var kf := 1.0 - exp(-12.0 * dt)
+	var kf := 1.0 - exp(-SUS_ACC * dt)
 	_sus_ay += (clampf(acc.y, -45.0, 45.0) - _sus_ay) * kf
 	var rx := global_transform.basis.x.normalized()
 	_sus_ax += (clampf(acc.dot(rx), -35.0, 35.0) - _sus_ax) * kf
@@ -965,9 +976,9 @@ func _suspension(dt: float) -> void:
 	var sub := maxi(1, int(ceil(dt / 0.008)))
 	var h := dt / float(sub)
 	for _i in sub:
-		_sus_yv += (-wy * wy * _sus_y - 2.0 * SUS_ZY * wy * _sus_yv - _sus_ay * 0.55) * h
+		_sus_yv += (-wy * wy * _sus_y - 2.0 * SUS_ZY * wy * _sus_yv - _sus_ay * SUS_GY) * h
 		_sus_y += _sus_yv * h
-		_sus_xv += (-wx * wx * _sus_x - 2.0 * SUS_ZX * wx * _sus_xv - _sus_ax * 0.30) * h
+		_sus_xv += (-wx * wx * _sus_x - 2.0 * SUS_ZX * wx * _sus_xv - _sus_ax * SUS_GX) * h
 		_sus_x += _sus_xv * h
 	_sus_y = clampf(_sus_y, -0.14, 0.09)
 	_sus_x = clampf(_sus_x, -0.10, 0.10)
@@ -2041,7 +2052,7 @@ func _drive() -> void:
 		var lf := _life
 		pelvis += Vector3(
 			lf * (0.028 * sin(lt * 1.7) + 0.014 * sin(lt * 3.3 + 1.0)),
-			lf * (0.016 * sin(lt * 2.4 + 0.5) - 0.018 * maxf(sin(lt * 5.6), 0.0)),
+			lf * (0.02 * sin(lt * 1.9 + 0.5) - 0.022 * pow(sin(lt * 1.4), 2.0)),
 			lf * 0.016 * sin(lt * 1.3 + 2.0))
 	if on_board and _fall_kind == "" and SUPPLE > 0.0:
 		_suspension(_sm_dt)

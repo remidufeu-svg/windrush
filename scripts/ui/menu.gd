@@ -1232,6 +1232,7 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_check(c, "Fenêtre de contrôle pendant la prise (FPS hors vidéo)", "rec_monitor")
 	_check(c, "Lignes de vitesse", "speed_lines")
 	_check(c, "Tremblement de caméra", "camera_shake")
+	_check(c, "Première personne confortable (horizon stable, anti-nausée)", "pov_comfort")
 	_sec(c, "Effets autour du planchiste")
 	_check(c, "Pluie, embruns et gouttes", "weather_fx")
 	_check(c, "Gouttelettes", "droplets")
