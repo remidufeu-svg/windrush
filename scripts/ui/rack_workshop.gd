@@ -618,6 +618,16 @@ func _place_tag(t: Dictionary) -> void:
 func _process(dt: float) -> void:
 	if not is_visible_in_tree() or _cam == null:
 		return
+	# fiche ouverte par-dessus : l'atelier, invisible, ne se dessine plus et rend sa mémoire vidéo (en 4K, les deux
+	# vues ensemble prenaient plus de 1 Go et la télé tombait à 8 images/s)
+	var hid: bool = _pop.visible and _pop.call("covers")
+	if hid == _cont.stretch:
+		_cont.stretch = not hid
+		_cont.visible = not hid
+		if hid:
+			_vp.size = Vector2i(2, 2)
+	if hid:
+		return
 	if not _todo.is_empty():
 		_build_next()
 		_t = 0.0
