@@ -42,7 +42,7 @@
     "strap": "61dbd6"
    },
    "rider": {
-    "build": "normal",
+    "build": "costaud",
     "build_k": 1.0,
     "f_jaw": 0.0,
     "f_nose": 0.0,
@@ -206,7 +206,7 @@
     "strap": "ff6b2e"
    },
    "rider": {
-    "build": "normal",
+    "build": "solide",
     "build_k": 1.0,
     "f_jaw": 0.0,
     "f_nose": 0.0,
@@ -266,7 +266,7 @@
     "film_tint": 0,
     "ink": 1,
     "finish": 1,
-    "num_on": true,
+    "num_on": false,
     "country": "FRA",
     "number": 181
    },
@@ -370,7 +370,7 @@
     "wave_strap": "#141619"
    },
    "rider": {
-    "build": "normal",
+    "build": "costaud",
     "build_k": 1.0,
     "f_jaw": 0.0,
     "f_nose": 0.0,
@@ -511,7 +511,7 @@
     "film_tint": 0,
     "ink": 1,
     "finish": 1,
-    "num_on": true,
+    "num_on": false,
     "country": "FRA",
     "number": 18
    },
@@ -532,7 +532,7 @@
     "label": "carbon"
    },
    "rider": {
-    "build": "normal",
+    "build": "sec",
     "build_k": 1.0,
     "f_jaw": 0.0,
     "f_nose": 0.0,
@@ -660,7 +660,7 @@
     "label": "carbon"
    },
    "rider": {
-    "build": "normal",
+    "build": "sec",
     "build_k": 1.0,
     "f_jaw": 0.0,
     "f_nose": 0.0,

@@ -296,6 +296,9 @@ func _shoot(i: int) -> void:
 				if k >= kj - 1:
 					await RenderingServer.frame_post_draw
 				k += 1
+			print("  rider vu en %s, camera %s, rider %s" % [main.camera.unproject_position(main.player.global_position) / vp.get_visible_rect().size, main.camera.global_position, main.player.global_position])
+			if DisplayServer.get_name() == "headless":
+				continue
 			var im := vp.get_texture().get_image()
 			im.convert(Image.FORMAT_RGB8)
 			im.save_jpg(_film + "/p%02d_%d.jpg" % [i, j], 0.93)
