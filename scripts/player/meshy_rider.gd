@@ -1636,6 +1636,77 @@ func set_style(d: Dictionary) -> void:
 	_style = d
 
 
+## Adversaire au planing (1er janv. 2027, remi : « jambes trop pliées, harnais bien trop long, personne navigue
+## comme ça » et « au planing les bras sont tendus »). Jambes et buste presque en ligne, pieds en bas, épaules à
+## longueur de bras du wishbone : une seule inconnue, l'inclinaison au vent, cherchée par dichotomie. L'allure
+## (set_style) ne joue que sur l'angle entre jambes et buste, un peu sur les genoux. Rend [bassin, axe du buste].
+const AH_RATE := 2.0                     # 1/s : entrée et sortie de la posture
+const AH_LEG := 0.985                    # jambe la plus tendue (part de sa longueur)
+const AH_ARM := 0.97                     # bras (part de leur longueur)
+const AH_FLEX := 3.0                    # degrés entre les jambes et le buste, buste plus droit
+const AH_MAX := 62.0                     # inclinaison maxi des jambes, degrés
+const AH_BACK := 0.12                     # m : bassin en arrière du milieu des pieds, au plus (jambe arrière pliée au-delà)
+const AH_FORE := 0.04                     # m : bassin en avant, au plus (jambe avant pliée au-delà)
+const AH_EAU := 32.0                     # degrés : buste couché en plus, main dans l'eau
+const AH_FIX := 5.0                      # 1/s : vitesse de la correction des bras
+var _ah_w := 0.0
+var _ah_lat := 0.0
+var _ah_out := 0.0
+func _ai_hang(s: float, ank: Array[Vector3], grip: Array[Vector3], legs: float, arm: float, lft: Vector3, nose: Vector3) -> Array:
+	var ax := _hflat(ank[0] - ank[1], nose)
+	var wd := Vector3(s, 0.0, 0.0) - ax * (ax.x * s)
+	wd = wd.normalized() if wd.length_squared() > 1e-6 else Vector3(s, 0.0, 0.0)
+	var eau := _ge_body if _ge == "eau" else 0.0
+	var e := clampf(AH_LEG + 0.2 * float(_style.get("leg_ext", 0.0)) - 0.05 * eau, 0.92, 0.99)
+	var flex := clampf(deg_to_rad(AH_FLEX) - 0.6 * _style_lean, deg_to_rad(-8.0), deg_to_rad(17.0)) - deg_to_rad(AH_EAU) * eau
+	var fm := (ank[0] + ank[1]) * 0.5
+	var wm := (grip[0] + grip[1]) * 0.5
+	var hh := maxf((grip[0] - grip[1]).length() * 0.5 - M_SHOULDER_HALF, 0.0)
+	var r := sqrt(maxf(pow(arm * AH_ARM, 2.0) - hh * hh, 0.04))
+	# bras réels de l'image précédente : l'un plié, l'autre tendu = les épaules glissent le long du wishbone ;
+	# le plus long des deux reste juste sous la butée (les épaules exactes dépendent de toute la torsion du buste)
+	if _sm_dt > 0.0 and _ah_w > 0.3 and _ge_hand <= 0.0 and _g.size() > 0:
+		var f := "Right" if s > 0.0 else "Left"
+		var bk := "Left" if s > 0.0 else "Right"
+		var lf := _g[_idx[f + "Arm"]].origin.distance_to(_g[_idx[f + "Hand"]].origin)
+		var lb := _g[_idx[bk + "Arm"]].origin.distance_to(_g[_idx[bk + "Hand"]].origin)
+		var q := 1.0 - exp(-AH_FIX * minf(_sm_dt, 0.1))
+		_ah_lat = clampf(_ah_lat + (lf - lb) * 0.7 * q, -0.3, 0.3)
+		_ah_out = clampf(_ah_out + (arm * AH_ARM - maxf(lf, lb)) * q * 2.0, -0.1, 0.25)
+	r += _ah_out
+	# main dans l'eau : il pend à la seule main avant, bras tendu, et le buste se couche vers l'eau
+	wm = wm.lerp(grip[0], 0.6 * eau)
+	r += 0.14 * eau
+	# le long de la planche : bassin entre les pieds, épaules en face des mains
+	var aw := (wm - fm).dot(ax) + _ah_lat
+	# (et un peu en face des attaches du bout de harnais, sinon il part de travers et s'allonge)
+	var ap := clampf(aw * 0.55 + 0.45 * clampf(((_ha + _hb) * 0.5 - wm).dot(ax), -0.2, 0.2), -AH_BACK, AH_FORE) - 0.25 * float(_style.get("hip_back", 0.0))
+	ap = clampf(ap, -AH_BACK, AH_FORE)
+	var tl := asin(clampf((aw - ap) / TORSO_LEN, -0.42, 0.42))
+	var pel := fm
+	var top := Vector3.UP
+	var lo := deg_to_rad(4.0)
+	var hi := deg_to_rad(AH_MAX + 16.0 * eau)
+	for it in 12:
+		var th := (lo + hi) * 0.5
+		var dir := Vector3.UP * cos(th) + wd * sin(th)
+		var tt := th - flex
+		top = ((Vector3.UP * cos(tt) + wd * sin(tt)) * cos(tl) + ax * sin(tl)).normalized()
+		var rh := _basis_lu(Vector3.UP.slerp(top, 0.5).normalized(), lft)
+		# distance pieds - bassin : la jambe la plus longue arrive à e
+		var d := INF
+		for i in 2:
+			var b := fm + ax * ap + rh * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+			var q := b.dot(dir)
+			d = minf(d, -q + sqrt(maxf(q * q - b.length_squared() + e * e * legs * legs, 0.01)))
+		pel = fm + ax * ap + dir * d
+		if (pel + top * TORSO_LEN).distance_to(wm) < r:
+			lo = th
+		else:
+			hi = th
+	return [pel, top]
+
+
 ## Posture debout, voile tenue sans harnais : poids sur les deux pieds, genoux souples, bassin sous les
 ## épaules. Le corps recule au vent (bassin et buste ensemble) juste ce qu'il faut pour que les bras
 ## restent presque tendus : quand la voile tire et vient au vent, il se penche tout seul. Les règles
@@ -2506,6 +2577,22 @@ func _drive() -> void:
 		if hooked_k > 0.0:
 			var rh3 := _basis_lu(Vector3.UP.slerp(tup, 0.5), lft)
 			line_error = absf((pelvis + rh3 * hook_rel).distance_to(line_mid) - float(_bp["harness_len"]))
+
+	# --- adversaires au planing : pendus au harnais, jambes et bras tendus --------------------------
+	var hang_t := _tk if (on_board and not _style.is_empty() and _man == "" and _tune_w == 0 and _air_t <= 0.0 and _foil_t <= 0.0 and _pel_add == Vector3.ZERO) else 0.0
+	_ah_w = move_toward(_ah_w, hang_t, AH_RATE * _sm_dt) if _sm_dt > 0.0 else hang_t
+	var hang_k := smoothstep(0.0, 1.0, _ah_w) * (1.0 - _tack_w) * (1.0 - _carve) * (1.0 - air_k) * (1.0 - _jb_hang) * (1.0 - ws_k) * (1.0 - foil_k) if on_board else 0.0
+	if hang_k > 0.001:
+		var ho: Array = _ai_hang(s, ank, grip, legs, arm, lft, nose)
+		pelvis = pelvis.lerp(ho[0] + (sway_p * 0.35).limit_length(0.03), hang_k)
+		tup = tup.slerp((ho[1] + sway_t * 0.5).normalized(), hang_k).normalized()
+		var h_rh := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
+		for _i in 2:
+			for i in 2:
+				var h_dl := pelvis + h_rh * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var h_ln := h_dl.length()
+				if h_ln > legs * 0.99:
+					pelvis -= h_dl / h_ln * (h_ln - legs * 0.99)
 
 	# --- virement : tour du mât ------------------------------------------------------------------
 	# Remplace l'assise de navigation : le bassin suit un arc autour du mât, par l'avant, debout,

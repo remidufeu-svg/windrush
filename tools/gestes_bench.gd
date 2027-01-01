@@ -25,6 +25,7 @@ func _ready() -> void:
 
 func _tack(side: float) -> void:
 	var r := w.rider as MeshyRider
+	r.set_style({"leg_ext": 0.0})    # un style, même neutre, donne la posture des adversaires
 	if r.watch_sd == "":
 		r.set_watch("Left" if side > 0.0 else "Right")
 	else:
