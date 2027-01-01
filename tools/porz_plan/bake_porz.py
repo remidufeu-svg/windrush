@@ -1,4 +1,4 @@
-"""Bake de la map Porz Gwenn (WINDRUSH) depuis le plan v5 validé.
+"""Bake de la map Porz Gwenn (WINDCHASERS) depuis le plan v5 validé.
 
 Lit plan5.py (le plan 2D, unités de conception D, mètres jeu = 1,3 x D) et écrit, en mètres
 du jeu, les données brutes que tools/porz_bake.gd (Godot) transforme en scène + ressources :
