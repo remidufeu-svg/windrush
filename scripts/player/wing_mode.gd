@@ -1234,7 +1234,8 @@ func _visuals(dt: float) -> void:
 		bt = Basis(bt.get_rotation_quaternion().slerp(bo.get_rotation_quaternion(), ov))
 	if fig == "wing360":
 		# la wing tourne à plat au-dessus de la tête, comme une pale d'hélicoptère
-		var hz := Vector3(0.0, -0.08, 1.0).normalized()
+		# (remi : à plat et bras tendus, on aurait dit qu'il s'envolait : aile inclinée, tenue bras pliés)
+		var hz := Vector3(0.0, -0.45, 1.0).normalized()
 		var hy := (Vector3.UP - hz * Vector3.UP.dot(hz)).normalized()
 		var bh0 := Basis(hy.cross(hz), hy, hz).orthonormalized()
 		var hph := -s * TAU * smoothstep(0.12, 0.9, fig_t)
@@ -1260,10 +1261,11 @@ func _visuals(dt: float) -> void:
 		# duck : la wing passe au-dessus du rider accroupi, mains hautes
 		fh = fh.lerp(Vector3(0.0, 1.62, 0.1), fk)
 	elif fig == "wing360":
-		fh = fh.lerp(Vector3(0.0, 1.95, 0.32), fk)
+		fh = fh.lerp(Vector3(0.0, 1.7, 0.3), fk)
 	elif fig == "back360" or fig == "flaka":
-		# wing à contre tenue plus haut : le bas de l'aile reste hors de l'eau
-		fh.y += 0.32 * fk
+		# wing à contre : tenue au vent du rider, poignées vers lui, assez haut pour rester hors de l'eau
+		# (remi : le rider traversait la toile)
+		fh = fh.lerp(Vector3(s * 0.55, 1.74, 0.12), fk)
 	var wpos := fh - _wb * (wr.call("handle_point", 0) as Vector3)
 	var bh_w: Vector3 = wpos + _wb * (wr.call("handle_point", 1) as Vector3)
 	var bh_rest := Vector3(s * 0.28, 0.98, 0.72)
@@ -1390,7 +1392,7 @@ func _visuals(dt: float) -> void:
 			"crouch": crouch,
 			"back_lean": 0.18 * pw,
 			# corps sorti au vent avec la vitesse et la puissance (remi 14 déc.), réglable en F4
-			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k) * (1.0 - 0.6 * ov), -float(tw.get("b_low", 0.0)) - tuck_y, float(tw["b_back"])) * (1.0 - 0.7 * flag) - _pl_off,
+			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k) * (1.0 - 0.6 * ov) * (1.0 - (1.25 * fk if (fig == "flaka" or fig == "back360") else 0.0)), -float(tw.get("b_low", 0.0)) - tuck_y, float(tw["b_back"])) * (1.0 - 0.7 * flag) - _pl_off,
 			"torso_add": deg_to_rad(float(tw["b_lean"]) + float(tw["b_lean_speed"]) * body_k) * (1.0 - 0.7 * flag),
 			"absorb": 0.0,
 			# le buste se tord dans le sens de la rotation à plat et contre le roulis / tangage du saut
