@@ -26,7 +26,8 @@ func _init() -> void:
 		var col := PackedColorArray()
 		for p in pv:
 			u2.append(Vector2(0.5 + p.x, 1.0 - p.y * 0.5))
-			col.append(Color(clampf(0.5 + 2.0 * p.z, 0.0, 1.0), 1.0, 0.0))
+			var z8 := clampf(0.5 + 2.0 * p.z, 0.0, 1.0) * 255.0   # profondeur sur deux octets (voir rider_hands._cut_body)
+			col.append(Color(floorf(z8) / 255.0, 1.0, z8 - floorf(z8)))
 		ar[Mesh.ARRAY_TEX_UV2] = u2
 		ar[Mesh.ARRAY_COLOR] = col
 		var im := ImporterMesh.new()
