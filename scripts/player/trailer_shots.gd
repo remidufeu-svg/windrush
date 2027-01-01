@@ -179,6 +179,13 @@ const CAMERAS := [
 		["deb", 0.0, {"az": 48.0, "d": 95.0, "y": 5.0, "m": 0.1, "fov": 9.5, "lh": 1.5, "ox": -0.1}], ["fin", 0.0, {"az": 40.0, "d": 80.0, "fov": 10.0}]]},
 	{"id": "surf_derriere", "nom": "Surf : poursuite dans la pente", "cadre": 165.0, "cles": [
 		["deb", 0.0, {"az": 150.0, "d": 9.0, "y": 2.2, "m": 0.5, "fov": 62.0, "lh": 1.3}], ["fin", 0.0, {"az": 135.0, "d": 8.0}]]},
+	# page Trailer
+	{"id": "nuque", "nom": "Derrière lui, tout près", "cadre": 170.0, "cles": [
+		["deb", 0.0, {"az": 164.0, "d": 3.6, "y": 1.95, "m": 0.9, "fov": 40.0, "lh": 1.75, "ox": -0.18}], ["fin", 0.0, {"az": 172.0, "d": 3.0}]]},
+	{"id": "epaule", "nom": "Trois quarts dos", "cadre": 140.0, "cles": [
+		["deb", 0.0, {"az": 148.0, "d": 6.5, "y": 1.7, "m": 0.9, "fov": 34.0, "lh": 1.45, "ox": -0.3}], ["fin", 0.0, {"az": 128.0, "d": 5.5}]]},
+	{"id": "titre_large", "nom": "Il s'éloigne vers le titre", "cadre": 176.0, "cles": [
+		["deb", 0.0, {"xy": true, "k": 0.0, "b": "ap", "f": -40.0, "w": -5.0, "y": 2.4, "m": 0.0, "vise": 0.0, "fov": 30.0, "lh": 2.0, "oy": -0.5}], ["fin", 0.0, {"f": -37.0}]]},
 	{"id": "jeu_poursuite", "nom": "Vue du jeu", "cadre": 180.0, "jeu": 1, "cles": []},
 	{"id": "jeu_pov", "nom": "Vue du rider (POV)", "cadre": 180.0, "jeu": 3, "cles": []},
 ]

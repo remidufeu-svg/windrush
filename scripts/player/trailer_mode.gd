@@ -64,6 +64,8 @@ class Track:
 
 const Smooth := preload("res://scripts/player/film_smooth.gd")
 const Style := preload("res://scripts/player/trailer_style.gd")
+const Film := preload("res://scripts/player/trailer_film.gd")
+const Title := preload("res://scripts/player/trailer_title.gd")
 const WingMode := preload("res://scripts/player/wing_mode.gd")
 const Surf := preload("res://scripts/player/trailer_surf.gd")
 
@@ -71,6 +73,16 @@ var main: Node
 var camera: CameraRig
 var active := false
 
+## Réglages fins d'un plan et leur valeur neutre (tout plan qui ne les donne pas les remet à zéro).
+##   k* : distance, hauteur, zoom, sauts, ralenti, vitesse (facteurs) ; kaz, kup, kox, koy, krl, klh : angle, hauteur (m), place
+##   dans l'image, roulis et point visé ajoutés aux clés de la caméra ; sec : secousse ; vt : s, avance de la houle.
+##   coupe {r, s, d, bout} : partie jouée, de ev[r] + s (s de vidéo) pendant d ; bout : r, s donnent la fin.
+##   pos {x, z, cap} place imposée, ou {f, w, cap} écart à la place trouvée ; eux {numéro : {f, w, dt, off}} ; plus [autres riders].
+##   mer {kts, swell, chop, surf}, ciel {h, el, sol, cover, dark, rain, nuit} : par-dessus le lieu et la lumière.
+##   img {lum, con, sat, tmp, vig} : étalonnage ; titre : trailer_title.gd ; masque, eclair : trailer_special.gd.
+const NEUTRE := {"kd": 1.0, "ky": 1.0, "kf": 1.0, "kh": 1.0, "ks": 1.0, "kv": 1.0, "kaz": 0.0, "kup": 0.0, "kox": 0.0, "koy": 0.0,
+		"krl": 0.0, "klh": 0.0, "sec": 1.0, "vt": 0.0, "flou": 1.0, "cote": false, "raccord": false, "recul": 0.0, "hud": false,
+		"coupe": {}, "pos": {}, "eux": {}, "plus": [], "mer": {}, "ciel": {}, "img": {}, "titre": {}, "masque": "", "eclair": null}
 var C := {"act": "grand_saut", "cam": "tour360", "ryt": "rampe", "lieu": "phare_rouge", "lum": "soleil", "sport": "windsurf",
 		"kd": 1.0, "ky": 1.0, "kf": 1.0, "kh": 1.0, "ks": 1.0, "cote": false, "raccord": false, "recul": 0.0, "tremble": true, "fond": true,
 		"looks": {}, "autres": 0}      # looks : sport -> style porté (trailer_style.gd), absent = matériel du joueur
@@ -78,6 +90,15 @@ var X := {"res": "2160", "fps": 60, "fmt": "16:9", "fin": true, "qmax": true, "s
 var liste: Array = []          # plans choisis par le joueur, dans l'ordre
 
 var _sm := Smooth.new()
+var montage: Control           # page Trailer : la timeline du film (trailer_film.gd)
+var ouvre_film := true         # F8 ouvre la page Trailer (faux dans les bancs qui jouent des plans seuls)
+var _titre := Title.new()
+var _s0 := 0.0                 # début de la partie jouée, en s de vidéo du plan entier
+var _dur := 0.0
+var _tgo := 0.0                # temps de jeu où la simulation commence, avant l'image
+var _pause := false
+var _place := [Vector2.ZERO, Vector2.RIGHT]      # place et cap du héros au temps 0
+var _cadre_on := false         # la caméra filme dans un cadre de la fenêtre (trailer_film.gd)
 
 # --- plan en cours
 var phase := ""                # "", "pre", "vue", "film", "fin", "son"
@@ -133,6 +154,7 @@ var _s := 1.0
 var tab := "plans"
 var _root: Panel
 var _body: VBoxContainer
+var _tabs: GridContainer
 var _info: Label
 var _black: ColorRect
 var _panel_on := true
@@ -169,16 +191,28 @@ func open() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_sail_depth(true)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	montage = Film.new()
+	montage.tr_ = self
+	montage.main = main
+	montage.charge()
 	_build()
-	play()
+	if ouvre_film:
+		montage.ouvre()
+	else:
+		play()
 
 func close() -> void:
 	if not active:
 		return
 	if phase in ["film", "fin", "son"]:
 		stop_film()
+	montage.ferme()
 	_save()
+	_pause = false
 	_end_shot()
+	_titre.fin()
+	_cadre_off()
+	_grade({})
 	_apercu(false)
 	surf.off()
 	_filets(true)
@@ -193,6 +227,7 @@ func close() -> void:
 		c.queue_free()
 	_root = null
 	_body = null
+	montage = null
 	if _boat != null:
 		_boat.queue_free()
 		_boat = null
@@ -243,7 +278,7 @@ func _sail_depth(on: bool) -> void:
 func _save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({"plan": C, "export": X, "liste": liste, "styles": styles}, "\t"))
+		f.store_string(JSON.stringify({"plan": montage.libre() if montage != null else C, "export": X, "liste": liste, "styles": styles}, "\t"))
 
 func _load() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
@@ -280,6 +315,8 @@ func play(suite := false) -> void:
 		C.act = "grand_saut"          # cette figure n'existe pas dans ce sport
 		C.erase("nom")
 		_fill.call_deferred()
+	if montage != null and montage.on:
+		montage.note(C)
 	_prepare(C)
 	_start("pre")
 
@@ -298,16 +335,15 @@ func _suite_next() -> void:
 
 ## Charge un plan tout fait, réglages de la caméra remis à leur valeur.
 func _plan(p: Dictionary) -> void:
-	for k in ["kd", "ky", "kf", "kh", "ks"]:
-		C[k] = 1.0
-	C.cote = false
-	C.raccord = false
-	C.recul = 0.0
+	var coupe: Dictionary = C.get("coupe", {})
+	C.merge(NEUTRE.duplicate(true), true)
 	C.sport = "windsurf"
-	C.merge(p, true)
+	C.merge(p.duplicate(true), true)
+	if montage != null and montage.on and not p.has("coupe"):
+		C.coupe = {"r": "ap", "s": -0.5 * float(coupe.get("d", 2.0)), "d": float(coupe.get("d", 2.0))}      # la scène garde sa durée
 
 func _start(ph: String) -> void:
-	_warm()
+	_warm(montage.reste() if montage != null else PRE_SEEN)
 	phase = ph
 	_scr = 0.0
 	_last_us = 0
@@ -336,33 +372,125 @@ func _prepare(c: Dictionary) -> void:
 	_end_shot()
 	_sport(c)
 	_habille(c)
-	var act: Dictionary = Shots.by(Shots.ACTIONS, c.act)
+	var act := _act_regle(Shots.by(Shots.ACTIONS, c.act), c)
 	_cam = Shots.by(Shots.CAMERAS, c.cam)
 	var ryt: Dictionary = Shots.by(Shots.RYTHMES, c.ryt)
 	var lieu: Dictionary = Shots.by(Shots.LIEUX, c.lieu)
-	var lum: Dictionary = Shots.by(Shots.LUMIERES, c.lum)
+	var lum := _lum_regle(Shots.by(Shots.LUMIERES, c.lum), c)
 	_events(act, c)
+	_time_table(ryt, c)
+	_coupe(act, ryt, c)
 	if act.has("surf"):
 		_base = 60.0
 		surf.on(act, lieu, c, float(_cam.cadre) * (-1.0 if bool(c.get("cote", false)) else 1.0), _base)
 	else:
 		surf.off()
 	# raccord : la même mer et le même vent pour toutes les lumières, donc exactement le même rider et la même caméra
-	_sea(lieu, Shots.by(Shots.LUMIERES, Shots.RACCORD) if bool(c.get("raccord", false)) else lum, lum)
+	_sea(lieu, Shots.by(Shots.LUMIERES, Shots.RACCORD) if bool(c.get("raccord", false)) else lum, lum, c.get("mer", {}))
 	var p := Vector2.ZERO
 	var d := surf.cap() if surf.w != null else Vector2.ZERO
 	if surf.w == null:
 		var site := _site(act, lieu, c)
 		p = site[0]
 		d = site[1]
-		_base = _wave_time(p, d, act)
+		var ps: Dictionary = c.get("pos", {})
+		if ps.has("x"):
+			p = Vector2(float(ps.x), float(ps.z))
+			d = Vector2.from_angle(deg_to_rad(float(ps.get("cap", 0.0))))
+		elif not ps.is_empty():
+			p += d * float(ps.get("f", 0.0)) + _windward(d) * float(ps.get("w", 0.0))
+			d = d.rotated(deg_to_rad(float(ps.get("cap", 0.0))))
+		_place = [p, d]
+		_base = _wave_time(p, d, act) + float(c.get("vt", 0.0))
 	_cast(act, p, d, c)
 	_light(lum, d, c)
 	_ref_table()
-	_time_table(ryt, c)
 	_cam_keys(c)
 	_place_boat(act)
+	_titre.prepare(self, c.get("titre", {}))
+	main.hud.visible = bool(c.get("hud", false))
+	_grade(c.get("img", {}))
+	montage.scene_prete(c)
 	_loading = false
+
+## Action du plan avec ses réglages : vitesse, place des autres riders, riders ajoutés ou enlevés.
+func _act_regle(a: Dictionary, c: Dictionary) -> Dictionary:
+	var kv := float(c.get("kv", 1.0))
+	var eux: Dictionary = c.get("eux", {})
+	var plus: Array = c.get("plus", [])
+	if is_equal_approx(kv, 1.0) and eux.is_empty() and plus.is_empty():
+		return a
+	var act := a.duplicate(true)
+	act.v = float(act.v) * kv
+	var l: Array = act.get("autres", []) + plus.duplicate(true)
+	var out := []
+	for i in l.size():
+		var o: Dictionary = l[i]
+		var e: Dictionary = eux.get(str(i), {})
+		if bool(e.get("off", false)):
+			continue
+		for k in ["f", "w", "dt"]:
+			o[k] = float(o.get(k, 0.0)) + float(e.get(k, 0.0))
+		if o.has("v"):
+			o.v = float(o.v) * kv
+		o["i"] = i
+		out.append(o)
+	if not out.is_empty() or act.has("autres"):
+		act["autres"] = out
+	return act
+
+func _lum_regle(l: Dictionary, c: Dictionary) -> Dictionary:
+	var o: Dictionary = c.get("ciel", {})
+	if o.is_empty():
+		return l
+	var lum := l.duplicate(true)
+	lum.merge(o, true)
+	for k in lum.get("cles", []):
+		k[1].merge(o, true)
+	return lum
+
+## Partie du plan qui est jouée. Un plan trop court pour la scène est rallongé avant et après l'action.
+func _coupe(act: Dictionary, ryt: Dictionary, c: Dictionary) -> void:
+	var full := (_T.size() - 1) / S_HZ
+	_s0 = 0.0
+	_dur = full
+	_tgo = float(ev.deb) - PRE
+	var k: Dictionary = c.get("coupe", {})
+	if not k.has("d"):
+		return
+	_dur = maxf(float(k.d), 1.0 / 60.0)
+	_s0 = _coupe_s0(k)
+	if (_s0 < 0.0 or _s0 + _dur > full) and not act.has("surf"):
+		ev.deb = float(ev.deb) - maxf(-_s0, 0.0) * 1.7
+		ev.fin = float(ev.fin) + maxf(_s0 + _dur - full, 0.0) * 1.7
+		_time_table(ryt, c)
+		_s0 = _coupe_s0(k)
+		full = (_T.size() - 1) / S_HZ
+	_s0 = clampf(_s0, 0.0, maxf(full - _dur, 0.0))
+	_dur = minf(_dur, full)
+	_tgo = float(ev.deb) - PRE
+	# une glisse sans figure n'a pas besoin d'être simulée depuis son début
+	if float(act.get("h", 0.0)) <= 0.0 and _man.is_empty() and not act.has("jibe") and not act.has("surf") and not act.has("special"):
+		if (act.get("autres", []) as Array).all(func(o): return float(o.get("h", 0.0)) <= 0.0):
+			_tgo = maxf(_tgo, _time_at(0.0) - PRE)
+
+func _coupe_s0(k: Dictionary) -> float:
+	var s := float(_T.bsearch(float(ev.get(str(k.get("r", "ap")), ev.ap)))) / S_HZ + float(k.get("s", 0.0))
+	return s - _dur if bool(k.get("bout", false)) else s
+
+## Étalonnage du plan, par-dessus le style d'image choisi dans les réglages du jeu.
+func _grade(g: Dictionary) -> void:
+	var lk: Dictionary = Looks.cur()
+	var f: Dictionary = montage.film.get("image", {}) if montage != null and montage.on else {}
+	var v := func(k: String) -> float: return float(g.get(k, 1.0)) * float(f.get(k, 1.0))
+	var tmp := float(g.get("tmp", 0.0)) + float(f.get("tmp", 0.0))      # + chaud, - froid
+	var w := Vector3(1.0 + 0.12 * tmp, 1.0, 1.0 - 0.12 * tmp)
+	main.post_mat.set_shader_parameter("brightness", float(lk.brightness) * v.call("lum"))
+	main.post_mat.set_shader_parameter("contrast", float(lk.contrast) * v.call("con"))
+	main.post_mat.set_shader_parameter("saturation", float(lk.saturation) * v.call("sat"))
+	main.post_mat.set_shader_parameter("shadow_tint", (lk.shadow_tint as Vector3) * w)
+	main.post_mat.set_shader_parameter("high_tint", (lk.high_tint as Vector3) * w)
+	main.post_mat.set_shader_parameter("vig_k", float(lk.vig) * v.call("vig"))
 
 ## Style du plan sur le rider, seulement s'il a changé (refaire la voile et la planche prend une fraction de seconde).
 func _habille(c: Dictionary) -> void:
@@ -390,8 +518,11 @@ func _end_shot() -> void:
 	actors.clear()
 	_by.clear()
 
-func _sea(lieu: Dictionary, lum: Dictionary, ciel: Dictionary) -> void:
+func _sea(lieu: Dictionary, lum: Dictionary, ciel: Dictionary, regle := {}) -> void:
 	var mer: Dictionary = lieu.get("mer", {})
+	if not regle.is_empty():
+		mer = mer.duplicate()
+		mer.merge(regle, true)
 	var sf := surf.w != null
 	if sf:
 		# clapot et houle réduits : on ne doit voir que la vague
@@ -402,7 +533,8 @@ func _sea(lieu: Dictionary, lum: Dictionary, ciel: Dictionary) -> void:
 	main.waves.surf = float(mer.get("surf", 1.0))
 	_filets(not sf)
 	main.weather.storm = 0.0
-	main.weather._custom = {"kts": float(lum.kts), "gust": 6.0, "swell": 0.25 + 0.1 * float(lum.swell) if sf else maxf(float(mer.get("swell", 0.0)), float(lum.swell))}
+	main.weather._custom = {"kts": float(mer.get("kts", lum.kts)), "gust": 6.0,
+			"swell": 0.25 + 0.1 * float(lum.swell) if sf else (float(regle.swell) if regle.has("swell") else maxf(float(mer.get("swell", 0.0)), float(lum.swell)))}
 	var tg: Dictionary = main.weather._target()
 	for k in main.weather.cur:
 		main.weather.cur[k] = tg[k]
@@ -547,7 +679,7 @@ func _wave_time(p: Vector2, d: Vector2, act: Dictionary) -> float:
 ## Tracé qui passe par p avec le cap d au temps tr.
 func _track(p: Vector2, d: Vector2, tr: float, v: float, o: Dictionary) -> Track:
 	var tk := Track.new()
-	tk.t0 = float(ev.deb) - PRE - 0.2
+	tk.t0 = minf(float(ev.deb) - PRE, _tgo) - 0.2
 	var n := int((float(ev.fin) + 1.5 - tk.t0) * Track.HZ) + 2
 	tk.p.resize(n)
 	tk.a.resize(n)
@@ -666,7 +798,7 @@ func _actor(n: int, tr: Track, h: float, tk: float, fig: String, jibe: bool) -> 
 		w.inp = pad
 	else:
 		w.ai = pad
-	var t0 := float(ev.deb) - PRE
+	var t0 := _tgo
 	var q := tr.pos(t0)
 	main.time_s = _base + t0
 	w.respawn({"pos": Vector3(q.x, 0.0, q.y), "yaw": _yaw(tr.dir(t0))})
@@ -869,14 +1001,15 @@ func _time_table(ryt: Dictionary, c: Dictionary) -> void:
 		_T.append(tt)
 
 func duration() -> float:
-	return (_T.size() - 1) / S_HZ
+	return _dur
 
+## s : secondes de vidéo depuis le début de la partie jouée.
 func _time_at(s: float) -> float:
-	var k := clampf(s * S_HZ, 0.0, _T.size() - 1.001)
+	var k := clampf((s + _s0) * S_HZ, 0.0, _T.size() - 1.001)
 	return lerpf(_T[int(k)], _T[int(k) + 1], k - floorf(k))
 
 func _screen_at(tt: float) -> float:
-	return float(clampi(_T.bsearch(tt), 0, _T.size() - 1)) / S_HZ
+	return float(clampi(_T.bsearch(tt), 0, _T.size() - 1)) / S_HZ - _s0
 
 const CHAN := {"az": -60.0, "d": 9.0, "f": 0.0, "w": 0.0, "y": 1.0, "m": 0.5, "k": 1.0, "fov": 45.0, "roll": 0.0, "ox": 0.0, "oy": 0.0,
 		"lh": 1.7, "vise": 1.0}
@@ -908,12 +1041,18 @@ func _cam_keys(c: Dictionary) -> void:
 			var v := float(r[ch])
 			match ch:
 				"d", "f", "w": v *= float(c.get("kd", 1.0))
-				"y": v *= float(c.get("ky", 1.0))
+				"y": v = v * float(c.get("ky", 1.0)) + float(c.get("kup", 0.0))
+				"az": v += float(c.get("kaz", 0.0))
+				"ox": v += float(c.get("kox", 0.0))
+				"oy": v += float(c.get("koy", 0.0))
+				"roll": v += float(c.get("krl", 0.0))
+				"lh": v += float(c.get("klh", 0.0))
 				"fov": v = clampf(v / float(c.get("kf", 1.0)), 3.0, 110.0)
 			ys.append(v)
 		_keys[ch] = [xs, ys, _slopes(xs, ys)]
 	_keys["xy"] = bool(rows[0].get("xy", false))
 	_keys["b"] = str(rows[0].get("b", "ap"))
+	_keys["rot"] = deg_to_rad(float(c.get("kaz", 0.0)))
 	_keys["sg"] = -1.0 if bool(c.get("cote", false)) else 1.0
 
 static func _slopes(x: PackedFloat32Array, y: PackedFloat32Array) -> PackedFloat32Array:
@@ -956,9 +1095,9 @@ func _ch(ch: String, s: float) -> float:
 
 ## Avant le plan : la simulation tourne sans rien dessiner.
 func _warm(reste := PRE_SEEN) -> void:
-	t = float(ev.deb) - PRE
+	t = _tgo
 	var dt := 1.0 / 30.0
-	while t < float(ev.deb) - reste:
+	while t < _time_at(0.0) - reste:
 		t += dt
 		_dt = dt
 		main.time_s = _base + t
@@ -994,15 +1133,19 @@ func frame_dt() -> float:
 	var old := t
 	match phase:
 		"pre":
-			t = minf(t + 1.0 / 30.0, float(ev.deb))
-			if t >= float(ev.deb) - 0.0005:
+			t = minf(t + 1.0 / 30.0, _time_at(0.0))
+			if t >= _time_at(0.0) - 0.0005:
 				_begin()
 		"vue", "son":
 			_scr += minf(real, 0.1) if phase == "vue" else whole      # le son doit durer autant que la vidéo
-			t = _time_at(_scr)
+			if phase == "vue" and montage.joue:
+				_scr = montage.avance(real)
+			t = _time_at(minf(_scr, duration()))
 			if _scr >= duration():
 				if phase == "son":
 					_sound_end()
+				elif montage.on:
+					montage.scene_finie()
 				elif not _suite.is_empty():
 					_scr = duration()
 					t = old
@@ -1040,12 +1183,21 @@ func frame_dt() -> float:
 		_sm.k = 0
 		Engine.time_scale = 0.001
 	if _black != null:
-		_black.visible = phase == "pre"
+		_black.visible = phase == "pre" and not montage.gele()
 	return _dt
 
 ## Passes de lissage : la même image du jeu redessinée, caméra décalée d'une fraction de pixel. Vrai = rien d'autre
 ## ne doit avancer à cette image (appelé en tête de main._process).
 func sub_step() -> bool:
+	if phase == "attente" or montage.cache_on:
+		return true
+	if _pause and phase == "vue":
+		# image arrêtée : seule la caméra bouge, pour la régler
+		Engine.time_scale = 0.001
+		_last_us = 0
+		if not _cam.has("jeu"):
+			camera_tick(0.0)
+		return true
 	if phase != "film" or not _sm.on():
 		return false
 	if _sm.k + 1 >= _sm.n:
@@ -1067,11 +1219,12 @@ func _begin() -> void:
 	_scr = 0.0
 	if _queue.is_empty():
 		phase = "vue"
+		montage.scene_part()
 		return
 	# la première image du plan est dessinée maintenant et relue à l'image suivante
 	_film_scale()
 	_fi = 0
-	_n = int(duration() * float(X.fps))
+	_n = int(C_now().get("_n", int(duration() * float(X.fps))))
 	if _wav != null:
 		_sound_go()
 		return
@@ -1331,9 +1484,11 @@ func settle(w: Windsurfer) -> void:
 func camera_tick(dt: float) -> void:
 	if phase == "" or actors.is_empty():
 		return
+	_titre.tick(self, _scr)
 	if _cam.has("jeu"):
 		camera.follow(dt)
 		_lens(0.0, 0.0)
+		_cadre()
 		if phase == "film" and _sm.on():
 			_sm.aim(camera, float(_out().y))
 		return
@@ -1356,6 +1511,8 @@ func camera_tick(dt: float) -> void:
 	var off: Vector2
 	if _keys.xy:
 		off = d * _ch("f", s) + r * _ch("w", s)
+		if _keys.rot != 0.0:
+			off = off.rotated(_keys.rot * float(_keys.sg))
 	else:
 		var az := deg_to_rad(_ch("az", s))
 		off = (d * cos(az) + r * sin(az)) * _ch("d", s)
@@ -1374,7 +1531,7 @@ func camera_tick(dt: float) -> void:
 		var c := tr.pos(tb)
 		tgt = Vector3(c.x, _tab(_rw, tb) + _ch("lh", s), c.y).lerp(tgt, vise)
 	var fov := _ch("fov", s)
-	var vs := get_viewport_rect().size
+	var vs := _vue()
 	var th := tan(deg_to_rad(fov) * 0.5)
 	var f := (tgt - p).normalized()
 	f = f.rotated(Vector3.UP, atan(_ch("ox", s) * th * vs.x / maxf(vs.y, 1.0)))
@@ -1385,7 +1542,7 @@ func camera_tick(dt: float) -> void:
 	if roll != 0.0:
 		b = b * Basis(Vector3.BACK, deg_to_rad(roll))
 	if C_now().get("tremble", true):
-		var kk := 0.16 * fov / 50.0
+		var kk := 0.16 * fov / 50.0 * float(C_now().get("sec", 1.0))
 		b = b * Basis.from_euler(Vector3(deg_to_rad(kk * (2.2 * _noise.get_noise_2d(s * 0.5, 3.0) + 0.7 * _noise.get_noise_2d(s * 2.3, 9.0))),
 				deg_to_rad(kk * (2.6 * _noise.get_noise_2d(s * 0.45, 21.0) + 0.7 * _noise.get_noise_2d(s * 2.0, 33.0))),
 				deg_to_rad(kk * 1.6 * _noise.get_noise_2d(s * 0.6, 47.0))))
@@ -1397,10 +1554,34 @@ func camera_tick(dt: float) -> void:
 	camera.global_transform = Transform3D(b.orthonormalized(), p)
 	if phase == "film" and _sm.on():
 		_sm.aim(camera, float(_out().y))
+	_cadre()
 	camera._update_underwater(p)
 	if camera.streaks != null:
 		camera.streaks.emitting = false
 	_lens(p.distance_to(tgt), fov)
+
+## Taille du cadre filmé : la fenêtre, ou le cadre 16:9 de la page Trailer.
+func _vue() -> Vector2:
+	return montage.cadre().size if montage != null and montage.on and phase != "film" else get_viewport_rect().size
+
+## Page Trailer : l'image du film tient dans un cadre de la fenêtre, avec le champ exact de la vidéo finale.
+func _cadre() -> void:
+	if montage == null or not montage.on or phase in ["film", "fin", "son"]:
+		_cadre_off()
+		return
+	var r: Rect2 = montage.cadre()
+	var v := get_viewport_rect().size
+	var h := 2.0 * camera.near * tan(deg_to_rad(camera.fov) * 0.5) / r.size.y      # m du plan proche par pixel
+	camera.projection = Camera3D.PROJECTION_FRUSTUM
+	camera.size = h * v.y
+	var e := v * 0.5 - r.get_center()
+	camera.frustum_offset = Vector2(e.x, -e.y) * h
+	_cadre_on = true
+
+func _cadre_off() -> void:
+	if _cadre_on:
+		_cadre_on = false
+		Smooth.release(camera)
 
 ## Filets de vent : cachés devant la vague de surf, ils font des rayures blanches sur la face lisse.
 func _filets(on: bool) -> void:
@@ -1480,11 +1661,7 @@ func film(shots: Array) -> void:
 
 func _film_next() -> void:
 	var base := C.duplicate()
-	for k in ["kd", "ky", "kf", "kh", "ks"]:
-		base[k] = 1.0
-	base.cote = false
-	base.raccord = false
-	base.recul = 0.0
+	base.merge(NEUTRE.duplicate(true), true)
 	base.sport = "windsurf"
 	base.merge(_queue[_qi], true)
 	_queue[_qi] = base
@@ -1575,6 +1752,8 @@ func _film_end() -> void:
 	var out: String = rec.last_out()
 	_made.append(out)
 	_conv.append([rec.last_parts(), out, duration()])
+	if C_now().has("_id"):
+		montage.scene_filmee(C_now(), out)
 	if X.son:
 		# deuxième passage en temps réel, sans rien filmer : le son du jeu, calé sur la vidéo
 		_wav = AudioEffectRecord.new()
@@ -1583,6 +1762,9 @@ func _film_end() -> void:
 	_film_step()
 
 func _film_step() -> void:
+	if C_now().has("_id") and not (_conv.is_empty() and _conv_txt == ""):
+		phase = "attente"          # film entier : la copie MP4 d'abord, sinon les AVI rempliraient le disque
+		return
 	_qi += 1
 	if _qi < _queue.size():
 		_film_next()
@@ -1595,6 +1777,9 @@ func _film_done() -> void:
 	_queue.clear()
 	_qi = 0
 	_film_look(false)
+	if montage.rend:
+		montage.rendu_fini()
+		return
 	_msg("%d plan(s) filmé(s), rangés dans Vidéos/WINDCHASERS" % n if n > 0 else "Prise arrêtée")
 	play()
 
@@ -1649,7 +1834,8 @@ func _convert_tick() -> void:
 			set_process(false)
 		return
 	var c: Array = _conv.pop_front()
-	if RecMp4.launch(c[0], c[1], "-preset medium -crf 14", "-an", true, float(c[2]) if bool(UITheme.qget("rec_trash", true)) else 0.0):
+	var tout: bool = montage != null and montage.rend
+	if RecMp4.launch(c[0], c[1], "-preset medium -crf 14", "-an", true, float(c[2]) if tout or bool(UITheme.qget("rec_trash", true)) else 0.0, tout):
 		_conv_txt = str(c[1]).get_basename() + ".txt"
 
 var _tick_s := 0.0
@@ -1662,6 +1848,8 @@ func _process(_d: float) -> void:
 		_convert_tick()
 	if not active:
 		return
+	if phase == "attente" and _conv.is_empty() and _conv_txt == "":
+		_film_step()
 	if phase in ["film", "fin"]:
 		main.rec.note = "%s %d/%d  |  %d %%  |  %s" % [tr("plan"), _qi + 1, _queue.size(), int(100.0 * _fi / maxf(_n, 1.0)), tr("Échap : arrêter")]
 		if _fi > 5 and _fi < _n:
@@ -1677,9 +1865,11 @@ func _input(e: InputEvent) -> void:
 	if not active or not (e is InputEventKey) or not e.pressed or e.echo:
 		return
 	var k := (e as InputEventKey).physical_keycode
-	var filming := phase in ["film", "fin", "son"] or not _queue.is_empty()
+	var filming := phase in ["film", "fin", "son", "attente"] or not _queue.is_empty()
 	if k == KEY_ESCAPE or k == KEY_F8:
-		if filming:
+		if montage.stoppe():
+			pass
+		elif filming:
 			stop_film()
 		else:
 			close()
@@ -1689,6 +1879,10 @@ func _input(e: InputEvent) -> void:
 	elif k == KEY_H:
 		_panel_on = not _panel_on
 		_root.visible = _panel_on
+		if montage.on:
+			montage._page(_panel_on)
+		get_viewport().set_input_as_handled()
+	elif montage.on and montage.touche(k):
 		get_viewport().set_input_as_handled()
 	elif k == KEY_SPACE:
 		play()
@@ -1731,17 +1925,11 @@ func _build() -> void:
 	title.add_theme_font_size_override("font_size", roundi(38 * s))
 	v.add_child(title)
 	_text(v, "Échap : quitter.  Espace : revoir.  H : masquer le panneau.")
-	var tabs := GridContainer.new()
-	tabs.columns = 3
-	tabs.add_theme_constant_override("h_separation", roundi(6 * s))
-	tabs.add_theme_constant_override("v_separation", roundi(6 * s))
-	var grp := ButtonGroup.new()
-	for td in [["plans", "PLANS"], ["act", "ACTION"], ["cam", "CAMÉRA"], ["ryt", "RALENTIS"], ["decor", "DÉCOR"], ["style", "STYLE"], ["export", "EXPORT"]]:
-		var id: String = td[0]
-		_toggle(tabs, td[1], tab == id, grp, func() -> void:
-			tab = id
-			_fill())
-	v.add_child(tabs)
+	_tabs = GridContainer.new()
+	_tabs.columns = 3
+	_tabs.add_theme_constant_override("h_separation", roundi(6 * s))
+	_tabs.add_theme_constant_override("v_separation", roundi(6 * s))
+	v.add_child(_tabs)
 	var sc := ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1763,6 +1951,22 @@ func _build() -> void:
 	_button(foot, "FILMER MA LISTE", func() -> void: film(liste))
 	_button(foot, "QUITTER", close)
 	v.add_child(foot)
+	add_child(montage)
+	move_child(montage, _root.get_index())      # au-dessus de l'écran noir, sous le panneau
+	_onglets()
+
+func _onglets() -> void:
+	for c in _tabs.get_children():
+		_tabs.remove_child(c)
+		c.queue_free()
+	var grp := ButtonGroup.new()
+	for td in [["film", "TRAILER"], ["scene", "SCÈNE"], ["plans", "PLANS"], ["act", "ACTION"], ["cam", "CAMÉRA"], ["ryt", "RALENTIS"], ["decor", "DÉCOR"], ["style", "STYLE"], ["export", "EXPORT"]]:
+		var id: String = td[0]
+		_toggle(_tabs, td[1], tab == id, grp, func() -> void:
+			tab = id
+			if id == "film" and not montage.on:
+				montage.ouvre()
+			_fill())
 	_fill()
 
 func _text(p: Control, s: String) -> Label:
@@ -1862,13 +2066,15 @@ func _fill() -> void:
 		_body.remove_child(c)
 		c.queue_free()
 	match tab:
+		"film": montage.page_film()
+		"scene": montage.page_scene()
 		"plans":
 			if not liste.is_empty():
 				_head("MA LISTE")
 				for i in liste.size():
 					var row := _grid(2)
 					_button(row, "%d. %s" % [i + 1, label(liste[i])], func() -> void:
-						C.merge(liste[i], true)
+						_plan(liste[i])
 						play()).clip_text = true
 					_button(row, "ENLEVER", func() -> void:
 						liste.remove_at(i)
@@ -1884,13 +2090,12 @@ func _fill() -> void:
 		"act":
 			_seg(C, "sport", [["windsurf", "WINDSURF"], ["windfoil", "WINDFOIL"], ["wingfoil", "WINGFOIL"]], true)
 			_slider("Hauteur des sauts", "kh", 0.6, 1.8)
+			_slider("Vitesse", "kv", 0.3, 2.0)
 			_button(_body, "JOUER TOUTES LES FIGURES", play_suite)
 			_button(_body, "FILMER TOUTES LES FIGURES (UNE VIDÉO CHACUNE)", func() -> void: film(Shots.suite(C.sport)))
 			_pick(Shots.ACTIONS.filter(func(e: Dictionary) -> bool: return Shots.pour(e, C.sport)), "act")
 		"cam":
-			_slider("Distance", "kd", 0.5, 2.5)
-			_slider("Hauteur de la caméra", "ky", 0.4, 3.0)
-			_slider("Zoom", "kf", 0.5, 2.5)
+			montage.regle_cam()
 			_switch("Passer de l'autre côté du rider", C, "cote")
 			_switch("Caméra à l'épaule (léger tremblement)", C, "tremble")
 			_switch("Fond flou", C, "fond")
@@ -1905,6 +2110,7 @@ func _fill() -> void:
 			_switch("Raccord : même mer et même vent pour toutes les lumières", C, "raccord")
 			_button(_body, "CE PLAN SOUS CINQ TEMPS, DANS MA LISTE", _five)
 			_pick(Shots.LUMIERES, "lum", 2)
+			montage.regle_decor()
 		"style":
 			_fill_style()
 		"export":

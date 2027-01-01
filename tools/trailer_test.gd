@@ -7,6 +7,7 @@ extends Node
 ##   styles (un plan par style tout fait), hasard=sport, reglages (onglet STYLE : chaque valeur posée, relue, et rendue au joueur)
 ##   avec export : lisse=8 (passes), images=45 (début du plan seulement), rendu (vraie image 3D au lieu du code-barres ; export=360 possible), nofond (lointain net)
 ##   raccord : le premier plan choisi sous cinq temps ; export=1080 [son] : vraie prise, relue par trailer_export.py
+##   scenes ou scenes=h1,r3 : scènes de la page Trailer, coupées comme dans le film (images nommées par scène)
 ##   instants=0.2,0.5,0.8 : seulement ces images de chaque plan (part de sa durée), pour juger le cadre
 ## Mesures par plan : hauteur et durée du vol, état à la réception, saccade de caméra (degrés par image au carré), rider hors cadre,
 ##   écart entre le rider dessiné et son tracé, caméra sous l'eau.
@@ -107,10 +108,22 @@ func _process(_d: float) -> void:
 	main.start_free(4)
 	main._shot_mode = false
 	tr = main.trailer
+	tr.ouvre_film = OS.get_cmdline_user_args().has("film_entier")
 	_avant = _porte(main.player)      # le matériel du joueur avant toute ouverture du mode
 	if not OS.get_cmdline_user_args().has("ui"):
 		tr.open()
 	print("OUVERT ", tr.active, " ", Time.get_ticks_msec())
+	for a in OS.get_cmdline_user_args():
+		if a == "scenes" or a.begins_with("scenes="):
+			# scènes de la page Trailer, coupées comme dans le film : scenes ou scenes=h1,r3
+			var ids := a.substr(7).split(",", false)
+			_plans = []
+			for i in tr.montage.film.scenes.size():
+				var id: String = tr.montage.scene(i).id
+				if ids.is_empty() or ids.has(id):
+					var c: Dictionary = tr.montage.complet(i)
+					c["nom"] = id
+					_plans.append(c)
 	if OS.get_cmdline_user_args().has("ui"):
 		await _ui()
 		get_tree().quit()
@@ -315,7 +328,7 @@ func _shoot(i: int) -> void:
 				continue
 			var im := vp.get_texture().get_image()
 			im.convert(Image.FORMAT_RGB8)
-			im.save_jpg(_film + "/p%02d_%d.jpg" % [i, j], 0.93)
+			im.save_jpg(_film + ("/%s_%d.jpg" % [c.nom, j] if c.has("_s") else "/p%02d_%d.jpg" % [i, j]), 0.93)
 			print("  image %s %d %d ms" % [c.nom, j, Time.get_ticks_msec()])
 		return
 	for k in range(maxi(k0 - 12, 0)):
