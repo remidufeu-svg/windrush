@@ -285,11 +285,13 @@ vec2 kdir(vec4 a, float kind, vec3 co) {
 	if (kind < 1.5) return a.xy;
 	return vec2(cos(co.y), sin(co.y)) * a.y + vec2(a.x, 0.0);
 }
-// hachage sans sinus et bruit de valeur lissé (identiques à wave_field.gd)
+// hachage en entiers et bruit de valeur lissé (identiques à wave_field.gd). Entiers obligatoires : l'ancien hachage
+// à virgule donnait 0,999 au processeur et 0,0005 ici dans 1 case sur 150, donc une vague deux fois moins haute
+// d'un côté que de l'autre (planche et caméra sous l'eau en STORM, 1er janv. 2027)
+int perm289(int x) { return (34 * x + 1) * x % 289; }
 float h2(float i, float j) {
-	vec3 p3 = fract(vec3(mod(i, 289.0), mod(j, 289.0), mod(i, 289.0)) * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
+	int a = (int(i) % 289 + 289) % 289, b = (int(j) % 289 + 289) % 289;
+	return float(perm289(perm289(a) + b)) / 288.0;
 }
 float vn(float x, float y) {
 	float i = floor(x), j = floor(y);
