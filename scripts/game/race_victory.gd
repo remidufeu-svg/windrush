@@ -617,7 +617,7 @@ func _fs(v: float) -> int:
 
 
 func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int = -1, ttl: bool = false, spacing: int = 0) -> float:
-	var f: Font = UITheme.font_title(spacing) if ttl else UITheme.font_hud(spacing)
+	var f: Font = UITheme.font_game(spacing)
 	text = tr(text).to_upper()
 	var fs := _fs(sz)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -626,15 +626,12 @@ func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int 
 		x -= w * 0.5
 	elif align > 0:
 		x -= w
-	var sh := maxf(1.0, _p(2.0 if sz >= 30.0 else 1.2))
-	draw_string(f, Vector2(x + sh * 0.5, pos.y + sh), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0, 0.02, 0.06, 0.45 * color.a))
-	draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(1, roundi(_p(1.5))), Color(0, 0.02, 0.06, 0.28 * color.a))
-	draw_string(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
+	UITheme.game_text(self, f, Vector2(x, pos.y), text, fs, color)
 	return w
 
 
 func _tw(text: String, sz: float, ttl: bool = false) -> float:
-	var f: Font = UITheme.font_title() if ttl else UITheme.font_hud()
+	var f: Font = UITheme.font_game()
 	return f.get_string_size(tr(text).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(sz)).x
 
 

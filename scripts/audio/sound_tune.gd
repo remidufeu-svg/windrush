@@ -27,6 +27,7 @@ const SOUNDS := {
 	"gust_whoosh": ["Rafale qui passe", "vent", "Effets", "2d", -9.0],
 	"storm_loop": ["Tempête", "vent", "Ambiance", "2d", -5.0],
 	"storm_surge_loop": ["Tempête, houle", "vent", "Ambiance", "2d", -12.0],
+	"thunder": ["Tonnerre", "vent", "Effets", "2d", -4.0],
 	"swell_loop": ["Longues vagues", "mer", "Ambiance", "dir", -4.0],
 	"surf_zone_loop": ["Zone de déferlantes", "mer", "Ambiance", "2d", -12.0],
 	"sea_rumble_loop": ["Grondement de la mer", "mer", "Ambiance", "2d", -13.0],

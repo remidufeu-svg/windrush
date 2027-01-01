@@ -103,10 +103,10 @@ func _ready() -> void:
 	_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_label.fixed_size = true
 	_label.pixel_size = 0.0009
-	_label.font = UITheme.font_hud(2)
+	_label.font = UITheme.font_game(2)
 	_label.font_size = 26
-	_label.outline_size = 6
-	_label.outline_modulate = Color(0, 0.02, 0.06, 0.55)
+	_label.outline_size = 5
+	_label.outline_modulate = Color(UITheme.GAME_INK, 0.9)
 	_label.modulate = Color(1, 1, 1, 0.85)
 	_label.no_depth_test = true
 	add_child(_label)

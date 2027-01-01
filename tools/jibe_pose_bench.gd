@@ -216,9 +216,9 @@ func _jibe(kd: String, side: float) -> void:
 		if t >= next and (active or t < 0.2):
 			next += _step
 			if _detail:
-				print("  %.2f %-7s phi %5.2f flip %.2f bord %+d | bassin %5.2f %5.2f %5.2f | buste %4.0f° tête %4.0f° regard/route %4.0f° | mât tilt %5.1f° sa %5.1f° | corps/gréement %3.0f cm | mains %4.1f %4.1f cm en l'air %2.0f %2.0f pied %.0f cm | pieds av %5.2f %5.2f ar %5.2f %5.2f | prises av %5.2f %5.2f %5.2f ar %5.2f %5.2f %5.2f" % [t, w.state_name(), w.jibe_phi, w.flip_anim, int(w.side),
+				print("  %.2f %-7s phi %5.2f flip %.2f bord %+d | bassin %5.2f %5.2f %5.2f | buste %4.0f° tête %4.0f° regard/route %4.0f° | mât tilt %5.1f° sa %5.1f° cap %.2f | corps/gréement %3.0f cm | mains %4.1f %4.1f cm en l'air %2.0f %2.0f pied %.0f cm | pieds av %5.2f %5.2f ar %5.2f %5.2f | prises av %5.2f %5.2f %5.2f ar %5.2f %5.2f %5.2f" % [t, w.state_name(), w.jibe_phi, w.flip_anim, int(w.side),
 					hips.origin.x, hips.origin.y, hips.origin.z, rad_to_deg(atan2(-cf.x, -cf.z)), rad_to_deg(atan2(-gz.x, -gz.z)), look,
-					rad_to_deg(w._rig_tilt), rad_to_deg(w._sa_vis), room * 100.0, gaps[0].x, gaps[1].x, gaps[0].y, gaps[1].y, (w.rider as MeshyRider).foot_error * 100.0, w._vff.x, w._vff.z, w._vbf.x, w._vbf.z, w._vfh.x, w._vfh.y, w._vfh.z, w._vbh.x, w._vbh.y, w._vbh.z])
+					rad_to_deg(w._rig_tilt), rad_to_deg(w._sa_vis), w._jb_lay_cap, room * 100.0, gaps[0].x, gaps[1].x, gaps[0].y, gaps[1].y, (w.rider as MeshyRider).foot_error * 100.0, w._vff.x, w._vff.z, w._vbf.x, w._vbf.z, w._vfh.x, w._vfh.y, w._vfh.z, w._vbh.x, w._vbh.y, w._vbh.z])
 			if _img != "":
 				await _views("%s_%s%s_%03d" % [kd, "tri" if side > 0.0 else "bab", "_libre" if _free else "", roundi(t * (30.0 if _film else 100.0))])
 		if t_end >= 0.0 and t > t_end + 2.0:
