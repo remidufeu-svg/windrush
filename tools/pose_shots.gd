@@ -53,7 +53,7 @@ func _process(delta: float) -> void:
 		_pilot.skill = 1.0
 		_pilot.configure()
 		_pilot.jump_rate = 0.0
-		_pilot.pump_p = 0.0
+		_pilot._pu_rest = 1e9
 		var fw0 := Vector3(-sin(pl.yaw), 0, -cos(pl.yaw))
 		_pilot.set_goal(Vector2(pl.pos.x, pl.pos.z) + Vector2(fw0.x, fw0.z) * 3000.0)
 		pl.ai = _pilot
