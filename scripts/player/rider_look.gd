@@ -195,6 +195,9 @@ static func _ai_person(o: Dictionary, seed_v: int) -> void:
 	o.f_jaw = r.randf_range(-1.0, 1.0)
 	o.f_nose = r.randf_range(-0.8, 1.0)
 	o.f_cheek = r.randf_range(-0.7, 1.0) if o.build != "solide" else r.randf_range(0.5, 1.0)
+	# casque rare en windsurf (remi 1er janv. 2027) : environ 1 sur 13 au lieu de 1 sur 4 ; en course de
+	# foil tout le monde en porte un (meshy_rider.set_race_helmet)
+	o.helmet = bool(o.helmet) and r.randf() < 0.3
 
 
 static func _ref(part: String) -> Dictionary:
@@ -253,6 +256,10 @@ static func apply(sc: Node, look: Dictionary, skin_shader: Shader) -> void:
 					continue
 				mi.set_surface_override_material(i, m)
 			_set_colors(m, nm, ref, lk)
+			if nm == "Body":
+				RiderCollar.set_cut(m, 1)
+			elif nm.begins_with("Head_"):
+				RiderCollar.set_cut(m, 2, nm.trim_prefix("Head_"), head_xform(mi))
 	# casque IMPACT procédural, ajusté à la tête affichée et accroché à l'os de la tête
 	var sks := sc.find_children("*", "Skeleton3D", true, false)
 	var bi := 0
@@ -262,8 +269,8 @@ static func apply(sc: Node, look: Dictionary, skin_shader: Shader) -> void:
 	# mains procédurales (21 déc.) : avant le gilet (il lit la surface du corps)
 	RiderHands.ensure(body_mi)
 	RiderHands.sync(body_mi)
-	# col de combi lisse par-dessus le bord déchiqueté du col Meshy (remi 22 déc.)
-	RiderCollar.ensure(body_mi, COLLAR_Y, Color.html(str(lk.top) if str(lk.top) != "" else COLLAR_DEFAULT))
+	# col de combi moulé entre les épaules et le cou de la tête affichée (remi 1er janv. 2027)
+	RiderCollar.ensure(body_mi, str(head_mi.name) if head_mi != null else "Head_50", Color.html(str(lk.top) if str(lk.top) != "" else COLLAR_DEFAULT))
 	ImpactVest.ensure(body_mi, lk, VEST_ON and (bool(lk.vest) or tune_show), _t("brand_%s.png" % BRANDS[bi].id))
 	if not sks.is_empty():
 		RiderBuild.apply(body_mi, sks[0] as Skeleton3D, lk)
@@ -299,7 +306,6 @@ static func apply(sc: Node, look: Dictionary, skin_shader: Shader) -> void:
 ## une mise à l'échelle X / Z autour de l'axe du cou (bind poses du Skin, comme apply_gear_tune).
 const COLLAR_Y := 1.488       # haut du col : restes de peau repeints couleur combi (rider_skin)
 const COLLAR_DEFAULT := "#08153a"   # haut de combi d'origine (texture Meshy)
-const NECK_IN := 0.012      # bas du cou des têtes 21 / 30 / 40 rentré sous le col (m)
 const HEAD_W := 0.172
 const HEAD_D := 0.212
 const HEAD_ZBAND := 0.125
@@ -388,9 +394,6 @@ static func _set_colors(m: ShaderMaterial, part: String, ref: Dictionary, lk: Di
 	else:
 		m.set_shader_parameter("skin_mul", Vector3.ONE)
 		m.set_shader_parameter("skin_lum", 0.0)
-	if part.begins_with("Head_") and ref.has("neck"):
-		m.set_shader_parameter("neck_tex", _t(str(ref.neck)))
-		m.set_shader_parameter("neck_in", NECK_IN)
 	if part.begins_with("Head_") and ref.has("eye"):
 		var ec := Color.html(eye_color(lk))
 		ec.a = 1.0

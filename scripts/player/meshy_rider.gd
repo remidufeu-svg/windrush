@@ -261,7 +261,7 @@ func _apply_gear() -> void:
 ## Apparence (tête, couleurs, casque, gilet) : joueur = Custom, IA = tirée au hasard.
 func _on_custom_changed(sec: String) -> void:
 	if sec == RiderLook.SECTION and _look_cur.is_empty() and is_instance_valid(_look_root):
-		RiderLook.apply(_look_root, RiderLook.player_look(), _skin_shader)
+		RiderLook.apply(_look_root, _worn(RiderLook.player_look()), _skin_shader)
 		_apply_gear()
 
 
@@ -270,8 +270,28 @@ var _look_cur := {}
 func set_look(look: Dictionary) -> void:
 	_look_cur = look
 	if _look_root:
-		RiderLook.apply(_look_root, look, _skin_shader)
+		RiderLook.apply(_look_root, _worn(look), _skin_shader)
 		_apply_gear()
+
+
+## Course de foil (remi 1er janv. 2027) : casque pour tout le monde, prêté à ceux qui n'en portent pas.
+var _race_helmet := false
+func set_race_helmet(on: bool) -> void:
+	if on == _race_helmet:
+		return
+	_race_helmet = on
+	var lk := _look_cur if not _look_cur.is_empty() else RiderLook.player_look()
+	if _look_root and not bool(lk.get("helmet", false)):
+		RiderLook.apply(_look_root, _worn(lk), _skin_shader)
+		_apply_gear()
+
+
+func _worn(lk: Dictionary) -> Dictionary:
+	if not _race_helmet or bool(lk.get("helmet", false)):
+		return lk
+	var o := lk.duplicate()
+	o.helmet = true
+	return o
 
 
 ## Matériau du perso : mêmes textures Meshy + grain, pores et humidité ajoutés en jeu.
@@ -1247,7 +1267,7 @@ func tune_refresh() -> void:
 		if shown != _gear_shown:
 			_gear_shown = shown
 			if is_instance_valid(_look_root):
-				RiderLook.apply(_look_root, _look_cur if not _look_cur.is_empty() else RiderLook.player_look(), _skin_shader)
+				RiderLook.apply(_look_root, _worn(_look_cur if not _look_cur.is_empty() else RiderLook.player_look()), _skin_shader)
 		_apply_gear()
 	_sm_dt = 0.0
 	_drive()

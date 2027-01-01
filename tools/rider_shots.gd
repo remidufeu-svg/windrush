@@ -34,6 +34,12 @@ func _ready() -> void:
 	shots.append(["ia_dos", {}, Vector3(0, 0.95, 0), 9.5, 192.0, 0.08, 30.0])
 	shots.append(["carrures", {}, Vector3(0, 0.95, 0), 7.5, 35.0, 0.06, 22.0])
 	shots.append(["carrures_dos", {}, Vector3(0, 0.95, 0), 5.2, 160.0, 0.06, 28.0])
+	for h in RiderLook.HEADS:
+		for a in [0, 50, 110, 180]:
+			shots.append(["cou_%s_%d" % [h.id, a], {"head": h.id}, Vector3(0, 1.52, -0.02), 0.95, float(a), 0.06, 20.0])
+		# tête tournée et penchée : le col doit suivre sans trou
+		shots.append(["cou_%s_tourne" % h.id, {"head": h.id, "_turn": Vector3(0.25, 0.8, 0.0)}, Vector3(0, 1.52, -0.02), 0.95, 35.0, 0.06, 20.0])
+		shots.append(["cou_%s_casque" % h.id, {"head": h.id, "helmet": true, "_turn": Vector3(-0.25, -0.7, 0.0)}, Vector3(0, 1.58, -0.02), 1.05, 35.0, 0.06, 20.0])
 	for i in 10:
 		shots.append(["tete_ia_%d" % i, {"_ia": i}, Vector3(0, 1.63, 0.03), 0.95, 20.0, 0.03, 20.0])
 	if ResourceLoader.exists(FACE):
@@ -123,5 +129,9 @@ func _spawn(look: Dictionary, at: Vector3) -> void:
 			var m := mi.get_surface_override_material(s) as ShaderMaterial
 			if m != null and look.has("_wet"):
 				m.set_shader_parameter("wet_x", look._wet)
+	if look.has("_turn"):
+		for b in [["neck", 0.4], ["Head", 0.6]]:
+			var i := sk.find_bone(b[0])
+			sk.set_bone_pose_rotation(i, sk.get_bone_rest(i).basis.get_rotation_quaternion() * Quaternion.from_euler((look._turn as Vector3) * float(b[1])))
 	if look.has("_expr"):
 		load(FACE).bench_pose(sc, str(look._expr))
