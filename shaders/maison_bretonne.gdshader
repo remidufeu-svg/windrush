@@ -11,6 +11,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 // 1 enduit lisse), z couleur des volets (indice / 10), w graine.
 
 #include "res://shaders/porz_common.gdshaderinc"
+#include "res://shaders/cloud_shadow.gdshaderinc"
 
 uniform sampler2D moellon_a : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D moellon_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -26,6 +27,7 @@ varying vec3 tw;
 varying vec3 bw_;
 varying flat vec4 ic;
 varying flat vec3 volet;
+varying vec3 lum;     // ombre des nuages et du relief, par sommet
 
 const vec3 VOLETS[10] = {
 	vec3(0.055, 0.17, 0.36), vec3(0.20, 0.40, 0.56), vec3(0.36, 0.52, 0.60), vec3(0.05, 0.19, 0.14),
@@ -36,6 +38,9 @@ void vertex() {
 	ic = INSTANCE_CUSTOM;
 	volet = VOLETS[int(clamp(round(ic.z * 10.0), 0.0, 9.0))];
 	lp = VERTEX;
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 wn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	lum = cloud_light(wp.xz) * relief_objet(wp, max(dot(wn, relief_dir), 0.0), wn.y);
 	vec3 t = abs(NORMAL.y) > 0.98 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), NORMAL));
 	vec3 b = cross(NORMAL, t);
 	tw = normalize(MODEL_NORMAL_MATRIX * t);
@@ -227,7 +232,7 @@ void fragment() {
 	vec3 B = normalize((VIEW_MATRIX * vec4(bw_, 0.0)).xyz);
 	nm.xy *= k == 6 ? 1.0 : mi;
 	NORMAL = normalize(T * nm.x + B * nm.y + n * max(nm.z, 0.2));
-	ALBEDO = clamp(col, 0.0, 0.92);
+	ALBEDO = clamp(col, 0.0, 0.92) * lum;
 	ROUGHNESS = rough;
 	SPECULAR = spec;
 	AO = ao;

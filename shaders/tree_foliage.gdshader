@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+#include "res://shaders/cloud_shadow.gdshaderinc"
 #include "res://shaders/map_tune.gdshaderinc"
 #include "res://shaders/veg_lod.gdshaderinc"
 // Feuillage/aiguilles en cartes alpha. COLOR.rgb = teinte x ombrage d'amas, COLOR.a = poids du vent.
@@ -15,10 +16,12 @@ uniform float lift = 0.0;
 uniform vec4 fleur : source_color = vec4(0.0);   // fleurs jaunes (ajonc) : leur couleur ; alpha = part gardée, 0 = sans effet
 uniform float sss : hint_range(0.0, 1.0) = 0.3;
 varying vec3 vn;
+varying vec3 lum;     // ombre des nuages et du relief, par sommet
 varying vec3 vtint;
 
 void vertex() {
 	vtint = COLOR.rgb;
+	lum = vec3(1.0);
 	vn = normalize(MODELVIEW_NORMAL_MATRIX * NORMAL);
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float t = TIME * wind_speed;
@@ -29,6 +32,8 @@ void vertex() {
 	lod_k = lod_weights(INSTANCE_CUSTOM, MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
 	if (lod_k.x <= 0.0 || lod_k.y >= 1.0) {
 		VERTEX = vec3(0.0);   // niveau caché : triangles réduits à un point, rien à remplir
+	} else {
+		lum = cloud_light(wp.xz) * relief_objet(wp, 0.6, 0.3);
 	}
 }
 
@@ -55,7 +60,7 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = cutoff;
 	ROUGHNESS = 0.82;
 	SPECULAR = 0.25;
-	ALBEDO = tune_col(ALBEDO);
+	ALBEDO = tune_col(ALBEDO) * lum;
 	ROUGHNESS = clamp(ROUGHNESS + tune_rough, 0.02, 1.0);
 	SPECULAR *= tune_spec;
 	NORMAL = normalize(vn);

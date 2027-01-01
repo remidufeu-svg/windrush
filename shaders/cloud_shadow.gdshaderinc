@@ -4,6 +4,8 @@
 // (réglage "cloud_shadows") ou si le soleil est caché : la lecture est alors sautée.
 // Usage : ALBEDO *= cloud_light(wp.xz);   (wp = position monde en m)
 
+#include "res://shaders/relief_light.gdshaderinc"
+
 global uniform sampler2D cloud_shadow_map;
 global uniform vec4 cloud_shadow_rect;   // x0, z0, largeur, hauteur (m)
 global uniform float cloud_shadow_k;     // part de la lumière directe (0 = pas d'ombre)

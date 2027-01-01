@@ -2365,6 +2365,8 @@ const D := {
 	"Décor": "Scenery",
 	"Résolution dynamique": "Dynamic resolution",
 	"Ombres des nuages": "Cloud shadows",
+	"Ombres longues du relief": "Long terrain shadows",
+	"Exposition locale": "Local exposure",
 	"Luminosité": "Brightness",
 	"Effets photoréalistes": "Photorealistic effects",
 	"Réinitialiser l'image": "Reset image",
