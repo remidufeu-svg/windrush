@@ -1611,7 +1611,9 @@ void fragment() {
 	}
 	// la mousse diffuse la lumière dans sa masse : relief presque effacé à contre-jour
 	float vs_cj = pow(clamp(dot(-normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz), normalize(sun_dir)) * 0.5 + 0.5, 0.0, 1.0), 2.0);
-	n = normalize(mix(n, vec3(0.0, 1.0, 0.0), (0.25 + 0.65 * vs_cj) * smoothstep(0.02, 0.3, vs_bo) * (1.0 - vs_lv)));
+	// sommet du bouillon, entre la lèvre et la mousse : l'arête de la crête y ferait une facette bleue, à l'ombre
+	float vs_top = smoothstep(VS_LAND - 1.0, VS_LAND + 3.0, vs_l.y) * (1.0 - smoothstep(26.0, 40.0, vs_l.y)) * smoothstep(-9.0, -5.0, vs_l.x) * smoothstep(3.0, 1.5, vs_l.x);
+	n = normalize(mix(n, vec3(0.0, 1.0, 0.0), max((0.25 + 0.65 * vs_cj) * smoothstep(0.02, 0.3, vs_bo), 0.85 * vs_top) * (1.0 - vs_lv)));
 #endif
 
 	// risées : plaques de rides plus serrées et plus sombres qui avancent avec le vent
@@ -2132,7 +2134,7 @@ void fragment() {
 			foam = max(foam, 0.97 * smoothstep(0.0, 0.4, smoothstep(0.02, 0.3, vs_bo) * 2.0 - (1.0 - det) * 0.95));
 			foam = max(foam, vs_cr * 0.9 * (1.0 - vs_lv));
 			// sommet du bouillon : jamais d'eau nue entre la lèvre et la mousse
-			foam = max(foam, 0.95 * smoothstep(VS_LAND - 1.0, VS_LAND + 3.0, vs_l.y) * (1.0 - smoothstep(26.0, 40.0, vs_l.y)) * smoothstep(-9.0, -5.0, vs_l.x) * smoothstep(3.0, 1.5, vs_l.x));
+			foam = max(foam, 0.95 * vs_top);
 			// lèvre : vitreuse à la racine, blanche au bout et de plus en plus en tombant
 			float u = 1.0 - abs(v_lp.x * 2.0 - 1.0);
 			float lx = vs_l.w + 2.6 * tsm(vec2(vs_l.w * 0.07, vs_l.z * 0.31), 0.07, 1.0);      // filets inégaux : ni peigne ni rideau

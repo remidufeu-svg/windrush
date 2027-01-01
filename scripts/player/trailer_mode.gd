@@ -1351,7 +1351,7 @@ func camera_tick(dt: float) -> void:
 ## Filets de vent : cachés devant la vague de surf, ils font des rayures blanches sur la face lisse.
 func _filets(on: bool) -> void:
 	for t in [main.weather.trails, main.weather.trails_low]:
-		t.visible = on
+		t.layers = 1 if on else 0      # weather.gd remet visible à chaque image
 
 func C_now() -> Dictionary:
 	return _queue[_qi] if _qi < _queue.size() else C
