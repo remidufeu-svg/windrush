@@ -150,8 +150,10 @@ func _init(p_w: Windsurfer) -> void:
 
 ## Matériel imposé par le mode (le joueur garde son écran Matériel pour le windsurf).
 static func gear_for(kts: float, kg: float) -> Dictionary:
-	# wing : ~6 m² à 12 nds, 5 à 18, 4 à 24, 3 à 30 (75 kg), plus grande si lourd
-	var a := clampf(lerpf(6.0, 3.0, (kts - 12.0) / 18.0), 3.0, 6.0) * clampf(pow(kg / 75.0, 0.6), 0.8, 1.3)
+	# wing : ~6 m² à 12 nds, 5 à 16, 4 à 20, 3 à 26 (75 kg), plus grande si lourd
+	# (remi 1er janv. 2027 : une taille en dessous de l'ancien choix, comme sur l'eau)
+	var a0 := lerpf(6.0, 4.0, (kts - 12.0) / 8.0) if kts < 20.0 else lerpf(4.0, 3.0, (kts - 20.0) / 6.0)
+	var a := clampf(a0, 3.0, 6.0) * clampf(pow(kg / 75.0, 0.6), 0.8, 1.3)
 	a = clampf(snappedf(a, 0.5), 2.5, 7.0)
 	var fc := 1500.0 if kts >= 14.0 else 1900.0
 	var bl := 85.0 if kg < 85.0 else 105.0
@@ -1117,6 +1119,8 @@ func _visuals(dt: float) -> void:
 			flag_t = maxf(flag_t, fk)
 		elif fig.begins_with("duck") or fig == "back360" or fig == "flaka":
 			flag_t = 0.0
+		if fig == "nohands360":
+			flag_t = fk   # wing lâchée : elle flotte en drapeau au bout du leash
 	flag = move_toward(flag, flag_t, dt * 2.2)
 	# assiette et gîte
 	var pitch_t := 0.0
@@ -1201,8 +1205,9 @@ func _visuals(dt: float) -> void:
 	var bt := Basis(bp.get_rotation_quaternion().slerp(bfl.get_rotation_quaternion(), flag))
 	if fig.begins_with("duck"):
 		# duck : la wing passe par-dessus la tête à l'envers, bord de fuite en premier
-		var dz := Vector3(0.0, -0.15, 1.0).normalized()
-		var dy := Vector3(-s * 0.25, -1.0, 0.0)
+		# (toile au-dessus, poignées dessous : le rider accroupi passe sous l'aile sans la traverser)
+		var dz := Vector3(0.0, 0.12, -1.0).normalized()
+		var dy := Vector3(-s * 0.2, 1.0, 0.0)
 		dy = (dy - dz * dy.dot(dz)).normalized()
 		var bd := Basis(dy.cross(dz), dy, dz).orthonormalized()
 		bt = Basis(bt.get_rotation_quaternion().slerp(bd.get_rotation_quaternion(), fk))
@@ -1227,6 +1232,13 @@ func _visuals(dt: float) -> void:
 		oy = (oy - oz * oy.dot(oz)).normalized()
 		var bo := Basis(oy.cross(oz), oy, oz).orthonormalized()
 		bt = Basis(bt.get_rotation_quaternion().slerp(bo.get_rotation_quaternion(), ov))
+	if fig == "wing360":
+		# la wing tourne à plat au-dessus de la tête, comme une pale d'hélicoptère
+		var hz := Vector3(0.0, -0.08, 1.0).normalized()
+		var hy := (Vector3.UP - hz * Vector3.UP.dot(hz)).normalized()
+		var bh0 := Basis(hy.cross(hz), hy, hz).orthonormalized()
+		var hph := -s * TAU * smoothstep(0.12, 0.9, fig_t)
+		bt = Basis(bt.get_rotation_quaternion().slerp((Basis(Vector3.UP, hph) * bh0).get_rotation_quaternion(), fk))
 	# réglages F4 : ouverture, inclinaison au vent, nez de la wing
 	bt = Basis(Vector3.UP, s * deg_to_rad(float(tw["w_open"]))) * Basis(Vector3.BACK, -s * deg_to_rad(float(tw["w_tilt"]))) * bt * Basis(Vector3.RIGHT, deg_to_rad(float(tw["w_rake"])))
 	# repère planche
@@ -1244,6 +1256,14 @@ func _visuals(dt: float) -> void:
 	fh = fh.lerp(Vector3(-s * AIR_OVER_H.x, AIR_OVER_H.y - _tuck, AIR_OVER_H.z), ov)
 	fh = fh.lerp(fh_flag, flag) + Vector3(-s * pa, -pa * 0.6, 0.0)
 	fh += Vector3(s * float(tw["w_out"]) + fx, float(tw["w_up"]), -float(tw["w_fwd"]) + fz)
+	if fig.begins_with("duck"):
+		# duck : la wing passe au-dessus du rider accroupi, mains hautes
+		fh = fh.lerp(Vector3(0.0, 1.62, 0.1), fk)
+	elif fig == "wing360":
+		fh = fh.lerp(Vector3(0.0, 1.95, 0.32), fk)
+	elif fig == "back360" or fig == "flaka":
+		# wing à contre tenue plus haut : le bas de l'aile reste hors de l'eau
+		fh.y += 0.32 * fk
 	var wpos := fh - _wb * (wr.call("handle_point", 0) as Vector3)
 	var bh_w: Vector3 = wpos + _wb * (wr.call("handle_point", 1) as Vector3)
 	var bh_rest := Vector3(s * 0.28, 0.98, 0.72)
@@ -1257,11 +1277,11 @@ func _visuals(dt: float) -> void:
 		_bh = _bh.lerp(bh, 1.0 - exp(-10.0 * dt))
 	wpos = _fh - _wb * (wr.call("handle_point", 0) as Vector3)
 	var wxf := Transform3D(_wb, wpos)
-	if fig == "wing360" or fig == "handle_pass":
-		# la wing tourne autour du rider (au-dessus de la tête ; handle pass : dans le dos)
-		var ph := TAU * smoothstep(0.08, 0.92, fig_t) * (-s if fig == "wing360" else s)
+	if fig == "handle_pass":
+		# la wing passe dans le dos du rider, tenue haute pour ne pas toucher l'eau
+		var ph := TAU * smoothstep(0.08, 0.92, fig_t) * s
 		var pv := Vector3(0.0, 1.5, 0.55)
-		var low := Vector3(0.0, -0.4 * sin(PI * fig_t), 0.0) if fig == "handle_pass" else Vector3.ZERO
+		var low := Vector3(0.0, 0.45 * sin(PI * fig_t), 0.0)
 		var rb := Basis(Vector3.UP, ph)
 		wxf = Transform3D(rb, pv - rb * pv + low) * wxf
 	if wing != null:
@@ -1330,6 +1350,23 @@ func _visuals(dt: float) -> void:
 			bh_pose = bh_pose.lerp(Vector3(s * 0.35, 1.2, 0.7), kh)
 		elif fig == "flaka":
 			crouch = maxf(crouch, 0.6 * sin(PI * fig_t))
+		# figures : genoux fléchis dans la courbe, rider accroupi sous la wing au duck, buste qui
+		# s'ouvre vers la sortie du virage
+		var fsin := sin(PI * clampf(fig_t, 0.0, 1.0)) if fig != "" else 0.0
+		var fig_low := 0.0
+		var fig_tw := 0.0
+		if fig != "" and fig != "feet":
+			if fig.begins_with("duck"):
+				fig_low = 0.4 * fk
+			elif fig == "flaka":
+				# appel genoux pliés, extension en haut du saut, amorti à la réception
+				fig_low = 0.22 * (1.0 - smoothstep(0.0, 0.3, fig_t)) * smoothstep(0.0, 0.1, fig_t) + 0.26 * smoothstep(0.78, 0.92, fig_t) * (1.0 - smoothstep(0.92, 1.0, fig_t))
+			elif str(FIGS[fig].turn) != "":
+				fig_low = 0.26 * fsin
+			if absf(_fig_turn) > 0.0:
+				fig_tw = signf(_fig_turn) * 0.55 * fsin
+			crouch = maxf(crouch, 0.25 + fig_low)
+		tuck_y = maxf(tuck_y, fig_low)
 		if st == Windsurfer.S.TACK:
 			# changement de pieds : le pied arrière passe devant
 			front = ff.lerp(bf, 0.5 * sin(_tack_k() * PI))
@@ -1357,7 +1394,7 @@ func _visuals(dt: float) -> void:
 			"torso_add": deg_to_rad(float(tw["b_lean"]) + float(tw["b_lean_speed"]) * body_k) * (1.0 - 0.7 * flag),
 			"absorb": 0.0,
 			# le buste se tord dans le sens de la rotation à plat et contre le roulis / tangage du saut
-			"air_twist": clampf(_sv / 6.8, -1.0, 1.0) if st == Windsurfer.S.AIR else 0.0,
+			"air_twist": clampf(_sv / 6.8, -1.0, 1.0) if st == Windsurfer.S.AIR else fig_tw,
 			"ctr": Vector2(-0.3 * sin(air_r), -0.25 * sin(air_p)) if st == Windsurfer.S.AIR else Vector2.ZERO,
 			"land_abs": _land_k,
 			"fast_crouch": st == Windsurfer.S.AIR,

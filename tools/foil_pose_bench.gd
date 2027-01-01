@@ -4,6 +4,7 @@ extends "res://tools/jump_pose_bench.gd"
 ##   xvfb-run godot --path . res://tools/foil_pose_bench.tscn -- foil img=/dossier   + images (au vent, arrière, avant)
 ## Options : foil, wing, libre, vent=22, bord=1|-1, twa=95 (allure), nom= (préfixe des images),
 ##   saut=petit|grab|backflip|spin (wing : un saut après le bord),
+##   fig=duck_jibe|wing360|flaka... (wing : une figure après le bord, images à 25, 50 et 75 %),
 ##   taille=4.5 (wing : surface imposée, sinon celle que le jeu choisit pour ce vent),
 ##   reglages=/chemin.json (réglages F4 à essayer, rien n'est enregistré), gite=0.4 (wing : part de la gîte au vent)
 ## Mesures (repère de la planche) : mat = quête vers l'arrière et inclinaison au vent (deg),
@@ -14,6 +15,7 @@ extends "res://tools/jump_pose_bench.gd"
 var _twa := 95.0
 var _name := ""
 var _jump := ""
+var _fig := ""
 var _m2 := 0.0
 
 func _ready() -> void:
@@ -28,6 +30,8 @@ func _ready() -> void:
 			Tuning.load_text(FileAccess.get_file_as_string(a.substr(9)))
 		elif a.begins_with("gite="):
 			Settings.q["wing_heel"] = float(a.substr(5))
+		elif a.begins_with("fig="):
+			_fig = a.substr(4)
 		elif a.begins_with("taille="):
 			_m2 = float(a.substr(7))
 		elif a.begins_with("saut="):
@@ -78,6 +82,47 @@ func _tack(side: float) -> void:
 		await _views3("%s%s" % [_name, "tri" if side > 0.0 else "bab"])
 	if _wing and _jump != "":
 		await _wing_jump(side)
+	if _wing and _fig != "":
+		await _wing_fig(side)
+
+## Figure de wing : images à 25, 50 et 75 % de la figure. fig=duck_jibe, wing360, flaka...
+const FIG_KEYS := {"fly360": [[], 0.0], "duck_jibe": [["border"], 120.0], "duck_tack": [["border"], 55.0],
+	"jibe_toe": [["deborder"], 120.0], "tack_toe": [["deborder"], 55.0], "wing360": [["gauche"], 100.0],
+	"nohands360": [["harnais"], 100.0], "handle_pass": [["manoeuvre"], 100.0], "back360": [["harnais", "border"], 100.0],
+	"jibe_switch": [["harnais", "deborder"], 120.0], "flaka": [["harnais", "gauche"], 100.0], "feet": [[], 0.0]}
+func _wing_fig(side: float) -> void:
+	var wc: Object = w.wing_ctl
+	var it: Array = FIG_KEYS[_fig]
+	var twa: float = float(it[1]) if float(it[1]) > 0.0 else _twa
+	for i in 60 * 8:
+		_hold(twa * side)
+		_frame()
+	for k in ["gauche", "droite", "border", "deborder"]:
+		fi.s[k] = 0.0
+	Settings.controls = "classique" if false else Settings.controls
+	for k in it[0]:
+		fi.s[{"border": "abattre", "deborder": "lofer"}.get(k, k) if Settings.controls == "classique" else k] = 1.0
+	wc.call("_fig_pressed")
+	print("  figure lancee : %s (voulue %s), %.1f nds" % [str(wc.get("fig")), _fig, w.vh.length() * 1.944])
+	for k in it[0]:
+		fi.s[k] = 0.0
+	fi.s["abattre"] = 0.0
+	fi.s["lofer"] = 0.0
+	var shots := [0.25, 0.5, 0.75]
+	var si := 0
+	for i in 60 * 6:
+		_frame()
+		var ft := float(wc.get("fig_t"))
+		if str(wc.get("fig")) == "":
+			break
+		if si < shots.size() and ft >= shots[si]:
+			_line2("fig %.2f" % ft)
+			if _img != "":
+				await _views3("%s%s_%d" % [_name, _fig, si])
+			si += 1
+	for i in 60:
+		_frame()
+	print("  FIGURE %s : %s, vol %.2f, %.1f nds" % [_fig, w.state_name(), w.foil_fly, w.vh.length() * 1.944])
 
 ## Saut en wing : charge, décollage, images à la montée, en haut, à la descente et à la réception.
 ## saut=petit|grab|backflip|spin (touches tenues en l'air comme dans wing_bench).
