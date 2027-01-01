@@ -95,13 +95,16 @@ func aim(cam: Camera3D, h_px: float) -> void:
 	var h := 2.0 * cam.near * tan(deg_to_rad(cam.fov) * 0.5)
 	cam.projection = Camera3D.PROJECTION_FRUSTUM
 	cam.size = h
-	cam.frustum_offset = Vector2(halton(k + 1, 2) - 0.5, halton(k + 1, 3) - 0.5) * LARGE * h / maxf(h_px, 1.0)
+	cam.frustum_offset = Vector2(_tent(halton(k + 1, 2)), _tent(halton(k + 1, 3))) * h / maxf(h_px, 1.0)
 
 static func release(cam: Camera3D) -> void:
 	cam.frustum_offset = Vector2.ZERO
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 
-const LARGE := 1.0         # largeur du décalage, en pixels
+## Décalage de -1 à 1 pixel, plus serré au centre (filtre triangle) : les bords débordent un peu sur le pixel
+## voisin, sans quoi un détail fin saute encore d'un pixel à l'autre quand la caméra bouge.
+static func _tent(u: float) -> float:
+	return sqrt(2.0 * u) - 1.0 if u < 0.5 else 1.0 - sqrt(2.0 * (1.0 - u))
 
 ## Après le dessin de la passe k : l'ajoute à la moyenne (et l'écrit à la dernière).
 func add(tex: Texture2D) -> void:

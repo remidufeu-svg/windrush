@@ -399,6 +399,19 @@ func _ui() -> void:
 	await _key(KEY_H)
 	print("H, panneau visible : ", tr._root.visible)
 	await _key(KEY_H)
+	var q62: Dictionary = {"s": Settings.q.get("render_scale"), "a": Settings.q.get("render_auto")}
+	Settings.q["render_scale"] = 0.62      # sinon l'échelle vaut déjà 1 et l'essai ne prouve rien
+	Settings.q["render_auto"] = false
+	main._apply_quality()
+	var ech := get_viewport().scaling_3d_scale
+	for on in [true, false]:
+		tr.X.net = on
+		for i in 5:
+			await get_tree().process_frame
+		print("aperçu net %s : echelle %.2f (avant %.2f), tenue %s" % [on, get_viewport().scaling_3d_scale, ech, main.perf.hold])
+	Settings.q["render_scale"] = q62.s
+	Settings.q["render_auto"] = q62.a
+	main._apply_quality()
 	tr._five()
 	print("cinq temps, liste : ", tr.liste.size())
 	tr.liste.clear()
