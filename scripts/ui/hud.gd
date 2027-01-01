@@ -726,11 +726,48 @@ func _draw_cata(vp: Vector2) -> void:
 	c.y = clampf(c.y, _p(90), vp.y - _p(200))
 	_cata_word(c, sz, col, col.a, a, k)
 
-## Le mot et sa jauge (remi 26 déc. : plus de losange rouge au wishbone ni de « surtoilé » dessous).
-## a_txt / a_bar : opacités du mot et de la jauge ; k : remplissage de la jauge.
+## Étiquette de l'alerte (remi 1er janv. : « l'étiquette sheet out fait IA slop »). Avant : mot rouge penché
+## qui pulse + dix petits tirets rouges. Maintenant sobre : mot blanc, et un seul trait fin dessous qui se
+## remplit de corail jusqu'à la catapulte. Plus de clignotement.
+## a_txt / a_bar : opacités du mot et du trait ; k : remplissage.
+## cata_style : "B" (en jeu), "A" (case du HUD qui se remplit, proposée à remi), "C" (ancienne).
+static var cata_style := "B"
 func _cata_word(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k: float) -> void:
+	if cata_style == "C":
+		_cata_word_old(c, sz, col, a_txt, a_bar, k)
+		return
+	var sp := UITheme.px(2, _s)
+	var f: Font = UITheme.font_title(sp)
+	var text := tr("CHOQUEZ").to_upper()
+	var fs := _fs(sz)
+	var tw := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var kk := clampf(k, 0.0, 1.0)
+	if cata_style == "B":
+		# mot blanc et un seul trait dessous
+		draw_string(f, Vector2(c.x - tw * 0.5, c.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.95 * a_txt))
+		var ly := c.y + _p(7)
+		var lw := maxf(2.0, _p(2.5))
+		draw_line(Vector2(c.x - tw * 0.5, ly), Vector2(c.x + tw * 0.5, ly), Color(1, 1, 1, 0.25 * a_bar), lw, true)
+		if kk > 0.01:
+			draw_line(Vector2(c.x - tw * 0.5, ly), Vector2(c.x - tw * 0.5 + tw * kk, ly), Color(CATA_RED, a_bar), lw, true)
+		return
+	var hw := tw * 0.5 + _p(sz * 0.7)
+	var h := _p(sz * 1.75)
+	var sk := h * 0.22                       # même pente que les cases de touche
+	var yb := c.y + _p(sz * 0.42)
+	var yt := yb - h
+	var x0 := c.x - hw
+	var x1 := c.x + hw
+	draw_colored_polygon(PackedVector2Array([Vector2(x0 + sk, yt), Vector2(x1 + sk, yt), Vector2(x1 - sk, yb), Vector2(x0 - sk, yb)]), Color(KEY_FILL, KEY_FILL.a * a_bar))
+	var xf := x0 + (x1 - x0) * kk
+	if xf - x0 > 1.5:
+		draw_colored_polygon(PackedVector2Array([Vector2(x0 + sk, yt), Vector2(xf + sk, yt), Vector2(xf - sk, yb), Vector2(x0 - sk, yb)]), Color(CATA_RED, 0.85 * a_bar))
+	var outl := PackedVector2Array([Vector2(x0 + sk, yt), Vector2(x1 + sk, yt), Vector2(x1 - sk, yb), Vector2(x0 - sk, yb), Vector2(x0 + sk, yt)])
+	draw_polyline(outl, Color(1, 1, 1, KEY_LINE_A * a_bar), maxf(1.5, _p(KEY_LINE_W * 0.8)), true)
+	draw_string(f, Vector2(c.x - tw * 0.5, c.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, a_txt))
+
+func _cata_word_old(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k: float) -> void:
 	_t_flat(c, "CHOQUEZ", sz, Color(col, a_txt), true)
-	# jauge sous le mot, à sa taille : se remplit jusqu'à la catapulte
 	var n := 10
 	var gap := _p(2)
 	var bw := _p(sz * 3.3)
