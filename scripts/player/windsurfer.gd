@@ -2450,7 +2450,8 @@ func _tack_update(dt: float) -> void:
 		notify.emit("Virement réussi", "good")
 
 const TACK_HAND_MIN := 0.09   # jamais plus près de la tête : la main ne monte pas sur la poignée
-const TACK_HAND_GAP := 0.09   # la 2e main se pose derrière la 1re sur le nouveau bras
+const TACK_HAND_GAP := 0.11   # la 2e main se pose derrière la 1re sur le nouveau bras
+const TACK_HAND_LAND := 0.11  # la 1re main se pose là sur le nouveau bras (part de la longueur)
 const TACK_HAND := 0.07       # virement : mains de chaque côté du mât (part de la longueur du wishbone)
 
 ## Point du pont où poser le pied.
@@ -2469,14 +2470,19 @@ static func _tk_val(k: float, keys: Array) -> float:
 ## et l'autre main, et reprend le tube en b. t 0..1.
 const HAND_OVER_UP := 0.17     # hauteur du passage au-dessus de la tête du wishbone (m)
 const HAND_OVER_FWD := 0.05    # ... et devant elle (m)
-func _hand_over(a: Vector3, b: Vector3, t: float) -> Vector3:
+const HAND_OVER_LIFT := 0.14   # virement : la main monte d'abord droit au-dessus du tube et redescend droit dessus (m)
+func _hand_over(a: Vector3, b: Vector3, t: float, lift_m := 0.0) -> Vector3:
 	if t <= 0.0:
 		return a
 	if t >= 1.0:
 		return b
 	var top: Vector3 = rig._to_global_turn(rig.boom_point(0.0, 1.0) + Vector3(0.0, HAND_OVER_UP, -HAND_OVER_FWD))
 	var e := smoothstep(0.0, 1.0, t)
-	return a.lerp(top, e).lerp(top.lerp(b, e), e)
+	# 1er janv. 2027 (« la main passe à travers le wish ») : la courbe seule rasait le tube au départ et à
+	# l'arrivée, doigts ouverts dedans. La main se lève franchement avant de partir de côté.
+	var up: Vector3 = rig._to_global_turn(Vector3.UP) - rig._to_global_turn(Vector3.ZERO)
+	var lift := smoothstep(0.0, 0.22, t) * (1.0 - smoothstep(0.78, 1.0, t))
+	return a.lerp(top, e).lerp(top.lerp(b, e), e) + up * (lift_m * lift)
 
 ## Part « en l'air » (0 = posée sur le tube, 1 = lâchée) d'une main pendant son passage t 0..1 :
 ## elle décolle franchement au départ et ne se repose qu'au tout dernier moment.
@@ -4827,10 +4833,13 @@ func _pose_rider(vis_side: float) -> void:
 		var th := maxf(TACK_HAND, TACK_HAND_MIN)
 		var t2 := smoothstep(0.20, 0.40, k)
 		var t1 := smoothstep(0.48, 0.66, k)
+		# 1er janv. 2027 (« les mains fusionnent ») : la main qui arrive se pose à TACK_HAND_LAND du mât
+		# sur le nouveau bras, loin de celle restée de l'autre côté de la tête, et n'avance vers sa place
+		# de main avant qu'une fois l'autre posée derrière elle.
 		var h2 := _hand_over(rig.boom_grip(A * _tk_val(k, [[0.0, hs.y], [0.10, hs.y], [0.22, lerpf(hs.x, hs.y, 0.5)]])),
-			rig.boom_grip(B * _tk_val(k, [[0.0, th], [0.56, th], [0.88, hs.x]])), t2)
+			rig.boom_grip(B * _tk_val(k, [[0.0, TACK_HAND_LAND], [0.68, TACK_HAND_LAND], [0.92, hs.x]])), t2, HAND_OVER_LIFT)
 		var h1 := _hand_over(rig.boom_grip(A * _tk_val(k, [[0.0, hs.x], [0.12, hs.x], [0.36, th]])),
-			rig.boom_grip(B * _tk_val(k, [[0.0, th + TACK_HAND_GAP], [0.66, th + TACK_HAND_GAP], [0.92, hs.y]])), t1)
+			rig.boom_grip(B * _tk_val(k, [[0.0, TACK_HAND_LAND + TACK_HAND_GAP], [0.66, TACK_HAND_LAND + TACK_HAND_GAP], [0.92, hs.y]])), t1, HAND_OVER_LIFT)
 		# remi 1er janv. 2027 : « les mains restent collées en virement, elles devraient se décaler et les
 		# doigts s'ouvrir, attraper comme des pinces ». Le rider aimantait au tube toute prise à moins de
 		# 25 cm : la main qui change de bras glissait sur la poignée de tête, poing fermé. Il reçoit
