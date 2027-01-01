@@ -85,6 +85,18 @@ const FINS_LOSS_LIFE := 1.7
 var _fins_loss := 0
 var _fins_loss_t := 9.0
 
+## Écran partagé (scripts/game/split_screen.gd) : un Hud par moitié d'écran. Ces champs disent qui il
+## suit ; en solo ils restent vides et rien ne change.
+const SPLIT_K := 0.8            # taille du HUD dans une moitié d'écran
+var view_cam: Camera3D = null   # caméra de cette moitié
+var view_rig: Node = null       # sa CameraRig (mode de vue)
+var view_player: Node3D = null  # planchiste suivi
+var view_inp: RefCounted = null # ses touches (split_input.gd)
+var view_tag := ""              # « J1 » / « J2 »
+var view_fins := true           # solde FINS et FPS (joueur 1 seulement)
+var view_shade := true          # dévent (calculé pour le joueur 1 seulement)
+var mirrors: Array = []         # Hud qui reçoivent aussi les gains, les pertes et le rappel du mode d'interface
+
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -112,6 +124,21 @@ func _on_vis() -> void:
 		_tuto_used = -1.0
 		_hints.clear()
 
+## Nouvelle partie en écran partagé : plus aucun message de la précédente, aides du lancement remises.
+func split_reset() -> void:
+	_d = {}
+	_notifs.clear()
+	_pops.clear()
+	_gust = {}
+	_fall_msg = {}
+	hold_override = {}
+	_mark_key = ""
+	_plane_armed = true
+	_score_shown = 0.0
+	_tuto_used = -1.0
+	_hints.clear()
+	_hint_reset()
+
 func _hint_reset() -> void:
 	_hint_on = true
 	_hint_t = 0.0
@@ -135,6 +162,8 @@ func update_data(d: Dictionary) -> void:
 func add_fins_gain(n: int) -> void:
 	if n <= 0:
 		return
+	for h in mirrors:
+		h.add_fins_gain(n)
 	_fins_gain = (_fins_gain if _fins_gain_t < FINS_MERGE else 0) + n
 	_fins_gain_t = 0.0
 	queue_redraw()
@@ -143,6 +172,8 @@ func add_fins_gain(n: int) -> void:
 func add_fins_loss(n: int) -> void:
 	if n <= 0:
 		return
+	for h in mirrors:
+		h.add_fins_loss(n)
 	_fins_loss = (_fins_loss if _fins_loss_t < 0.5 else 0) + n
 	_fins_loss_t = 0.0
 	queue_redraw()
@@ -281,7 +312,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 		if _tuto_used < 0.0 and _hint_t > 0.5:
 			for act in ["border", "deborder", "gauche", "droite", "abattre", "lofer"]:
-				if InputMap.has_action(act) and Input.get_action_strength(act) > 0.3:
+				if InputMap.has_action(act) and (view_inp.strength(act) if view_inp != null else Input.get_action_strength(act)) > 0.3:
 					_tuto_used = _hint_t
 					break
 	_planing_glow = move_toward(_planing_glow, 1.0 if _f("planing") > 0.6 else 0.0, delta * 4.0)
@@ -427,6 +458,8 @@ func _arrow(c: Vector2, dir: Vector2, length: float, width: float, color: Color 
 ## 2 masquée (aucun élément). Touche I en jeu, ou Réglages > Interface en jeu.
 var _mode_toast_t := 9.0   # temps depuis le dernier changement de mode (rappel bref au centre haut)
 func hud_mode_toast() -> void:
+	for h in mirrors:
+		h.hud_mode_toast()
 	_mode_toast_t = 0.0
 	queue_redraw()
 
@@ -443,6 +476,9 @@ func _hud_mode() -> int:
 func _draw() -> void:
 	_s = UITheme.ui_scale(self)
 	var vp := size
+	if view_cam != null:
+		# moitié d'écran : tout le HUD réduit d'un bloc, limité par la largeur (960 = moitié d'un 1080p)
+		_s = clampf(minf(_s, vp.x / 960.0) * SPLIT_K, 0.4, 3.0)
 	var hm := _hud_mode()
 	if hm == 2:
 		if _mm != null:
@@ -472,8 +508,9 @@ func _draw() -> void:
 		_draw_prompt(vp)
 		_draw_pops(vp)
 		# remi 14 déc. : plus de bandeau PLANING / EN VOL (trop de texte à l'écran)
-		_draw_fps(vp)
-		_draw_fins(vp)
+		if view_fins:
+			_draw_fps(vp)
+			_draw_fins(vp)
 	_draw_notifs(vp)
 	_draw_fall_msg(vp)
 	_draw_mode_toast(vp)
@@ -674,7 +711,8 @@ func _draw_cata(vp: Vector2) -> void:
 		_cata_has = false
 		return
 	var cam := _hud_camera()
-	if cam != null and cam.get("mode") == CATA_POV_MODE:
+	var rig: Node = view_rig if view_rig != null else cam
+	if rig != null and rig.get("mode") == CATA_POV_MODE:
 		_cata_has = false   # au retour dans une autre vue, le mot repart du wishbone
 		var kp := clampf(_cata_v, 0.0, 1.0)
 		# seule l'opacité monte avec le danger : ni la place ni la taille ne changent
@@ -961,6 +999,8 @@ func _draw_flag_x(c: Vector2, fade: float) -> void:
 func _action_key(action: String) -> String:
 	if action == "":
 		return ""
+	if view_inp != null:
+		return _split_key(action)
 	var k := UITheme.key_label(action)
 	if k != "":
 		return k
@@ -969,6 +1009,15 @@ func _action_key(action: String) -> String:
 			"abattre": "←→" if fleches else "↑", "lofer": "←→" if fleches else "↓",
 			"gauche": "←", "droite": "→"}
 	return str(arrows.get(action, "?"))
+
+## Écran partagé : la touche de CE joueur, à la manette ou sur sa moitié de clavier.
+func _split_key(action: String) -> String:
+	if view_inp.pad_live():
+		var pn := Keybinds.pad_name(Keybinds.pad_of(action))
+		if pn != "":
+			return pn
+	var k := str(view_inp.key_label(action))
+	return {"UP": "↑", "DOWN": "↓", "LEFT": "←", "RIGHT": "→"}.get(k, k)
 
 ## Invite de course : à l'approche de la bouée, virer ou empanner.
 func _race_prompt() -> Dictionary:
@@ -1178,7 +1227,7 @@ func _draw_jibe_race(c: Vector2, g: Dictionary, a: float) -> void:
 
 ## Chevron au bord de l'écran, du côté d'où vient le vent par rapport à la caméra.
 func _draw_edge_wind(vp: Vector2) -> void:
-	var cam := get_viewport().get_camera_3d()
+	var cam := view_cam if view_cam != null else get_viewport().get_camera_3d()
 	if cam == null:
 		return
 	var fwd := -cam.global_transform.basis.z
@@ -1222,6 +1271,9 @@ func _draw_edge_wind(vp: Vector2) -> void:
 func _draw_top_left(_vp: Vector2, lean := false) -> void:
 	var m := _p(MARGIN)
 	var y := m
+	if view_tag != "":
+		_draw_split_tag(Vector2(m, m))
+		y += _p(42)
 	# tout le bloc un peu plus gros, ancré dans le coin
 	var zk := 1.25
 	draw_set_transform(Vector2(m, m) * (1.0 - zk), 0.0, Vector2(zk, zk))
@@ -1262,6 +1314,18 @@ func _draw_top_left(_vp: Vector2, lean := false) -> void:
 			_t(Vector2(cx, y + _p(38) - _p(10) * _gain_t), "+" + _thousands(_gain), 14, Color(WHITE, ga), -1, 1)
 		y += _p(54)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## Écran partagé : « J1 » / « J2 » dans une case penchée, comme les touches ; ses commandes à côté au
+## lancement seulement (elles restent dans le menu pause).
+func _draw_split_tag(pos: Vector2) -> void:
+	var w := _p(58)
+	var h := _p(34)
+	var sk := _p(7)
+	_key_box(PackedVector2Array([pos + Vector2(sk * 2.0, 0), pos + Vector2(w + sk * 2.0, 0), pos + Vector2(w, h), pos + Vector2(0, h)]), 1.0)
+	_t(pos + Vector2(w * 0.5 + sk, h * 0.5 + _p(8)), view_tag, 20, WHITE, 0, 1)
+	var a := clampf((TUTO_SHOW - _hint_t) / 0.8, 0.0, 1.0)
+	if a > 0.01 and view_inp != null:
+		_t(pos + Vector2(w + sk * 2.0 + _p(12), h * 0.5 + _p(6)), str(view_inp.label()), 14, Color(WHITE_DIM, WHITE_DIM.a * a), -1, 2)
 
 ## STORM CHALLENGE : temps restant de la manche et record, texte blanc simple.
 func _draw_storm(pos: Vector2, st: Dictionary) -> float:
@@ -1595,7 +1659,8 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 		c = (rp as Vector2) + Vector2(vp.x * 0.27, -vp.y * 0.12)
 	c.x = clampf(c.x, _p(190), vp.x - _p(250))
 	c.y = clampf(c.y, _p(120), vp.y - _p(200))
-	var classic := UITheme.controls_scheme() == "classique"
+	var classic := UITheme.controls_scheme() == "classique" and view_inp == null
+	var on_pad: bool = view_inp.pad_live() if view_inp != null else Keybinds.pad_names
 	# [direction, libellé]
 	var defs := [
 		[Vector2.UP, "Abattre" if classic else "Border"],
@@ -1625,14 +1690,17 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 			Vector2(kc.x + hw - sk, kc.y + hh), Vector2(kc.x - hw - sk, kc.y + hh)])
 		_key_box(box, a)
 		# manette : les gâchettes pour la voile, le stick pour tourner
-		if Keybinds.pad_names and not classic and dir.y != 0.0:
+		if on_pad and not classic and dir.y != 0.0:
 			var pc := Keybinds.pad_of("border" if dir == Vector2.UP else "deborder")
 			if Glyph.known(pc):
 				Glyph.draw(self, pc, kc, _p(32), a)
 			else:
 				_t(kc + Vector2(0, _p(7)), Keybinds.pad_name(pc), 17, col, 0, 1)
-		elif Keybinds.pad_names and not classic:
+		elif on_pad and not classic:
 			Glyph.draw(self, Keybinds.pad_of("gauche" if dir == Vector2.LEFT else "droite"), kc, _p(26), a)
+		elif view_inp != null and str(view_inp.side) == "zqsd":
+			# joueur 1 : les lettres de sa moitié de clavier
+			_t(kc + Vector2(0, _p(7)), _split_key({Vector2.UP: "border", Vector2.DOWN: "deborder", Vector2.LEFT: "gauche", Vector2.RIGHT: "droite"}[dir]), 20, col, 0, 3)
 		else:
 			# flèche à la taille de la lettre « E » de l'aide
 			_arrow(kc, dir, _p(19), _p(7.5), col)
@@ -1934,9 +2002,9 @@ func _find_main() -> void:
 
 func _rider_screen() -> Variant:
 	_find_main()
-	var cam: Camera3D = null
-	var pl: Node3D = null
-	if _main != null:
+	var cam: Camera3D = view_cam
+	var pl: Node3D = view_player
+	if _main != null and view_cam == null:
 		var c = _main.get("camera")
 		if c is Camera3D:
 			cam = c
@@ -1954,6 +2022,8 @@ func _rider_screen() -> Variant:
 	return cam.unproject_position(wp)
 
 func _hud_camera() -> Camera3D:
+	if view_cam != null:
+		return view_cam
 	_find_main()
 	if _main != null and _main.get("camera") is Camera3D:
 		return _main.get("camera")
@@ -2270,7 +2340,7 @@ func _shade_process(delta: float) -> void:
 		_find_main()
 		var cr = _main.get("crowd") if _main != null else null
 		var d := {}
-		if cr != null and cr.has_method("shadow_hud") and str(_d.get("state", "")) == "sailing":
+		if view_shade and cr != null and cr.has_method("shadow_hud") and str(_d.get("state", "")) == "sailing":
 			d = cr.shadow_hud()
 		_shade_on = not d.is_empty()
 		if _shade_on:
