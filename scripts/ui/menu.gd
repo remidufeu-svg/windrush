@@ -1266,6 +1266,7 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	c.add_child(_spacer(4))
 	_check(c, "Planchistes IA en balade libre", "ai_free")
 	_slider(c, "Nombre de planchistes IA", "ai_n", 0.0, 12.0, 1.0, func(x: float) -> String: return str(roundi(x)))
+	_check(c, "Pseudos au-dessus des joueurs", "net_names")
 	_sec(c, "Saut windsurf")
 	_slider(c, "Angle du table top", "tt_deg", 20.0, 130.0, 5.0, func(x: float) -> String: return "%d°" % roundi(x))
 	_note(c, "Maintiens la touche table top en l'air. 90° = planche à la verticale, au-delà le dessus regarde le sol.")
