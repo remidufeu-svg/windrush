@@ -139,6 +139,10 @@ var _kin_pitch: Array = []     # tangage affiché (rad), lissé
 var _kin_live: Array = []      # cinématique : délai avant de changer d'allure (s)
 var _kin_ext: Array = []       # cinématique : temps de pose ajouté pour que les mains arrivent
 var _kin_gust: Array = []      # cinématique : déjà dans la rafale
+var _kin_pu: Array = []        # cinématique : coups de pompe restants dans la série
+var _kin_pu_t: Array = []      # cinématique : s avant le prochain coup ou la prochaine série
+var _ge_cd: Array = []         # gestes : s avant le prochain
+var _ge_last := {}             # gestes : heure du dernier de chaque sorte, tous riders confondus
 var _kin_pl: Array = []        # cinématique : planait à la dernière pose
 var _rb_cd := 0.0
 var _duel_cd := 6.0            # course : délai avant la prochaine IA qui vient chercher le joueur
@@ -222,6 +226,12 @@ func build(n: int) -> void:
 		_kin_gust.append(false)
 		_kin_ext.append(0.0)
 		_kin_pl.append(false)
+		_kin_pu.append(0)
+		_kin_pu_t.append(_rng.randf_range(0.5, 4.0))
+		_ge_cd.append(_rng.randf_range(3.0, 22.0))
+		# deux sur trois portent une montre, presque toujours à gauche : ils ne la regardent donc que sur un bord
+		if not w.is_wing() and w.rider is MeshyRider and _rng.randf() < 0.67:
+			(w.rider as MeshyRider).set_watch("Left" if _rng.randf() < 0.8 else "Right")
 		_sail_material(w, {})
 		_built += 1
 
@@ -1103,6 +1113,7 @@ func tick(dt: float) -> void:
 				w.visible = true
 			p.update(dt)
 			w.ai_mood_step(dt)
+			_gesture_tick(i, d, dt, true)
 			# deux sous-pas seulement si l'image est vraiment longue (avant : dès 55 images/s, donc
 			# toujours sur un PC à 30-50 images/s, ce qui doublait la physique des IA proches)
 			var ns := 2 if (tier == 0 and dt > 1.0 / 38.0) else 1
@@ -1174,7 +1185,11 @@ func tick(dt: float) -> void:
 				_kin_vacc[i] = float(_kin_vacc[i]) + dt
 				# wing toute proche : à chaque image, sinon la hauteur saute de 1 à 2 cm une image sur deux
 				var k_every := (1 if w.is_wing() and d < 25.0 else 2) if d < 40.0 else (3 if d < 100.0 else (5 if d < 200.0 else 8))
-				if living:
+				var busy_g := _kin_pump(i, d, dt)
+				busy_g = _gesture_tick(i, d, dt, false) or busy_g
+				if busy_g:
+					_kin_pose[i] = maxf(float(_kin_pose[i]), 0.3)     # pose calculée tant que le geste dure
+				elif living:
 					k_every += 1
 				var k_now: bool = _kin_dirty[i] or (Engine.get_process_frames() + i) % k_every == 0
 				if w.is_wing() and k_now and d < 260.0:
@@ -1286,6 +1301,101 @@ func _on_died(_reason: String, i: int) -> void:
 		w.recover()
 	else:
 		_respawn_ai(i)
+
+## Petits gestes (1er janv., remi) : regarder derrière, sa montre, régler son harnais, effleurer l'eau d'une
+## main. Chacun son délai (10 à 32 s), jamais deux fois le même geste à moins de 9 s d'écart dans le groupe, et
+## la main dans l'eau seulement à l'aise. Une manœuvre, un pompage ou une rafale ramène la main. Vrai tant qu'un geste dure.
+func _gesture_tick(i: int, d: float, dt: float, full: bool) -> bool:
+	var w: Windsurfer = riders[i]
+	if w.is_wing() or not (w.rider is MeshyRider):
+		return false
+	var r := w.rider as MeshyRider
+	var p: AiPilot = pilots[i]
+	var calm: bool = w.state == Windsurfer.S.SAILING and w.pump_anim <= 0.0 and w.flip_anim <= 0.0 and not p.busy() and not p.brake \
+			and (int(_kin_man[i]) == 0 if not full else w.force_ratio < 1.3 and p._pu_n <= 0)
+	if r.gesture_name() != "":
+		# les deux mains restent au wishbone pour regarder derrière : il peut pomper en même temps
+		if (w.state != Windsurfer.S.SAILING or p.busy()) if r.gesture_name() == "derriere" else (not calm or w.planing < 0.35):
+			r.gesture_stop()
+		if full:
+			w.ai_hand_drip(dt)
+		return true
+	_ge_cd[i] = float(_ge_cd[i]) - dt
+	if float(_ge_cd[i]) > 0.0 or not calm or d > 90.0 or w.vf < 2.0:
+		return false
+	# un seul adversaire simplifié calcule sa pose à la fois (même limite que les changements d'allure)
+	if not full and (_live_i >= 0 and _live_i != i and _kin[_live_i] and riders[_live_i].visible and float(_kin_pose[_live_i]) > 0.0):
+		return false
+	_ge_cd[i] = _rng.randf_range(0.8, 2.5)
+	var race_on: bool = mode == "speed" or (mode == "race" and main.race.phase == "racing")
+	var in_h: bool = w.planing > 0.9 and w.hooked and w.foil_fly < 0.5      # le harnais tient la voile : une main peut lâcher
+	var w_k := {"derriere": 1.0}
+	var fw := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
+	var alone := true
+	for j in _active + 1:
+		var q: Windsurfer = riders[j] if j < _active else main.player
+		if j == i or not q.visible:
+			continue
+		var rel := q.pos - w.pos
+		if rel.length() < 14.0:
+			alone = false
+		if rel.length() < 45.0 and rel.dot(fw) < -4.0:
+			w_k["derriere"] = 2.2      # quelqu'un le suit
+	if in_h:
+		w_k["harnais"] = 0.5 if race_on else 1.0
+		if r.watch_sd == r._back_sd() and not race_on:
+			w_k["montre"] = 1.2
+		var sl: Vector4 = w._last_ws
+		if alone and not race_on and mode != "race" and p.skill > 0.45 and p.nerve < 0.75 and Settings.wind_kts < 27.0 \
+				and absf(sl.y) + absf(sl.z) < 0.16 and w.vf > 6.0 and absf(w.twa) > deg_to_rad(70.0) and absf(w.twa) < deg_to_rad(125.0) \
+				and w.planing > 0.97 and not p._hazard and (not full or (w.force_ratio > 0.45 and w.force_ratio < 1.05 and absf(w.roll) < 0.2)):
+			w_k["eau"] = 1.6
+	var sum := 0.0
+	for k: String in w_k.keys():
+		if main.time_s - float(_ge_last.get(k, -99.0)) < 9.0:
+			w_k.erase(k)
+		else:
+			sum += float(w_k[k])
+	var x := _rng.randf() * sum
+	for k: String in w_k:
+		x -= float(w_k[k])
+		if x <= 0.0:
+			if r.gesture(k, _rng.randf_range(0.92, 1.18)):
+				_ge_last[k] = main.time_s
+				_ge_cd[i] = _rng.randf_range(10.0, 32.0) * (1.6 if _late else 1.0)
+				if not full:
+					_live_i = i
+				return true
+			break
+	return false
+
+## Pompage des adversaires simplifiés : mêmes séries que les autres (AiPilot.nerve), pour partir au planing. Le
+## geste est celui du joueur (Windsurfer.pump_anim). Deux à la fois au plus, chacun demande le calcul de sa pose.
+func _kin_pump(i: int, d: float, dt: float) -> bool:
+	var w: Windsurfer = riders[i]
+	var p: AiPilot = pilots[i]
+	w.pump_anim = maxf(w.pump_anim - dt * Windsurfer.PUMP_RATE, 0.0)
+	_kin_pu_t[i] = float(_kin_pu_t[i]) - dt
+	var twa := absf(w.twa)
+	var can: bool = not w.is_wing() and w.planing < 0.5 and w.vf > 1.5 and not p.brake and p.lazy < 0.5 and int(_kin_man[i]) == 0 \
+			and twa > deg_to_rad(65.0) and twa < deg_to_rad(145.0) and float(_kin_fall[i]) <= 0.0 and float(_kin_err[i]) <= 0.0 and d < 90.0
+	if not can:
+		_kin_pu[i] = 0
+		return w.pump_anim > 0.0
+	if float(_kin_pu_t[i]) <= 0.0:
+		if int(_kin_pu[i]) <= 0:
+			var n := 0
+			for j in _active:
+				if j != i and _kin[j] and int(_kin_pu[j]) > 0:
+					n += 1
+			if n >= (1 if _late else 2):
+				return false
+			_kin_pu[i] = _rng.randi_range(2, 3) + roundi(p.nerve * 5.0 * _rng.randf_range(0.5, 1.2))
+		w.pump_anim = 1.0
+		_kin_v[i] = float(_kin_v[i]) + 0.12
+		_kin_pu[i] = int(_kin_pu[i]) - 1
+		_kin_pu_t[i] = p.pump_gap() if int(_kin_pu[i]) > 0 else p.pump_rest()
+	return w.pump_anim > 0.0 or int(_kin_pu[i]) > 0
 
 ## IA simplifiée : sa pose est figée hors manœuvre (chaque calcul coûte autant que celui du joueur). Toutes
 ## les 7 à 15 s, ou peu après l'entrée dans une rafale, elle change d'allure pendant 1,4 s ; une seule à la fois,

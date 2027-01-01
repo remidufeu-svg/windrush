@@ -2277,11 +2277,21 @@ func ai_mood_step(dt: float, snap := false) -> void:
 	ai_sail_off = _ai_sail0 + Vector2(_mood[7], _mood[8])
 	ai_open = _ai_open0 + _mood[9]
 
+## Geste « main dans l'eau » : filet de gouttes sous les doigts (adversaires proches seulement).
+var _ge_drip := 0.0
+func ai_hand_drip(dt: float) -> void:
+	_ge_drip -= dt
+	if _ge_drip <= 0.0 and lod <= 1 and spray_fx and rider.get("ge_touch") == true and Settings.qv("embruns", true):
+		_ge_drip = 0.16
+		spray_fx.trickle(hull.to_global(rider.ge_tip), vh)
+
 func _sail_pose_target() -> Vector2:
 	var k := planing
 	if rider != null and rider.has_method("tune_state"):
 		k = (rider.call("tune_state") as Vector2).x
 	var d := Tuning.sail_pose_blend(k) + ai_sail_off
+	if ai != null and "_ge" in rider:
+		d += rider.ge_sail()
 	return Vector2(deg_to_rad(d.x), deg_to_rad(d.y))
 
 ## Mode réglage, jeu en pause : réapplique tout de suite la position de la voile (et les mains
@@ -5045,6 +5055,12 @@ func _pose_rider(vis_side: float) -> void:
 	_seat += (seat_t - _seat) * clampf(_pdt() * (1.5 if seat_t > _seat else 5.0), 0.0, 1.0)
 	# deck_y & co. suivent la planche de CE planchiste (les IA n'ont pas toutes la même)
 	Gear.use_shape(_shape_model, board_vol)
+	if ai != null and rider.get("_ge") == "eau":
+		# surface de l'eau sous la main, dans le repère de la planche
+		var wn := Vector3(-_last_ws.y, 1.0, -_last_ws.z).normalized()
+		var hi := hull.global_transform.affine_inverse()
+		var n_l := (hi.basis * wn).normalized()
+		rider.ge_plane = Plane(n_l, hi * Vector3(global_position.x, water_h, global_position.z))
 	rider.update_pose({
 		"dt": _pose_dt,
 		"side": s,

@@ -276,7 +276,7 @@ func _start_pilot() -> void:
 	p.jibe_only = true
 	p.lay_p = 0.0
 	p.jump_rate = 0.0
-	p.pump_p = 0.9
+	p.nerve = 0.9
 	_pilot = p
 	pl.ai = p
 	_leg_t = 0.0

@@ -2,7 +2,8 @@ extends Node
 ## Les adversaires se ressemblent-ils ? Vraie partie sans carte graphique, relevé toutes les 0,5 s :
 ##   godot --headless --fixed-fps 30 --path . res://tools/ai_variety.tscn -- [duree=60] [meteo=4] [course] [depart=port] [reglages=/chemin.json] [csv=/fichier]
 ## Affiche, entre planchistes du même instant : écart de cap (à 180 degrés près : aller et retour comptent pareil),
-## de buste, de bassin, d'angle de voile et de mât ; puis l'écart main / tube, et le coût des adversaires.
+## de buste, de bassin, d'angle de voile et de mât ; puis l'écart main / tube, les gestes et coups de pompe de chacun,
+## et le coût des adversaires.
 
 const Tun := preload("res://scripts/core/tuning.gd")
 var main: Node
@@ -17,6 +18,10 @@ var _us := 0
 var _fr := 0
 var _last := 0
 var _csv := PackedStringArray()
+var _ges := {}                 # geste -> [lancés, menés au bout, doigts dans l'eau (images)]
+var _gname: Array = []
+var _pumps: Array = []
+var _pa: Array = []
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -47,6 +52,8 @@ func _hand_gap(w: Windsurfer) -> float:
 	var sk: Skeleton3D = r._sk
 	var worst := 0.0
 	for sd: String in ["Left", "Right"]:
+		if r._ge_hand > 0.0 and sd == r._back_sd():
+			continue   # main occupée par un geste
 		var h := sk.get_bone_global_pose(sk.find_bone(sd + "Hand"))
 		var c := sk.get_bone_global_pose(sk.find_bone(sd + "HandMiddle1")).origin
 		var x := (c - h.origin).normalized()
@@ -92,12 +99,37 @@ func _process(dt: float) -> void:
 		_us = 0
 		return
 	_fr += 1
+	_actes()
 	_us += main.crowd.last_us
 	if _t >= _next:
 		_next = _t + 0.5
 		_sample()
 	if _t > 8.0 + float(opt.duree):
 		_end()
+
+func _actes() -> void:
+	for i in main.crowd._active:
+		if _gname.size() <= i:
+			_gname.append("")
+			_pumps.append(0)
+			_pa.append(0.0)
+		var w: Windsurfer = main.crowd.riders[i]
+		if w.pump_anim > float(_pa[i]) + 0.3:
+			_pumps[i] += 1
+		_pa[i] = w.pump_anim
+		if not (w.rider is MeshyRider):
+			continue
+		var r := w.rider as MeshyRider
+		var g := r.gesture_name()
+		if g != _gname[i]:
+			if g != "":
+				_ges[g] = _ges.get(g, [0, 0, 0])
+				_ges[g][0] += 1
+			elif not r._ge_stop:
+				_ges[_gname[i]][1] += 1
+			_gname[i] = g
+		if r.ge_touch:
+			_ges["eau"][2] += 1
 
 func _sample() -> void:
 	var rows: Array = []
@@ -139,6 +171,11 @@ func _end() -> void:
 	_hands.sort()
 	if not _hands.is_empty():
 		print("MAIN / TUBE cm : médiane %.1f, 95 %% %.1f, pire %.1f" % [_hands[_hands.size() / 2], _hands[_hands.size() * 95 / 100], _hands[-1]])
+	print("GESTES lancés / menés au bout / images doigts dans l'eau : ", _ges)
+	var q := "POMPAGE nervosité -> coups :"
+	for i in _pumps.size():
+		q += "  %.2f -> %d" % [main.crowd.pilots[i].nerve, _pumps[i]]
+	print(q)
 	print("COUT adversaires %.2f ms par image" % [_us / 1000.0 / maxi(_fr, 1)])
 	if opt.csv != "":
 		var f := FileAccess.open(opt.csv, FileAccess.WRITE)
