@@ -244,7 +244,7 @@ func _draw_fg() -> void:
 		_fg.draw_colored_polygon(poly, Color(1, 1, 1, a * enter))
 	# logo aligné à droite au-dessus de la barre
 	if _logo != null:
-		var lh := 62.0 * s   # logo sur une ligne (remi 20 déc.)
+		var lh := 150.0 * s   # logo en forme de voile, sur deux lignes (remi 1er janv.)
 		var lw := lh * float(_logo.get_width()) / float(_logo.get_height())
 		_fg.draw_texture_rect(_logo, Rect2(Vector2(mx - lw, by - bh - 18.0 * s - lh), Vector2(lw, lh)), false, Color(1, 1, 1, 1))
 	# pourcentage discret à gauche de la barre
