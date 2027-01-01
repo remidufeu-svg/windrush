@@ -215,7 +215,7 @@ func complet(i: int) -> Dictionary:
 func _look(l: String, sport: String) -> Dictionary:
 	if l.begins_with("hasard:"):
 		return tr_.Style.au_hasard(sport, int(l.substr(7)))
-	var p: Dictionary = tr_._prets.get(l, tr_.styles.get(l, {}))
+	var p: Dictionary = film.get("looks", {}).get(l, tr_._prets.get(l, tr_.styles.get(l, {})))
 	return p.duplicate(true)
 
 ## Range les réglages en cours dans la scène choisie, seulement ce qui n'est pas neutre.
