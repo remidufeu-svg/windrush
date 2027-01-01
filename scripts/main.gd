@@ -1009,7 +1009,8 @@ func start_race() -> void:
 	race.start()
 	player.respawn(race.get_spawn())
 	var lvl := int(Settings.q.get("ai_race", 2))
-	crowd.start_race(maxi(lvl, 1) if tour.active else lvl)   # un tournoi se court toujours contre des IA
+	# un tournoi et une partie en réseau simulée se courent toujours contre des IA
+	crowd.start_race(maxi(lvl, 1) if tour.active or not crowd.cast.is_empty() else lvl)
 	camera.reset()
 	split.on_mode_started()
 

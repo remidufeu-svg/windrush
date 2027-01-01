@@ -46,6 +46,7 @@ var _list_key := ""
 var _quick: Button
 var _go: Button
 var _hint: Label
+var _sim_btn: Button           # remplit le lobby de joueurs fictifs (hôte seul dans son lobby)
 var _info: Label
 var _built := ""               # vue construite
 var _tab := "lan"
@@ -193,6 +194,7 @@ func _rebuild(v: String) -> void:
 		c.queue_free()
 	_ip_edit = null
 	_lobby_edit = null
+	_sim_btn = null
 	_list = null
 	_panel = null
 	_stage.visible = v.begins_with("lobby")
@@ -452,6 +454,7 @@ func _build_lobby() -> void:
 	_small_button("Quitter le lobby", _leave, right - 280.0, 944.0, 280.0)
 	if int(net.role) == 1:
 		_small_button("2e fenêtre (test)", func() -> void: game.call("spawn_test_instance"), right - 566.0, 944.0, 280.0)
+		_sim_btn = _small_button("Partie simulée", func() -> void: net.set_simulated(not net.simulated), right - 852.0, 944.0, 280.0)
 	_stage.position = Vector2(RIGHT_X, 150.0) * _s
 	_stage.size = Vector2(right - RIGHT_X, 770.0) * _s
 
@@ -463,6 +466,9 @@ func _sync_lobby() -> void:
 	if int(net.role) == 1:
 		info = "%s : %s  ·  %s" % [tr("Adresse"), _local_ip(), info]
 	_info.text = info
+	if _sim_btn != null:
+		_sim_btn.visible = str(net.phase) == "lobby" and bool(net.can_simulate())
+		_sim_btn.text = ("Retirer les fictifs" if net.simulated else "Partie simulée").to_upper()
 	# bouton principal : LANCER (chef), PRÊT, ou REJOINDRE LA PARTIE
 	var racing := str(c.get("mode", "free")) == "race"
 	var hint := ""
