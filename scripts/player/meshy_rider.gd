@@ -312,6 +312,9 @@ func _wet_tick(dt: float) -> void:
 		_wet_set = _wet
 		for m in _mats:
 			m.set_shader_parameter("wet_x", _wet)
+		var co := find_child("RiderCollar", true, false) as MeshInstance3D   # col de la combi
+		if co != null:
+			(co.get_surface_override_material(0) as ShaderMaterial).set_shader_parameter("wet_x", _wet)
 		var hm := find_child("ProcHands", true, false) as MeshInstance3D   # mains procédurales
 		if hm != null and hm.material_override is ShaderMaterial:
 			(hm.material_override as ShaderMaterial).set_shader_parameter("wet_x", _wet)

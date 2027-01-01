@@ -10,18 +10,19 @@ extends Node
 const DIR := "res://assets/characters/custom/"
 const NODE := "RiderFace"
 const NEAR := 11.0
+const BALL := 0.012            # rayon du globe oculaire (m), BALL_R dans rider_skin
 const SHAPES := ["brow_down", "smile", "open", "m_jaw", "m_nose", "m_cheek"]
 const MORPHS := {"f_jaw": "m_jaw", "f_nose": "m_nose", "f_cheek": "m_cheek"}   # clé du look -> forme
 ## Cotes des visages au repos (mm, têtes du GLB) : ouverture des yeux (coin x mini, x maxi, haut, bas) de
-## l'oeil à x < 0 puis à x > 0, centres des iris, ligne des lèvres, sourcils, couleur de paupière (UV).
+## l'oeil à x < 0 puis à x > 0, hauteur des pupilles et avant du globe (y, z), ligne des lèvres, sourcils, couleur de paupière (UV).
 const HEADS := {
-	"50": {"r": [-43.5, -23.5, 1639.2, 1631.8], "l": [21.5, 42.0, 1639.6, 1632.2], "ic": [-33.3, 1635.8, 31.2, 1636.2],
+	"50": {"r": [-43.5, -23.5, 1639.2, 1631.8], "l": [21.5, 42.0, 1639.6, 1632.2], "ey": [1636.0, 68.0],
 		"mouth": 1568.8, "brow": 1650.0, "lid": Vector2(0.8936, 0.645)},
-	"21": {"r": [-43.8, -15.4, 1637.9, 1626.9], "l": [13.8, 43.0, 1637.9, 1626.9], "ic": [-30.0, 1632.0, 29.2, 1632.0],
+	"21": {"r": [-43.8, -15.4, 1637.9, 1626.9], "l": [13.8, 43.0, 1637.9, 1626.9], "ey": [1632.0, 74.6],
 		"mouth": 1566.0, "brow": 1648.0, "lid": Vector2(0.7859, 0.4999)},
-	"30": {"r": [-44.6, -19.6, 1644.2, 1635.6], "l": [18.6, 43.6, 1644.2, 1635.6], "ic": [-32.0, 1640.3, 30.5, 1640.6],
+	"30": {"r": [-44.6, -19.6, 1644.2, 1635.6], "l": [18.6, 43.6, 1644.2, 1635.6], "ey": [1640.4, 73.1],
 		"mouth": 1567.5, "brow": 1653.0, "lid": Vector2(0.0537, 0.7045)},
-	"40": {"r": [-47.6, -19.5, 1640.9, 1632.8], "l": [19.0, 46.4, 1640.9, 1632.8], "ic": [-35.5, 1637.0, 33.7, 1637.0],
+	"40": {"r": [-47.6, -19.5, 1640.9, 1632.8], "l": [19.0, 46.4, 1640.9, 1632.8], "ey": [1637.0, 66.3],
 		"mouth": 1564.2, "brow": 1652.0, "lid": Vector2(0.9465, 0.1414)},
 }
 static var _mesh := {}
@@ -69,7 +70,9 @@ static func ensure(sc: Node, head: MeshInstance3D, lk: Dictionary) -> void:
 	m.set_shader_parameter("eye_on", 1.0)
 	m.set_shader_parameter("eye_r", _mm(h.r))
 	m.set_shader_parameter("eye_l", _mm(h.l))
-	m.set_shader_parameter("iris_c", _mm(h.ic))
+	# deux globes identiques, chacun au milieu de son ouverture, qui regardent dans la même direction
+	m.set_shader_parameter("ball_r", Vector3((h.r[0] + h.r[1]) * 0.5, h.ey[0], h.ey[1]) * 0.001 - Vector3(0, 0, BALL))
+	m.set_shader_parameter("ball_l", Vector3((h.l[0] + h.l[1]) * 0.5, h.ey[0], h.ey[1]) * 0.001 - Vector3(0, 0, BALL))
 	m.set_shader_parameter("lid_uv", h.lid)
 	m.set_shader_parameter("mouth_y", float(h.mouth) * 0.001)
 	var f = sc.get_node_or_null(NODE)
