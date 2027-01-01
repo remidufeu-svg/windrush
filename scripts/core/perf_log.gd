@@ -237,6 +237,10 @@ func _menu_views() -> String:
 			RenderingServer.viewport_get_measured_render_time_gpu(v.get_viewport_rid())]
 	return out
 
+var _dt_max := 0.0
+var _dt_avg := 0.0
+var _dt_long := 0
+
 func _gpu_ms() -> float:
 	var vp := get_viewport().get_viewport_rid()
 	return RenderingServer.viewport_get_measured_render_time_gpu(vp)
@@ -261,6 +265,11 @@ func _process(delta: float) -> void:
 		return
 	_auto_scale(delta, g)
 	_t += delta
+	# régularité des images (remi 1er janv. : « ça saccade même à 55 FPS ») : la plus longue de la période
+	# et le nombre d'images au moins 1,6 fois plus longues que la précédente moyenne
+	_dt_max = maxf(_dt_max, delta)
+	if _dt_avg > 0.0 and delta > 1.6 * _dt_avg:
+		_dt_long += 1
 	_gpu += g
 	_cpu += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
 	_gpu_sp += _split_gpu()
@@ -277,8 +286,9 @@ func _process(delta: float) -> void:
 	var gtxt := "%.1f ms" % (_gpu / _n)
 	if _gpu_sp > 0.0:
 		gtxt = "%.1f ms (ecran partage, 2 vues)" % (_gpu_sp / _n)
-	var line := "fps %d | img %.1f ms | cpu %.1f ms | gpu %s | scripts %s | tris %d | draws %d | rendu %s x%.2f | vram %d Mo%s" % [
-		Engine.get_frames_per_second(), _t * 1000.0 / _n, _cpu / _n, gtxt, " ".join(parts),
+	_dt_avg = _t / _n
+	var line := "fps %d | img %.1f ms | img max %.1f ms | saccades %d | cpu %.1f ms | gpu %s | scripts %s | tris %d | draws %d | rendu %s x%.2f | vram %d Mo%s" % [
+		Engine.get_frames_per_second(), _t * 1000.0 / _n, _dt_max * 1000.0, _dt_long, _cpu / _n, gtxt, " ".join(parts),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		str(vp.get_visible_rect().size), vp.scaling_3d_scale,
@@ -288,6 +298,8 @@ func _process(delta: float) -> void:
 	_watch_pc(_t * 1000.0 / _n)
 	_append([Time.get_time_string_from_system() + " " + line + " | processeur %d %%" % roundi(100.0 * _probe()) + (" | prise video" if _rec_from > 0.0 else "")])
 	_t = 0.0
+	_dt_max = 0.0
+	_dt_long = 0
 	_gpu = 0.0
 	_gpu_sp = 0.0
 	_cpu = 0.0

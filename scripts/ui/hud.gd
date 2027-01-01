@@ -663,13 +663,21 @@ var _cata_v := 0.0
 const CATA_RED := Color(0.88, 0.33, 0.29)  # rouge (remi), saturation réduite le 13 déc. au soir
 var _cata_pos := Vector2.ZERO
 var _cata_has := false
+var _cata_pre_s := 0.0         # pré-alerte lissée
+const CATA_FOLLOW := 5.0       # 1/s : suivi du wishbone à l'écran (avant 18 : le mot recopiait le clapot)
 func _draw_cata(vp: Vector2) -> void:
 	var v := float(_d.get("cata", 0.0))
 	var pre := float(_d.get("cata_pre", 0.0))
 	var dt := get_process_delta_time()
-	_cata_v = lerpf(_cata_v, v, 1.0 - exp(-14.0 * dt))
+	# remi 1er janv. : « le texte tremblote trop, il doit être beaucoup plus régulier ». Le mot ne tremble
+	# plus du tout. Le niveau d'alerte est lissé avant de servir (il saute d'une image à l'autre quand on
+	# borde par à-coups : l'opacité clignotait), le mot apparaît et s'efface plus lentement, et il suit
+	# le wishbone de loin au lieu de recopier chaque mouvement de la voile.
+	_cata_pre_s = lerpf(_cata_pre_s, pre, 1.0 - exp(-(3.0 if pre > _cata_pre_s else 1.2) * dt))
+	pre = _cata_pre_s
+	_cata_v = lerpf(_cata_v, v, 1.0 - exp(-5.0 * dt))
 	var want := maxf(clampf(pre * 1.4 - 0.2, 0.0, 1.0) * 0.85, 1.0 if v > 0.03 else 0.0)
-	_cata_a = move_toward(_cata_a, want, dt * (8.0 if want > _cata_a else 2.2))
+	_cata_a = move_toward(_cata_a, want, dt * (3.0 if want > _cata_a else 1.5))
 	if _cata_a <= 0.01:
 		_cata_has = false
 		return
@@ -691,17 +699,17 @@ func _draw_cata(vp: Vector2) -> void:
 	if wc is Vector3 and ww is Vector3 and not cam.is_position_behind(wc):
 		dir = 1.0 if cam.unproject_position(ww).x >= cam.unproject_position(wc).x else -1.0
 	# lissé à l'écran pour ne pas suivre le tangage, puis gardé dans l'écran
-	_cata_pos = sp if not _cata_has else _cata_pos.lerp(sp, 1.0 - exp(-18.0 * dt))
+	_cata_pos = sp if not _cata_has else _cata_pos.lerp(sp, 1.0 - exp(-CATA_FOLLOW * dt))
 	_cata_has = true
 	var a := _cata_a
 	var k := clampf(_cata_v, 0.0, 1.0)
 	var hot := maxf(k, 0.35 * clampf(pre, 0.0, 1.0))
-	# tremblement fort et nerveux, de plus en plus violent jusqu'à la catapulte
-	var amp := _p(0.8 + 2.4 * hot)   # remi 13 déc. soir : tremble moins
-	var shake := Vector2(sin(_time * 57.0) + 0.55 * sin(_time * 91.0 + 1.3), cos(_time * 63.0) + 0.5 * sin(_time * 103.0)) * amp
+	# plus de tremblement (avant : 9 à 16 secousses par seconde, jusqu'à 3 px) ; le danger se lit à la
+	# jauge, à la taille du mot et à une pulsation lente de sa couleur
+	var shake := Vector2.ZERO
 	var sz := lerpf(15.0, 20.0, k)   # remi 26 déc. : mot plus petit (avant 24 -> 31)
 	var red := CATA_RED
-	var blink := 0.5 + 0.5 * sin(_time * lerpf(9.0, 24.0, k))
+	var blink := 0.5 + 0.5 * sin(_time * 3.5)
 	var col := Color(red.lerp(Color(1, 1, 1), 0.28 * blink * k), a * (0.82 + 0.18 * blink))
 	# le mot flotte juste au-dessus du wishbone, décalé au vent ; le filet le relie au wishbone
 	var c := _cata_pos + Vector2(dir * _p(46), -_p(48)) + shake

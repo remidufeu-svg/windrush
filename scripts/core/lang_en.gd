@@ -1431,6 +1431,7 @@ const D := {
 	"Gerbes de la planche": "Board spray",
 	"Sillage": "Wake",
 	"Tremblement de caméra": "Camera shake",
+	"Première personne confortable (horizon stable, anti-nausée)": "Comfortable first person (steady horizon, anti motion sickness)",
 	"Planchiste": "Windsurfer",
 	"Éléments du décor": "Scenery props",
 	"Rochers détaillés": "Detailed rocks",
