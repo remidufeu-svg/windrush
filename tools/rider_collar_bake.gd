@@ -143,6 +143,15 @@ func _loft(base: Array, top: PackedFloat32Array, o: Vector3, b: Dictionary, hs: 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rows := 0
+	# tour du bas en longueur, pour des points de couture réguliers
+	var turn := [0.0]
+	for k in range(1, N + 1):
+		var q := []
+		for i in [k - 1, k % N]:
+			var a := float(i) / N * TAU
+			var r := Col.base_r(cos(a)) + 0.010
+			q.append(Vector3(sin(a) * r, base[1][i], cos(a) * r))
+		turn.append(turn[-1] + (q[0] as Vector3).distance_to(q[1]))
 	for k in N + 1:
 		var a := float(k % N) / N * TAU
 		var c := cos(a)
@@ -154,9 +163,9 @@ func _loft(base: Array, top: PackedFloat32Array, o: Vector3, b: Dictionary, hs: 
 			# bord inférieur rentré dans la combi (couture creuse), puis posé dessus
 			var n := Vector3(s * 0.5, 0.85, c * 0.5).normalized()
 			if j == 0:
-				ring.append([p - n * 0.0015, 0.0, 0.25])
-				ring.append([p + n * 0.0020, 0.0, 0.45])
-			p += n * 0.0036
+				ring.append([p - n * 0.0045, 0.0, 0.45])
+				ring.append([p + n * 0.0002, 0.0, 0.75])
+			p += n * (0.0022 + 0.0006 * j)
 			ring.append([p, 0.04 * j, 1.0])
 		var p0: Vector3 = ring[-1][0]
 		var rt: float = top[k % N]
@@ -174,6 +183,11 @@ func _loft(base: Array, top: PackedFloat32Array, o: Vector3, b: Dictionary, hs: 
 		ring.append([at.call(rt - 0.0010, -0.0020), 1.0, 0.45])
 		ring.append([at.call(rt - 0.0030, -0.0060), 1.0, 0.3])
 		rows = ring.size()
+		# distances le long du profil (m) depuis le bas, et jusqu'à l'ourlet du haut
+		var along := [-0.0044, 0.0003]   # le 0 tombe là où le col sort de la combi
+		for j in range(2, rows):
+			along.append(along[-1] + (ring[j][0] as Vector3).distance_to(ring[j - 1][0]))
+		var hem: float = along[rows - 4]
 		for j in rows:
 			var p: Vector3 = ring[j][0]
 			var t := smoothstep(0.0, 1.0, float(ring[j][1]))
@@ -193,8 +207,11 @@ func _loft(base: Array, top: PackedFloat32Array, o: Vector3, b: Dictionary, hs: 
 				bw[q] /= sum
 			st.set_bones(bi)
 			st.set_weights(bw)
-			st.set_color(Color(ring[j][2], ring[j][2], ring[j][2]))
-			st.set_uv(Vector2(float(k) / N, float(j) / (rows - 1)))
+			# UV2 et COLOR r, b : position de repos, comme le corps ; g : ombre ; UV.y et a : distances aux bords
+			var z8 := clampf(0.5 + 2.0 * p.z, 0.0, 1.0) * 255.0
+			st.set_color(Color(floorf(z8) / 255.0, ring[j][2], z8 - floorf(z8), clampf((hem - along[j]) * 20.0, 0.0, 1.0)))
+			st.set_uv(Vector2(turn[k] / turn[N], along[j]))
+			st.set_uv2(Vector2(0.5 + p.x, 1.0 - p.y * 0.5))
 			st.set_smooth_group(0)
 			st.add_vertex(p)
 	for k in N:
@@ -209,10 +226,12 @@ func _loft(base: Array, top: PackedFloat32Array, o: Vector3, b: Dictionary, hs: 
 	# couture du raccord (k = 0 et N) : même normale des deux côtés
 	var ar := m.surface_get_arrays(0)
 	var nv: PackedVector3Array = ar[Mesh.ARRAY_NORMAL]
-	for j in rows:
-		var n := (nv[j] + nv[N * rows + j]).normalized()
-		nv[j] = n
-		nv[N * rows + j] = n
+	var vv: PackedVector3Array = ar[Mesh.ARRAY_VERTEX]
+	var sum_n := {}            # par position : generate_normals change l'ordre des sommets
+	for i in vv.size():
+		sum_n[vv[i]] = sum_n.get(vv[i], Vector3.ZERO) + nv[i]
+	for i in vv.size():
+		nv[i] = (sum_n[vv[i]] as Vector3).normalized()
 	ar[Mesh.ARRAY_NORMAL] = nv
 	var out := ArrayMesh.new()
 	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ar)
