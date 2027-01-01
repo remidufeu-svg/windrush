@@ -727,11 +727,11 @@ func _draw_cata(vp: Vector2) -> void:
 	_cata_word(c, sz, col, col.a, a, k)
 
 ## Étiquette de l'alerte (remi 1er janv. : « l'étiquette sheet out fait IA slop »). Avant : mot rouge penché
-## qui pulse + dix petits tirets rouges. Maintenant sobre : mot blanc, et un seul trait fin dessous qui se
-## remplit de corail jusqu'à la catapulte. Plus de clignotement.
-## a_txt / a_bar : opacités du mot et du trait ; k : remplissage.
-## cata_style : "B" (en jeu), "A" (case du HUD qui se remplit, proposée à remi), "C" (ancienne).
-static var cata_style := "B"
+## qui pulse + dix petits tirets rouges. Maintenant une case dans le style des touches du HUD (fond sombre,
+## contour blanc, mot blanc) qui se remplit de corail jusqu'à la catapulte. Plus de clignotement.
+## a_txt / a_bar : opacités du mot et de la case ; k : remplissage.
+## cata_style : "A" (en jeu, choisie par remi le 1er janv. sur image), "B" (mot blanc et un trait), "C" (ancienne).
+static var cata_style := "A"
 func _cata_word(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k: float) -> void:
 	if cata_style == "C":
 		_cata_word_old(c, sz, col, a_txt, a_bar, k)
