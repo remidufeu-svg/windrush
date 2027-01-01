@@ -41,7 +41,9 @@ var _tomb := false              # le héros est tombé
 var _mer := ""                  # "", "storm", "tidebull"
 var _panneau: MeshInstance3D
 var _panneau_mat: ShaderMaterial
+var _noir: MeshInstance3D
 var _eau: MeshInstance3D
+var _foils := {}                # foil -> sa copie vue sous l'eau
 var _eau_mat: ShaderMaterial
 var _voile: Node3D
 var _dos_mat: StandardMaterial3D
@@ -159,6 +161,10 @@ func debut() -> void:
 func fin() -> void:
 	if main == null:
 		return
+	for m in _foils.values():
+		if is_instance_valid(m):
+			m.queue_free()
+	_foils.clear()
 	for z: Array in zods:
 		if main.zodiacs.boats.has(z[0]):
 			main.zodiacs._remove(z[0])
@@ -416,6 +422,7 @@ func ciel() -> void:
 			k = x
 			sil = e[3]
 	_lumiere(k, sil)
+	_noircir(k * sil)
 	if k <= 0.0:
 		if _panneau != null:
 			_panneau.visible = false
@@ -445,6 +452,31 @@ func ciel() -> void:
 	_panneau_mat.set_shader_parameter("bolt", 1.0)
 	_panneau_mat.set_shader_parameter("seed", 0.37)
 
+func _noircir(f: float) -> void:
+	if f <= 0.0:
+		if _noir != null:
+			_noir.visible = false
+		return
+	if _noir == null:
+		_noir = MeshInstance3D.new()
+		var q := QuadMesh.new()
+		q.size = Vector2(2.0, 2.0)
+		var mt := ShaderMaterial.new()
+		mt.shader = load("res://shaders/trailer_silhouette.gdshader")
+		mt.render_priority = 119
+		q.material = mt
+		_noir.mesh = q
+		_noir.extra_cull_margin = 16384.0
+		_noir.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_noir.top_level = true
+		add_child(_noir)
+	var g: Transform3D = tm.camera.global_transform
+	_noir.global_position = g.origin - g.basis.z * 2.0
+	_noir.visible = true
+	var mat := (_noir.mesh as QuadMesh).material as ShaderMaterial
+	mat.set_shader_parameter("force", minf(f * 1.05, 0.97))
+	mat.set_shader_parameter("portee", maxf(2.0 * (_cible - g.origin).length(), 30.0))
+
 ## k = force de l'éclair, sil = 1 : tout ce qui est devant devient noir ; 0 : la mer entière s'éclaire.
 func _lumiere(k: float, sil: float) -> void:
 	var sky: Node = main.sky
@@ -453,13 +485,18 @@ func _lumiere(k: float, sil: float) -> void:
 			sky.env.background_energy_multiplier = 1.0
 			sky.sun.light_energy = _lumieres[0]
 			sky.env.ambient_light_energy = _lumieres[1]
+			sky.env.ambient_light_sky_contribution = _lumieres[2]
+			sky.env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 			_lumieres.clear()
 		return
 	if _lumieres.is_empty() or tm._lum.has("cles"):
-		_lumieres = [sky.sun.light_energy, sky.env.ambient_light_energy]
-	sky.env.background_energy_multiplier = 1.0 + k * lerpf(0.9, 1.3, sil)
+		_lumieres = [sky.sun.light_energy, sky.env.ambient_light_energy, sky.env.ambient_light_sky_contribution]
+	sky.env.background_energy_multiplier = 1.0 + k * lerpf(0.9, 1.9, sil)
 	sky.sun.light_energy = _lumieres[0] * (1.0 + k * lerpf(2.4, -0.95, sil))
 	sky.env.ambient_light_energy = _lumieres[1] * (1.0 + k * lerpf(1.1, -0.85, sil))
+	# le ciel de l'éclair n'éclaire pas ce qui est devant lui
+	sky.env.ambient_light_sky_contribution = _lumieres[2] * (1.0 - k * sil)
+	sky.env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if k * sil > 0.5 else Environment.REFLECTION_SOURCE_SKY
 
 # --- Caméra ----------------------------------------------------------------------------------------
 
@@ -492,7 +529,8 @@ func _tete_de(j: int, dt: float) -> Vector3:
 	# seul l'écart au tracé est adouci : la tête ne traîne pas derrière la vitesse
 	var base := Vector3.ZERO if tombe(w) else Vector3(q.x, 0.0, q.y)
 	var key := [w, tombe(w)]
-	_hd[key] = (_hd[key] as Vector3).lerp(o, 1.0 - exp(-dt / 0.09)) if _hd.has(key) else o
+	var tau := 0.012 if cam.has("dlog") and tm._scr < tm._screen_at(float(tm.ev.tk)) + 0.3 else 0.09      # dans ses yeux : aucun retard
+	_hd[key] = (_hd[key] as Vector3).lerp(o, 1.0 - exp(-dt / tau)) if _hd.has(key) else o
 	return base + _hd[key]
 
 func tete(i: float, dt: float) -> Vector3:
@@ -509,6 +547,34 @@ func _eau_douce(p: Vector3) -> float:
 		var u := (i - 3) * 0.07
 		s += main.waves.sample(p.x + v.x * u, p.z + v.y * u, main.time_s + u).x
 	return s / 7.0
+
+## Vue de très loin en STORM : 0 = rien ne cache le rider, négatif = mètres de vague devant lui. Le début du plan est
+## choisi (_wave_time) pour que la mer s'ouvre au bon moment.
+func cache(p: Vector2, d: Vector2, base: float) -> float:
+	var o: Array = cam.degage
+	var r: Vector2 = tm._windward(d) * (-1.0 if bool(c.get("cote", false)) else 1.0)
+	var az := deg_to_rad(float(o[0]))
+	var k: float = float(c.get("kd", 1.0))
+	var pire := 0.0
+	var ap := p + d * float(act.v) * float(tm.ev.ap)
+	var h: float = float(act.get("h", 0.0)) * float(c.get("kh", 1.0))
+	var fi := p + d * float(act.v) * float(tm.ev.ld)
+	var y0: float = main.waves.sample(p.x, p.y, base).x
+	var y1: float = main.waves.sample(fi.x, fi.y, base + float(tm.ev.ld)).x
+	for u: float in [0.2, 0.5, 0.8]:
+		var tt: float = float(tm.ev.ld) * u
+		var q := p + d * float(act.v) * tt
+		var ce := (ap if not cam.has("dlog") else q) + (d * cos(az) + r * sin(az)) * float(o[1]) * k
+		var t := base + tt
+		var so := q if cam.has("dlog") else ap
+		var cy: float = main.waves.sample(so.x, so.y, t).x + float(o[2])
+		cy = maxf(cy, main.waves.sample(ce.x, ce.y, t).x + 1.5)
+		var hy: float = lerpf(y0, y1, u) + h * 4.0 * u * (1.0 - u) + 1.0
+		for i in 16:
+			var f := (i + 0.5) / 16.0
+			var x := ce.lerp(q, f)
+			pire = minf(pire, lerpf(cy, hy, f) - main.waves.sample(x.x, x.y, t).x - 2.5)
+	return pire
 
 func _sous_eau() -> bool:
 	if str(_opt("masque", "")) in ["plonge", "ressort"]:
@@ -622,11 +688,11 @@ func _passer_voile(s: float) -> void:
 	var cm: Camera3D = tm.camera
 	var vs: Vector2 = tm.get_viewport_rect().size
 	var tx := tan(deg_to_rad(cm.fov) * 0.5) * maxf(vs.x / maxf(vs.y, 1.0), 1.0)
-	var d := 0.62 / tx                                         # 1,24 m de voile dans la largeur de l'image
+	var d := 0.58 / tx                                         # 1,16 m de voile dans la largeur de l'image
 	# mât devant, de gauche à droite, un peu penché ; la vitesse est la même avant et après la coupe
 	var b := Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0))
 	b = Basis(Vector3.BACK, deg_to_rad(-9.0)) * b
-	var centre := b * Vector3(0.0, 2.75, 0.85)
+	var centre := b * Vector3(0.0, 2.75, 1.0)
 	var x := Transform3D(b, Vector3(u * V_VOILE, 0.0, -d) - centre)
 	_voile.global_transform = cm.global_transform * x
 	_voile.visible = true
@@ -649,6 +715,31 @@ func _faire_eau() -> void:
 	_eau.top_level = true
 	_eau.visible = false
 	add_child(_eau)
+
+## Les foils se verraient à travers la surface : copies dessinées par-dessus l'eau, sous la ligne.
+func _foils_sous_l_eau(l: Vector3, s: float, jour: float, sol: Vector3) -> void:
+	for a: Dictionary in tm.actors:
+		var w: Windsurfer = a.w
+		var src: MeshInstance3D = w._foil_mi
+		if src == null or not is_instance_valid(src) or not w.foil:
+			continue
+		if not _foils.has(src):
+			var m := MeshInstance3D.new()
+			m.mesh = src.mesh
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var mt := ShaderMaterial.new()
+			mt.shader = load("res://shaders/trailer_foil.gdshader")
+			mt.render_priority = 121
+			m.material_override = mt
+			src.add_child(m)
+			_foils[src] = m
+		var mat := (_foils[src] as MeshInstance3D).material_override as ShaderMaterial
+		var q := src.global_position
+		mat.set_shader_parameter("ligne", l)
+		mat.set_shader_parameter("tv", s)
+		mat.set_shader_parameter("eau_y", tm._sea_y(q.x, q.z))
+		mat.set_shader_parameter("jour", jour)
+		mat.set_shader_parameter("soleil", sol)
 
 func _passer_eau(s: float) -> void:
 	if _eau == null or not _sous_eau():
@@ -678,6 +769,7 @@ func _passer_eau(s: float) -> void:
 	var jour: float = clampf(float(sk.sun.light_energy) * 0.5 + 0.3, 0.25, 1.1) * (0.45 if _mer == "storm" else 1.0)
 	_eau.global_position = g.origin + av * 2.0
 	_eau.visible = prof > -3.0 or absf(u) < T_ECUME
+	_foils_sous_l_eau(l, s, jour, sk.sun.global_basis.z)
 	_eau_mat.set_shader_parameter("ligne", l)
 	_eau_mat.set_shader_parameter("prof", prof)
 	_eau_mat.set_shader_parameter("tv", s if absf(u) > 8.0 else u)

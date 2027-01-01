@@ -549,10 +549,12 @@ func _wave_time(p: Vector2, d: Vector2, act: Dictionary) -> float:
 		if float(act.get("h", 0.0)) > 0.0:
 			var w1: Vector4 = main.waves.sample(q.x, q.y, s + float(ev.ld))
 			k -= 0.5 * absf(w1.y * d.x + w1.z * d.y)
+		if _cam.has("degage"):
+			k += 4.0 * special.cache(p, d, s)
 		if k > bk:
 			bk = k
 			best = s
-		s += 0.2
+		s += 0.5 if _cam.has("degage") else 0.2
 	return best
 
 ## Tracé qui passe par p avec le cap d au temps tr.
