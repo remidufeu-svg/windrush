@@ -2111,6 +2111,7 @@ const DEATH_FINS_MIN := 1500
 const DEATH_FINS_PCT := 0.35
 const FALL_FINS := 50        # FINS perdus à chaque chute ordinaire (une figure simple en rapporte 150)
 var _dead := false
+var death_ms := 0.0           # vitesse du choc mortel (écran de mort)
 
 ## Vrai si ce choc tue le joueur : chute en catapulte, perte de FINS (réduite par le casque et
 ## le gilet) et signal killed (main.gd : écran de mort puis retour au menu principal).
@@ -2133,6 +2134,7 @@ func _lethal(impact: float, msg: String) -> bool:
 	if eff < DEATH_IMPACT:
 		return false
 	_dead = true
+	death_ms = impact
 	var lost := maxi(DEATH_FINS_MIN, roundi(float(Wallet.get_balance()) * DEATH_FINS_PCT))
 	if helmet:
 		lost = roundi(lost * 0.75)
