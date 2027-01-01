@@ -38,6 +38,7 @@ var rock_surf: Node3D
 ## Événement dauphins (23 déc.) : voir scripts/world/dolphin_event.gd
 const DolphinEventScript := preload("res://scripts/world/dolphin_event.gd")
 var dolphins: Node3D
+var storm_fx: StormFx   # STORM : embruns des crêtes, éclairs, tonnerre
 ## Ferries qui tournent entre les lieux de la Bretagne (25 déc.) : voir scripts/world/ferry_fleet.gd
 const FerryFleetScript := preload("res://scripts/world/ferry_fleet.gd")
 var ferries: Node3D
@@ -255,9 +256,11 @@ func _events_warmup() -> void:
 		var cam := get_viewport().get_camera_3d().global_transform
 		zodiacs.warm_up(cam, true)
 		dolphins.warm_up(cam, true)
+		storm_fx.warm_up(cam, true)
 		await _step(0.99, "Zodiacs et dauphins")
 	zodiacs.warm_up(Transform3D.IDENTITY, false)
 	dolphins.warm_up(Transform3D.IDENTITY, false)
+	storm_fx.warm_up(Transform3D.IDENTITY, false)
 
 func _home_warmup() -> void:
 	if (HOME_3D and home == null) or not _home_wanted() or _menu_demo:
@@ -382,6 +385,9 @@ func _build() -> void:
 	dolphins = DolphinEventScript.new()
 	add_child(dolphins)
 	dolphins.setup(self)
+	storm_fx = StormFx.new()
+	add_child(storm_fx)
+	storm_fx.setup(self)
 
 	await _step(0.58, "Planche, voile et planchiste")
 	player = Windsurfer.new()
@@ -798,7 +804,6 @@ func start_free(level: int = -1) -> void:
 	crowd.start_free()
 	camera.reset()
 	split.on_mode_started()
-	hud.notify("Balade libre  ·  " + weather.label(), "info")
 
 ## WINGFOIL (remi 14 déc.) : balade libre en wing à main sur la map en cours, matériel choisi
 ## selon le vent (wing SHOTSAIL, BABOU SKYWING) ; les autres planchistes restent en windsurf.
@@ -821,7 +826,6 @@ func start_wing(level: int = -1) -> void:
 	crowd.start_free()
 	camera.reset()
 	split.on_mode_started()
-	hud.notify("Wingfoil  ·  %s m²  ·  %s" % [str(player.area), weather.label()], "info")
 
 ## Départ du tutoriel : le point d'eau le plus loin de toute terre, avec de la place devant (au travers).
 const TUTO_RUN := 900.0        # m d'eau libre devant le départ
@@ -930,7 +934,6 @@ func start_nazare() -> void:
 	_set_nazare(true)
 	player.respawn(free_spawn())
 	camera.reset()
-	hud.notify("Houle de tempête : une série toutes les 2 min", "info")
 
 func _set_nazare(on: bool) -> void:
 	nazare = on
@@ -1006,7 +1009,6 @@ func start_race() -> void:
 	_enter_game()
 	if not race_sky.is_empty():
 		sky.set_moment(int(race_sky.moment))
-		hud.notify(RaceSky.label(race_sky), "info")
 	if race.storm:   # après _enter_game, qui remet la mer du joueur à la place de celle des menus
 		_storm_race = true
 		_storm_env(true)
@@ -1060,9 +1062,10 @@ func start_discipline(id: String) -> void:
 	disc.start(id)
 	camera.reset()
 
-## Niveau de météo du Storm : Grand frais par défaut, ou celui choisi dans Réglages.
+## Niveau de météo du Storm : Grand frais par défaut, ou celui choisi dans Réglages s'il souffle plus fort
+## (avant, une brise choisie pour FREE donnait une tempête à 20 nœuds).
 func _storm_level() -> int:
-	return int(Settings.meteo) if Settings.meteo_custom else 6
+	return maxi(int(Settings.meteo), 6) if Settings.meteo_custom else 6
 
 ## STORM DOWNWIND en cours : la tempête sans le défi de figures. Coupée par _set_storm(false), comme le Storm.
 var _storm_race := false
@@ -1088,6 +1091,9 @@ func _storm_env(on: bool) -> void:
 	# remi 20h58 : le Storm était trop gentil -> houle et shorebreak bien plus gros, clapot fort
 	# remi 13 déc. soir : encore plus déchaîné -> la plus grosse houle, bien plus longue, plus de clapot
 	waves.swell_boost = 1.65 if on else 1.0
+	# 1er janv. (remi : on doit ressentir la peur, des vagues énormes) : la houle de 390 m, trop longue pour se
+	# voir, laisse la place à des lames raides et croisées de 8 à 15 m (WaveField.rage)
+	waves.rage = 1.0 if on else 0.0
 	waves.swell_long = 1.35 if on else 1.0
 	waves.surf = 1.6 if on else 1.0
 	waves.chop = 1.4 if on else 1.0
@@ -2173,7 +2179,7 @@ func _on_sound(snd: String) -> void:
 		if weather:
 			weather.splash_wet(0.9)
 
-## Mort sur impact violent : ralenti, écran de mort, puis retour au menu principal.
+## Mort sur impact violent : ralenti, écran de mort, puis nouvelle partie ou menu principal.
 func _on_killed(reason: String, lost: int, gear: int) -> void:
 	if _dying:
 		return
@@ -2183,14 +2189,21 @@ func _on_killed(reason: String, lost: int, gear: int) -> void:
 		sfx.play("splash_big")
 	camera.impulse(1.5)
 	Engine.time_scale = 0.35
+	hud.visible = false
+	var again := "Recommencer"
+	if tour.active and mode == "race" and tour.recorded:   # choc pendant la cinématique d'arrivée
+		again = "Nouveau tournoi" if tour.last() else "Manche suivante"
 	_death_screen = DeathScreenScript.new()
-	_death_screen.setup(reason, lost, gear)
+	_death_screen.setup(reason, lost, gear, roundi(player.death_ms / Settings.KTS), again)
 	add_child(_death_screen)
-	_death_screen.finished.connect(func() -> void:
+	_death_screen.settled.connect(func() -> void:
+		# le choix n'a pas de délai : le jeu s'arrête derrière (pas en réseau, les autres continuent)
 		Engine.time_scale = 1.0
-		ScreenTransition.run(_after_death))
+		paused = not (netgame != null and netgame.active))
+	_death_screen.finished.connect(func(restart: bool) -> void:
+		ScreenTransition.run(_after_death.bind(restart)))
 
-func _after_death() -> void:
+func _after_death(restart: bool) -> void:
 	_respawn_t = -1.0
 	_fade = 0.0
 	_death = 0.0
@@ -2200,10 +2213,11 @@ func _after_death() -> void:
 		_death_screen = null
 	_dying = false
 	player._dead = false
-	# tournoi : la manche se recourt, le classement est gardé (choc pendant la cinématique d'arrivée : on passe à la suite)
-	if tour.active and mode == "race" and not (tour.recorded and tour.last()):
-		tour.advance()
-		start_race()
+	hud.clear_fall()
+	if restart:
+		_restart_now()
+		if netgame != null and netgame.active:   # simple retour au départ : rien d'autre ne remet l'interface
+			hud.visible = bool(Settings.q.get("dbg_hud", true)) and camera.mode != 5
 		return
 	_to_menu_now_main()
 
@@ -2301,8 +2315,9 @@ func _apply_debug_blocks() -> void:
 ## particules (embruns, gouttes, gerbes des déferlantes), drapeaux, météo, course.
 var _sim_frozen := false
 func _sync_pause() -> void:
-	# image figée : seulement pour le menu pause (le mode photo et la carte ont besoin de la 3D)
-	var img_want: bool = paused and mode != "menu" and mode != "setup" and not (photo != null and photo.active) \
+	# image figée : seulement pour le menu pause (le mode photo et la carte ont besoin de la 3D ;
+	# l'écran de mort est déjà affiché, il se retrouverait dans l'image)
+	var img_want: bool = paused and not _dying and mode != "menu" and mode != "setup" and not (photo != null and photo.active) \
 			and not (tune != null and tune.active) \
 			and not (mapt != null and mapt.active) \
 			and not (studio != null and studio.active) \
@@ -2313,7 +2328,7 @@ func _sync_pause() -> void:
 		_freeze_frame(img_want)
 	var want := paused and mode != "menu" and mode != "setup"
 	# filtre gris de la pause : jamais en mode photo, Ciné Studio ou mode réglage (remi 19 déc.)
-	var look_free: bool = (photo != null and photo.active) or (tune != null and tune.active) or (studio != null and studio.active) or (mapt != null and mapt.active) \
+	var look_free: bool = _dying or (photo != null and photo.active) or (tune != null and tune.active) or (studio != null and studio.active) or (mapt != null and mapt.active) \
 			or (free_cam != null and free_cam.active)
 	post_mat.set_shader_parameter("freeze", 1.0 if ((want and not look_free) or _tuto_hold) else 0.0)
 	if want == _sim_frozen:
@@ -2708,7 +2723,6 @@ func _process(delta: float) -> void:
 			if mode == "race":
 				race.update(dt, player.pos)
 				if race.phase == "finished":
-					crowd.race_finished_note()
 					if victory != null and not split.active:
 						victory.on_finished()
 			elif storm:
@@ -2757,6 +2771,8 @@ func _process(delta: float) -> void:
 	sea_shadows.tick(delta, camera.global_position)
 	if rock_surf:
 		rock_surf.tick(camera.global_position, time_s, delta)
+	if storm_fx:
+		storm_fx.tick(0.0 if paused else dt, get_viewport().get_camera_3d())
 	if dolphins:
 		dolphins.tick(0.0 if (paused or tuto_hold or _dying or _respawn_t >= 0.0 or photo.active) else dt)
 	if ferries:

@@ -289,6 +289,7 @@ func update_waves() -> void:
 	mat.set_shader_parameter("sz_p", waves.sz_p)
 	mat.set_shader_parameter("sea_dir", waves.sea_dir)
 	mat.set_shader_parameter("giga", waves.giga)
+	mat.set_shader_parameter("rage", waves.rage)
 	mat.set_shader_parameter("wind_dir", Settings.wind_to_dir())
 	mat.set_shader_parameter("wind_ms", Settings.wind_ms())
 	mat.set_shader_parameter("gust_amount", Settings.gust_pct / 100.0)

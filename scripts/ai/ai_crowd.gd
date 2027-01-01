@@ -99,7 +99,6 @@ var _buoy_mat: Material
 var _buzz_cd := 6.0
 var _show_cd := 5.0            # délai avant la prochaine IA qui vient jiber autour du joueur
 var _free_t := 0.0             # horloge du mode libre (s de jeu)
-var _note_cd := 0.0
 var _pair_cd := {}
 var _pass_cd: Array = []
 var _far_acc: Array = []
@@ -125,7 +124,6 @@ var _pl_cover_by := -1         # cette IA
 var _kin_err: Array = []       # cinématique : s restantes de manœuvre ratée (vitesse très réduite)
 var _kin_fall: Array = []      # cinématique : s restantes à l'eau (chute hors écran)
 var _err_cd: Array = []        # délai avant la prochaine erreur tirée au sort
-var _lead_prev: Array = []     # course : avance sur le joueur au tick d'élastique précédent (dépassements)
 # finition (16 déc., remi : IA trop mécaniques) : cap qui flotte, virages progressifs, gîte
 var _kin_yr: Array = []        # cinématique : vitesse de rotation (rad/s), avec accélération bornée
 var _kin_man: Array = []       # cinématique : 0 rien, 1 virement, 2 empannage en cours
@@ -144,7 +142,6 @@ var trails := Trails.new()   # traînées peintes par la mer (même forme que le
 
 # course
 var race_order: Array = []     # indices d'IA arrivées, dans l'ordre
-var _player_rank_done := false
 var _race_t := 0.0
 
 func setup(p_main: Node) -> void:
@@ -183,7 +180,6 @@ func build(n: int) -> void:
 		p.setup(w, main, _rng.randi())
 		p.nick = NAMES[i % NAMES.size()]
 		w.died.connect(_on_died.bind(i))
-		w.notify.connect(_on_notify.bind(i))
 		w.visible = false
 		riders.append(w)
 		pilots.append(p)
@@ -207,7 +203,6 @@ func build(n: int) -> void:
 		_kin_err.append(0.0)
 		_kin_fall.append(0.0)
 		_err_cd.append(30.0)
-		_lead_prev.append(0.0)
 		_kin_yr.append(0.0)
 		_kin_man.append(0)
 		_kin_wan.append(0.0)
@@ -322,7 +317,6 @@ func start_race(lvl: int) -> void:
 	_active = n
 	visible = true
 	race_order.clear()
-	_player_rank_done = false
 	_race_t = 0.0
 	var race: Race = main.race
 	var h0: Vector2 = race.headings[0]
@@ -423,7 +417,6 @@ func start_race(lvl: int) -> void:
 		_kin_err[i] = 0.0
 		_kin_fall[i] = 0.0
 		_err_cd[i] = _rng.randf_range(25.0, 60.0)
-		_lead_prev[i] = 0.0
 		# en attente : voile choquée, en travers de la ligne (on la longe, sans s'en approcher)
 		p.jibe_only = race.format != "classic"
 		var hs: float = mem[i].hs
@@ -875,9 +868,6 @@ func _kin_errors(i: int, dt: float) -> void:
 	if _rng.randf() >= pk:
 		return
 	_kin_fall[i] = _rng.randf_range(5.0, 9.0)
-	if d < 260.0 and absf(float(_lead_prev[i])) < 80.0 and _note_cd <= 0.0:
-		_note_cd = 6.0
-		main.hud.notify("%s est tombé !" % p.nick, "info")
 
 ## Fréquence des erreurs selon le niveau (facile : plus d'erreurs ; difficile : rares).
 func _lvl_err() -> float:
@@ -1001,7 +991,6 @@ func tick(dt: float) -> void:
 	if main.split != null and main.split.active and main.split.rig2 != null:
 		cam2 = main.split.rig2
 	var cp2 := cam2.global_position if cam2 != null else cp
-	_note_cd -= dt
 	if mode == "free":
 		_update_buoys(dt, false)
 		_buzz_cd -= dt
@@ -1265,51 +1254,6 @@ func _on_died(_reason: String, i: int) -> void:
 		w.recover()
 	else:
 		_respawn_ai(i)
-
-## Figures réussies des IA près de la caméra : affichées avec la touche à utiliser.
-func _on_notify(text: String, kind: String, i: int) -> void:
-	if kind != "trick" or mode != "free" or _note_cd > 0.0:
-		return
-	var w: Windsurfer = riders[i]
-	if w.pos.distance_to(main.camera.global_position) > 140.0:
-		return
-	var hint := _trick_hint(text)
-	if hint == "":
-		return
-	_note_cd = 6.0
-	main.hud.notify("%s : %s  ·  %s" % [pilots[i].nick, text.split("  ×")[0].replace(" !", ""), hint], "info")
-
-static func _k(a: String, alt: String) -> String:
-	var k := UITheme.key_label(a)
-	return k if k != "" else alt
-
-func _trick_hint(t: String) -> String:
-	var classic := str(Settings.controls) == "classique"
-	var up := _k("abattre", "flèche haut") if classic else _k("border", "flèche haut")
-	var dn := _k("lofer", "flèche bas") if classic else _k("deborder", "flèche bas")
-	var lr := UITheme.keys_label(["deborder", "border"] if classic else ["gauche", "droite"])
-	if lr == "":
-		lr = "flèches gauche/droite"
-	var jump := _k("saut", "Espace")
-	if t.contains("BACKFLIP"):
-		return "en l'air, maintenez %s" % up
-	if t.contains("FRONTFLIP"):
-		return "en l'air, maintenez %s" % dn
-	if t.contains("HÉLICO"):
-		return "en l'air, maintenez %s" % lr
-	if t.contains("NO-FOOTER"):
-		return "en l'air, maintenez %s + %s" % [_k("harnais", "F"), jump]
-	if t.contains("TABLE TOP"):
-		return "en l'air, maintenez %s" % _k("manoeuvre", "E")
-	if t.contains("ONE-FOOTER"):
-		return "en l'air, maintenez %s" % _k("harnais", "F")
-	if t.contains("TWEAK"):
-		return "en l'air, maintenez %s" % jump
-	if t.contains("couché"):
-		return "maintenez %s pendant le jibe" % _k("manoeuvre", "E")
-	if t.contains("SURF"):
-		return "descendez la face d'une vague au planing"
-	return ""
 
 # --- Mode libre : tâches ---------------------------------------------------------------------
 
@@ -1799,8 +1743,6 @@ func _race_task(i: int, dt: float) -> void:
 		if sf >= 0.0 and absf(lf) <= Race.LINE_HALF * 2.0:
 			m.fin = race.elapsed
 			race_order.append(i)
-			if race_order.size() == 1 and race.phase == "racing":
-				main.hud.notify("%s gagne la manche en %s" % [p.nick, Race._fmt(race.elapsed)], "info")
 		m.prev_side = sf
 		return
 	# bouées : même règle que le joueur (Race.track_mark, un suivi par IA) : dépasser la bouée
@@ -1992,7 +1934,6 @@ func _speed_task(i: int, dt: float) -> void:
 					m.best = maxf(float(m.best), float(m.last))
 					m.runs = int(m.runs) + 1
 					m.timing = false
-					_speed_note(i, float(m.last))
 			if u > SpeedRun.LENGTH + 40.0:
 				# arrivée : comme le joueur, retour direct en haut de la zone d'élan, lancé
 				m.timing = false
@@ -2046,15 +1987,6 @@ func _speed_tp(i: int) -> void:
 	m.phase = "run"
 	m.prev_u = -1e9
 	pilots[i].set_goal(sr.a + sr.dir * (SpeedRun.LENGTH + 90.0) + nrm * float(m.lane))
-
-## Annonce le run d'une IA proche (une ligne, pas plus d'une toutes les 6 s).
-func _speed_note(i: int, kts: float) -> void:
-	if _note_cd > 0.0 or main.hud == null:
-		return
-	if riders[i].pos.distance_to(main.player.pos) > 220.0:
-		return
-	_note_cd = 6.0
-	main.hud.notify("%s : %.2f nds sur 500 m" % [pilots[i].nick, kts], "info")
 
 ## Classement de la vitesse : meilleure moyenne de la session (nds), joueur compris.
 ## [{name, avg, runs, me}] trié du plus rapide au plus lent (0 run = en bas).
@@ -2125,9 +2057,6 @@ func _rubber_band() -> void:
 			fm = minf(fm, 0.03)
 			want = maxf(want, -0.09)
 		_rb_t[i] = base + clampf(want, -sm, fm)
-		# dépassement du joueur par cette IA (ou l'inverse), au contact : on le dit parfois
-		_overtake_note(i, float(_lead_prev[i]), lead)
-		_lead_prev[i] = lead
 	for i in _active:
 		# sans à-coups : l'élastique bouge d'au plus 0,03 par demi-seconde
 		_rb[i] = move_toward(float(_rb[i]), float(_rb_t[i]), 0.03 if absf(float(_rb_t[i])) < 0.2 else 0.06)
@@ -2207,19 +2136,6 @@ func _player_shadow(dt: float) -> void:
 		return
 	pl.vf *= 1.0 - _pl_shadow * dt * SHADOW_DRAG
 	pl.vh = Vector3(-sin(pl.yaw), 0.0, -cos(pl.yaw)) * pl.vf + Vector3(0.0, pl.vh.y, 0.0)
-
-## Une IA double le joueur (ou se fait doubler) à moins de 25 m : message de temps en temps.
-func _overtake_note(i: int, was: float, now: float) -> void:
-	if _note_cd > 0.0 or absf(now) > 25.0 or signf(was) == signf(now) or was == 0.0:
-		return
-	var w: Windsurfer = riders[i]
-	if w.pos.distance_to(main.player.pos) > 30.0:
-		return
-	_note_cd = 7.0
-	if now > 0.0:
-		main.hud.notify("%s vous double" % pilots[i].nick, "info")
-	else:
-		main.hud.notify("Vous passez %s" % pilots[i].nick, "info")
 
 # --- Duels avec le joueur : elles viennent le chercher ------------------------------------------
 
@@ -2340,9 +2256,6 @@ func _race_duel(i: int, dt: float) -> bool:
 			p.set_goal(plp + plv * 1.0 + pf * 16.0 - pr * ds * 9.0)
 			_rb[i] = maxf(float(_rb[i]), boost * 0.4)
 			if lt * ds < -1.5:
-				if al < 20.0 and _note_cd <= 0.0:
-					_note_cd = 6.0
-					main.hud.notify("%s vous coupe la route" % p.nick, "info")
 				m.duel = ""
 			elif al < -2.0:
 				m.duel = "chase"      # le joueur a relancé : elle recommence
@@ -2509,17 +2422,6 @@ func race_ranking() -> Array:
 	rows.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1] if a[0] == b[0] else a[0])
 	return rows.map(func(r: Array) -> int: return r[2])
 
-## Annonce du classement à l'arrivée du joueur (une fois).
-func race_finished_note() -> void:
-	if mode != "race" or _player_rank_done:
-		return
-	_player_rank_done = true
-	var r := player_rank()
-	if r.is_empty():
-		return
-	var rk := int(r.rank)
-	main.hud.notify("%s / %d" % ["1er" if rk == 1 else "%de" % rk, int(r.field)], "good" if rk <= 3 else "info")
-
 # --- Collisions ---------------------------------------------------------------------------------
 
 const BOARD_HALF := 1.15
@@ -2656,7 +2558,6 @@ func _close_pass(a: int, dc: float) -> void:
 		return
 	_pass_cd[a] = Time.get_ticks_msec() / 1000.0 + 8.0
 	if mode == "free" and str(mem[a].get("task", "")) == "buzz":
-		main.hud.notify("%s vous frôle" % pilots[a].nick, "info")
 		_next_task(a, "circuit")
 	elif pl.vh.length() > wa.vh.length():
-		pl._award(150, "FRÔLÉ ! " + pilots[a].nick, "trick", true)
+		pl._award(150, "FRÔLÉ !", "trick", true)

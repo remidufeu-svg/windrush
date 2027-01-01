@@ -485,7 +485,6 @@ func _pay() -> void:
 	Wallet.add(n)
 	if main.hud != null:
 		main.hud.add_fins_gain(n)
-	_note("Dauphins : +%d FINS" % n, "info")
 
 func _note(text: String, kind: String) -> void:
 	if main != null and main.hud != null:

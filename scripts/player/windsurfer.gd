@@ -1580,7 +1580,8 @@ func _step(dt: float) -> void:
 		elif wet.x > 0.02 and _sail_splash_cd <= 0.0:
 			_sail_splash_cd = 0.35
 			_splash_at(Vector3(wet.y, 0.0, wet.z), clampf(wet.x * 4.0, 0.2, 0.6))
-		elif pos.y <= ride + _foil_air_h and vy < 0.0:
+		# STORM : une lame peut rattraper la planche par-dessous alors qu'elle monte encore
+		elif pos.y <= ride + _foil_air_h and (vy < 0.0 or (main.waves.rage > 0.0 and air_time > 0.15 and pos.y < ride - 0.15)):
 			var vh_in := vh
 			_land(ws)
 			# la réception change la vitesse en un seul pas (freinage de travers, demi-tour) : l'écart
@@ -2111,6 +2112,7 @@ const DEATH_FINS_MIN := 1500
 const DEATH_FINS_PCT := 0.35
 const FALL_FINS := 50        # FINS perdus à chaque chute ordinaire (une figure simple en rapporte 150)
 var _dead := false
+var death_ms := 0.0           # vitesse du choc mortel (écran de mort)
 
 ## Vrai si ce choc tue le joueur : chute en catapulte, perte de FINS (réduite par le casque et
 ## le gilet) et signal killed (main.gd : écran de mort puis retour au menu principal).
@@ -2133,6 +2135,7 @@ func _lethal(impact: float, msg: String) -> bool:
 	if eff < DEATH_IMPACT:
 		return false
 	_dead = true
+	death_ms = impact
 	var lost := maxi(DEATH_FINS_MIN, roundi(float(Wallet.get_balance()) * DEATH_FINS_PCT))
 	if helmet:
 		lost = roundi(lost * 0.75)

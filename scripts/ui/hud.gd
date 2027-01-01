@@ -2232,15 +2232,11 @@ func _draw_shade(vp: Vector2) -> void:
 		var tip := ac + d * _p(9)
 		_ln(ac - d * _p(9), tip, col, 1.8)
 		draw_colored_polygon(PackedVector2Array([tip + d * _p(4), tip - d * _p(2) + nrm * _p(5), tip - d * _p(2) - nrm * _p(5)]), col)
-		_t(Vector2(cx, y + _p(17)), str(_shade.get("by", "")), 13.0, Color(WHITE_DIM, a * 0.9), 0, 0)
 		# jauge fine : plus elle est pleine, plus on perd de vitesse
 		var bw := _p(96)
-		var by_ := y + _p(24)
+		var by_ := y + _p(12)
 		draw_rect(Rect2(cx - bw * 0.5, by_, bw, maxf(2.0, _p(3))), Color(SHADE, 0.45 * a))
 		draw_rect(Rect2(cx - bw * 0.5, by_, bw * clampf(k, 0.05, 1.0), maxf(2.0, _p(3))), col)
-	else:
-		var col2 := Color(WHITE_DIM, a * 0.8)
-		_t(Vector2(cx, y), tr("Vous déventez %s") % str(_shade.get("give_to", "")), 15.0, col2, 0, 0)
 
 # --- Planing : bandeau au déjaugeage, puis pastille tant qu'on plane ---------------------
 
