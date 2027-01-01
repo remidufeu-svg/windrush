@@ -455,12 +455,12 @@ func _build_mosaic(s: float) -> void:
 		_layout_left()
 	_mosaic_refresh()
 
-## Logo WINDCHASERS (WIND + le coureur et sa voile / CHASERS / sous-titre), grand, à gauche de la mosaïque. Une seule
+## Logo WINDCHASERS sur deux lignes (WIND / CHASERS), blanc, grand, à gauche de la mosaïque. Une seule
 ## image, créée ici ; la géométrie est calculée dans _layout_left() (dépend de la largeur réelle : 16:9, 16:10, ...).
 const LOGO_MARGIN := 80.0      # marge gauche commune au logo et aux liens du bas (px de conception)
 const LOGO_H := 430.0          # hauteur du logo en 16:9
 const LOGO_CLEAR := 70.0       # espace net entre le logo et le bord (penché) de la mosaïque
-const LINKS_GAP := 56.0        # espace entre le logo et les liens
+const LINKS_GAP := 64.0        # espace entre le logo et les liens
 const LINKS_INK := 29.4        # du haut de la rangée de liens au bas visible des lettres (_TextButton)
 var _lg: TextureRect
 var _links_row: Control
