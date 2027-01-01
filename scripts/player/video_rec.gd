@@ -1,6 +1,6 @@
 extends Control
 ## Enregistrement vidéo en jeu : B lance, B arrête. On filme ce qui est à l'écran (vue choisie
-## avec C, HUD compris, sans le compteur FPS) dans un fichier .avi rangé dans Vidéos/WINDRUSH :
+## avec C, HUD compris, sans le compteur FPS) dans un fichier .avi rangé dans Vidéos/WINDCHASERS :
 ## image MJPEG à la taille de l'écran (1080 px de haut en temps réel) + son du jeu (PCM 16 bits stéréo).
 ##
 ## Coût minimal pour le jeu : l'écran est d'abord réduit à 1080 px sur la carte graphique (un
@@ -155,7 +155,7 @@ func start() -> bool:
 	_part = 1
 	_done_frames = 0
 	_done_audio = 0
-	_stem = (nom if nom != "" else "windrush") + "_%s" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
+	_stem = (nom if nom != "" else "windchasers") + "_%s" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
 	_path = _open_file()
 	if _path == "":
 		_toast("Impossible de créer la vidéo")
@@ -772,7 +772,7 @@ func _open_file() -> String:
 	var dirs: Array = []
 	var mov := OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
 	if mov != "":
-		dirs.append(mov.path_join("WINDRUSH"))
+		dirs.append(mov.path_join("WINDCHASERS"))
 	dirs.append(ProjectSettings.globalize_path("user://videos"))
 	for d in dirs:
 		if DirAccess.make_dir_recursive_absolute(d) != OK and not DirAccess.dir_exists_absolute(d):
@@ -953,7 +953,7 @@ func _mon_open() -> void:
 		return
 	var s := UITheme.ui_scale(self)
 	var w := Window.new()
-	w.title = "WINDRUSH REC"
+	w.title = "WINDCHASERS REC"
 	w.size = Vector2i(roundi(330.0 * s), roundi(62.0 * s))
 	w.set_flag(Window.FLAG_BORDERLESS, true)
 	w.set_flag(Window.FLAG_RESIZE_DISABLED, true)
@@ -963,7 +963,7 @@ func _mon_open() -> void:
 	add_child(w)
 	if w.is_embedded():
 		w.queue_free()
-		_title_saved = str(ProjectSettings.get_setting("application/config/name", "WINDRUSH"))   # pas de window_get_title() en Godot 4
+		_title_saved = str(ProjectSettings.get_setting("application/config/name", "WINDCHASERS"))   # pas de window_get_title() en Godot 4
 		return
 	var bg := ColorRect.new()
 	bg.color = Color(0.05, 0.07, 0.10, 1.0)
@@ -1013,7 +1013,7 @@ func _mon_tick(delta: float) -> void:
 	if note != "" and muet:
 		t2 = note
 	if _mon == null:
-		DisplayServer.window_set_title("WINDRUSH - %s - %s" % [t1, t2])
+		DisplayServer.window_set_title("WINDCHASERS - %s - %s" % [t1, t2])
 		return
 	_mon_l1.text = t1
 	_mon_l2.text = t2

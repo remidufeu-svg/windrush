@@ -1,5 +1,5 @@
 extends SceneTree
-## Serveur dédié WINDRUSH : salon, relais d'états et classement, sans moteur de jeu ni fenêtre.
+## Serveur dédié WINDCHASERS : salon, relais d'états et classement, sans moteur de jeu ni fenêtre.
 ##   godot --headless --path <projet> -s res://scripts/net/dedicated_server.gd -- --port=24680
 ## Le premier joueur connecté est le chef du salon (réglages, lancement).
 
@@ -22,4 +22,4 @@ func _go() -> void:
 		return
 	net.lobby_changed.connect(func() -> void:
 		print("[serveur] salon : %d joueur(s), phase %s" % [net.peers.size(), net.phase]))
-	print("[serveur] WINDRUSH en écoute sur le port %d (version %d)" % [port, Proto.VERSION])
+	print("[serveur] WINDCHASERS en écoute sur le port %d (version %d)" % [port, Proto.VERSION])

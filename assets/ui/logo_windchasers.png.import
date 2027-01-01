@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cslj7l8gj5rkk"
-path="res://.godot/imported/logo_rond_wr.png-987339ca277850e255a8ce2c227f849f.ctex"
+uid="uid://cjbcl20hgglxf"
+path="res://.godot/imported/logo_windchasers.png-edc7a8480400428f76ec51e2f949ce4f.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/custom/logo_rond_wr.png"
-dest_files=["res://.godot/imported/logo_rond_wr.png-987339ca277850e255a8ce2c227f849f.ctex"]
+source_file="res://assets/ui/logo_windchasers.png"
+dest_files=["res://.godot/imported/logo_windchasers.png-edc7a8480400428f76ec51e2f949ce4f.ctex"]
 
 [params]
 

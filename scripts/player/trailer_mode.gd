@@ -1250,7 +1250,7 @@ func _film_done() -> void:
 	_queue.clear()
 	_qi = 0
 	_film_look(false)
-	_msg("%d plan(s) filmé(s), rangés dans Vidéos/WINDRUSH" % n if n > 0 else "Prise arrêtée")
+	_msg("%d plan(s) filmé(s), rangés dans Vidéos/WINDCHASERS" % n if n > 0 else "Prise arrêtée")
 	play()
 
 ## Échap pendant une prise : le plan en cours est gardé tel quel, la suite est annulée.
@@ -1569,7 +1569,7 @@ func _fill() -> void:
 			_switch("Rendu sans agrandissement (plus net, plus de mémoire)", X, "fin", false)
 			_switch("Graphismes au maximum pendant la prise", X, "qmax", false)
 			_switch("Enregistrer aussi le son du jeu (fichier .wav à part)", X, "son", false)
-			_text(_body, "Le jeu calcule chaque image sans se presser : il a l'air lent pendant la prise, la vidéo est fluide. Les vidéos n'ont pas de son, elles vont dans Vidéos/WINDRUSH puis sont copiées en MP4.")
+			_text(_body, "Le jeu calcule chaque image sans se presser : il a l'air lent pendant la prise, la vidéo est fluide. Les vidéos n'ont pas de son, elles vont dans Vidéos/WINDCHASERS puis sont copiées en MP4.")
 
 ## Le même plan, même trajectoire et même caméra, de l'aube à la nuit : cinq vidéos qui se superposent au montage.
 func _five() -> void:

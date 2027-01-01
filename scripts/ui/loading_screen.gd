@@ -13,7 +13,7 @@ extends Control
 const POOL: Array[String] = []
 const HOLD_S := 4.5       # durée mini d une photo (remi 18 déc. : défilait trop vite)
 const XFADE_S := 0.8      # fondu entre deux photos
-const LOGO_PATH := "res://assets/ui/logo_windrush.png"
+const LOGO_PATH := "res://assets/ui/logo_windchasers.png"
 const SEGMENTS := 20
 const BLUE := Color(0.035, 0.2, 0.62)
 
