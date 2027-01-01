@@ -17,11 +17,17 @@ uniform float stretch = 1.0;     // allongement le long de la vitesse
 // couleurs reprises de la mer (spray_fx.sync_env) : eau claire au cœur, écume blanche
 uniform vec3 body_col : source_color = vec3(0.30, 0.50, 0.52);
 uniform vec3 foam_c : source_color = vec3(0.92, 0.94, 0.95);
+// fondu devant l'objectif (m) : invisible sous near_a, entière à near_b. near_cut > 0 : les nappes plus proches ne sont
+// plus dessinées du tout (gerbes des dauphins, que la caméra traverse : des dizaines de nappes plein écran)
+uniform float near_a = 0.7;
+uniform float near_b = 3.0;
+uniform float near_cut = 0.0;
 uniform float sky_k = 1.0;       // clarté du ciel (0,55 tempête -> 1 soleil) : lumière diffuse ambiante
 
 varying float v_seed;
 varying float v_age;
 varying float v_sl;
+varying float v_cut;
 
 void vertex() {
 	// nappe face à la caméra, tournée autour de l'axe de la vitesse (particle_flag_align_y)
@@ -43,6 +49,9 @@ void vertex() {
 	v_seed = fract(float(INSTANCE_ID) * 0.618034 + INSTANCE_CUSTOM.x * 0.137);
 	v_age = clamp(INSTANCE_CUSTOM.y, 0.0, 1.0);
 	v_sl = sl;
+	float cd = length(CAMERA_POSITION_WORLD - center);
+	v_cut = near_cut > 0.0 ? smoothstep(near_cut, near_cut + 1.2, cd) : 1.0;
+	if (v_cut <= 0.0) VERTEX = vec3(0.0);   // quad réduit à un point : aucun pixel
 }
 
 // bord net anti-aliasé : 1 si v > seuil, transition d'un pixel
@@ -62,6 +71,10 @@ varying float v_aer;
 varying float v_dome;
 
 void fragment() {
+	// 23 déc. : jamais de nappe plein cadre collée à l'objectif (flash blanc) : fondu avant 3 m.
+	// 1er janv. : calculé en premier, une nappe invisible couvrait tout l'écran et coûtait quand même ses lectures.
+	float near_k = smoothstep(near_a, near_b, -VERTEX.z) * v_cut;
+	if (near_k < 0.01) discard;
 	float age = v_age;
 	vec2 q = UV * 2.0 - 1.0;          // y < 0 : bord d'attaque (sens de la vitesse)
 	vec2 o = vec2(v_seed, fract(v_seed * 7.31));
@@ -152,8 +165,7 @@ void fragment() {
 	vec4 vp = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, zd, 1.0);
 	float scene_z = -vp.z / vp.w;
 	alpha *= clamp((scene_z + VERTEX.z) / soft_dist, 0.0, 1.0);
-	// 23 déc. : jamais de nappe plein cadre collée à l'objectif (flash blanc) : fondu avant 3 m
-	alpha *= smoothstep(0.7, 3.0, -VERTEX.z);
+	alpha *= near_k;
 	if (alpha < 0.01) discard;
 	// volume : normale en dôme (lisse, sans facettes de pixel) + un peu de relief du bruit
 	float rq = clamp(length(q), 0.0, 1.0);
