@@ -290,6 +290,7 @@ func _build(step: Callable = Callable()) -> void:
 	_net_box.back.connect(func() -> void: _show(Page.MAIN))
 	_custom_box = CustomPage.new()
 	_custom_box.connect("back", _custom_back)
+	_custom_box.connect("shop", _open_shop)
 	_shop_box = SurfShop.new()
 	_shop_box.connect("back", func() -> void: _show(Page.MAIN))
 	_pause_blur = make_blur()

@@ -8,6 +8,10 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# CUSTOM > RIDER
+	"VISAGE": "FACE",
+	"CORPS": "BODY",
+	"FILET": "MESH",
 	# réglage d'une course
 	"Vent au hasard": "Random wind",
 	"Heure au hasard": "Random time",
