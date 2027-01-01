@@ -217,6 +217,8 @@ func close() -> void:
 	main._shot_mode = true
 	main.start_free(_saved.level)
 	main._shot_mode = false
+	if not main.player.is_wing():
+		main.player.apply_gear()      # la session neuve garde la planche et la voile du dernier style
 	main.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), Settings.swell_m)
 	main.ocean.update_waves()
 	Input.mouse_mode = _saved.mouse

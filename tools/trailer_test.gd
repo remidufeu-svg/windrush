@@ -13,6 +13,7 @@ extends Node
 var main: Node
 var tr: Control
 var _busy := false
+var _avant := []
 var _film := ""
 var _plans: Array = []
 var _size := Vector2i(960, 540)
@@ -105,6 +106,7 @@ func _process(_d: float) -> void:
 	main.start_free(4)
 	main._shot_mode = false
 	tr = main.trailer
+	_avant = _porte(main.player)      # le matériel du joueur avant toute ouverture du mode
 	if not OS.get_cmdline_user_args().has("ui"):
 		tr.open()
 	print("OUVERT ", tr.active, " ", Time.get_ticks_msec())
@@ -136,9 +138,9 @@ func _process(_d: float) -> void:
 func _styles() -> void:
 	const St := preload("res://scripts/player/trailer_style.gd")
 	var w: Windsurfer = main.player
+	# d'abord ouvrir puis fermer sur le style gardé de la dernière fois
 	tr.close()
-	var avant := [St.Custom._file().encode_to_text(), FileAccess.get_file_as_string(St.Custom.PATH), Settings.board_model, Settings.sail_model, Settings.boom_model, Settings.sail_m2,
-		w._gs("board_model"), w._gs("sail_model"), w.area, St.SailDesignS.player(), St.RiderLook.player_look(), w.rig.design]
+	_rendu(w)
 	tr.open()
 	for sp in ["windsurf", "windfoil", "wingfoil"]:
 		tr.C.sport = sp
@@ -168,12 +170,19 @@ func _styles() -> void:
 				tr._fill()
 			print("REGLAGES %s %s : %d valeurs posees et relues" % [sp, "style" if base.has("nom") else "mon materiel", n])
 	tr.close()
-	var apres := [St.Custom._file().encode_to_text(), FileAccess.get_file_as_string(St.Custom.PATH), Settings.board_model, Settings.sail_model, Settings.boom_model, Settings.sail_m2,
-		w._gs("board_model"), w._gs("sail_model"), w.area, St.SailDesignS.player(), St.RiderLook.player_look(), w.rig.design]
-	for i in avant.size():
-		if avant[i] != apres[i]:
-			print("PAS RENDU %d : %s | %s" % [i, str(avant[i]).left(300), str(apres[i]).left(300)])
-	print("JOUEUR RENDU ", avant == apres)
+	_rendu(w)
+
+func _porte(w: Windsurfer) -> Array:
+	const St := preload("res://scripts/player/trailer_style.gd")
+	return [St.Custom._file().encode_to_text(), FileAccess.get_file_as_string(St.Custom.PATH), Settings.board_model, Settings.sail_model, Settings.boom_model, Settings.sail_m2,
+		w._gs("board_model"), w._gs("sail_model"), w.area, w.board_vol, w.foil, St.SailDesignS.player(), St.RiderLook.player_look(), w.rig.design]
+
+func _rendu(w: Windsurfer) -> void:
+	var apres := _porte(w)
+	for i in _avant.size():
+		if _avant[i] != apres[i]:
+			print("PAS RENDU %d : %s | %s" % [i, str(_avant[i]).left(300), str(apres[i]).left(300)])
+	print("JOUEUR RENDU ", _avant == apres)
 
 func _cfg(i: int) -> Dictionary:
 	var c: Dictionary = tr.C.duplicate()
