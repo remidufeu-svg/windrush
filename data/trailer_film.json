@@ -277,8 +277,7 @@
      "s": -0.2
     },
     "look": "local",
-    "autres": 7,
-    "flou": 2.5
+    "autres": 7
    }
   },
   {
@@ -365,8 +364,7 @@
      "s": 0.1
     },
     "look": "regatier",
-    "autres": 15,
-    "flou": 2.5
+    "autres": 15
    }
   },
   {
@@ -374,10 +372,10 @@
    "nom": "Dix voiles à la bouée",
    "acte": "COURSE",
    "temps": 2,
-   "but": "Contre-jour, tout le monde tourne.",
+   "but": "Au téléobjectif, en contre-jour : tout le monde tourne.",
    "plan": {
     "act": "bouee_dix",
-    "cam": "grue",
+    "cam": "bouee_tele",
     "ryt": "normal",
     "lieu": "plage",
     "lum": "contre",
@@ -499,7 +497,7 @@
    "but": "Il saute dans l'écart.",
    "plan": {
     "act": "dauphin_entre",
-    "cam": "avant",
+    "cam": "entre_deux",
     "ryt": "normal",
     "lieu": "large",
     "lum": "doree",
@@ -570,8 +568,7 @@
     },
     "sport": "windfoil",
     "look": "lacustre",
-    "autres": 27,
-    "flou": 3.0
+    "autres": 27
    }
   },
   {
@@ -870,7 +867,7 @@
     "cam": "franchir",
     "ryt": "ralenti",
     "lieu": "tidebull",
-    "lum": "soleil",
+    "lum": "tidebull",
     "coupe": {
      "r": "ap",
      "s": -0.45
@@ -1037,17 +1034,12 @@
     "cam": "ressort",
     "ryt": "normal",
     "lieu": "large",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "deb",
      "s": 0.0
     },
-    "look": "hasard:160",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    }
+    "look": "hasard:160"
    }
   },
   {
@@ -1061,18 +1053,12 @@
     "cam": "suivi_f1",
     "ryt": "normal",
     "lieu": "vagues",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": 0.0
     },
-    "look": "recup",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
-    "flou": 2.0
+    "look": "recup"
    }
   },
   {
@@ -1111,17 +1097,12 @@
     "cam": "jeu_pov",
     "ryt": "normal",
     "lieu": "large",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": -0.8
     },
-    "look": "ancien",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    }
+    "look": "ancien"
    }
   },
   {
@@ -1135,18 +1116,13 @@
     "cam": "poursuite",
     "ryt": "normal",
     "lieu": "large",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": 0.3
     },
     "sport": "wingfoil",
     "look": "grosse_brise",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
     "kup": 0.6
    }
   },
@@ -1186,26 +1162,15 @@
    "but": "Saut en silhouette, l'éclair le fige.",
    "plan": {
     "act": "table_top",
-    "cam": "tele",
-    "ryt": "ralenti",
+    "cam": "lateral",
+    "ryt": "eclair",
     "lieu": "phare_rouge",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": -0.45
     },
-    "look": "local",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
-    "kd": 0.75,
-    "ciel": {
-     "dark": 0.9,
-     "nuit": 0.45
-    },
-    "eclair": 0.0
+    "look": "local"
    }
   },
   {
@@ -1219,18 +1184,13 @@
     "cam": "avant",
     "ryt": "normal",
     "lieu": "large",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": -0.5
     },
     "look": "hasard:171",
     "autres": 35,
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
     "kd": 1.9
    }
   },
@@ -1264,24 +1224,18 @@
    "nom": "La chute",
    "acte": "STORM",
    "temps": 4,
-   "but": "La musique se coupe quand il touche l'eau.",
+   "but": "Vue depuis la planche, la musique se coupe quand il touche l'eau.",
    "plan": {
     "act": "chute_violente",
-    "cam": "lateral",
+    "cam": "planche",
     "ryt": "normal",
     "lieu": "large",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
-     "r": "ld",
+     "r": "tk",
      "s": -0.9375
     },
-    "look": "hasard:190",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
-    "kd": 0.9
+    "look": "hasard:190"
    }
   },
   {
@@ -1295,17 +1249,12 @@
     "cam": "dessus",
     "ryt": "normal",
     "lieu": "vagues",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": 0.0
     },
-    "look": "vagues",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    }
+    "look": "vagues"
    }
   },
   {
@@ -1319,18 +1268,12 @@
     "cam": "tete",
     "ryt": "normal",
     "lieu": "large",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": -0.2
     },
-    "look": "heros",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
-    "flou": 2.0
+    "look": "heros"
    }
   },
   {
@@ -1344,17 +1287,12 @@
     "cam": "poursuite",
     "ryt": "vite",
     "lieu": "vagues",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": 0.2
     },
     "look": "heros",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
     "kd": 1.3,
     "cote": true
    }
@@ -1370,18 +1308,13 @@
     "cam": "plan_continu",
     "ryt": "normal",
     "lieu": "large",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ld",
      "s": 0.0,
      "bout": true
     },
-    "look": "heros",
-    "mer": {
-     "kts": 46.0,
-     "swell": 6.0,
-     "chop": 1.5
-    }
+    "look": "heros"
    }
   },
   {
@@ -1395,17 +1328,12 @@
     "cam": "reception",
     "ryt": "impact",
     "lieu": "vagues",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ld",
      "s": -0.05
     },
     "look": "heros",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
     "cote": true
    }
   },
