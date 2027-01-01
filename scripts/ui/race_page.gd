@@ -156,10 +156,11 @@ func _put(c: Control, r: Rect2) -> void:
 ## glisse. Souris : cliquer. Clavier et manette : gauche / droite.
 class Bar extends Control:
 	signal picked(v)
-	const HEAD := 40.0           # place du nom au-dessus de la barre
 	const INK := Color(0.03, 0.11, 0.27)
 
 	var sc := 1.0
+	var head := 40.0             # place du nom au-dessus de la barre
+	var fs_max := 34.0
 	var title := ""
 	var off := false             # sans effet en ce moment : pâle, pas cliquable
 	var _opts: Array = []        # [[valeur, libellé], ...]
@@ -184,6 +185,12 @@ class Bar extends Control:
 				_cur = i
 		_pos = float(maxi(_cur, 0))
 		queue_redraw()
+
+	## Valeur changée ailleurs : la plaque y glisse.
+	func set_val(val) -> void:
+		for i in _opts.size():
+			if _opts[i][0] == val:
+				_cur = i
 
 	func set_off(on: bool) -> void:
 		off = on
@@ -233,24 +240,24 @@ class Bar extends Control:
 			queue_redraw()
 
 	func _lean() -> float:
-		return (size.y - HEAD * sc) * UITheme.BUTTON_SKEW * 0.5
+		return (size.y - head * sc) * UITheme.BUTTON_SKEW * 0.5
 
 	func _cell() -> float:
 		return (size.x - _lean()) / float(maxi(_opts.size(), 1))
 
 	## Choix sous la souris, -1 en dehors de la barre.
 	func _at(p: Vector2) -> int:
-		var y0 := HEAD * sc
+		var y0 := head * sc
 		if p.y < y0 or p.y > size.y or _opts.is_empty():
 			return -1
 		var i := floori((p.x - _lean() * (size.y - p.y) / (size.y - y0)) / _cell())
 		return i if i >= 0 and i < _opts.size() else -1
 
 	func _slab(a: float, b: float, inset: float) -> PackedVector2Array:
-		var y0 := HEAD * sc + inset
+		var y0 := head * sc + inset
 		var y1 := size.y - inset
 		var k := _lean()
-		var t := k * inset / (size.y - HEAD * sc)
+		var t := k * inset / (size.y - head * sc)
 		return PackedVector2Array([Vector2(a + k - t + inset, y0), Vector2(b + k - t - inset, y0),
 			Vector2(b + t - inset, y1), Vector2(a + t + inset, y1)])
 
@@ -258,7 +265,8 @@ class Bar extends Control:
 		if _opts.is_empty() or size.x <= 0.0:
 			return
 		var al := 0.32 if off else 1.0
-		UITheme.text(self, UITheme.font_title(), Vector2(0, 24.0 * sc), title, UITheme.px(25, sc), Color(1, 1, 1, 0.92 * al))
+		if head > 0.0:
+			UITheme.text(self, UITheme.font_title(), Vector2(0, 24.0 * sc), title, UITheme.px(25, sc), Color(1, 1, 1, 0.92 * al))
 		var cell := _cell()
 		DarkCard.paint(self, _slab(0.0, size.x - _lean(), 0.0), 0.35 * _hot, 1.45 * al)
 		if _over >= 0 and _over != _cur:
@@ -267,7 +275,7 @@ class Bar extends Control:
 			draw_colored_polygon(_slab(cell * _pos, cell * (_pos + 1.0), 0.0), Color(0.95, 0.97, 1.0, 0.96 * al))
 		# même corps pour tous les choix : le plus long décide
 		var f := UITheme.font_title()
-		var fs := UITheme.px(34, sc)
+		var fs := UITheme.px(fs_max, sc)
 		for o in _opts:
 			var tw := f.get_string_size(tr(str(o[1])).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 			fs = mini(fs, int(float(fs) * (cell - 20.0 * sc) / maxf(tw, 1.0))) if tw > cell - 20.0 * sc else fs
@@ -275,7 +283,7 @@ class Bar extends Control:
 			var near := clampf(1.0 - absf(_pos - float(i)), 0.0, 1.0) if _cur >= 0 else 0.0
 			var col := Color(1, 1, 1, 0.9 if i == _over else 0.74).lerp(INK, smoothstep(0.35, 0.65, near))
 			col.a *= al
-			UITheme.text_mid(self, f, Vector2(cell * (float(i) + 0.5) + _lean() * 0.5, (size.y + HEAD * sc) * 0.5 - 1.0 * sc),
+			UITheme.text_mid(self, f, Vector2(cell * (float(i) + 0.5) + _lean() * 0.5, (size.y + head * sc) * 0.5 - 1.0 * sc),
 				tr(str(_opts[i][1])).to_upper(), fs, col, 0)
 
 
