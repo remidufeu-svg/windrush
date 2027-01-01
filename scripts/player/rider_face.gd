@@ -161,7 +161,11 @@ func _process(dt: float) -> void:
 		_level = _near()
 		if _level > 0 and _rider != null:
 			_seen[get_instance_id()] = [weakref(self), Engine.get_process_frames()]
-	if _level == 0 or _mat == null or not is_instance_valid(_head) or dt <= 0.0:
+	if _level == 0 or _mat == null or not is_instance_valid(_head):
+		return
+	if dt <= 0.0:
+		if _rider != null:
+			_turn_head()        # temps arrêté : la pose peut être recalculée quand même, la tête ne doit pas sauter
 		return
 	_t += dt
 	# --- ce que vit le rider (lecture seule) ---
