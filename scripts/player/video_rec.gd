@@ -40,6 +40,7 @@ var hold := false                 # prise verrouillée : ne pas capturer cette i
 # Mode trailer : image du jeu relue telle quelle (déjà à la taille de la vidéo), sans son, nom choisi
 var direct := false
 var muet := false
+var source := RID()               # texture à filmer à la place de l'écran (moyenne de film_smooth.gd)
 var nom := ""
 var note := ""                     # avancement affiché dans la fenêtre de contrôle
 var _take_frame := -1
@@ -331,7 +332,7 @@ func _process(delta: float) -> void:
 	var rd := RenderingServer.get_rendering_device()
 	_queued += n
 	if rd != null:
-		var rid := RenderingServer.texture_get_rd_texture(tex.get_rid())
+		var rid := source if source.is_valid() else RenderingServer.texture_get_rd_texture(tex.get_rid())
 		if rid.is_valid():
 			var fmt := rd.texture_get_format(rid)
 			var sz := Vector2i(fmt.width, fmt.height)
