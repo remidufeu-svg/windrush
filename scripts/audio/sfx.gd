@@ -27,13 +27,13 @@ const ONESHOTS := ["sail_flap", "splash_small", "splash_big", "wave_break", "gul
 	"beep", "flip", "planing_on", "takeoff", "waterstart", "pump",
 	"horn_long", "sail_flap_burst", "sail_load", "rig_creak", "breath", "breath_short", "success",
 	"land_soft", "land_mid", "land_hard", "gust_whoosh", "bone_break",
-	"rock_crash", "rock_hit", "fall_splash", "body_hit_sand", "body_hit_rock", "body_hit_wood"]
+	"rock_crash", "rock_hit", "fall_splash", "body_hit_sand", "body_hit_rock", "body_hit_wood", "thunder"]
 ## Sons sans générateur : seulement si le fichier existe.
 const FILE_ONLY := ["wind_loop", "planing_loop", "planing_clear_loop", "sail_flutter_loop", "swell_loop",
 	"swim_loop", "takeoff", "waterstart", "pump", "horn_long", "surf_zone_loop", "storm_loop",
 	"sail_flap_burst", "breath", "breath_short", "success", "gurgle_loop", "storm_surge_loop", "gulls",
 	"land_soft", "land_mid", "land_hard", "rock_crash", "rock_hit", "fall_splash", "bone_break",
-	"body_hit_sand", "body_hit_rock", "body_hit_wood"]
+	"body_hit_sand", "body_hit_rock", "body_hit_wood", "thunder"]
 ## Sons joués en 3D au niveau de la planche (les autres : 2D, interface et corne).
 const WORLD := ["sail_flap", "splash_small", "splash_big", "flip",
 	"planing_on", "takeoff", "waterstart", "pump", "sail_flap_burst",
@@ -169,7 +169,7 @@ var _success_cd := 0.0
 ## Variantes (fichiers <nom>_k ou générées avec d'autres tirages) : nom -> Array d'AudioStream.
 var variants := {}
 const VARIANTS := {"splash_big": 3, "rig_creak": 5, "sail_load": 3}
-const PITCH_VAR := {"splash_big": 0.08, "fall_splash": 0.06, "gulls": 0.0, "wave_break": 0.1, "sail_flap": 0.1,
+const PITCH_VAR := {"splash_big": 0.08, "fall_splash": 0.06, "gulls": 0.0, "thunder": 0.0, "wave_break": 0.1, "sail_flap": 0.1,
 	"pump": 0.08, "gust_whoosh": 0.1, "land_soft": 0.06, "land_mid": 0.06, "land_hard": 0.05, "ratchet": 0.0, "sail_load": 0.08, "rig_creak": 0.12, "horn": 0.0, "horn_long": 0.0, "beep": 0.0}
 
 
