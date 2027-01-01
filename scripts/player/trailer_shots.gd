@@ -9,6 +9,9 @@ extends RefCounted
 ##   fig = figure, autres = planchistes en plus : f, w = place (m devant, m au vent) ; rev = sur l'autre bord ;
 ##   h, fig, dt = son saut et son retard (s) ; sommet = il passe sous le sommet du saut (f, w comptés de là).
 ##   ondule = [degrés, période] : slalom ; jibe = empannage ; bateau = modèle posé sous le sommet.
+##   Figures sur l'eau ("tk" = début, "ld" = fin, durée lue dans le jeu) : eau = figure freestyle (FreestyleContest.MOVES),
+##   wing = figure de wing (WingMode.FIGS), vire = virement. lent = sans planing ; coque = foil posé sur l'eau ;
+##   toe = commence en toeside. sp = sports qui ont cette figure (absent : tous).
 ## CAMERAS : clés dans l'ordre du temps, [repère, décalage (s), {valeurs}] ; une valeur absente garde celle d'avant.
 ##   az = angle autour du rider (0 devant, 90 au vent, -90 sous le vent, 180 derrière), d = distance,
 ##   ou f, w = place en mètres (devant, au vent) avec "xy": true ; y = hauteur sur l'eau ;
@@ -17,16 +20,26 @@ extends RefCounted
 ##   cadre = angle qui sert à placer le décor derrière le rider. jeu = vue du jeu (numéro de CameraRig).
 ## RYTHMES : [repère, décalage, vitesse] ; 1 = temps réel, 0,2 = cinq fois plus lent.
 
+const VOILE := ["windsurf", "windfoil"]
+const WING := ["wingfoil"]
+
 const ACTIONS := [
 	{"id": "grand_saut", "nom": "Grand saut", "v": 13.0, "pre": 2.6, "post": 2.4, "h": 6.0, "fig": "droit"},
 	{"id": "saut_geant", "nom": "Saut géant", "v": 14.5, "pre": 2.6, "post": 2.4, "h": 10.0, "fig": "droit"},
 	{"id": "saut_vague", "nom": "Décollage sur la vague", "v": 12.0, "pre": 2.8, "post": 2.4, "h": 6.5, "fig": "droit", "crete": true},
-	{"id": "table_top", "nom": "Table top", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "table"},
-	{"id": "no_footer", "nom": "Pieds sortis", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "pieds"},
+	{"id": "table_top", "nom": "Table top", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "table", "sp": VOILE},
+	{"id": "no_footer", "nom": "No-footer, les deux pieds sortis", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "pieds", "sp": VOILE},
+	{"id": "one_footer", "nom": "One-footer, un pied sorti", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "pied", "sp": VOILE},
+	{"id": "tweak", "nom": "Tweak", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "tweak", "sp": VOILE},
+	{"id": "grab", "nom": "Grab", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "table", "sp": WING},
 	{"id": "backflip", "nom": "Backflip", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 7.5, "fig": "back"},
 	{"id": "frontflip", "nom": "Frontflip", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 7.5, "fig": "front"},
 	{"id": "double_back", "nom": "Double backflip", "v": 14.0, "pre": 2.4, "post": 2.2, "h": 11.0, "fig": "back2"},
+	{"id": "double_front", "nom": "Double frontflip", "v": 14.0, "pre": 2.4, "post": 2.2, "h": 11.0, "fig": "front2"},
+	{"id": "backloop", "nom": "Backloop", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 7.5, "fig": "bloop", "sp": WING},
+	{"id": "frontloop", "nom": "Frontloop", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 7.5, "fig": "floop", "sp": WING},
 	{"id": "helico", "nom": "Hélico 360", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.5, "fig": "helico"},
+	{"id": "double_helico", "nom": "Double hélico 720", "v": 14.0, "pre": 2.4, "post": 2.2, "h": 10.0, "fig": "helico2"},
 	{"id": "dessus_rider", "nom": "Par-dessus un planchiste", "v": 13.5, "pre": 2.6, "post": 2.4, "h": 9.0, "fig": "droit",
 		"autres": [{"sommet": true, "rev": true, "f": 0.0, "w": 0.0, "v": 9.0}]},
 	{"id": "dessus_peloton", "nom": "Par-dessus le peloton", "v": 14.0, "pre": 2.8, "post": 2.4, "h": 9.5, "fig": "droit",
@@ -45,6 +58,26 @@ const ACTIONS := [
 	{"id": "slalom_vagues", "nom": "Slalom au milieu des vagues", "v": 11.5, "pre": 4.0, "post": 4.0, "ondule": [20.0, 4.2]},
 	{"id": "croisiere", "nom": "Longue glisse droite", "v": 11.0, "pre": 9.0, "post": 9.0, "decor": 7.5},
 	{"id": "jibe", "nom": "Jibe lancé", "v": 12.5, "pre": 3.4, "post": 3.6, "jibe": true},
+	{"id": "jibe_planant", "nom": "Jibe planant", "v": 7.6, "pre": 3.4, "post": 3.6, "jibe": true},
+	{"id": "jibe_lent", "nom": "Jibe lent", "v": 3.2, "pre": 3.4, "post": 3.6, "jibe": true, "lent": true, "sp": ["windsurf"]},
+	{"id": "virement", "nom": "Virement", "v": 9.0, "pre": 3.4, "post": 2.8, "vire": true},
+	{"id": "spock", "nom": "Spock", "v": 11.5, "pre": 2.6, "post": 2.4, "eau": "spock", "sp": ["windsurf"]},
+	{"id": "vulcan", "nom": "Vulcan", "v": 12.0, "pre": 2.6, "post": 2.4, "eau": "vulcan", "sp": ["windsurf"]},
+	{"id": "culo", "nom": "Culo", "v": 11.5, "pre": 2.6, "post": 2.4, "eau": "culo", "sp": ["windsurf"]},
+	{"id": "flaka", "nom": "Flaka", "v": 12.5, "pre": 2.6, "post": 2.4, "eau": "flaka", "sp": ["windsurf"]},
+	{"id": "w_360", "nom": "360° en vol", "v": 9.0, "pre": 3.4, "post": 2.8, "wing": "fly360", "sp": WING},
+	{"id": "w_duck_jibe", "nom": "Duck jibe", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "duck_jibe", "sp": WING},
+	{"id": "w_duck_tack", "nom": "Duck tack", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "duck_tack", "sp": WING},
+	{"id": "w_jibe_toe", "nom": "Jibe toeside", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "jibe_toe", "sp": WING},
+	{"id": "w_tack_toe", "nom": "Tack to toeside", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "tack_toe", "sp": WING},
+	{"id": "w_jibe_switch", "nom": "Jibe to switch", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "jibe_switch", "sp": WING},
+	{"id": "w_wing360", "nom": "360° avec la wing", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "wing360", "sp": WING},
+	{"id": "w_sans_mains", "nom": "360° sans les mains", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "nohands360", "sp": WING},
+	{"id": "w_handle", "nom": "Handle pass", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "handle_pass", "sp": WING},
+	{"id": "w_back360", "nom": "Backwinded 360°", "v": 9.0, "pre": 3.4, "post": 2.8, "wing": "back360", "sp": WING},
+	{"id": "w_flaka", "nom": "Flaka", "v": 10.0, "pre": 3.4, "post": 2.8, "wing": "flaka", "sp": WING},
+	{"id": "w_pieds", "nom": "Changement de pieds", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "feet", "sp": WING, "toe": true},
+	{"id": "w_plat360", "nom": "360° à plat", "v": 2.6, "pre": 3.4, "post": 2.8, "wing": "flat360", "sp": WING, "coque": true},
 	{"id": "peloton", "nom": "Peloton de course", "v": 14.0, "pre": 4.0, "post": 4.0,
 		"autres": [{"f": -6.0, "w": 4.5}, {"f": -9.0, "w": -3.0}, {"f": -14.5, "w": 3.0}, {"f": -18.0, "w": -4.5}, {"f": -23.0, "w": 5.5}]},
 	{"id": "coude_a_coude", "nom": "Coude à coude", "v": 14.5, "pre": 3.5, "post": 3.5, "autres": [{"f": -1.6, "w": 4.2, "dv": 0.35}]},
@@ -209,8 +242,36 @@ const PLANS := [
 	{"nom": "Le soleil se couche", "act": "balade", "cam": "decouverte", "ryt": "normal", "lieu": "phare_rouge", "lum": "coucher"},
 	{"nom": "Windfoil en formation", "act": "formation", "cam": "helico", "ryt": "normal", "lieu": "phare_damier", "lum": "doree", "recul": 4.5, "sport": "windfoil"},
 	{"nom": "Wingfoil, 360 autour du saut", "act": "grand_saut", "cam": "tour360", "ryt": "rampe", "lieu": "plage", "lum": "soleil", "sport": "wingfoil"},
+	{"nom": "Flaka de tout près", "act": "flaka", "cam": "demi_tour", "ryt": "ralenti", "lieu": "phare_damier", "lum": "soleil", "kd": 0.85},
+	{"nom": "Virement face au phare", "act": "virement", "cam": "avant", "ryt": "normal", "lieu": "phare_rouge", "lum": "doree"},
+	{"nom": "Wingfoil, duck jibe", "act": "w_duck_jibe", "cam": "avant", "ryt": "ralenti", "lieu": "plage", "lum": "soleil", "sport": "wingfoil"},
 	{"nom": "Seul dans la tempête", "act": "saut_geant", "cam": "tele", "ryt": "ralenti", "lieu": "large", "lum": "tempete"},
 ]
+
+## « Toutes les figures » : l'ordre, et la caméra [caméra, rythme, distance] qui montre le mieux chacune.
+const SAUTS := ["table_top", "one_footer", "no_footer", "tweak", "grab", "backflip", "frontflip", "double_back", "double_front",
+		"backloop", "frontloop", "helico", "double_helico"]
+const SUR_L_EAU := ["spock", "vulcan", "culo", "flaka", "jibe", "jibe_planant", "jibe_lent", "virement", "w_360", "w_duck_jibe", "w_duck_tack",
+		"w_jibe_toe", "w_tack_toe", "w_jibe_switch", "w_wing360", "w_sans_mains", "w_handle", "w_back360", "w_flaka", "w_pieds", "w_plat360"]
+const VUES_SAUT := [["lateral", "rampe", 1.0], ["tour360", "rampe", 1.0], ["avant", "ralenti", 1.0], ["dessous", "ralenti", 1.0]]
+const VUES_EAU := [["demi_tour", "ralenti", 0.9], ["avant", "ralenti", 1.0], ["lateral", "ralenti", 0.9]]
+const VUES_TOUR := [["avant", "normal", 1.0], ["demi_tour", "normal", 1.0]]      # virements et jibes : longs, en temps réel
+
+static func pour(act: Dictionary, sport: String) -> bool:
+	return not act.has("sp") or (act.sp as Array).has(sport)
+
+static func suite(sport: String) -> Array:
+	var out := []
+	var lieux := ["phare_rouge", "phare_carre", "phare_damier", "phare_pierre", "fort"]
+	for ids: Array in [SAUTS, SUR_L_EAU]:
+		for id: String in ids:
+			var a := by(ACTIONS, id)
+			if not pour(a, sport):
+				continue
+			var vues: Array = VUES_SAUT if ids == SAUTS else (VUES_TOUR if a.has("jibe") or a.has("vire") else VUES_EAU)
+			var v: Array = vues[out.size() % vues.size()]
+			out.append({"nom": a.nom, "act": id, "cam": v[0], "ryt": v[1], "kd": v[2], "lieu": lieux[out.size() % lieux.size()], "lum": "soleil", "sport": sport})
+	return out
 
 static func by(list: Array, id: String) -> Dictionary:
 	for e: Dictionary in list:
