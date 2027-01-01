@@ -274,7 +274,7 @@ void fragment() {
 		vec3 bl = textureLod(screen, uv, 1.6 + 1.2 * e2).rgb;
 		col = mix(col, bl, murk * (0.08 + 0.4 * e2));   // remi : il faut encore voir, centre net
 		vec3 haze = textureLod(screen, uv, 5.0).rgb;
-		col = mix(col, haze * 0.9 + vec3(0.05, 0.055, 0.06), murk * 0.1);
+		col = mix(col, haze * 0.9 + vec3(0.05, 0.055, 0.06), murk * 0.05);
 		// sel séché sur l'objectif : taches grises floues, fixes, surtout vers les bords
 		vec2 sp2 = uv * vec2(aspect, 1.0) * 3.5;
 		float smudge = hash(floor(sp2)) * hash(floor(sp2 * 2.3 + 0.7));
@@ -282,8 +282,8 @@ void fragment() {
 		float sm = smoothstep(0.45, 0.05, length(fs)) * step(0.55, smudge) * (0.35 + 0.65 * e2);
 		col = mix(col, vec3(0.42, 0.44, 0.44), sm * murk * 0.15);
 		float lm = dot(col, vec3(0.2126, 0.7152, 0.0722));
-		col = mix(col, vec3(lm) * vec3(0.96, 1.0, 1.0), murk * 0.4);
-		col = (col - 0.45) * (1.0 - 0.12 * murk) + 0.45;
+		col = mix(col, vec3(lm) * vec3(0.96, 1.0, 1.0), murk * 0.28);
+		col = (col - 0.45) * (1.0 + 0.04 * murk) + 0.45;
 	}
 	if (grading_on > 0.5) {
 		// halo doux (bloom pellicule) : les hautes lumières bavent un peu, une seule lecture floue
