@@ -2478,6 +2478,15 @@ func _hand_over(a: Vector3, b: Vector3, t: float) -> Vector3:
 	var e := smoothstep(0.0, 1.0, t)
 	return a.lerp(top, e).lerp(top.lerp(b, e), e)
 
+## Part « en l'air » (0 = posée sur le tube, 1 = lâchée) d'une main pendant son passage t 0..1 :
+## elle décolle franchement au départ et ne se repose qu'au tout dernier moment.
+const HAND_AIR_UP := 0.12
+const HAND_AIR_DOWN := 0.90
+static func _hand_air_k(t: float) -> float:
+	if t <= 0.0 or t >= 1.0:
+		return 0.0
+	return smoothstep(0.0, HAND_AIR_UP, t) * (1.0 - smoothstep(HAND_AIR_DOWN, 1.0, t))
+
 ## Chemin continu par jalons [k, position] : courbe douce entre deux jalons différents,
 ## avec un petit lever de pied (lift, m) pendant le déplacement.
 static func _tk_path(k: float, keys: Array, lift: float = 0.07) -> Vector3:
@@ -4783,6 +4792,7 @@ func _pose_rider(vis_side: float) -> void:
 	var old_grip := state == S.JIBE or flip_anim > 0.0 and state != S.TACK or state == S.WATER or state == S.WATERSTART
 	rig.man_hands = move_toward(rig.man_hands, 1.0 if old_grip else 0.0, get_physics_process_delta_time() * 4.0)
 	var hands := rig.hand_targets(s)
+	var hand_air := Vector2.ZERO   # part « en l'air » de la main avant (x) et arrière (y), virement
 	# remi 19 déc. : pendant le flip les bras partaient en l'air (mains à 1,6 m, bras tendus à fond) :
 	# la prise du mât est maintenant à hauteur d'épaule, un peu sous l'ancien point
 	var hy := rig.BOOM_H - 0.08
@@ -4815,20 +4825,30 @@ func _pose_rider(vis_side: float) -> void:
 		# la poignée ; la main arrière lâche, passe par-dessus elle et prend l'autre bras ; puis la
 		# main avant lâche à son tour, passe par-dessus et se pose derrière. Toujours une main posée.
 		var th := maxf(TACK_HAND, TACK_HAND_MIN)
+		var t2 := smoothstep(0.20, 0.40, k)
+		var t1 := smoothstep(0.48, 0.66, k)
 		var h2 := _hand_over(rig.boom_grip(A * _tk_val(k, [[0.0, hs.y], [0.10, hs.y], [0.22, lerpf(hs.x, hs.y, 0.5)]])),
-			rig.boom_grip(B * _tk_val(k, [[0.0, th], [0.56, th], [0.88, hs.x]])), smoothstep(0.20, 0.40, k))
+			rig.boom_grip(B * _tk_val(k, [[0.0, th], [0.56, th], [0.88, hs.x]])), t2)
 		var h1 := _hand_over(rig.boom_grip(A * _tk_val(k, [[0.0, hs.x], [0.12, hs.x], [0.36, th]])),
-			rig.boom_grip(B * _tk_val(k, [[0.0, th + TACK_HAND_GAP], [0.66, th + TACK_HAND_GAP], [0.92, hs.y]])), smoothstep(0.48, 0.66, k))
+			rig.boom_grip(B * _tk_val(k, [[0.0, th + TACK_HAND_GAP], [0.66, th + TACK_HAND_GAP], [0.92, hs.y]])), t1)
+		# remi 1er janv. 2027 : « les mains restent collées en virement, elles devraient se décaler et les
+		# doigts s'ouvrir, attraper comme des pinces ». Le rider aimantait au tube toute prise à moins de
+		# 25 cm : la main qui change de bras glissait sur la poignée de tête, poing fermé. Il reçoit
+		# maintenant la part « en l'air » de chaque main : elle décolle, s'ouvre, et se referme en arrivant.
+		var air2 := _hand_air_k(t2)
+		var air1 := _hand_air_k(t1)
 		# pied / main avant = 1 tant que le bord n'a pas changé, 2 ensuite. Le rang suit le BORD et
 		# non la phase : décalés, les jambes se croisaient et le corps faisait un tour sur lui-même.
 		if s == A:
 			ff = l1
 			bf = l2
 			hands = {"front": h1, "back": h2}
+			hand_air = Vector2(air1, air2)
 		else:
 			ff = l2
 			bf = l1
 			hands = {"front": h2, "back": h1}
+			hand_air = Vector2(air2, air1)
 	elif flip_anim > 0.0 or state == S.JIBE:
 		# jibe (26 déc.) : pieds et mains suivis membre par membre, comme au virement. Le rang avant /
 		# arrière suit le BORD affiché, jamais la phase : avant, les deux pieds et le corps changeaient
@@ -4961,6 +4981,8 @@ func _pose_rider(vis_side: float) -> void:
 		"back_foot": bf,
 		"front_hand": _vfh,
 		"back_hand": _vbh,
+		"front_air": hand_air.x,
+		"back_air": hand_air.y,
 		# tangente du vrai tube tenu (mains procédurales 21 déc.) : les doigts s'enroulent sur lui
 		"front_tan": hull.global_basis.inverse() * rig.tube_tangent_at(hull.to_global(_vfh)),
 		"back_tan": hull.global_basis.inverse() * rig.tube_tangent_at(hull.to_global(_vbh)),
