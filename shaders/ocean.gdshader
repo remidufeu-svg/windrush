@@ -1347,7 +1347,7 @@ void fragment() {
 		// seuil en écarts types : plus le vent monte (et dans la risée), plus de crêtes cassent ; bord déchiré
 		vec2 wq = vec2(dot(p, wdc), dot(p, vec2(-wdc.y, wdc.x)));
 		float rag = textureLod(foam_mat, wq * vec2(0.06, 0.045) + 0.19, log2(max(px_m * 0.06 * 1024.0, 1.0))).b - 0.5;
-		float lim = mix(2.2, 1.42, smoothstep(5.0, 16.0, w_cap)) - 0.5 * (smoothstep(0.3, 0.62, czone) - 0.5) - 0.9 * rag;
+		float lim = mix(2.35, 1.45, smoothstep(5.0, 16.0, w_cap)) - 0.5 * (smoothstep(0.3, 0.62, czone) - 0.5) - 0.9 * rag;
 		float soft = 0.55 + 1.6 * sqrt(pc_lost / pc_var);
 		float calm_k = smoothstep(4.0, 7.0, w_cap);
 		vec4 lo = vec4((lim - 0.5 * (soft - 0.55)) * sg);
