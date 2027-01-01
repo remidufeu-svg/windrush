@@ -7,6 +7,7 @@ extends RefCounted
 ## central + deux latéraux carrossés), rail de pied de mât, vis de dégazage, plug de leash.
 ## Pas de class_name (cache global de l'éditeur) : Gear le charge par load().
 
+const FinBuild := preload("res://scripts/player/fin_build.gd")
 const TEX_DIR := "res://assets/textures/boards/"
 const SH_PAINT := "res://shaders/wave_paint.gdshader"
 const Custom := preload("res://scripts/core/custom.gd")
@@ -79,10 +80,7 @@ static func build(fin_cm: float) -> Node3D:
 	Gear._commit(st_edge, mesh, _edge_mat(pad_col.lerp(color("piping"), 0.75)))
 
 	# --- thruster ---
-	var st_fin := SurfaceTool.new()
-	st_fin.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_build_fins(st_fin, fin_cm)
-	Gear._commit(st_fin, mesh, Gear.carbon_material(5.2, true))
+	_build_fins(mesh, fin_cm)
 	# nommé : Windsurfer le masque quand il est sous l'eau
 	mesh.surface_set_name(mesh.get_surface_count() - 1, "fin")
 
@@ -199,51 +197,34 @@ static func _edge_mat(col: Color) -> StandardMaterial3D:
 ## Aileron central (moitié de la taille choisie, 16-24 cm) à 10 cm du tableau, latéraux de
 ## ~55 % de sa profondeur à 33 cm, près des rails : carrossés vers l'extérieur (7°), pincés
 ## vers l'avant (toe-in 3°), profil plat côté intérieur.
-static func _build_fins(st: SurfaceTool, fin_cm: float) -> void:
+static func _build_fins(mesh: ArrayMesh, fin_cm: float) -> void:
+	var b = FinBuild._Buf.new()
 	var tail := Gear.TAIL_Z
 	var dc := clampf(fin_cm * 0.45, 16.0, 24.0) / 100.0
-	_fin(st, Vector3(0.0, 0.0, tail - 0.25), dc, 0.115, 0.0, 0.0, 0)
+	_fin(b, Vector3(0.0, 0.0, tail - 0.25), dc, 0.115, 0.0, 0.0, 0)
 	var ds := dc * 0.55
 	var zs := tail - 0.42
 	var ts := Gear.station_t(zs)
 	var xs := Gear.half_width_t(ts) - 0.04
 	for sgn: float in [1.0, -1.0]:
-		_fin(st, Vector3(xs * sgn, 0.0, zs), ds, 0.1, deg_to_rad(7.0) * sgn, deg_to_rad(3.0) * sgn, int(sgn))
+		_fin(b, Vector3(xs * sgn, 0.0, zs), ds, 0.1, deg_to_rad(7.0) * sgn, deg_to_rad(3.0) * sgn, int(sgn))
+	b.commit(mesh, FinBuild.material("vague"))
 
 
-## Aileron de vague : bord d'attaque en arc, saumon arrondi, flèche marquée.
+## Aileron de vague (lame de fin_build.gd) : bord d'attaque en arc, saumon arrondi, flèche marquée.
 ## base = point du pied (x, -, z du bord d'attaque), depth profondeur, c0 corde en pied,
 ## cant inclinaison autour de l'axe de la planche, toe pince, side 0 symétrique / ±1 latéral
 ## (face plate côté axe).
-static func _fin(st: SurfaceTool, base: Vector3, depth: float, c0: float, cant: float, toe: float, side: int) -> void:
-	var fx := [0.0, 0.015, 0.05, 0.12, 0.25, 0.42, 0.6, 0.78, 0.92, 1.0]
-	var n := 14
+static func _fin(b, base: Vector3, depth: float, c0: float, cant: float, toe: float, side: int) -> void:
 	var y0 := _bottom_y(base.x, base.z + c0 * 0.5) + 0.004
-	var xf := Transform3D(Basis(Vector3(0, 1, 0), toe) * Basis(Vector3(0, 0, 1), cant), Vector3(base.x, y0, base.z))
-	var rings: Array[PackedVector3Array] = []
-	for si in n + 1:
-		var s := float(si) / n
-		var y := -depth * s
-		var chord := maxf(c0 * (1.0 - 0.5 * s) * sqrt(maxf(0.0, 1.0 - pow(s, 5.0))), 0.003)
-		# flèche : le bord d'attaque recule en arc, le bord de fuite remonte
-		var le := 0.62 * c0 * pow(s, 1.25) + (c0 * (1.0 - 0.5 * s) - chord) * 0.6
-		var tc := lerpf(0.1, 0.075, s)
-		# épaisseur relative des faces +x et -x (latéral : face côté axe presque plate)
-		var kp := 1.0 if side == 0 else (1.7 if side > 0 else 0.25)
-		var km := 1.0 if side == 0 else (0.25 if side > 0 else 1.7)
-		var ring := PackedVector3Array()
-		for x: float in fx:
-			ring.append(Vector3(Gear._naca(x, tc) * chord * kp, y, le + x * chord))
-		for j in range(fx.size() - 2, 0, -1):
-			var x: float = fx[j]
-			ring.append(Vector3(-Gear._naca(x, tc) * chord * km, y, le + x * chord))
-		for k in ring.size():
-			ring[k] = xf * ring[k]
-		rings.append(ring)
-	st.set_smooth_group(0)
-	Gear.ring_strip(st, rings, true, true)
-	# boîtier : plaque noire affleurant la carène autour du pied
-	st.set_smooth_group(-1)
+	var shape: Array = FinBuild.SHAPES["vague"]
+	# la corde voulue, quelle que soit la profondeur
+	var kz := c0 / (depth * (shape[0] as Vector3).z)
+	var xf := Transform3D(Basis(Vector3.UP, toe) * Basis(Vector3.BACK, cant) * Basis.from_scale(Vector3(1.0, 1.0, kz)), Vector3(base.x, y0, base.z))
+	# épaisseur des faces +x et -x (latéral : face côté axe presque plate)
+	var kp := 1.0 if side == 0 else (1.7 if side > 0 else 0.25)
+	var km := 1.0 if side == 0 else (0.25 if side > 0 else 1.7)
+	FinBuild.blade(b, shape, depth, 0.1 * minf(kz, 1.2), xf, kp, km)
 
 
 ## Hauteur du dessous de la coque (V compris) en x, z.
