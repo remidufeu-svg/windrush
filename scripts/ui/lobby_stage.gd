@@ -6,10 +6,9 @@ extends SubViewportContainer
 
 const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const RiderLook := preload("res://scripts/player/rider_look.gd")
+const RiderIdle := preload("res://scripts/ui/rider_idle.gd")
 const HARNESS := "res://assets/characters/harnais.glb"
 const SPACING := 0.92
-const ARM_DOWN := 72.0          # degrés : bras ramenés le long du corps (le GLB est en T)
-const ELBOW := 14.0             # léger pli du coude
 
 var _vp: SubViewport
 var _cam: Camera3D
@@ -20,6 +19,7 @@ var _skin: Shader
 var _last_size := Vector2.ZERO
 var _pending: Array = []
 var _has_pending := false
+var _made := 0
 
 func _ready() -> void:
 	stretch = true
@@ -103,7 +103,6 @@ func _make_slot(p: Dictionary) -> Dictionary:
 		if not sks.is_empty():
 			var sk: Skeleton3D = sks[0]
 			s["sk"] = sk
-			_relax(s, sk)
 			if ResourceLoader.exists(HARNESS):
 				var hips := sk.find_bone("Hips")
 				if hips >= 0:
@@ -118,6 +117,13 @@ func _make_slot(p: Dictionary) -> Dictionary:
 					hn.transform = sk.get_bone_global_rest(hips).affine_inverse() * shrink
 		if _skin != null:
 			RiderLook.apply(ch, p.get("look", {}), _skin)
+		# attente debout (rider_idle.gd) : après RiderLook, qui replace les os des mains
+		if s.has("sk"):
+			var idle := RiderIdle.new()
+			# voisins de rang : jamais la même attitude côte à côte au départ
+			if idle.setup(s.sk, hash(str(p.get("id", 0)) + str(p.get("name", ""))), _made * 3 + 2):
+				s["idle"] = idle
+			_made += 1
 	var nm := _label(56, 0.0)
 	nm.position = Vector3(0, 2.2, 0)
 	root.add_child(nm)
@@ -143,33 +149,15 @@ func _label(fs: int, _y: float) -> Label3D:
 		l.font = f
 	return l
 
-## Bras le long du corps : le GLB est en T (bras sur ±X). Rotation globale autour de l'axe avant.
-func _relax(s: Dictionary, sk: Skeleton3D) -> void:
-	for side in [["LeftArm", -1.0], ["RightArm", 1.0]]:
-		var i := sk.find_bone(side[0])
-		if i < 0:
-			continue
-		var par := sk.get_bone_parent(i)
-		var par_g := sk.get_bone_global_rest(par).basis
-		var rest_g := sk.get_bone_global_rest(i).basis
-		# le bras gauche (+X) descend en tournant autour de -Z... côté droit : l'inverse
-		var rg := Basis(Vector3.BACK, deg_to_rad(ARM_DOWN) * float(side[1]))
-		sk.set_bone_pose_rotation(i, Quaternion(par_g.inverse() * rg * rest_g))
-		var fa := sk.find_bone(str(side[0]).replace("Arm", "ForeArm"))
-		if fa >= 0:
-			# pli du coude : vers l'avant (autour de l'axe du bras, dans le repère local)
-			var q := Quaternion(Vector3.UP, deg_to_rad(ELBOW) * float(side[1]) * -1.0)
-			sk.set_bone_pose_rotation(fa, sk.get_bone_rest(fa).basis.get_rotation_quaternion() * q)
-	for nm in ["Head", "Spine02"]:
-		var b := sk.find_bone(nm)
-		if b >= 0:
-			s.bones[nm] = [b, sk.get_bone_pose_rotation(b)]
-
 func _update_slot(s: Dictionary, p: Dictionary) -> void:
 	var nm := s.name as Label3D
 	nm.text = str(p.get("name", "?")).to_upper()
 	nm.modulate = Color(0.55, 0.82, 1.0) if bool(p.get("me", false)) else Color.WHITE
 	var st := s.state as Label3D
+	var rdy := bool(p.get("ready", false))
+	if rdy and not bool(s.get("ready", rdy)) and s.has("idle"):
+		s.idle.nod()          # il vient de se dire prêt : petit signe de tête
+	s["ready"] = rdy
 	if bool(p.get("leader", false)):
 		st.text = tr("CHEF")
 		st.modulate = Color(1.0, 0.86, 0.45)
@@ -189,6 +177,17 @@ func _arrange() -> void:
 		s.pos = Vector3(x, 0.0, -0.18 * absf(x) * 0.0)
 		(s.root as Node3D).position = s.pos
 		(s.root as Node3D).rotation.y = -x * 0.09      # tournés un peu vers le centre
+		if s.has("idle"):
+			# ce qu'il peut regarder : la caméra, puis ses voisins (de côté, pas de profil complet)
+			var ry: float = (s.root as Node3D).rotation.y
+			var looks := [atan2(-x, 4.5) - ry]
+			if k > 0:
+				looks.append(-0.95)
+			if k < n - 1:
+				looks.append(0.95)
+			if n > 2:
+				looks.append(clampf(-x * 0.5, -0.8, 0.8))    # quelqu'un plus loin dans le rang
+			s.idle.set_looks(looks)
 	_frame_camera()
 
 ## Cadre tout le monde : largeur du groupe et hauteur d'un planchiste.
@@ -205,17 +204,7 @@ func _frame_camera() -> void:
 	_cam.position = Vector3(0, 1.4, d)
 	_cam.look_at(Vector3(0, 1.16, 0), Vector3.UP)
 
-# --- repos animé ----------------------------------------------------------------------------
-func _idle(s: Dictionary, _dt: float) -> void:
-	var sk: Skeleton3D = s.get("sk")
-	if sk == null:
-		return
-	var t := _t + float(s.t0)
-	var b: Array = s.bones.get("Spine02", [])
-	if not b.is_empty():
-		var q: Quaternion = b[1]
-		sk.set_bone_pose_rotation(int(b[0]), q * Quaternion(Vector3.RIGHT, 0.02 * sin(t * 1.3)))
-	var h: Array = s.bones.get("Head", [])
-	if not h.is_empty():
-		var q2: Quaternion = h[1]
-		sk.set_bone_pose_rotation(int(h[0]), q2 * Quaternion(Vector3.UP, 0.22 * sin(t * 0.45)))
+# --- attente animée -------------------------------------------------------------------------
+func _idle(s: Dictionary, dt: float) -> void:
+	if s.has("idle"):
+		s.idle.update(dt)
