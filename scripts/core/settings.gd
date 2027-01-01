@@ -178,6 +178,7 @@ var q := {
 	"ai_free": true,           # planchistes IA en balade libre (FREE)
 	"foil_keep": "",           # Foil Race : planche du joueur avant la course ("modèle|litres"), remise après
 	"ai_race": 2,              # adversaires IA en course : 0 aucun, 1 facile, 2 moyen, 3 difficile
+	"net_names": true,         # multijoueur : pseudo au-dessus de chaque joueur
 	"ai_n": 5,                 # nombre de planchistes IA par map (0 à 12) ; remplace l'ancienne clé ai_count (11)
 	"tt_deg": 60.0,            # table top en saut : angle de la planche par rapport à la voile (20 à 130°, 90+ = dessus vers le sol)
 	"wing_heel": 1.0,          # wingfoil : intensité de la gîte au vent de la planche (0 à 2)
