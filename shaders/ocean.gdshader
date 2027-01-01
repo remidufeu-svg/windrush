@@ -973,10 +973,11 @@ vec4 rg_roll(float al, float mb, float st, float cs, float fw) {
 }
 // grain du bouillon : bulles rondes serrées (choux-fleurs), creux étroits. q : m, le long du rouleau et de sa pente
 float rg_grain(vec2 q, float fw) {
-	float a = abs(tsm(q * 0.16, 0.16, fw) * 2.0 - 1.0);
-	float b = abs(tsm(q.yx * 0.39 + 0.37, 0.39, fw) * 2.0 - 1.0);
-	float c = abs(tsm(q * 0.93 + 0.71, 0.93, fw) * 2.0 - 1.0);
-	return sqrt(a) * 0.9 + sqrt(b) * 0.42 + sqrt(c) * 0.16;
+	// bosses franches sans valeur absolue : ses plis dessinaient des veines de marbre vues de près
+	float a = smoothstep(0.25, 0.75, tsm(q * 0.16, 0.16, fw));
+	float b = smoothstep(0.25, 0.75, tsm(q.yx * 0.39 + 0.37, 0.39, fw));
+	float c = smoothstep(0.25, 0.75, tsm(q * 0.93 + 0.71, 0.93, fw));
+	return a * 0.75 + b * 0.45 + c * 0.25;
 }
 
 void vertex() {
@@ -1080,7 +1081,7 @@ void vertex() {
 	if (roll.y > 0.02) {
 		// la physique ne connaît pas ce rouleau : il s'efface sous les planches, jamais noyées
 		vec2 w0 = p + disp.xz;
-		float cl = smoothstep(2.5, 9.0, length(w0 - board_fx.xy));
+		float cl = smoothstep(7.0, 45.0, length(w0 - board_fx.xy));   // de loin en loin, sinon un mur se dresse à côté de la planche
 		for (int k = 0; k < 12; k++) if (ai_tr_box[k].w > 1.5) cl *= smoothstep(1.5, 7.0, length(w0 - ai_tr[k * AI_PTS].xy));
 		disp += roll * cl * bk * rage;
 		v_roll = roll.y * cl * bk;
@@ -1327,7 +1328,7 @@ void fragment() {
 				vec4 r = rg_roll(along, mb, st, cs1, fwp);
 				if (r.w > 0.0) {
 					if (r.y > rg_core) {
-						float e = clamp(fwp / float(textureSize(smooth_tex, 0).x), 0.25, 4.0);
+						float e = clamp(fwp / float(textureSize(smooth_tex, 0).x), 0.9, 4.0);   // écart large : de près, les marches du bruit 8 bits dessinaient des veines
 						float ha = rg_roll(along + e, mb, st, cs1, fwp).x;
 						float hb = rg_roll(along, mb + e, st, cs1, fwp).x;
 						rg_core = r.y;
@@ -1335,7 +1336,7 @@ void fragment() {
 						rg_g = vec2(-kd.y, kd.x) * (ha - r.x) / e - kd * (hb - r.x) / e;
 						// grain déroulé le long du front (hauteur comprise), sinon il s'étire sur la pente ; il roule vers l'avant
 						vec2 q = vec2(along, mb + v_roll * 1.3 + time_s * 2.6) + cs1 * 17.0;
-						float ge = clamp(e * 1.5, 0.12, 2.0);
+						float ge = clamp(e * 0.7, 0.6, 2.0);
 						float g0 = rg_grain(q, fwp);
 						float nr = 1.0 - smoothstep(0.25, 1.6, e);
 						rg_g += nr * (vec2(-kd.y, kd.x) * (rg_grain(q + vec2(ge, 0.0), fwp) - g0) - kd * (rg_grain(q + vec2(0.0, ge), fwp) - g0)) / ge * 0.3;
@@ -1969,13 +1970,14 @@ void fragment() {
 		foam = max(foam, shore_on * foam_on * 0.97 * smoothstep(0.1, 0.5, bk_foam) * bk_near);
 		if (rg_core > 0.01) {
 			// eau blanche des lames : bouillon troué et déchiré sur les bords, avec ses bosses éclairées
-			vec2 sdf = normalize(sun_dir.xz + vec2(1e-4)) * 0.55;
-			float fi = texture(foam_tex, fp * 0.19).r * 0.6 + texture(foam_tex, fp * 0.53 + 0.3).r * 0.4;
-			float fi2 = texture(foam_tex, (fp + sdf) * 0.19).r * 0.6 + texture(foam_tex, (fp + sdf) * 0.53 + 0.3).r * 0.4;
+			// (foam_tex a des volutes : agrandie ici, elle donnait du marbre ; on prend le relief de la mousse et le bruit doux)
+			vec2 sdf = normalize(sun_dir.xz + vec2(1e-4)) * 0.35;
+			float fi = texture(smooth_tex, fp * 0.31).r * 0.45 + texture(foam_mat, p * 0.33).g * 0.35 + texture(foam_mat, p * 0.97 + 0.3).g * 0.2;
+			float fi2 = texture(smooth_tex, (fp + sdf) * 0.31).r * 0.45 + texture(foam_mat, (p + sdf) * 0.33).g * 0.35 + texture(foam_mat, (p + sdf * 0.4) * 0.97 + 0.3).g * 0.2;
 			float far_r = smoothstep(90.0, 380.0, v_dist);
 			float det = mix(lace * 0.45 + fi * 0.6, 0.55, far_r);
 			foam = max(foam, 0.97 * smoothstep(0.0, 0.38, rg_core * 1.42 - (1.0 - det) * 1.05));
-			rg_lum *= mix(clamp(0.84 + 1.5 * (fi2 - fi) + 0.5 * (fi - 0.5), 0.45, 1.12), 0.9, far_r);
+			rg_lum *= mix(clamp(0.88 + 1.1 * (fi2 - fi) + 0.55 * (fi - 0.5), 0.5, 1.12), 0.9, far_r);
 		}
 		foam *= clamp(1.0 - v_dist / 2500.0, 0.0, 1.0);
 	}
