@@ -1674,7 +1674,7 @@ const AH_FLEX := 3.0                    # degrés entre les jambes et le buste, 
 const AH_MAX := 62.0                     # inclinaison maxi des jambes, degrés
 const AH_BACK := 0.12                     # m : bassin en arrière du milieu des pieds, au plus (jambe arrière pliée au-delà)
 const AH_FORE := 0.04                     # m : bassin en avant, au plus (jambe avant pliée au-delà)
-const AH_EAU := 32.0                     # degrés : buste couché en plus, main dans l'eau
+const AH_EAU := 38.0                     # degrés : buste couché en plus, main dans l'eau
 const AH_FIX := 5.0                      # 1/s : vitesse de la correction des bras
 var _ah_w := 0.0
 var _ah_lat := 0.0
@@ -1703,7 +1703,7 @@ func _ai_hang(s: float, ank: Array[Vector3], grip: Array[Vector3], legs: float, 
 	r += _ah_out
 	# main dans l'eau : il pend à la seule main avant, bras tendu, et le buste se couche vers l'eau
 	wm = wm.lerp(grip[0], 0.6 * eau)
-	r += 0.14 * eau
+	r += 0.17 * eau
 	# le long de la planche : bassin entre les pieds, épaules en face des mains
 	var aw := (wm - fm).dot(ax) + _ah_lat
 	# (et un peu en face des attaches du bout de harnais, sinon il part de travers et s'allonge)
@@ -1713,7 +1713,7 @@ func _ai_hang(s: float, ank: Array[Vector3], grip: Array[Vector3], legs: float, 
 	var pel := fm
 	var top := Vector3.UP
 	var lo := deg_to_rad(4.0)
-	var hi := deg_to_rad(AH_MAX + 16.0 * eau)
+	var hi := deg_to_rad(AH_MAX + 18.0 * eau)
 	for it in 12:
 		var th := (lo + hi) * 0.5
 		var dir := Vector3.UP * cos(th) + wd * sin(th)
@@ -3039,7 +3039,7 @@ func _drive() -> void:
 				var do: Vector3 = sh_a[1 - kb] + mv_a - gr_a[1 - kb]
 				if do.length() > want_a[1 - kb]:
 					mv_a -= do / do.length() * (do.length() - want_a[1 - kb])
-			push_t = mv_a.limit_length(PLANE_ARM_MAX) * _tk
+			push_t = mv_a.limit_length(PLANE_ARM_MAX) * _tk * (1.0 - hang_k)   # adversaires : déjà réglé par _ai_hang
 	_arm_push = _arm_push.lerp(push_t, 1.0 - exp(-PLANE_ARM_RATE * maxf(_sm_dt, 0.0))) if _sm_dt > 0.0 else push_t
 	pelvis += _arm_push
 	if _arm_push != Vector3.ZERO:
@@ -3547,7 +3547,8 @@ func _drive() -> void:
 					# jibe, pas réaliste »). La prise idéale (paume à plat sur le tube) pliait le poignet jusqu'à
 					# 125° et le mettait de travers de 80° pendant le passage de la voile : au-delà des limites la
 					# main se réaligne sur l'avant-bras, sans bouger de place. Rien ne change en navigation.
-					if on_board and _idx.has(sd + "ForeArm"):
+					# (ni pendant un geste d'adversaire : la main n'est plus sur le tube, sa pose est déjà naturelle)
+					if on_board and _idx.has(sd + "ForeArm") and not (k == 1 and _ge_hand > 0.0):
 						var wq := _wrist_w(_wrist_limit(sd, xf.origin - _g[_idx[sd + "ForeArm"]].origin, _g[_idx[sd + "ForeArm"]].basis, xf.basis, dh, pn))
 						if not wq.is_equal_approx(Basis.IDENTITY):
 							xf.basis = wq * xf.basis
@@ -3913,7 +3914,7 @@ func _ge_step(on_board: bool) -> void:
 
 ## Écart de voile demandé par le geste (degrés : au vent, vers l'arrière) : elle se couche avec le corps.
 func ge_sail() -> Vector2:
-	return Vector2(11.0, 3.0) * _ge_body if _ge == "eau" else Vector2.ZERO
+	return Vector2(14.0, 3.0) * _ge_body if _ge == "eau" else Vector2.ZERO
 
 ## Main libre : [poignet, direction de la main, paume, côté du coude, passage entre le tube et l'arrivée].
 func _ge_target(sh: Vector3, mid: Vector3, chest: Basis, s: float) -> Array:
