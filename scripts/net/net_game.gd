@@ -288,16 +288,16 @@ func _make_avatar(id: int) -> Windsurfer:
 		else:
 			w.rig.follow_player = false
 	var tag := Label3D.new()
-	# même style que les titres du jeu (Barlow Condensed ExtraBold Italic, blanc)
+	# même style que les titres du jeu (Barlow Condensed Black Italic, blanc)
 	tag.text = str(info.get("name", "?")).to_upper()
-	tag.font = UITheme.font_title()
+	tag.font = UITheme.font_game()
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.no_depth_test = true
 	tag.fixed_size = true
 	tag.pixel_size = 0.0009
 	tag.font_size = 60
-	tag.outline_size = 14
-	tag.outline_modulate = Color(0.0, 0.02, 0.06, 0.85)
+	tag.outline_size = 9
+	tag.outline_modulate = Color(UITheme.GAME_INK, 0.9)
 	tag.modulate = Color.WHITE
 	tag.position = Vector3(0, 4.6, 0)
 	tag.name = "NameTag"
@@ -351,7 +351,7 @@ class _NetHud:
 		var net: Node = game.net
 		if net == null or not game.active:
 			return
-		var f: Font = UITheme.font_title()
+		var f: Font = UITheme.font_game()
 		var sc := clampf(size.y / 1080.0, 0.6, 1.6)
 		var x := 28.0 * sc
 		var y := 330.0 * sc
