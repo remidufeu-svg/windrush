@@ -113,7 +113,7 @@ func _back(k: float) -> float:
 
 func _txt(pos: Vector2, text: String, size: float, col: Color, align: int = -1, title: bool = false, outline: bool = true) -> float:
 	var sc := _sc()
-	var f: Font = UITheme.font_title(0) if title else UITheme.font_hud(0)
+	var f: Font = UITheme.font_game(0)
 	var t := tr(text).to_upper()
 	var fs := maxi(8, roundi(size * sc))
 	var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -123,9 +123,9 @@ func _txt(pos: Vector2, text: String, size: float, col: Color, align: int = -1, 
 	elif align > 0:
 		x -= w
 	if outline:
-		var o := maxi(2, roundi((4.0 if size >= 30.0 else 3.0) * sc))
-		_ctl.draw_string_outline(f, Vector2(x, pos.y), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, o, Color(0.0, 0.03, 0.08, 0.62 * col.a))
-	_ctl.draw_string(f, Vector2(x, pos.y), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+		UITheme.game_text(_ctl, f, Vector2(x, pos.y), t, fs, col)
+	else:
+		_ctl.draw_string(f, Vector2(x, pos.y), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	return w
 
 
@@ -192,7 +192,7 @@ func _draw_level() -> void:
 
 ## Largeur d'un texte tel que _txt le dessine.
 func _txt_w(text: String, size: float, title: bool = false) -> float:
-	var f: Font = UITheme.font_title(0) if title else UITheme.font_hud(0)
+	var f: Font = UITheme.font_game(0)
 	return f.get_string_size(tr(text).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, roundi(size * _sc()))).x
 
 

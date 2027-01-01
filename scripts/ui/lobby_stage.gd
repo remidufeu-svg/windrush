@@ -112,7 +112,7 @@ func _make_slot(p: Dictionary) -> Dictionary:
 					sk.add_child(ba)
 					var hn: Node3D = (load(HARNESS) as PackedScene).instantiate()
 					ba.add_child(hn)
-					var hs := Vector3(0.93, 0.9, 0.93)
+					var hs := Vector3(0.93, 0.9, 0.93) * RiderLook.RiderBuild.harness_fit(p.get("look", {}))
 					var hc := Vector3(-0.01, 0.97, -0.03)
 					var shrink := Transform3D(Basis.from_scale(hs), hc - hs * hc + Vector3(0.0, 0.02, 0.01))
 					hn.transform = sk.get_bone_global_rest(hips).affine_inverse() * shrink

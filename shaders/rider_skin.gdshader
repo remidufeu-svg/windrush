@@ -8,10 +8,16 @@ uniform sampler2D orm_tex : hint_default_white, filter_linear_mipmap_anisotropic
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic;
 uniform float detail_scale = 340.0;    // grain fin (en UV : ~5 mm sur le corps)
 uniform float detail_strength = 0.9;
-uniform float wet = 0.3;             // remi 14 déc. : moins de reflets (était 0.55)
 uniform float albedo_k = 0.88;       // remi 14 déc. : persos un peu plus sombres
-uniform float rough_min = 0.42;      // néoprène mat : rugosité minimale hors peau mouillée
-uniform float wrinkle = 0.05;
+// 1er janv. 2027 (remi : « peau et combi brillantes comme du plastique ») : la rugosité n'est plus tirée
+// vers le bas par plaques ; le bruit de plis qui faisait « cuir froissé » est remplacé par de vrais plis
+// aux articulations (fold_h), et la lumière se diffuse un peu dans la peau.
+uniform float suit_rough = 0.74;     // néoprène jersey sec
+uniform float skin_rough = 0.56;     // peau sèche
+uniform float hair_rough = 0.78;
+uniform float is_head = 0.0;         // 1 = tête (G = cheveux, B = barbe, yeux dessinés ici)
+uniform float fold = 1.0;            // profondeur des plis
+uniform float sss = 0.22;
 // 16 déc. (photoréalisme) :
 // - delight : aplatit l'ombrage cuit dans les textures Meshy (dégradés doux de 1 à 10 cm), sans
 //   toucher aux vraies ruptures (peau / combi, coutures) ; la lumière du jeu fait le relief
@@ -53,17 +59,34 @@ uniform vec4 logo_rect = vec4(-9.0, -9.0, 1.0, 1.0);    // poitrine (x0, y0, lar
 uniform vec4 logo2_rect = vec4(-9.0, -9.0, 1.0, 1.0);   // cuisse
 uniform vec4 logo_col : source_color = vec4(1.0);
 uniform vec4 logo2_col : source_color = vec4(1.0);
-// têtes Meshy 21 / 30 / 40 ans (21 déc.) : leur base de cou se superposait au col de la combi
-// (scintillement, plaques de peau sur le col). neck_tex (R, en UV) marque le bas du cou, qui
-// n'est pas dessiné (neck_in > 0 = actif). Pas de déplacement de sommets : sur les coutures
-// d'UV, le filtrage du masque creusait des trous dans le visage.
-uniform sampler2D neck_tex : hint_default_black, filter_linear, repeat_disable;
-uniform float neck_in = 0.0;
-// haut du col de la combi (corps) : la texture Meshy y garde des restes de peau (ancien cou),
-// visibles en liseré clair et en dents de scie au-dessus du col. Au-dessus de collar_y (hauteur
-// de repos, UV2), les pixels couleur peau prennent la couleur du haut de la combi.
+// vieux cols et restes de cou du corps et des têtes : pas dessinés, le col de rider_collar.gd les remplace
+// (1er janv. 2027). Cotes de repos données par RiderCollar.set_cut. 1 = corps, 2 = tête, 0 = rien.
+uniform int neck_cut = 0;
+uniform vec3 neck_o = vec3(0.0, 1.53, -0.04);
+uniform vec3 neck_base = vec3(0.07, 0.09, 0.071);
+uniform vec2 neck_top = vec2(1.52, 0.47);
+// bas de manche : les restes de peau prennent la couleur du haut de la combi
 uniform float collar_y = 9.0;
 uniform vec4 collar_col : source_color = vec4(0.031, 0.082, 0.227, 1.0);
+
+// Yeux (têtes) : redessinés dans l'ouverture des paupières, en position de repos (UV2), donc le regard
+// bouge et les paupières se ferment sans toucher au maillage. Cotes par tête dans rider_face.gd.
+uniform float eye_on = 0.0;
+uniform vec4 eye_r = vec4(0.0);      // oeil à x < 0 : coin gauche x, coin droit x, haut y, bas y (m)
+uniform vec4 eye_l = vec4(0.0);      // oeil à x > 0
+uniform vec4 iris_c = vec4(0.0);     // centres des iris au repos (x, y) droit puis gauche
+uniform vec2 lid_uv = vec2(0.0);     // point de la texture où prendre la couleur des paupières
+uniform vec2 gaze = vec2(0.0);       // -1..1, x > 0 = vers +X
+uniform vec2 lid = vec2(0.0);        // paupière du haut, du bas : 0 ouverte, 1 fermée
+uniform float mouth_y = 0.0;         // ligne des lèvres (repos)
+uniform float mouth_open = 0.0;
+
+varying vec3 rest;                   // position de repos (z par COLOR.r, voir rider_hands._cut_body)
+varying float back;                  // 1 = dos du corps
+void vertex() {
+	rest = vec3(UV2.x - 0.5, (1.0 - UV2.y) * 2.0, (COLOR.r + COLOR.b / 255.0 - 0.5) * 0.5);
+	back = step(COLOR.g, 0.5);
+}
 
 // luminance relative -> facteur d'ombre : garde les plis et les noirs, écrase les reflets
 float shade(float s) {
@@ -73,9 +96,10 @@ float shade(float s) {
 
 float logo_a(vec2 uv2, vec4 r) {
 	vec2 q = (uv2 - r.xy) / r.zw;
+	if (back > 0.5) q.x = 1.0 - q.x;   // au dos, lisible au lieu d'être en miroir
 	if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return 0.0;
 	return texture(logo_tex, q).a;
-}           // plis larges              // combinaison mouillée : plus brillante, par plaques
+}
 
 float hash(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -92,11 +116,86 @@ float grain(vec2 q) {
 	return vnoise(q) * 0.6 + vnoise(q * 2.3 + 7.1) * 0.4;
 }
 
+float hash3(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+float noise3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x), mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+			mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x), mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float bump(float x, float c, float w) {
+	float d = (x - c) / w;
+	return exp(-d * d);
+}
+// Plis du néoprène (m) : anneaux irréguliers en travers des membres, serrés au coude, au poignet, au
+// genou, à la cheville, à l'aine et à la taille, presque rien ailleurs (la combi est tendue).
+float fold_w(float t, float n) {
+	return 1.0 - abs(sin(t * 250.0 + n * 9.0)) + 0.45 * (1.0 - abs(sin(t * 430.0 - n * 13.0 + 1.7)));
+}
+float fold_h(vec3 r, float n) {
+	float ax = abs(r.x);
+	float arm = smoothstep(0.19, 0.24, ax) * step(1.2, r.y);
+	float m_arm = bump(ax, 0.45, 0.055) + 0.55 * bump(ax, 0.62, 0.05) + 0.6 * bump(ax, 0.235, 0.04);
+	float m_leg = bump(r.y, 0.51, 0.06) + 0.6 * bump(r.y, 0.17, 0.05) + 0.8 * bump(r.y, 0.86, 0.05) + 0.7 * bump(r.y, 1.13, 0.06);
+	float m = 0.10 + mix(m_leg, m_arm, arm);
+	// buste et bras fondus en hauteur, pas en phase : la phase faisait des stries serrées sur l'épaule
+	return 0.0011 * m * mix(fold_w(r.y + 0.25 * ax, n), fold_w(ax, n), arm) * smoothstep(0.25, 0.65, n);
+}
+
+// Oeil : rend la part couverte (0 = rien, 1 = oeil ou paupière) ; c = couleur, g = brillance,
+// s = part de peau (paupière fermée par-dessus)
+float eye(vec2 p, float px, vec4 e, vec2 ic, out vec3 c, out float g, out float s) {
+	c = vec3(0.0);
+	g = 0.0;
+	s = 0.0;
+	float mid = (e.x + e.y) * 0.5;
+	float hw = (e.y - e.x) * 0.5;
+	float u = (p.x - mid) / hw;
+	if (abs(u) > 1.0) return 0.0;
+	float yc = mix(e.w, e.z, 0.42);
+	float arch = sqrt(1.0 - u * u * u * u) * (1.0 - 0.25 * u * u);
+	float top = yc + (e.z - yc) * arch;
+	float bot = yc - (yc - e.w) * (1.0 - u * u);
+	float cov = smoothstep(-px, px, top - p.y) * smoothstep(-px, px, p.y - bot);
+	if (cov <= 0.0) return 0.0;
+	float up = mix(top, bot, lid.x);            // bord de la paupière du haut
+	float lo = mix(bot, top, lid.y * 0.45);     // la paupière du bas ne monte que peu
+	lo = min(lo, up);
+	// blanc de l'oeil : jamais blanc pur, rosé aux coins, ombré sous la paupière
+	c = vec3(0.50, 0.47, 0.44) * mix(vec3(1.0), vec3(0.95, 0.66, 0.60), smoothstep(0.55, 1.0, abs(u)));
+	vec2 d = p - ic - gaze * vec2(0.0042, 0.0016);
+	float rr = length(d) / 0.0058;
+	float ir = 1.0 - smoothstep(0.92, 1.0 + px / 0.0058, rr);
+	float fib = 0.75 + 0.5 * vnoise(vec2(atan(d.y, d.x) * 9.0, rr * 2.0));
+	vec3 ic_col = eye_col.rgb * 1.7 * fib * mix(1.25, 0.7, rr) * (1.0 - 0.75 * smoothstep(0.78, 1.0, rr));
+	ic_col = mix(vec3(0.004), ic_col, smoothstep(0.34, 0.42, rr));
+	c = mix(c, ic_col, ir);
+	c *= mix(0.35, 1.0, smoothstep(0.0, 0.0042, up - p.y));
+	g = 1.0;
+	// cils : trait sombre au bord de la paupière du haut
+	float lash = 1.0 - smoothstep(0.0004, 0.0009 + px, abs(p.y - up));
+	s = 1.0 - smoothstep(-px, px, up - p.y) * smoothstep(-px, px, p.y - lo);
+	c = mix(c, vec3(0.012, 0.008, 0.006), lash * 0.85 * (1.0 - s));
+	// fermée : trait des cils en bas, pli de la paupière en haut
+	s *= 1.0 - 0.8 * lash * smoothstep(0.5, 0.9, lid.x);
+	g *= 1.0 - max(s, lash);
+	return cov;
+}
+
 void fragment() {
-	// bas du cou entièrement sous le col : pas dessiné du tout
-	if (neck_in > 0.0 && texture(neck_tex, UV).r > 0.9) {
-		discard;
+	if (neck_cut == 1 && rest.y > 1.42) {
+		vec2 q = rest.xz - neck_o.xz;
+		float ql = max(length(q), 0.001);
+		float qc = q.y / ql;
+		// rest.y > 1.58 : restes de cheveux de l'ancienne tête
+		if (ql < mix(neck_base.y, qc > 0.0 ? neck_base.x : neck_base.z, qc * qc) + 0.002 || rest.y > 1.58) discard;
 	}
+	if (neck_cut == 2 && rest.y < neck_top.x - neck_top.y * rest.z - 0.005) discard;
 	vec4 a = texture(albedo_tex, UV);
 	if (delight > 0.0) {
 		// ombrage cuit : rapport entre la luminance locale (mip 4) et régionale (mip 7) ;
@@ -107,8 +206,23 @@ void fragment() {
 		float soft = 1.0 - smoothstep(0.25, 0.6, abs(log(ratio)));
 		a.rgb *= mix(1.0, clamp(ratio, 0.75, 1.3), delight * soft);
 	}
-	vec3 base = a.rgb;
 	vec4 mk = texture(mask_tex, UV);
+	vec3 ec = vec3(0.0);
+	float eg = 0.0;
+	float es = 0.0;
+	float ek = 0.0;
+	float lidn = 0.0;
+	float pxe = max(fwidth(rest.y), 0.00012);
+	if (eye_on > 0.5 && rest.z > 0.03) {
+		bool lf = rest.x > 0.0;
+		ek = eye(rest.xy, pxe, lf ? eye_l : eye_r, lf ? iris_c.zw : iris_c.xy, ec, eg, es);
+		// paupière fermée : couleur de la peau juste au-dessus, un peu plus rosée
+		lidn = ek * es;
+		a.rgb = mix(a.rgb, textureLod(albedo_tex, lid_uv, 3.0).rgb * vec3(0.88, 0.76, 0.73), lidn);
+		mk = mix(mk, vec4(1.0, 0.0, 0.0, 1.0), ek);
+		ek *= 1.0 - es;
+	}
+	vec3 base = a.rgb;
 	float lum = dot(a.rgb, vec3(0.2126, 0.7152, 0.0722));
 	vec3 sk = base * skin_mul * skin_warm;
 	if (skin_lum > 0.0) {
@@ -123,14 +237,6 @@ void fragment() {
 	// UV2 nul = sommet sans position de repos (22 déc. : la peau des pieds était prise pour le
 	// dessus du col et effacée) : jamais de retouche de col dans ce cas
 	if (collar_y < 5.0 && UV2.x + UV2.y > 0.001) {
-		float ry = (1.0 - UV2.y) * 2.0;
-		float ck = smoothstep(collar_y, collar_y + 0.008, ry) * smoothstep(0.015, 0.06, a.r - a.b);
-		// nettement au-dessus du col, la peau du corps n'est plus dessinée (le cou de la tête est
-		// devant) : repeinte, elle faisait des dents de scie bleu marine derrière la nuque
-		if (ry > collar_y + 0.010 && a.r - a.b > 0.05) {
-			discard;
-		}
-		base = mix(base, collar_col.rgb, ck);
 		// bas de manche : restes de peau de l'ancienne main (|x| de repos > 0,62), couleur de la manche
 		float rx = abs(UV2.x - 0.5);
 		base = mix(base, collar_col.rgb, smoothstep(0.62, 0.628, rx) * smoothstep(0.015, 0.06, a.r - a.b));
@@ -142,8 +248,9 @@ void fragment() {
 	base = mix(base, logo_col.rgb, logo_a(UV2, logo_rect) * logo_col.a);
 	base = mix(base, logo2_col.rgb, logo_a(UV2, logo2_rect) * logo2_col.a);
 	vec3 orm = texture(orm_tex, UV).rgb;
-	// peau (visage, mains, pieds) : grain plus fin et plus discret que le néoprène
-	float skin = smoothstep(0.06, 0.16, a.r - a.b) * smoothstep(0.15, 0.3, a.r);
+	// peau (visage, pieds) : masque de la peau, sinon couleur (bords des masques)
+	float skin = max(smoothstep(0.06, 0.16, a.r - a.b) * smoothstep(0.15, 0.3, a.r) * (1.0 - max(mk.g, mk.b)), mk.r);
+	float hair = is_head * max(mk.g, mk.b);
 	vec2 q = UV * detail_scale * mix(1.0, 1.8, skin);
 	// le grain s'efface quand il devient plus fin que le pixel (pas de scintillement)
 	float fade = 1.0 - smoothstep(0.35, 1.1, length(fwidth(q)));
@@ -151,29 +258,65 @@ void fragment() {
 	float e = 0.35;
 	vec2 dg = vec2(grain(q + vec2(e, 0.0)) - h0, grain(q + vec2(0.0, e)) - h0) / e;
 	dg *= fade * detail_strength * mix(0.16, 0.07, skin);
-	// variations plus larges : usure, plis, plaques plus ou moins mouillées
-	float m = vnoise(UV * 38.0) * 0.6 + vnoise(UV * 95.0 + 3.3) * 0.4;
-	ALBEDO = albedo_k * base * (0.88 + 0.22 * m) * (1.0 - 0.07 * (h0 - 0.5) * fade);
+	// variations larges, dans l'espace du corps : pas de rupture aux coutures d'UV
+	float m = noise3(rest * 14.0) * 0.6 + noise3(rest * 37.0 + 3.3) * 0.4;
+	ALBEDO = albedo_k * base * (0.90 + 0.18 * m) * (1.0 - 0.07 * (h0 - 0.5) * fade);
+	if (is_head > 0.5) {
+		// sang sous la peau : joues et nez un peu plus rouges (vent, soleil), oreilles aussi
+		float red = bump(abs(rest.x), 0.040, 0.020) * bump(rest.y, 1.606, 0.018) * step(0.03, rest.z);
+		red = max(red, bump(rest.x, 0.0, 0.016) * bump(rest.y, 1.603, 0.014) * step(0.08, rest.z));
+		red = max(red, smoothstep(0.076, 0.088, abs(rest.x)) * 0.8);
+		ALBEDO *= mix(vec3(1.0), vec3(1.06, 0.86, 0.82), red * skin * 0.7);
+	}
 	float sat = mix(suit_sat, skin_sat, max(skin, mk.r));
 	ALBEDO = mix(vec3(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722))), ALBEDO, sat);
-	float wet_k = wet * (1.0 - 0.6 * skin) * smoothstep(0.3, 0.7, m);
-	// mouillé après une chute : l'eau ruisselle en nappes (plaques m), le néoprène fonce, la
-	// peau et la combi luisent ; la rugosité descend sous le plancher mat du néoprène sec
-	float wx = clamp(wet_x, 0.0, 1.0) * (0.55 + 0.45 * smoothstep(0.25, 0.75, m));
-	ALBEDO *= 1.0 - 0.16 * wx * (1.0 - 0.6 * skin);
-	float rmin = mix(rough_min * (1.0 - 0.35 * skin), 0.12, wx);
-	ROUGHNESS = clamp(max(mix(orm.g, orm.g * 0.6, wet_k), rmin) + 0.1 * (h0 - 0.5) * fade, 0.06, 1.0);
-	ROUGHNESS = mix(ROUGHNESS, min(ROUGHNESS, 0.2), wx * 0.8);
-	METALLIC = orm.b;
-	SPECULAR = mix(0.35, 0.55, wx);
-	// plis et irrégularités du néoprène (quelques cm), visibles même de loin
-	vec2 w = UV * 60.0;
-	float w0 = vnoise(w) + 0.5 * vnoise(w * 2.1 + 4.7);
-	vec2 dw = vec2(vnoise(w + vec2(0.3, 0.0)) + 0.5 * vnoise((w + vec2(0.3, 0.0)) * 2.1 + 4.7) - w0,
-			vnoise(w + vec2(0.0, 0.3)) + 0.5 * vnoise((w + vec2(0.0, 0.3)) * 2.1 + 4.7) - w0) / 0.3;
-	dw *= wrinkle * (1.0 - 0.7 * skin);
+	// mouillé après une chute : le tissu fonce et prend un satiné, sans devenir un miroir ;
+	// seuls quelques filets d'eau brillent vraiment
+	float wx = clamp(wet_x, 0.0, 1.0) * (0.6 + 0.4 * smoothstep(0.25, 0.75, m));
+	ALBEDO *= 1.0 - wx * mix(0.30, 0.06, skin);
+	float dry = mix(suit_rough, skin_rough, skin);
+	dry = mix(dry, hair_rough, hair);
+	// la texture ne fait que nuancer (coutures, panneaux), elle ne décide plus du brillant
+	float ro = dry + 0.30 * (orm.g - 0.55) + 0.10 * (m - 0.5) + 0.1 * (h0 - 0.5) * fade;
+	float drip = wx > 0.02 ? smoothstep(0.66, 0.74, noise3(rest * vec3(95.0, 22.0, 95.0))) : 0.0;
+	float wr = mix(0.50, 0.38, skin) - 0.16 * drip;
+	ROUGHNESS = clamp(mix(ro, wr, wx * 0.85), 0.2, 1.0);
+	METALLIC = 0.0;
+	SPECULAR = mix(mix(mix(0.28, 0.40, skin), 0.20, hair), 0.5, wx);
+	SSS_STRENGTH = sss * skin * (1.0 - hair);
 	vec3 nm = texture(normal_tex, UV).rgb;
-	nm.xy -= dg + dw;
-	NORMAL_MAP = nm;
+	nm.xy -= dg;
 	NORMAL_MAP_DEPTH = 1.0;
+	// plis : relief calculé dans l'espace du corps, adouci quand le pixel devient trop gros
+	float cloth = (1.0 - skin) * (1.0 - is_head);
+	float pxs = length(fwidth(VERTEX));
+	float h = 0.0;
+	bool plis = cloth > 0.01 && pxs < 0.013;
+	if (plis) {
+		float n3 = noise3(rest * 17.0) * 0.7 + noise3(rest * 41.0) * 0.3;
+		h = fold_h(rest, n3) * fold * (1.0 - smoothstep(0.004, 0.013, pxs));
+		ALBEDO *= 1.0 + cloth * clamp((h - 0.0005) * 90.0, -0.08, 0.10);
+	}
+	float hx = dFdx(h);   // dérivées hors des branches : indéfinies dedans
+	float hy = dFdy(h);
+	vec3 dx = dFdx(VERTEX);
+	vec3 dy = dFdy(VERTEX);
+	if (plis) {
+		vec3 r1 = cross(dy, NORMAL);
+		vec3 r2 = cross(NORMAL, dx);
+		float det = dot(dx, r1);
+		vec3 gr = sign(det) * (hx * r1 + hy * r2);
+		NORMAL = normalize(mix(NORMAL, normalize(abs(det) * NORMAL - gr), cloth));
+	}
+	if (is_head > 0.5) {
+		ALBEDO = mix(ALBEDO, ec, ek);
+		ROUGHNESS = mix(ROUGHNESS, 0.10, ek * eg);
+		SPECULAR = mix(SPECULAR, 0.5, ek);
+		SSS_STRENGTH *= 1.0 - ek;
+		nm = mix(nm, vec3(0.5, 0.5, 1.0), max(ek, lidn));
+		// intérieur de la bouche : la mince bande entre les lèvres s'étire quand la mâchoire descend
+		float bo = mouth_open * (1.0 - smoothstep(0.0006, 0.0014, abs(rest.y - mouth_y))) * (1.0 - smoothstep(0.016, 0.022, abs(rest.x))) * step(0.05, rest.z);
+		ALBEDO = mix(ALBEDO, vec3(0.03, 0.008, 0.007), clamp(bo * 1.5, 0.0, 1.0));
+	}
+	NORMAL_MAP = nm;
 }

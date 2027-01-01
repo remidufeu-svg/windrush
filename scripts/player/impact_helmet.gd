@@ -53,7 +53,7 @@ const RIVETS := [[1.2, -9.3], [-11.2, -13.6]]
 const LOGO_C := Vector3(7.5, -6.3, 0.0)
 const CHIN := [Vector3(8.55, -20.9, -1.6), Vector3(7.7, -22.7, 0.5), Vector3(6.3, -24.3, 2.6), Vector3(3.7, -25.7, 4.6), Vector3(0.0, -26.1, 5.5), Vector3(-3.7, -25.7, 4.6), Vector3(-6.3, -24.3, 2.6), Vector3(-7.7, -22.7, 0.5), Vector3(-8.55, -20.9, -1.6)]
 const PBR := "res://assets/textures/gear/"
-const LOGO_TEX := "res://assets/characters/custom/logo_rond_wr.png"
+const LOGO_TEX := "res://assets/characters/custom/logo_rond_windchasers.png"
 
 const NA := 112
 const NS := 40

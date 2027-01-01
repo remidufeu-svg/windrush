@@ -363,10 +363,14 @@ func _set_scale(s: float) -> void:
 	_apply_scale(s)
 	# mode photo, Ciné Studio et écran partagé ont leur propre échelle : rien à retenir
 	var m := get_parent()
-	if (SPLIT.live != null and SPLIT.live.active) or (m.get("photo") != null and m.photo.active) or (m.get("studio") != null and m.studio.active):
+	if (SPLIT.live != null and SPLIT.live.active) or (m.get("photo") != null and m.photo.active) or (m.get("studio") != null and m.studio.active) \
+			or (m.get("trailer") != null and m.trailer.active):
 		return
 	_found[_found_key(float(Settings.get_q("render_scale")))] = s
 	_rs_dirty = true
+
+## Prise du Ciné Studio en qualité max : l'échelle posée par le Studio ne bouge plus.
+var hold := false
 
 func rec_begin() -> void:
 	_rec_from = get_viewport().scaling_3d_scale
@@ -421,6 +425,11 @@ func _rs_reset() -> void:
 
 ## Résolution dynamique : moyenne GPU sur 1 s, pas lents et hystérésis (pas de va-et-vient).
 func _auto_scale(delta: float, g: float) -> void:
+	if hold:
+		if get_viewport().scaling_3d_scale < 0.99:
+			_apply_scale(1.0)   # un réglage réappliqué pendant la prise l'a baissée
+		_rs_reset()
+		return
 	var vp := get_viewport()
 	var want: float = float(Settings.get_q("render_scale"))
 	if not Settings.q.get("render_auto", true) or DisplayServer.get_name() == "headless":

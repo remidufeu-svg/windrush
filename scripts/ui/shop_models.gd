@@ -9,6 +9,7 @@ const WingRigS := preload("res://scripts/player/wing_rig.gd")
 const RiderLookS := preload("res://scripts/player/rider_look.gd")
 const SailRigS := preload("res://scripts/player/sail_rig.gd")
 const SailDesignS := preload("res://scripts/player/sail_design.gd")
+const FinBuildS := preload("res://scripts/player/fin_build.gd")
 const BoomBuildS := preload("res://scripts/player/boom_build.gd")
 
 
@@ -43,11 +44,11 @@ static func boom(holder: Node3D, design: Dictionary) -> MeshInstance3D:
 	return mi
 
 
-## Aileron seul, de profil, pointe en bas.
+## Aileron seul avec son talon, de profil, pointe en bas, avant à droite.
 static func fin(holder: Node3D, fin_cm: float) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	mi.mesh = GearS.fin_mesh(fin_cm)
-	mi.rotation_degrees = Vector3(0.0, 90.0, 0.0)
+	mi.mesh = FinBuildS.alone(fin_cm)
+	mi.rotation_degrees = Vector3(0.0, -90.0, 0.0)
 	_center(mi)
 	holder.add_child(mi)
 	return mi

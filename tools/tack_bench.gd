@@ -1,7 +1,7 @@
 extends "res://tools/cam_bench.gd"
 ## Banc du virement de bord, sans la carte (environ 10 s en mesures seules) :
 ##   godot --headless --path . res://tools/tack_bench.tscn --               mesures
-##   xvfb-run godot --path . res://tools/tack_bench.tscn -- img=/dossier    + images (POV, avant, dessus)
+##   xvfb-run godot --path . res://tools/tack_bench.tscn -- img=/dossier    + images (POV, avant, mains en gros plan, dessus)
 ## Options : foil, libre (corps détaché, F4 > CORPS), vent=20, bord=1|-1, pas=0.1 (écart entre images), film (images serrées)
 ## Mesures : face = angle entre le regard du corps et le mât (0 = il regarde le mât),
 ##   mât = distance du bassin à l'axe du mât, cam = angle caméra / mât, main = écart paume / tube.
@@ -199,6 +199,16 @@ func _views(n: String) -> void:
 	_ext.global_position = c + f * 3.6 + Vector3(0.0, 0.7, 0.0) + f.cross(Vector3.UP) * 1.6
 	_ext.look_at(c, Vector3.UP)
 	await _save(n + "_avant")
+	# gros plan des mains : au-dessus de la tête du wishbone, du côté du rider
+	var bh: Vector3 = w.rig._to_global_turn(w.rig.boom_point(0.04, 1.0)).lerp(w.rig._to_global_turn(w.rig.boom_point(0.04, -1.0)), 0.5)
+	var rd := w.rider.head_global() - bh
+	rd.y = 0.0
+	rd = rd.normalized()
+	_ext.fov = 50.0
+	_ext.global_position = bh + rd * 0.55 + Vector3(0.0, 0.5, 0.0) + rd.cross(Vector3.UP) * 0.25
+	_ext.look_at(bh - rd * 0.1, Vector3.UP)
+	await _save(n + "_mains")
+	_ext.fov = 42.0
 	if _film:
 		return
 	_ext.global_position = c + Vector3(0.0, 4.6, 0.0) + f * 0.6

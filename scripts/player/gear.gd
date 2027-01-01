@@ -12,7 +12,6 @@ const HALF_L := 1.19
 const TAIL_Z := 1.08
 const HALF_W := 0.375
 const TAIL_HALF_W := 0.135
-const FIN_DEPTH := 0.44
 ## remi 15 déc. : aileron affiché plus petit (44 cm -> 33 cm), physique inchangée.
 const FIN_VIS := 0.75
 
@@ -561,13 +560,10 @@ static func _swap_fin(old_key: String, fin_cm: float, model: String, vol: float)
 			continue
 		var i := mesh.get_surface_count()
 		if old.surface_get_name(i) == "fin":
-			var st := SurfaceTool.new()
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
 			if _wave:
-				(load("res://scripts/player/wave_board.gd") as Script).call("_build_fins", st, fin_cm)
+				(load("res://scripts/player/wave_board.gd") as Script).call("_build_fins", mesh, fin_cm)
 			else:
-				_build_fin(st, fin_cm * FIN_VIS)
-			_commit(st, mesh, old.surface_get_material(i))
+				_fins().call("add", mesh, fin_cm, FIN_VIS)
 			mesh.surface_set_name(i, "fin")
 		else:
 			_add_surface(mesh, a[1], old.surface_get_material(i))
@@ -690,11 +686,7 @@ static func _build_board_raw(accent: Color, fin_cm: float = 44.0, model: String 
 	_commit(st_pad2, mesh, _mat_cached("pad", back_col))
 	_commit(st_edge, mesh, _mat_cached("pad_edge", front_col))
 
-	var st_fin := SurfaceTool.new()
-	st_fin.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# planche de vague : aileron de vague (moitié de la taille choisie, ~20 cm)
-	_build_fin(st_fin, fin_cm * (0.5 if _wave else FIN_VIS))
-	_commit(st_fin, mesh, carbon_material(5.2, true))
+	_fins().call("add", mesh, fin_cm, FIN_VIS)
 	# nommé : Windsurfer le masque quand il est sous l'eau (sinon trait fin vu à travers la mer)
 	mesh.surface_set_name(mesh.get_surface_count() - 1, "fin")
 
@@ -1214,41 +1206,9 @@ static func _wall(st: SurfaceTool, p: Vector3, q: Vector3, drop: Vector3) -> voi
 	st.add_vertex(p - drop)
 
 
-## Aileron Tuttle de slalom : 44 cm, corde 15,5 cm en pied, flèche marquée, profil fin.
-## La taille (36 à 48 cm) met à l'échelle profondeur, cordes et flèche ; le pied reste dans le boîtier.
-static func _build_fin(st: SurfaceTool, fin_cm: float) -> void:
-	var depth := clampf(fin_cm, 20.0, 70.0) / 100.0
-	var k := depth / FIN_DEPTH
-	var kc := pow(k, 0.75)
-	var fx := [0.0, 0.015, 0.05, 0.12, 0.25, 0.42, 0.6, 0.78, 0.92, 1.0]
-	var rings: Array[PackedVector3Array] = []
-	var n := 16
-	for si in n + 1:
-		var s := float(si) / n
-		var y := 0.004 - depth * s
-		var base_c := (0.155 - 0.09 * s) * kc
-		var chord := maxf(base_c * sqrt(maxf(0.0, 1.0 - pow(s, 6.0))), 0.003)
-		var le := 1.01 - 0.155 * kc + 0.215 * k * pow(s, 1.15) + (base_c - chord) * 0.35
-		var tc := lerpf(0.095, 0.07, s)
-		var ring := PackedVector3Array()
-		for x: float in fx:
-			ring.append(Vector3(_naca(x, tc) * chord, y, le + x * chord))
-		for j in range(fx.size() - 2, 0, -1):
-			var x: float = fx[j]
-			ring.append(Vector3(-_naca(x, tc) * chord, y, le + x * chord))
-		rings.append(ring)
-	st.set_smooth_group(0)
-	ring_strip(st, rings, true, true)
-
-
-## Aileron seul, à sa vraie taille (SURF SHOP, MY RACK).
-static func fin_mesh(fin_cm: float) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_build_fin(st, fin_cm)
-	var mesh := ArrayMesh.new()
-	_commit(st, mesh, carbon_material(5.2, true))
-	return mesh
+## Ailerons (formes, talon, décors) : fin_build.gd.
+static func _fins() -> Script:
+	return load("res://scripts/player/fin_build.gd")
 
 
 static func _naca(x: float, tc: float) -> float:

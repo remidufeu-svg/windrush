@@ -87,6 +87,18 @@ const FINS_LOSS_LIFE := 1.7
 var _fins_loss := 0
 var _fins_loss_t := 9.0
 
+## Écran partagé (scripts/game/split_screen.gd) : un Hud par moitié d'écran. Ces champs disent qui il
+## suit ; en solo ils restent vides et rien ne change.
+const SPLIT_K := 0.8            # taille du HUD dans une moitié d'écran
+var view_cam: Camera3D = null   # caméra de cette moitié
+var view_rig: Node = null       # sa CameraRig (mode de vue)
+var view_player: Node3D = null  # planchiste suivi
+var view_inp: RefCounted = null # ses touches (split_input.gd)
+var view_tag := ""              # « J1 » / « J2 »
+var view_fins := true           # solde FINS et FPS (joueur 1 seulement)
+var view_shade := true          # dévent (calculé pour le joueur 1 seulement)
+var mirrors: Array = []         # Hud qui reçoivent aussi les gains, les pertes et le rappel du mode d'interface
+
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -114,6 +126,21 @@ func _on_vis() -> void:
 		_tuto_used = -1.0
 		_hints.clear()
 
+## Nouvelle partie en écran partagé : plus aucun message de la précédente, aides du lancement remises.
+func split_reset() -> void:
+	_d = {}
+	_notifs.clear()
+	_pops.clear()
+	_gust = {}
+	_fall_msg = {}
+	hold_override = {}
+	_mark_key = ""
+	_plane_armed = true
+	_score_shown = 0.0
+	_tuto_used = -1.0
+	_hints.clear()
+	_hint_reset()
+
 func _hint_reset() -> void:
 	_hint_on = true
 	_hint_t = 0.0
@@ -137,6 +164,8 @@ func update_data(d: Dictionary) -> void:
 func add_fins_gain(n: int) -> void:
 	if n <= 0:
 		return
+	for h in mirrors:
+		h.add_fins_gain(n)
 	_fins_gain = (_fins_gain if _fins_gain_t < FINS_MERGE else 0) + n
 	_fins_gain_t = 0.0
 	queue_redraw()
@@ -145,6 +174,8 @@ func add_fins_gain(n: int) -> void:
 func add_fins_loss(n: int) -> void:
 	if n <= 0:
 		return
+	for h in mirrors:
+		h.add_fins_loss(n)
 	_fins_loss = (_fins_loss if _fins_loss_t < 0.5 else 0) + n
 	_fins_loss_t = 0.0
 	queue_redraw()
@@ -283,7 +314,7 @@ func _process(delta: float) -> void:
 		queue_redraw()
 		if _tuto_used < 0.0 and _hint_t > 0.5:
 			for act in ["border", "deborder", "gauche", "droite", "abattre", "lofer"]:
-				if InputMap.has_action(act) and Input.get_action_strength(act) > 0.3:
+				if InputMap.has_action(act) and (view_inp.strength(act) if view_inp != null else Input.get_action_strength(act)) > 0.3:
 					_tuto_used = _hint_t
 					break
 	_planing_glow = move_toward(_planing_glow, 1.0 if _f("planing") > 0.6 else 0.0, delta * 4.0)
@@ -370,9 +401,9 @@ func _fs(v: float) -> int:
 
 ## Texte blanc avec contour sombre léger. align -1 gauche, 0 centre, 1 droite. Renvoie la largeur.
 func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int = -1, kind: int = 0, ttl: bool = false) -> float:
-	# tout le HUD en Barlow Condensed gras italique, en capitales ; titres (ttl) en ExtraBold Italic
+	# tout le HUD en capitales, même police et même liseré (UITheme.game_text)
 	var sp := UITheme.px(2, _s) if kind == 2 else 0
-	var f: Font = UITheme.font_title(sp) if ttl else UITheme.font_hud(sp)
+	var f: Font = UITheme.font_game(sp)
 	text = tr(text).to_upper()
 	var fs := _fs(sz)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -381,15 +412,13 @@ func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int 
 		x -= w * 0.5
 	elif align > 0:
 		x -= w
-	var outline := maxi(2, roundi(_p(4) if sz >= 30.0 else _p(3)))
-	draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, outline, Color(SHADE, SHADE.a * color.a))
-	draw_string(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
+	UITheme.game_text(self, f, Vector2(x, pos.y), text, fs, color)
 	return w
 
 ## Texte centré sans contour ni ombre (alerte CHOQUEZ), même police et espacement que _t(kind 2).
 func _t_flat(pos: Vector2, text: String, sz: float, color: Color, ttl: bool) -> void:
 	var sp := UITheme.px(2, _s)
-	var f: Font = UITheme.font_title(sp) if ttl else UITheme.font_hud(sp)
+	var f: Font = UITheme.font_game(sp)
 	text = tr(text).to_upper()
 	var fs := _fs(sz)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -429,6 +458,8 @@ func _arrow(c: Vector2, dir: Vector2, length: float, width: float, color: Color 
 ## 2 masquée (aucun élément). Touche I en jeu, ou Réglages > Interface en jeu.
 var _mode_toast_t := 9.0   # temps depuis le dernier changement de mode (rappel bref au centre haut)
 func hud_mode_toast() -> void:
+	for h in mirrors:
+		h.hud_mode_toast()
 	_mode_toast_t = 0.0
 	queue_redraw()
 
@@ -445,6 +476,9 @@ func _hud_mode() -> int:
 func _draw() -> void:
 	_s = UITheme.ui_scale(self)
 	var vp := size
+	if view_cam != null:
+		# moitié d'écran : tout le HUD réduit d'un bloc, limité par la largeur (960 = moitié d'un 1080p)
+		_s = clampf(minf(_s, vp.x / 960.0) * SPLIT_K, 0.4, 3.0)
 	var hm := _hud_mode()
 	if hm == 2:
 		if _mm != null:
@@ -473,8 +507,9 @@ func _draw() -> void:
 		_draw_prompt(vp)
 		_draw_pops(vp)
 		# remi 14 déc. : plus de bandeau PLANING / EN VOL (trop de texte à l'écran)
-		_draw_fps(vp)
-		_draw_fins(vp)
+		if view_fins:
+			_draw_fps(vp)
+			_draw_fins(vp)
 	_draw_notifs(vp)
 	_draw_fall_msg(vp)
 	_draw_mode_toast(vp)
@@ -547,9 +582,6 @@ func _draw_bottom_left(vp: Vector2) -> void:
 
 	# Au-dessus des pictos : infos courtes (les risques passent par le cercle d'action)
 	var y := c.y - R - _p(30)
-	var jibe = _d.get("jibe", {})
-	if jibe is Dictionary and not jibe.is_empty():
-		y = _draw_jibe(Vector2(m, y), jibe) - _p(8)
 	if st == "air":
 		var rows := [
 			"%d°" % roundi(absf(_f("air_rot_deg"))),
@@ -560,80 +592,90 @@ func _draw_bottom_left(vp: Vector2) -> void:
 			_t(Vector2(m, y), row, 17, WHITE, -1, 1)
 			y -= _p(22)
 
-## Jauge de puissance de la voile : en bas au centre, large et épaisse, texte au-dessus.
+## Bas centre (refait le 1er janv. 2027, remi : « pas cohérent, trop chargé ») : UNE seule jauge, au même
+## endroit et dans le même dessin pour tout. Au repos, la puissance de la voile ; pendant un jibe ou un
+## appel de saut, elle laisse la place à la jauge du geste. L'aide (touche + verbe) tient sur la ligne
+## juste au-dessus. L'énergie est dans l'ouverture du compteur de vitesse.
+const BAR_H := 14.0     # épaisseur de la jauge
+const BAR_W := 380.0
+const BAR_N := 21       # impair : un segment au milieu
+const BAR_BLUE := Color(0.2, 0.56, 1.0)   # « c'est le moment »
+const EN_N := 10        # segments d'énergie
+const BAR_RED := Color(0.93, 0.4, 0.36)   # « trop »
+
+## Racing jibe, première phase : on dose l'appui sur le rail, le flip est encore loin.
+func _carving(g: Dictionary) -> bool:
+	return float(g.get("flip", 0.0)) < float(g.get("f_lo", 0.4)) - 0.2
+
+func _bar_y(vp: Vector2) -> float:
+	return vp.y - _p(MARGIN) - _p(18)
+
 func _draw_power(vp: Vector2) -> void:
-	var st := str(_d.get("state", "sailing"))
-	if not (st in ["sailing", "tack", "jibe", "air"]):
+	var pr = _d.get("prompt", {})
+	if pr is Dictionary and hold_override.is_empty():
+		if pr.has("jibe_win"):
+			# se remplit en abattant : bleu = fenêtre du jibe, rouge = vent arrière passé, chute au bout
+			_gauge(vp, float(pr.jibe_win.get("pos", 0.0)), float(pr.jibe_win.get("a", 0.23)), 0.7)
+			return
+		if pr.has("jibe_race") and not pr.jibe_race.is_empty():
+			# d'abord l'appui sur le rail, puis le moment du flip : jamais les deux à la fois
+			var g: Dictionary = pr.jibe_race
+			var fl := float(g.get("flip", 0.0))
+			var f_lo := float(g.get("f_lo", 0.4))
+			if _carving(g):
+				_gauge(vp, float(g.get("press", 0.0)), float(g.get("lo", 0.45)), float(g.get("hi", 0.8)))
+			else:
+				_gauge(vp, fl, f_lo, float(g.get("f_hi", 0.7)))
+			return
+		if pr.has("sweet"):
+			_gauge(vp, float(pr.get("fill", 0.0)), float(pr.sweet), 1.0)
+			return
+		if str(pr.get("action", "")) == "" and float(pr.get("fill", 0.0)) > 0.0:
+			_gauge(vp, float(pr.fill), 1.0, 1.0)   # geste en cours, rien à presser : avancement
+			return
+	if not (str(_d.get("state", "sailing")) in ["sailing", "tack", "jibe", "air"]):
 		return
-	# remi 20h53 : le curseur suit l'indice de toilage (même calcul que le libellé et l'écran
-	# Matériel). Avant il suivait la charge instantanée, qui baisse quand on est surtoilé et
-	# choqué : 7,8 m² par 30 nds tombait dans « sous-toilé ».
+	# indice de toilage (même calcul que l'écran Matériel) : part du milieu, à gauche sous-toilé, à droite
+	# surtoilé ; rouge seulement aux extrémités
 	var bal := clampf(_f("power", 0.0), -1.0, 1.0)
-	# remi 22h03 : tension de la voile décalée à gauche, énergie juste à sa droite
-	var lay := _bottom_layout(vp)
-	var gw: float = lay.gw
-	var th := _p(BAR_H)
-	var x0: float = lay.px
-	var pcx := x0 + gw * 0.5
-	var y: float = lay.y
-	var warn := absf(bal) > 0.62
-	# 19 déc. (remi : HUD trop chargé) : la jauge s'efface presque quand le toilage est bon ;
-	# elle (et son libellé) ne ressortent qu'en approchant des extrémités ou si la voile est choquée
-	var smax0 := clampf(_f("sheet_max", 1.0), 0.0, 1.0)
-	# 22 déc. (remi : barre invisible) : plancher relevé 0,28 -> 0,8, la jauge reste lisible sur mer claire
-	var pa := 1.0 if smax0 < 0.97 else lerpf(0.8, 1.0, smoothstep(0.3, 0.65, absf(bal)))
-	# 20 déc. (remi) : plus de libellé OVERPOWERED / UNDERPOWERED sous « choquez »
-	# même style que la jauge d'énergie : segments en parallélogrammes, bords penchés ;
-	# les segments des extrémités (sous-toilé / surtoilé) teintés corail
-	var n := 24
-	var gap := _p(3.5)
+	var mid := (BAR_N - 1) / 2
+	var cols: Array = []
+	for i in BAR_N:
+		var k := float(i - mid) / mid
+		var on := 1.0 if i == mid else clampf(absf(bal) * mid - absf(i - mid) + 1.0, 0.0, 1.0) * float(signf(k) == signf(bal))
+		cols.append(_seg_col(BAR_RED if absf(k) > 0.7 else WHITE, on))
+	_seg_bar(vp, cols)
+
+## Jauge d'un geste : remplie jusqu'à pos. Blanc avant la bonne zone (a .. b), bleu dedans, rouge après.
+func _gauge(vp: Vector2, pos: float, a: float, b: float) -> void:
+	var cols: Array = []
+	var inside := pos >= a and pos <= b and a < 1.0
+	for i in BAR_N:
+		var k := (float(i) + 0.5) / BAR_N
+		var col := WHITE if k < a else (BAR_BLUE if k <= b else BAR_RED)
+		if inside and col == BAR_BLUE:
+			col = col.lerp(WHITE, 0.14 + 0.14 * sin(_time * 12.0))
+		cols.append(_seg_col(col, clampf(clampf(pos, 0.0, 1.0) * BAR_N - i, 0.0, 1.0)))
+	_seg_bar(vp, cols)
+
+## Couleur d'un segment : éteint (teinte visible, sombre) -> allumé.
+func _seg_col(col: Color, on: float) -> Color:
+	return Color(col, lerpf(0.24 if col == WHITE else 0.42, 1.0, on))
+
+func _seg_bar(vp: Vector2, cols: Array) -> void:
+	var w := minf(_p(BAR_W), vp.x * 0.4)
+	var h := _p(BAR_H)
 	var sk := _p(4)
-	var sw := (gw - gap * float(n - 1)) / float(n)
-	_bar_bg(x0, gw, y, th, sk, pa)
-	for i in n:
-		var sx0 := x0 + (sw + gap) * i
-		var k := (float(i) + 0.5) / float(n)
-		var edge := k < 0.15 or k > 0.85
-		var col := Color(UITheme.CORAL, 0.9 * pa) if edge else Color(1, 1, 1, 0.62 * pa)
-		draw_colored_polygon(PackedVector2Array([Vector2(sx0 + sk, y - th), Vector2(sx0 + sw + sk, y - th),
-				Vector2(sx0 + sw - sk, y), Vector2(sx0 - sk, y)]), col)
-	# curseur : barre penchée plus haute que la piste, avec ombre
-	var bx := x0 + gw * (0.5 + 0.5 * bal)
-	# 20 déc. (remi) : curseur toujours blanc, plus de point rouge qui clignote
-	var mc := WHITE
-	var mw := _p(3)
-	var my0 := y - th - _p(6)
-	var my1 := y + _p(6)
-	var msk := _p(6)
-	var mk := PackedVector2Array([Vector2(bx - mw + msk, my0), Vector2(bx + mw + msk, my0), Vector2(bx + mw - msk, my1), Vector2(bx - mw - msk, my1)])
-	var mks := PackedVector2Array()
-	for q in mk:
-		mks.append(q + Vector2(_p(1.5), _p(2)))
-	draw_colored_polygon(mks, Color(SHADE, 0.6 * pa))
-	draw_colored_polygon(mk, Color(mc, mc.a * pa))
-	var smax := clampf(_f("sheet_max", 1.0), 0.0, 1.0)
-	if smax < 0.8:
-		# alerte collée à sa jauge (remi 1er janv.), seulement quand la voile est trop bordée
-		_t(Vector2(pcx, y - th - _p(13)), "choquez", 19, Color(1.0, 0.5, 0.42), 0, 2)
-
-## Fond sombre d'une jauge : détache les segments de l'écume et de la combinaison.
-func _bar_bg(x: float, w: float, y: float, h: float, sk: float, a: float) -> void:
+	var gap := _p(3.5)
+	var n := cols.size()
+	var sw := (w - gap * (n - 1)) / n
+	var x0 := vp.x * 0.5 - w * 0.5
+	var y := _bar_y(vp)
+	# fond sombre : détache les segments de l'écume et de la combinaison
 	var g := _p(4)
-	_start_seg(Vector2(x - g, y - h - g), w + 2.0 * g, h + 2.0 * g, sk * (h + 2.0 * g) / h, Color(SHADE, 0.5 * a))
-
-## Bas centre : jauge de tension de la voile puis, juste à sa droite, l'énergie ; le
-## groupe est centré. Sans énergie (course, VITESSE, STORM), la tension reste seule au centre.
-const EN_N := 10
-const BAR_H := 14.0   # épaisseur commune des deux jauges
-func _bottom_layout(vp: Vector2) -> Dictionary:
-	var gw := minf(_p(420), vp.x * 0.32)
-	var e = _d.get("energy", {})
-	var en_on: bool = e is Dictionary and bool(e.get("on", false))
-	var ew := _p(14) * EN_N + _p(3.5) * (EN_N - 1)
-	var gap := _p(34)
-	var total := gw + (gap + ew if en_on else 0.0)
-	var px := vp.x * 0.5 - total * 0.5
-	return {"px": px, "gw": gw, "ex": px + gw + gap, "ew": ew, "y": vp.y - _p(MARGIN) - _p(18)}
+	_start_seg(Vector2(x0 - g, y - h - g), w + 2.0 * g, h + 2.0 * g, sk * (h + 2.0 * g) / h, Color(SHADE, 0.5))
+	for i in n:
+		_start_seg(Vector2(x0 + (sw + gap) * i, y - h), sw, h, sk, cols[i])
 
 func _energy_process(delta: float) -> void:
 	var e = _d.get("energy", {})
@@ -690,7 +732,8 @@ func _draw_cata(vp: Vector2) -> void:
 		_cata_has = false
 		return
 	var cam := _hud_camera()
-	if cam != null and cam.get("mode") == CATA_POV_MODE:
+	var rig: Node = view_rig if view_rig != null else cam
+	if rig != null and rig.get("mode") == CATA_POV_MODE:
 		_cata_has = false   # au retour dans une autre vue, le mot repart du wishbone
 		var kp := clampf(_cata_v, 0.0, 1.0)
 		# seule l'opacité monte avec le danger : ni la place ni la taille ne changent
@@ -737,7 +780,7 @@ func _cata_word(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k
 		_cata_word_old(c, sz, col, a_txt, a_bar, k)
 		return
 	var sp := UITheme.px(2, _s)
-	var f: Font = UITheme.font_title(sp)
+	var f: Font = UITheme.font_game(sp)
 	var text := tr("CHOQUEZ").to_upper()
 	var fs := _fs(sz)
 	var tw := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -764,7 +807,7 @@ func _cata_word(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k
 		draw_colored_polygon(PackedVector2Array([Vector2(x0 + sk, yt), Vector2(xf + sk, yt), Vector2(xf - sk, yb), Vector2(x0 - sk, yb)]), Color(CATA_RED, 0.85 * a_bar))
 	var outl := PackedVector2Array([Vector2(x0 + sk, yt), Vector2(x1 + sk, yt), Vector2(x1 - sk, yb), Vector2(x0 - sk, yb), Vector2(x0 + sk, yt)])
 	draw_polyline(outl, Color(1, 1, 1, KEY_LINE_A * a_bar), maxf(1.5, _p(KEY_LINE_W * 0.8)), true)
-	draw_string(f, Vector2(c.x - tw * 0.5, c.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, a_txt))
+	UITheme.game_text(self, f, Vector2(c.x - tw * 0.5, c.y), text, fs, Color(1, 1, 1, a_txt))
 
 func _cata_word_old(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k: float) -> void:
 	_t_flat(c, "CHOQUEZ", sz, Color(col, a_txt), true)
@@ -784,37 +827,26 @@ func _cata_word_old(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: floa
 
 func _draw_energy(vp: Vector2) -> void:
 	var e = _d.get("energy", {})
-	if not (e is Dictionary):
+	if not (e is Dictionary) or _en_a <= 0.01 or not bool(e.get("on", false)):
 		return
-	# juste à droite de la jauge de tension, même ligne, même épaisseur
-	var lay := _bottom_layout(vp)
-	var y: float = lay.y
-	var sk := _p(4)
-	if _en_a <= 0.01 or not bool(e.get("on", false)):
-		return
+	# 10 segments dans l'ouverture du compteur, avec un éclair : pas de texte ; rouge quand il en reste peu
+	var R := _p(96)
+	var c := Vector2(_p(MARGIN) + R + _p(30), vp.y - _p(MARGIN) - R - _p(30))
 	var v := clampf(float(e.get("v", 1.0)), 0.0, 1.0)
 	var out := bool(e.get("out", false))
-	var a2 := _en_a
-	var n := EN_N
-	var gap := _p(3.5)
-	var sw := _p(14)
-	var sh := _p(BAR_H)
-	var x: float = lay.ex
-	var cx: float = x + float(lay.ew) * 0.5
-	var blink := 0.5 + 0.5 * sin(_time * 9.0) if out else 1.0
-	_bar_bg(x, lay.ew, y, sh, sk, a2)
-	for i in n:
-		var f := clampf(v * n - i, 0.0, 1.0)
-		var sx0 := x + (sw + gap) * i
-		var bg := PackedVector2Array([Vector2(sx0 + sk, y - sh), Vector2(sx0 + sw + sk, y - sh), Vector2(sx0 + sw - sk, y), Vector2(sx0 - sk, y)])
-		draw_colored_polygon(bg, Color(1, 1, 1, (0.16 + 0.2 * (1.0 - blink) * float(out)) * a2))
-		# segment presque vide : polygone trop fin, la triangulation de Godot échoue
-		if sw * f >= 0.75:
-			var fx := sx0 + sw * f
-			var fg := PackedVector2Array([Vector2(sx0 + sk, y - sh), Vector2(fx + sk, y - sh), Vector2(fx - sk, y), Vector2(sx0 - sk, y)])
-			draw_colored_polygon(fg, Color(1, 1, 1, (0.85 + 0.15 * _en_flash) * a2))
-	var label := "à bout de souffle" if out else "énergie"
-	_t(Vector2(cx, y - sh - _p(13)), label, 15, Color(WHITE, (0.75 if not out else 0.6 + 0.4 * blink) * a2), 0, 2)
+	var col := BAR_RED if v < 0.3 or out else WHITE
+	var blink := 0.6 + 0.4 * sin(_time * 9.0) if out else 1.0
+	var from := PI * 0.75 - 0.12
+	var span := PI * 0.5 - 0.24
+	var step := span / EN_N
+	for i in EN_N:
+		var on := clampf(v * EN_N - i, 0.0, 1.0)
+		var a1 := from - step * i
+		draw_arc(c, R, a1, a1 - step * 0.72, 6, Color(col, lerpf(0.2, 0.9 + 0.1 * _en_flash, on) * _en_a * blink), _p(7), true)
+	var b := c + Vector2(0, _p(66))
+	var z := _p(11)
+	draw_colored_polygon(PackedVector2Array([b + Vector2(0.25, -1.0) * z, b + Vector2(-0.55, 0.15) * z, b + Vector2(-0.05, 0.15) * z,
+			b + Vector2(-0.25, 1.0) * z, b + Vector2(0.55, -0.2) * z, b + Vector2(0.05, -0.2) * z]), Color(col, 0.85 * _en_a * blink))
 
 func _icon_harness(c: Vector2, hooked: bool) -> void:
 	var col := WHITE if hooked else WHITE_FAINT
@@ -835,34 +867,6 @@ func _icon_stamina(c: Vector2, v: float) -> void:
 	_arc(c, _p(10), 0.0, TAU, WHITE_FAINT, 1.0)
 	if v > 0.005:
 		_arc(c, _p(10), -PI * 0.5, -PI * 0.5 + TAU * v, col, 2.0)
-
-func _draw_jibe(pos: Vector2, j: Dictionary) -> float:
-	var phi := float(j.get("phi", 0.0))
-	var wmin := float(j.get("win_min", 1.2))
-	var wmax := float(j.get("win_max", 1.9))
-	var flipped := bool(j.get("flipped", false))
-	var top := maxf(PI, wmax * 1.15)
-	var rad := _p(34)
-	var c := Vector2(pos.x + rad, pos.y - _p(6))
-	var to_a := func(v: float) -> float: return PI + PI * clampf(v / top, 0.0, 1.0)
-	_arc(c, rad, PI, TAU, WHITE_FAINT, 2.0)
-	var inside := phi >= wmin and phi <= wmax
-	var wc := WHITE if not flipped else WHITE_FAINT
-	if inside and not flipped:
-		wc = WHITE.lerp(UITheme.TURQ, 0.5 + 0.5 * sin(_time * 14.0))
-	_arc(c, rad, to_a.call(wmin), to_a.call(wmax), wc, 4.0)
-	var a: float = to_a.call(phi)
-	_ln(c, c + Vector2(cos(a), sin(a)) * (rad + _p(5)), UITheme.CORAL, 2.0)
-	var msg := "jibe"
-	var col := WHITE_DIM
-	if flipped:
-		msg = "voile changée"
-		col = WHITE
-	elif inside:
-		msg = "la voile passe devant"
-		col = WHITE
-	_t(Vector2(c.x + rad + _p(12), c.y), msg, 14, col, -1, 1)
-	return c.y - rad
 
 # --- Haut droite : le vent -----------------------------------------------------
 
@@ -951,6 +955,8 @@ func _draw_flag_x(c: Vector2, fade: float) -> void:
 func _action_key(action: String) -> String:
 	if action == "":
 		return ""
+	if view_inp != null:
+		return _split_key(action)
 	var k := UITheme.key_label(action)
 	if k != "":
 		return k
@@ -959,6 +965,15 @@ func _action_key(action: String) -> String:
 			"abattre": "←→" if fleches else "↑", "lofer": "←→" if fleches else "↓",
 			"gauche": "←", "droite": "→"}
 	return str(arrows.get(action, "?"))
+
+## Écran partagé : la touche de CE joueur, à la manette ou sur sa moitié de clavier.
+func _split_key(action: String) -> String:
+	if view_inp.pad_live():
+		var pn := Keybinds.pad_name(Keybinds.pad_of(action))
+		if pn != "":
+			return pn
+	var k := str(view_inp.key_label(action))
+	return {"UP": "↑", "DOWN": "↓", "LEFT": "←", "RIGHT": "→"}.get(k, k)
 
 ## Invite de course : à l'approche de la bouée, virer ou empanner.
 func _race_prompt() -> Dictionary:
@@ -1010,162 +1025,63 @@ func _draw_prompt(vp: Vector2) -> void:
 		_prompt_last = pr
 	var a := 1.0 if id != "" else 1.0 - _prompt_out
 	if cur.is_empty() or a <= 0.01:
+		# ligne libre : alerte de voile trop bordée, au même endroit
+		if _f("sheet_max", 1.0) < 0.8 and _cata_a <= 0.01 and st_now in ["sailing", "tack", "jibe", "air"]:
+			_t(Vector2(vp.x * 0.5, _bar_y(vp) - _p(BAR_H) - _p(31)), "choquez", 24, BAR_RED, 0, 0)
 		return
 	queue_redraw()
-	var _urgent := bool(cur.get("urgent", false))
 	var fill := clampf(float(cur.get("fill", 0.0)), 0.0, 1.0)
-	var c := Vector2(vp.x * 0.5, vp.y - _p(MARGIN) - _p(150))
+	# touche et verbe sur une seule ligne, juste au-dessus de la jauge ; rien à presser : le verbe seul
+	var key := _action_key(str(cur.get("action", "")))
+	var text := str(cur.get("text", ""))
+	# la touche du jibe ne s'affiche que quand il faut la presser
+	if str(cur.get("id", "")) == "man_jibe_pre":
+		key = ""
+	elif cur.has("jibe_race"):
+		if _carving(cur.jibe_race):
+			key = ""
+		elif text == "Dosez la carre":
+			text = "Flip"
 	# entrée avec rebond, sortie en grossissant légèrement
 	var k := clampf(_prompt_t / 0.22, 0.0, 1.0)
 	var sc := (0.55 + 0.45 * k + 0.22 * sin(k * PI)) if id != "" else 1.0 + 0.15 * _prompt_out
 	# pulse à chaque coup de pompe quand l'aide montre la touche de pompage
 	var pulse := exp(-pump_t * 7.0) if str(cur.get("action", "")) == "pomper" and pump_t < 1.0 else 0.0
 	sc *= 1.0 + 0.22 * pulse
-	var _R := _p(24) * sc
-	# parallélogramme penché, comme le reste de l'interface ; le maintien le remplit de gauche à droite
-	var hw := _p(34) * sc
-	var hh := _p(21) * sc
-	var sk := _p(9) * sc
-	var para := func(x0: float, x1: float, y0: float, y1: float) -> PackedVector2Array:
-		return PackedVector2Array([Vector2(x0 + sk, y0), Vector2(x1 + sk, y0), Vector2(x1 - sk, y1), Vector2(x0 - sk, y1)])
-	var box: PackedVector2Array = para.call(c.x - hw, c.x + hw, c.y - hh, c.y + hh)
-	draw_colored_polygon(box, Color(KEY_FILL, KEY_FILL.a * a))
-	var ws_prompt := str(cur.get("id", "")).begins_with("ws_")
-	if 2.0 * hw * fill >= 0.75:
-		draw_colored_polygon(para.call(c.x - hw, c.x - hw + 2.0 * hw * fill, c.y - hh, c.y + hh), Color(1, 1, 1, (0.55 if ws_prompt else 0.28) * a))
-	# 19 déc. (remi) : plus de 2e barre sous la case au waterstart ; la case se remplit tant que
-	# la touche est maintenue (fill = _ws_k) et redescend quand on lâche (man_t décroît)
-	if cur.has("sweet"):
-		# zone parfaite de la jauge de saut, en bout de course
-		var sw := float(cur["sweet"])
-		draw_colored_polygon(para.call(c.x - hw + 2.0 * hw * sw, c.x + hw, c.y + hh + _p(4), c.y + hh + _p(7)), Color(1, 1, 1, 0.85 * a))
-	var outl := box.duplicate()
-	outl.append(box[0])
-	draw_polyline(outl, Color(1, 1, 1, KEY_LINE_A * a), maxf(1.5, _p(KEY_LINE_W)), true)
-	if cur.has("jibe_win"):
-		_draw_jibe_window(Vector2(c.x, c.y + hh + _p(18)), cur["jibe_win"], a)
-	if cur.has("jibe_race"):
-		_draw_jibe_race(Vector2(c.x, c.y + hh + _p(18)), cur["jibe_race"], a)
-	var key := _action_key(str(cur.get("action", "")))
+	draw_set_transform(Vector2(vp.x * 0.5, _bar_y(vp) - _p(BAR_H) - _p(40)), 0.0, Vector2(sc, sc))
+	var hh := _p(18)
+	var sk := _p(7)
+	var ks := 20.0 if key.length() <= 2 else 15.0
+	var kw := 0.0
 	if key != "":
-		draw_set_transform(c, 0.0, Vector2(sc, sc))
-		_t(Vector2(0, _p(7) if key.length() <= 2 else _p(5)), key, 20.0 if key.length() <= 2 else 13.0, Color(WHITE, a), 0, 3)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	else:
-		# attente : trois points qui s'allument tour à tour
-		for i in 3:
-			var on := 0.35 + 0.65 * clampf(sin(_time * 5.0 - float(i) * 0.9), 0.0, 1.0)
-			draw_circle(c + Vector2(_p(11) * float(i - 1), 0), _p(3.5) * sc, Color(WHITE, on * a), true, -1.0, true)
-	var tcol := Color(WHITE, a)
-	_t(Vector2(c.x, c.y - hh - _p(12)), str(cur.get("text", "")), 20, tcol, 0, 1)
+		kw = maxf(_p(46), _tw(key, ks) + _p(26))
+	var tw := _tw(text, 24) if text != "" else 0.0
+	var gap := _p(16) if kw > 0.0 and tw > 0.0 else 0.0
+	var x0 := -(kw + gap + tw) * 0.5
+	if kw > 0.0:
+		var para := func(w: float) -> PackedVector2Array:
+			return PackedVector2Array([Vector2(x0 + sk, -hh), Vector2(x0 + w + sk, -hh), Vector2(x0 + w - sk, hh), Vector2(x0 - sk, hh)])
+		_key_box(para.call(kw), a)
+		# la case se remplit tant qu'on maintient (waterstart, retour au départ) ; les gestes ont leur jauge
+		if kw * fill >= 0.75 and not cur.has("sweet"):
+			draw_colored_polygon(para.call(kw * fill), Color(1, 1, 1, 0.45 * a))
+		_t(Vector2(x0 + kw * 0.5, _p(7) if ks > 16.0 else _p(5)), key, ks, Color(WHITE, a), 0, 0)
+	if tw > 0.0:
+		_t(Vector2(x0 + kw + gap, _p(9)), text, 24, Color(WHITE, a), -1, 0)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-## Fenêtre de jibe (remi 12 déc.) : barre sous la case « E ». Le curseur avance quand on
-## abat vers le vent arrière ; la zone blanche = fenêtre où E lance le jibe. Passé le vent
-## arrière, le curseur file vers la fin de la barre : au bout, chute voile à contre.
-func _draw_jibe_window(c: Vector2, jg: Dictionary, a: float) -> void:
-	var w := _p(240)
-	var h := _p(9)
-	var sk := _p(3)
-	var x0 := c.x - w * 0.5
-	var pos := clampf(float(jg.get("pos", 0.0)), 0.0, 1.0)
-	var wa := clampf(float(jg.get("a", 0.23)), 0.0, 1.0)
-	var open := bool(jg.get("open", false))
-	var late := float(jg.get("late", 0.0))
-	var bar := func(u0: float, u1: float, y0: float, y1: float) -> PackedVector2Array:
-		return PackedVector2Array([Vector2(x0 + w * u0 + sk, y0), Vector2(x0 + w * u1 + sk, y0),
-			Vector2(x0 + w * u1 - sk, y1), Vector2(x0 + w * u0 - sk, y1)])
-	# rail
-	draw_colored_polygon(bar.call(0.0, 1.0, c.y - h * 0.5, c.y + h * 0.5), Color(KEY_FILL, KEY_FILL.a * a))
-	# fenêtre : blanche, pulse quand on y est, se vide en fin de délai
-	var wcol := Color(1, 1, 1, (0.45 + (0.35 + 0.2 * sin(_time * 12.0) if open else 0.0)) * a)
-	if late > 0.0:
-		wcol = Color(1, 1, 1, (0.55 + 0.4 * absf(sin(_time * 18.0))) * a)
-	draw_colored_polygon(bar.call(wa, 0.7, c.y - h * 0.5, c.y + h * 0.5), wcol)
-	# après le vent arrière : encore jouable, mais le temps file (plus terne)
-	draw_colored_polygon(bar.call(0.7, 1.0, c.y - h * 0.5, c.y + h * 0.5), Color(wcol, wcol.a * 0.55))
-	var outl: PackedVector2Array = bar.call(0.0, 1.0, c.y - h * 0.5, c.y + h * 0.5)
-	outl.append(outl[0])
-	draw_polyline(outl, Color(1, 1, 1, 0.5 * a), maxf(1.0, _p(1.4)), true)
-	# repère du vent arrière
-	var xd := x0 + w * 0.7
-	draw_line(Vector2(xd, c.y - h), Vector2(xd, c.y + h), Color(SHADE, SHADE.a * a), maxf(1.0, _p(2.4)), true)
-	_t(Vector2(xd, c.y + h + _p(16)), "vent arrière", 12, Color(WHITE, 0.75 * a), 0, 0)
-	_t(Vector2(x0 + w + _p(10), c.y + _p(5)), "chute", 12, Color(WHITE, 0.6 * a), -1, 0)
-	# curseur
-	var xc := x0 + w * pos
-	var ch := h + _p(8)
-	draw_line(Vector2(xc, c.y - ch), Vector2(xc, c.y + ch), Color(SHADE, SHADE.a * a), maxf(2.0, _p(6.0)), true)
-	draw_line(Vector2(xc, c.y - ch), Vector2(xc, c.y + ch), Color(WHITE, a), maxf(1.5, _p(3.0)), true)
-
-## Racing jibe (remi 13 déc.) : deux barres sous la case « E ».
-## CARRE : la pression sur le rail (appui « abattre ») doit rester dans la zone blanche ;
-## à gauche la courbe s'élargit, à droite le rail mord et la planche freine.
-## FLIP : le curseur avance avec la courbe ; E dans la zone blanche = flip parfait, relance.
-func _draw_jibe_race(c: Vector2, g: Dictionary, a: float) -> void:
-	if g.is_empty():
-		return
-	var w := _p(240)
-	var h := _p(9)
-	var sk := _p(3)
-	var x0 := c.x - w * 0.5
-	var bar := func(u0: float, u1: float, yc: float) -> PackedVector2Array:
-		return PackedVector2Array([Vector2(x0 + w * u0 + sk, yc - h * 0.5), Vector2(x0 + w * u1 + sk, yc - h * 0.5),
-			Vector2(x0 + w * u1 - sk, yc + h * 0.5), Vector2(x0 + w * u0 - sk, yc + h * 0.5)])
-	var cursor := func(u: float, yc: float, col: Color) -> void:
-		var xc := x0 + w * clampf(u, 0.0, 1.0)
-		var ch := h + _p(6)
-		draw_line(Vector2(xc, yc - ch), Vector2(xc, yc + ch), Color(SHADE, SHADE.a * a), maxf(2.0, _p(6.0)), true)
-		draw_line(Vector2(xc, yc - ch), Vector2(xc, yc + ch), Color(col, a), maxf(1.5, _p(3.0)), true)
-	var rail := func(yc: float) -> void:
-		draw_colored_polygon(bar.call(0.0, 1.0, yc), Color(KEY_FILL, KEY_FILL.a * a))
-		var o: PackedVector2Array = bar.call(0.0, 1.0, yc)
-		o.append(o[0])
-		draw_polyline(o, Color(1, 1, 1, 0.5 * a), maxf(1.0, _p(1.4)), true)
-	# zone qui blanchit progressivement vers le moment idéal (plus c'est blanc, plus c'est parfait)
-	var grad := func(prof: PackedFloat32Array, qn: float, yc: float) -> void:
-		var n := prof.size() - 1
-		for i in n:
-			var qa := (prof[i] + prof[i + 1]) * 0.5
-			if qa < 0.02:
-				continue
-			var al := (0.06 + 0.84 * qa * qa) * a
-			if qn >= 0.8 and qa >= 0.8:
-				al = minf(1.0, al + 0.1 * absf(sin(_time * 16.0)))
-			draw_colored_polygon(bar.call(float(i) / n, float(i + 1) / n, yc), Color(1, 1, 1, al))
-	# --- carre
-	var y1 := c.y
-	var press := float(g.get("press", 0.0))
-	var lo := float(g.get("lo", 0.45))
-	var hi := float(g.get("hi", 0.8))
-	rail.call(y1)
-	var inb := press >= lo and press <= hi
-	var pprof: PackedFloat32Array = g.get("pprof", PackedFloat32Array())
-	if pprof.size() > 1:
-		grad.call(pprof, float(g.get("p_now", 0.0)), y1)
-	else:
-		draw_colored_polygon(bar.call(lo, hi, y1), Color(1, 1, 1, (0.5 + (0.3 + 0.15 * sin(_time * 12.0) if inb else 0.0)) * a))
-	cursor.call(press, y1, UITheme.CORAL if press > hi else WHITE)
-	_t(Vector2(x0 - _p(12), y1 + _p(5)), "CARRE", 12, Color(WHITE, 0.75 * a), 1, 0)
-	_t(Vector2(x0 + w + _p(10), y1 + _p(5)), "trop" if press > hi else "", 12, Color(WHITE, 0.75 * a), -1, 0)
-	# --- flip
-	var y2 := c.y + _p(26)
-	var fu := float(g.get("flip", 0.0))
-	var f_lo := float(g.get("f_lo", 0.4))
-	var f_hi := float(g.get("f_hi", 0.7))
-	rail.call(y2)
-	var prof: PackedFloat32Array = g.get("prof", PackedFloat32Array())
-	var qn := float(g.get("q_now", 0.0))
-	if prof.size() > 1:
-		grad.call(prof, qn, y2)
-	cursor.call(fu, y2, WHITE)
-	_t(Vector2(x0 - _p(12), y2 + _p(5)), "FLIP", 12, Color(WHITE, 0.75 * a), 1, 0)
-	_t(Vector2(x0 + w + _p(10), y2 + _p(5)), "auto", 12, Color(WHITE, 0.6 * a), -1, 0)
+## Largeur d'un texte du HUD (même police et même corps que _t, kind 0).
+func _tw(text: String, sz: float) -> float:
+	return UITheme.font_game(0).get_string_size(tr(text).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(sz)).x
 
 # --- Haut gauche : score et régate ----------------------------------------------
 
 func _draw_top_left(_vp: Vector2, lean := false) -> void:
 	var m := _p(MARGIN)
 	var y := m
+	if view_tag != "":
+		_draw_split_tag(Vector2(m, m))
+		y += _p(42)
 	# tout le bloc un peu plus gros, ancré dans le coin
 	var zk := 1.25
 	draw_set_transform(Vector2(m, m) * (1.0 - zk), 0.0, Vector2(zk, zk))
@@ -1206,6 +1122,18 @@ func _draw_top_left(_vp: Vector2, lean := false) -> void:
 			_t(Vector2(cx, y + _p(38) - _p(10) * _gain_t), "+" + _thousands(_gain), 14, Color(WHITE, ga), -1, 1)
 		y += _p(54)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+## Écran partagé : « J1 » / « J2 » dans une case penchée, comme les touches ; ses commandes à côté au
+## lancement seulement (elles restent dans le menu pause).
+func _draw_split_tag(pos: Vector2) -> void:
+	var w := _p(58)
+	var h := _p(34)
+	var sk := _p(7)
+	_key_box(PackedVector2Array([pos + Vector2(sk * 2.0, 0), pos + Vector2(w + sk * 2.0, 0), pos + Vector2(w, h), pos + Vector2(0, h)]), 1.0)
+	_t(pos + Vector2(w * 0.5 + sk, h * 0.5 + _p(8)), view_tag, 20, WHITE, 0, 1)
+	var a := clampf((TUTO_SHOW - _hint_t) / 0.8, 0.0, 1.0)
+	if a > 0.01 and view_inp != null:
+		_t(pos + Vector2(w + sk * 2.0 + _p(12), h * 0.5 + _p(6)), str(view_inp.label()), 14, Color(WHITE_DIM, WHITE_DIM.a * a), -1, 2)
 
 ## STORM CHALLENGE : temps restant de la manche et record, texte blanc simple.
 func _draw_storm(pos: Vector2, st: Dictionary) -> float:
@@ -1427,12 +1355,11 @@ func _paint_minimap(ci: CanvasItem) -> void:
 	ci.draw_colored_polygon(tri, WHITE)
 
 	# Nord en haut, dans la zone lisible du masque
-	var f := UITheme.font_hud()
+	var f := UITheme.font_game()
 	var fs := _fs(13)
 	var nw := f.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var np := Vector2(r.size.x * 0.5 - nw * 0.5, r.size.y * 0.16 + _p(5))
-	ci.draw_string_outline(f, np, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(2, roundi(_p(3))), SHADE)
-	ci.draw_string(f, np, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WHITE)
+	UITheme.game_text(ci, f, np, "N", fs, WHITE)
 	ci.draw_line(Vector2(r.size.x * 0.5, r.size.y * 0.16 + _p(9)), Vector2(r.size.x * 0.5, r.size.y * 0.16 + _p(15)), WHITE, maxf(1.0, _p(1.5)), true)
 
 # --- Bas centre : rappel des commandes (discret, s'efface) ------------------------
@@ -1511,7 +1438,7 @@ func _draw_hints(vp: Vector2) -> void:
 			_t(Vector2(gx - _p(5), y), str(h[1]), 12, Color(WHITE, 0.75 * a), 1, 0)
 			y += row
 			continue
-		var kw := UITheme.font_hud().get_string_size(tr(key).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(11)).x + _p(12)
+		var kw := UITheme.font_game().get_string_size(tr(key).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(11)).x + _p(12)
 		var x1 := x
 		var x0 := x - kw
 		var y0 := y - _p(13)
@@ -1539,7 +1466,8 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 		c = (rp as Vector2) + Vector2(vp.x * 0.27, -vp.y * 0.12)
 	c.x = clampf(c.x, _p(190), vp.x - _p(250))
 	c.y = clampf(c.y, _p(120), vp.y - _p(200))
-	var classic := UITheme.controls_scheme() == "classique"
+	var classic := UITheme.controls_scheme() == "classique" and view_inp == null
+	var on_pad: bool = view_inp.pad_live() if view_inp != null else Keybinds.pad_names
 	# [direction, libellé]
 	var defs := [
 		[Vector2.UP, "Abattre" if classic else "Border"],
@@ -1569,14 +1497,17 @@ func _draw_arrows_tuto(vp: Vector2) -> void:
 			Vector2(kc.x + hw - sk, kc.y + hh), Vector2(kc.x - hw - sk, kc.y + hh)])
 		_key_box(box, a)
 		# manette : les gâchettes pour la voile, le stick pour tourner
-		if Keybinds.pad_names and not classic and dir.y != 0.0:
+		if on_pad and not classic and dir.y != 0.0:
 			var pc := Keybinds.pad_of("border" if dir == Vector2.UP else "deborder")
 			if Glyph.known(pc):
 				Glyph.draw(self, pc, kc, _p(32), a)
 			else:
 				_t(kc + Vector2(0, _p(7)), Keybinds.pad_name(pc), 17, col, 0, 1)
-		elif Keybinds.pad_names and not classic:
+		elif on_pad and not classic:
 			Glyph.draw(self, Keybinds.pad_of("gauche" if dir == Vector2.LEFT else "droite"), kc, _p(26), a)
+		elif view_inp != null and str(view_inp.side) == "zqsd":
+			# joueur 1 : les lettres de sa moitié de clavier
+			_t(kc + Vector2(0, _p(7)), _split_key({Vector2.UP: "border", Vector2.DOWN: "deborder", Vector2.LEFT: "gauche", Vector2.RIGHT: "droite"}[dir]), 20, col, 0, 3)
 		else:
 			# flèche à la taille de la lettre « E » de l'aide
 			_arrow(kc, dir, _p(19), _p(7.5), col)
@@ -1849,7 +1780,7 @@ func _paint_marks(ci: CanvasItem, r: Rect2, to_screen: Callable) -> void:
 			ci.draw_circle(a, _p(2.5), col, true, -1.0, true)
 			ci.draw_circle(b, _p(2.5), col, true, -1.0, true)
 	# bouées d'empannage, numérotées
-	var f := UITheme.font_hud()
+	var f := UITheme.font_game()
 	var fs := _fs(9)
 	for i in n_buoys:
 		var mp: Vector2 = pts[i]
@@ -1884,9 +1815,9 @@ func _find_main() -> void:
 
 func _rider_screen() -> Variant:
 	_find_main()
-	var cam: Camera3D = null
-	var pl: Node3D = null
-	if _main != null:
+	var cam: Camera3D = view_cam
+	var pl: Node3D = view_player
+	if _main != null and view_cam == null:
 		var c = _main.get("camera")
 		if c is Camera3D:
 			cam = c
@@ -1904,6 +1835,8 @@ func _rider_screen() -> Variant:
 	return cam.unproject_position(wp)
 
 func _hud_camera() -> Camera3D:
+	if view_cam != null:
+		return view_cam
 	_find_main()
 	if _main != null and _main.get("camera") is Camera3D:
 		return _main.get("camera")
@@ -1969,7 +1902,7 @@ func _draw_mark_pointer() -> void:
 ## Distance du repère, précédée du picto de la ligne (deux bouées reliées) pour le départ.
 ## pos : milieu, ligne de base. Renvoie la demi-largeur.
 func _mark_label(pos: Vector2, label: String, line: bool, draw := true) -> float:
-	var lw := UITheme.font_hud(0).get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(26)).x
+	var lw := UITheme.font_game(0).get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(26)).x
 	var iw := _p(34) if line else 0.0
 	var gap := _p(14) if line else 0.0
 	var half := (lw + iw + gap) * 0.5
@@ -2110,13 +2043,12 @@ func _draw_finish_banner(cam: Camera3D, vp: Vector2, xz: Vector2) -> void:
 	var k := clampf(lerpf(1.25, 0.8, dist / 500.0), 0.8, 1.25)
 	# juste « ARRIVÉE » précédé d'un petit damier : pas de fond, pas de fil, pas de distance
 	var cs := _p(7) * k
-	var tw := _p(62) * k          # demi-largeur approximative du texte
+	var tw := _tw("ARRIVÉE", 22) * 0.5 * k
 	var ox := p.x - tw - cs * 3.0 - _p(8) * k
-	var oy := p.y - cs
+	var oy := p.y - _p(9) * k - cs   # centré sur les capitales
 	for i in 3:
 		for j in 2:
-			if (i + j) % 2 == 0:
-				draw_rect(Rect2(Vector2(ox + float(i) * cs, oy + float(j) * cs), Vector2(cs, cs)), WHITE)
+			draw_rect(Rect2(Vector2(ox + float(i) * cs, oy + float(j) * cs), Vector2(cs, cs)), WHITE if (i + j) % 2 == 0 else UITheme.GAME_INK)
 	draw_set_transform(p, 0.0, Vector2(k, k))
 	_t(Vector2.ZERO, "ARRIVÉE", 22, WHITE, 0, 0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -2242,7 +2174,7 @@ func _shade_process(delta: float) -> void:
 		_find_main()
 		var cr = _main.get("crowd") if _main != null else null
 		var d := {}
-		if cr != null and cr.has_method("shadow_hud") and str(_d.get("state", "")) == "sailing":
+		if view_shade and cr != null and cr.has_method("shadow_hud") and str(_d.get("state", "")) == "sailing":
 			d = cr.shadow_hud()
 		_shade_on = not d.is_empty()
 		if _shade_on:
