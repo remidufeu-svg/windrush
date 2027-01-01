@@ -210,6 +210,8 @@ func start() -> bool:
 	# allure de départ : durée réelle des images juste avant la prise
 	_lk_real = clampf(get_process_delta_time() / maxf(Engine.time_scale, 0.05), FRAME_DT, 0.2)
 	_saved_max_fps = Engine.max_fps
+	if locked and not muet:
+		Engine.max_fps = FPS   # dès la première image, voir _process
 	_clk = 0.0
 	_pace_v = 1.0
 	_base_ts = Engine.time_scale
@@ -235,6 +237,7 @@ func stop() -> void:
 			main.rec_look(false)
 		if is_equal_approx(Engine.time_scale, _set_ts):
 			Engine.time_scale = _base_ts
+	if was_locked:
 		Engine.max_fps = _saved_max_fps
 	recording = false
 	_audio_stop()
@@ -293,6 +296,10 @@ func _process(delta: float) -> void:
 		_clk = -FRAME_DT
 	if not muet:
 		_pull_audio()
+	if locked and not muet:
+		# Une image rendue = une image de la vidéo : au-delà de FPS par seconde, le jeu et le son ne
+		# suivraient plus, et le son aurait un trou de 0,1 s plusieurs fois par seconde (Ciné Studio).
+		Engine.max_fps = FPS
 	if self_pace:
 		_pace()
 	elif locked and not muet:
@@ -344,7 +351,6 @@ func _pace() -> void:
 	_lk_real = real if _lk_real <= 0.0 else lerpf(_lk_real, real, 0.25)
 	if not is_equal_approx(Engine.time_scale, _set_ts):
 		_base_ts = Engine.time_scale
-	Engine.max_fps = 30
 	if can_take():
 		_pace_v = clampf(FRAME_DT / maxf(_lk_real, 0.001) * sync_gain(), 0.05, 1.1)
 	else:
@@ -600,6 +606,7 @@ func _pull_audio() -> void:
 const PILOT_BUS := &"RecTemoin"
 const PILOT_N := 480          # trames par tour du témoin à l'allure 1
 const WARP_BLK := 32          # l'allure est relue toutes les 32 trames
+const RESYNC := 0.2           # s : au-delà, recalage d'un coup (silence ou son sauté)
 const LOCK_DELAY := 2.0 / 30.0   # l'image filmée montre le jeu d'il y a 2 images
 
 var _pil: AudioStreamPlayer
@@ -658,8 +665,10 @@ func _warp(item: Array) -> void:
 	var i := 1
 	var last := _wp_in.size() - WARP_BLK - 2
 	var turn := PILOT_N / TAU
-	# petit écart image / son rattrapé en douceur (1 % au plus)
-	var slew := 1.0 - clampf(_wp_err / _a_rate * 0.5, -0.01, 0.01)
+	# petit écart image / son rattrapé en douceur : 1 % au plus, 4 % après une saccade du PC
+	var gap := _wp_err / _a_rate
+	var lim := 0.01 if absf(gap) < 0.05 else 0.04
+	var slew := 1.0 - clampf(gap * 0.5, -lim, lim)
 	while i <= last:
 		var p0 := _wp_pil[i]
 		var p1 := _wp_pil[i + WARP_BLK]
@@ -689,7 +698,7 @@ func _warp(item: Array) -> void:
 	_pcm.append_array(out)
 	# écart entre le son produit et l'image (positif : son en avance)
 	var err := _wp_o + _wp_in.size() * 0.5 - (float(item[2]) + LOCK_DELAY) * _a_rate
-	if absf(err) > 0.12 * _a_rate:
+	if absf(err) > RESYNC * _a_rate:
 		_wp_o -= err   # gros blocage du PC : on recale d'un coup
 		_wp_err = 0.0
 	else:

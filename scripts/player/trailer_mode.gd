@@ -1176,6 +1176,7 @@ func _film_look(on: bool) -> void:
 		_saved["cs"] = [win.content_scale_mode, win.content_scale_size, win.content_scale_aspect]
 		_saved["fps"] = Engine.max_fps
 		_saved["q"] = Settings.q.duplicate(true)
+		main.perf.hold = true      # échelle 3D tenue pendant la prise
 		if _root != null:
 			_root.visible = false
 		if X.qmax:
@@ -1200,6 +1201,7 @@ func _film_look(on: bool) -> void:
 		win.content_scale_size = _saved.cs[1]
 		win.content_scale_aspect = _saved.cs[2]
 		Engine.max_fps = _saved.fps
+		main.perf.hold = false
 		for k in _saved.q:
 			Settings.q[k] = _saved.q[k]
 		main._apply_quality()      # échelle 3D, synchro verticale, grain
