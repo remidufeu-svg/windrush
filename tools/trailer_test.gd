@@ -94,6 +94,10 @@ func _process(_d: float) -> void:
 		return
 	_busy = true
 	ScreenTransition._inst._changes.clear()
+	if not OS.get_cmdline_user_args().has("ui"):
+		# le rideau du lancement, encore en attente, rendrait une image à la caméra du jeu (F8 est refusé pendant ce temps-là)
+		ScreenTransition._inst.set_process(false)
+		ScreenTransition._inst._phase = 0
 	main.set_process(false)
 	main.camera.set_process(false)
 	print("PRET ", Time.get_ticks_msec())
@@ -294,7 +298,7 @@ func _shoot(i: int) -> void:
 				vp.disable_3d = k < kj - 1
 				_play(k, h)
 				if k >= kj - 1:
-					await RenderingServer.frame_post_draw
+					await (get_tree().process_frame if DisplayServer.get_name() == "headless" else RenderingServer.frame_post_draw)
 				k += 1
 			print("  rider vu en %s, camera %s, rider %s" % [main.camera.unproject_position(main.player.global_position) / vp.get_visible_rect().size, main.camera.global_position, main.player.global_position])
 			if DisplayServer.get_name() == "headless":
