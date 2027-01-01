@@ -1197,20 +1197,21 @@ void fragment() {
 				float mb = behind * a.z / 6.2831853;      // m derrière la crête (< 0 : sur la face)
 				float cs1 = crest_n * 0.371 + float(i) * 0.217;
 				float seg = tsm(vec2(along * 0.0062 + cs1, mb * 0.002 + time_s * 0.005 + cs1), 0.0062, fwp);
-				bs *= smoothstep(0.42, 0.60, seg + 0.28 * bs);
+				bs *= smoothstep(0.50, 0.72, seg + 0.28 * bs);
 				if (bs > 0.0) {
-					float al = along + 34.0 * (tsm(vec2(along * 0.017 + cs1, mb * 0.012), 0.017, fwp) - 0.5);
-					float fn = tsm(vec2(al * 0.085 + cs1, mb * 0.011 + 0.3 - time_s * 0.012), 0.085, fwp);
-					float fn2 = tsm(vec2(al * 0.31 + cs1, mb * 0.13 - time_s * 0.05), 0.31, fwp);
-					float reach = (2.0 + 17.0 * bs) * smoothstep(0.25, 0.75, fn * 0.75 + fn2 * 0.25);
-					float back = 3.0 + 7.0 * bs + (fn2 - 0.5) * 9.0;
-					float cap = smoothstep(-reach - 1.5, -reach + 2.0, mb) * (1.0 - smoothstep(back * 0.3, back + 4.0, mb));
-					cap *= smoothstep(0.0, 0.35, bs);
+					// langues : leur longueur ne dépend que de la place le long de la crête, sinon elles s'enroulent
+					float fn = tsm(vec2(along * 0.047 + cs1, cs1 * 0.7 + 0.3 - time_s * 0.012), 0.047, fwp);
+					float fn2 = tsm(vec2(along * 0.19 + cs1, cs1 * 1.9 - time_s * 0.05), 0.19, fwp);
+					float reach = (4.0 + 24.0 * bs) * smoothstep(0.15, 0.80, fn * 0.65 + fn2 * 0.35);
+					float back = 4.0 + 11.0 * bs + (fn2 - 0.5) * 9.0;
+					// plein sur la lèvre, de plus en plus troué en descendant la face et derrière la crête
+					float cap = mb < 0.0 ? smoothstep(-reach - 2.5, -reach * 0.45, mb) : exp(-mb / back * 1.3);
+					cap *= smoothstep(0.0, 0.75, bs);
 					if (cap > rg_core) {
 						rg_core = cap;
 						rg_lum = mix(0.66, 1.08, smoothstep(0.3, 0.7, fn2 * 0.6 + fn * 0.4));
 					}
-					float tr = mb > 0.0 ? exp(-mb / 30.0) : smoothstep(-reach - 9.0, -reach, mb);
+					float tr = mb > 0.0 ? exp(-mb / 30.0) : smoothstep(-reach - 24.0, -reach, mb) * 0.8;
 					rg_cov = max(rg_cov, bs * tr * (0.25 + 0.75 * smoothstep(0.35, 0.68, fn)));
 				}
 			}
@@ -1906,7 +1907,7 @@ void fragment() {
 		// 22 déc. (flashs face au soleil) : somme plafonnée (reste sous le seuil du glow HDR, 1,35),
 		// sinon chaque éclat isolé déclenchait un bloom qui clignotait
 		float sun_sum = min(lobe * mix(0.35, 1.0, tip) + sp_k * smoothstep(8.0, 30.0, v_dist), 2.2);
-		emit += sun_col * sun_sum * far_k * sun_k * (1.0 - foam) * 0.5 * (1.0 - 0.7 * storm) * (1.0 - 0.7 * rage);
+		emit += sun_col * sun_sum * far_k * sun_k * (1.0 - foam) * 0.5 * (1.0 - 0.7 * storm) * (1.0 - rage);
 	}
 	// ombre des nuages : carte rendue par cloud_shadow.gd (même champ que le ciel), lue par
 	// cloud_shadow.gdshaderinc ; cl_cover > 0 = ombres actives (réglage cloud_shadows)

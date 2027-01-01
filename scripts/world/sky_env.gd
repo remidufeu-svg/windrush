@@ -505,7 +505,7 @@ func _apply_light() -> void:
 	var sc: Color = mo.sun
 	sun.light_color = (Color(0.82, 0.86, 0.92) * sc.lerp(Color(1, 1, 1), 0.5)).lerp(sc, lit) * (lk_.sun_mul as Color)
 	# ciel couvert : pas de traînée de soleil brûlée sur l'eau ni sur la voile
-	sun.light_specular = lit * (1.0 - 0.85 * murk)
+	sun.light_specular = lit * (1.0 - 0.97 * murk)
 	sun.shadow_opacity = lerpf(0.25, 1.0, lit)
 	# percée : disque du soleil moins voilé -> ombres plus nettes
 	sun.light_angular_distance = lerpf(4.0, 0.6, lit)
