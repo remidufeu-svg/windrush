@@ -43,7 +43,9 @@ const SHORT_FROM := 4          # lattes du haut (index >= 4) : ne vont pas jusqu
 const SHORT_C := 2             # colonne où elles commencent
 const HAND_FRONT_M := 0.16    # main avant : recul depuis la tête du wishbone (m), le même sur toutes les tailles
 const HAND_S_FRONT_MAN := 0.18   # main avant pendant les jibes et le waterstart (part de la longueur) : prise sur laquelle ils ont été réglés
-const HAND_S_BACK := 0.40     # main arrière le long du wishbone (0 = tête, 1 = arrière)
+const HAND_S_BACK := 0.40     # main arrière pendant les jibes et le waterstart (0 = tête, 1 = arrière), elle y bouge avec l'écoute
+const HAND_S_BACK_FIX := 0.42 # main arrière en navigation : place fixe
+const HAND_LINE_CLEAR := 0.12 # m : du centre de la main arrière à l'attache arrière du bout de harnais, au moins
 const HARNESS_S0 := 0.25      # attaches du bout de harnais (sangles autour du tube)
 const HARNESS_S1 := 0.33
 const TuningRig := preload("res://scripts/core/tuning.gd")
@@ -499,8 +501,16 @@ func hand_targets(side: float) -> Dictionary:
 
 ## Places actuelles des mains le long du wishbone (x = avant, y = arrière), comme hand_targets.
 func hand_s() -> Vector2:
-	var front := lerpf(HAND_FRONT_M / maxf(_boom_len, 0.5), HAND_S_FRONT_MAN, smoothstep(0.0, 1.0, man_hands))
-	return Vector2(front + 0.04 * (_hs_f - 0.25), HAND_S_BACK + 0.15 * (_hs_b - 0.25))
+	var mk := smoothstep(0.0, 1.0, man_hands)
+	var bl := maxf(_boom_len, 0.5)
+	# remi 1er janv. 2027 : « les mains se baladent trop sur le wishbone, elles traversent le harnais ».
+	# En navigation chaque main a UNE place, la même quelle que soit l'écoute ou la vitesse (avant, la
+	# main arrière voyageait de 30 cm avec l'écoute et passait sur les attaches du bout de harnais) ;
+	# la main arrière reste derrière l'attache arrière, même si le bout est déplacé dans F4.
+	# Jibes et waterstart gardent leurs prises mobiles, sur lesquelles ils ont été réglés (man_hands).
+	var back_fix := maxf(HAND_S_BACK_FIX, _line_s(1) + HAND_LINE_CLEAR / bl)
+	var front := lerpf(HAND_FRONT_M / bl, HAND_S_FRONT_MAN + 0.04 * (_hs_f - 0.25), mk)
+	return Vector2(front, lerpf(back_fix, HAND_S_BACK + 0.15 * (_hs_b - 0.25), mk))
 
 
 ## Point global du wishbone à l'abscisse signée u (0 = tête, + = bras tribord, - = bras bâbord).
