@@ -42,12 +42,13 @@ const FIT_MAX_MS := 1200   # durée maxi de l'ajustement à couvert
 const REC_HIGH := 27.0     # ms
 const REC_LOW := 23.5      # ms
 const REC_EVERY := 0.5     # s
-const LOG_MAX := 400000    # octets : au-delà, on garde le début (LOG_HEAD) et la fin (LOG_TAIL)
-const LOG_HEAD := 60000
-const LOG_TAIL := 200000
+const LOG_MAX := 4000000   # octets (environ 4 h) : au-delà, on garde le début (LOG_HEAD) et la fin (LOG_TAIL)
+const LOG_HEAD := 1000000
+const LOG_TAIL := 2000000
 const SLOW_MS := 45.0      # ms par image (22 images/s) : chute
 const SLOW_LINES := 3      # lignes d'affilée (2 s chacune) avant de noter l'état du PC
 const SLOW_EVERY := 60.0   # s entre deux relevés
+const VRAM_JUMP := 60.0     # Mo : au-delà, la ligne suivante dit ce qui a grossi
 const FOUND_PATH := "user://rendu_auto.cfg"
 
 static var _found := {}          # réglage, préréglage et taille d'image -> échelle trouvée
@@ -214,6 +215,28 @@ var _q_last := {}   # réglages déjà notés
 var _good_done := false
 var _ask := {}      # programme lancé (pid, stdio), vide sinon
 
+## Saut de mémoire vidéo : images, maillages et taille de toutes les vues 3D ou 2D gardées, même arrêtées.
+var _vram_last := 0.0
+func _watch_vram() -> void:
+	var now := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
+	if _vram_last > 0.0 and absf(now - _vram_last) > VRAM_JUMP:
+		var out := "#   memoire video %+.0f Mo | images %.0f | maillages %.0f | mode %s" % [now - _vram_last,
+			Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0,
+			Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, str(get_parent().get("mode"))]
+		for v: SubViewport in get_tree().root.find_children("*", "SubViewport", true, false):
+			if v.size.x * v.size.y > 200000:
+				out += " | %s %dx%d x%.2f%s" % [_owner_name(v), v.size.x, v.size.y, v.scaling_3d_scale,
+					" arretee" if v.render_target_update_mode == SubViewport.UPDATE_DISABLED else ""]
+		_append([out])
+	_vram_last = now
+
+func _owner_name(v: Node) -> String:
+	var o := v
+	while o.get_parent() != null and o.get_script() == null:
+		o = o.get_parent()
+	var sc := o.get_script() as Script
+	return sc.resource_path.get_file() if sc and sc.resource_path != "" else str(v.get_path()).right(40)
+
 func _watch_pc(img: float) -> void:
 	_watch_q()
 	if not _ask.is_empty() and not OS.is_process_running(_ask.pid):
@@ -258,11 +281,7 @@ func _menu_views() -> String:
 		if v.get_parent() is CanvasItem and not (v.get_parent() as CanvasItem).is_visible_in_tree():
 			continue
 		RenderingServer.viewport_set_measure_render_time(v.get_viewport_rid(), true)   # le temps vient à la ligne suivante
-		var o: Node = v
-		while o.get_parent() != null and o.get_script() == null:
-			o = o.get_parent()
-		var sc := o.get_script() as Script
-		out += " | vue %s %dx%d %.1f ms" % [sc.resource_path.get_file() if sc else str(o.name), v.size.x, v.size.y,
+		out += " | vue %s %dx%d %.1f ms" % [_owner_name(v), v.size.x, v.size.y,
 			RenderingServer.viewport_get_measured_render_time_gpu(v.get_viewport_rid())]
 	return out
 
@@ -316,6 +335,7 @@ func _process(delta: float) -> void:
 		line += _menu_views()
 	_watch_pc(_t * 1000.0 / _n)
 	_append([Time.get_time_string_from_system() + " " + line + " | processeur %d %%" % roundi(100.0 * _probe()) + (" | prise video" if _rec_from > 0.0 else "")])
+	_watch_vram()
 	_t = 0.0
 	_gpu = 0.0
 	_gpu_sp = 0.0
