@@ -409,6 +409,7 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	sky_mat.set_shader_parameter("sun_glow", gl * clampf(1.0 - d * 1.1, 0.0, 1.0) * float(lk_.sun_glow_k) * (1.0 - murk))
 	sky_mat.set_shader_parameter("sun_vis", clampf(1.0 - d * 1.25, 0.0, 1.0) * (1.0 - murk))   # STORM : pas de disque de soleil
 	sky_mat.set_shader_parameter("rain", rain)
+	sky_mat.set_shader_parameter("storm_k", murk)   # STORM : plafond sculpté et lambeaux de nuages
 	sky_mat.set_shader_parameter("cloud_speed", CLOUD_DRIFT_K * minf(Settings.wind_ms(), 20.0) * (1.0 + 0.3 * sk))
 	var clear := clampf(1.0 - d * 1.25, 0.0, 1.0)
 	_clear = clear
@@ -420,10 +421,10 @@ func apply_weather(cover: float, p_dark: float, rain: float) -> void:
 	env.fog_depth_curve = lerpf(1.6, 0.9, mist)
 	if murk > 0.0:
 		# STORM : brouillard de pluie et d'embruns, on ne voit plus la côte au loin
-		# 1er janv. : de 270 à 750 m, sinon les lames suivantes se perdaient dans le gris avant d'arriver
-		env.fog_depth_begin = lerpf(env.fog_depth_begin, 40.0, murk)
-		env.fog_depth_end = lerpf(env.fog_depth_end, 1150.0, murk)
-		env.fog_depth_curve = lerpf(env.fog_depth_curve, 1.0, murk)
+		# 1er janv. : 270 m perdait les lames suivantes dans le gris, 750 m était trop clair pour remi
+		env.fog_depth_begin = lerpf(env.fog_depth_begin, 6.0, murk)
+		env.fog_depth_end = lerpf(env.fog_depth_end, 580.0, murk)
+		env.fog_depth_curve = lerpf(env.fog_depth_curve, 0.85, murk)
 		env.fog_light_color = hz.lerp(Color(0.45, 0.47, 0.48) * lowk, murk * 0.4)
 	# brume propre à la map (MapLook : porz_gwenn = perspective aérienne bleue, dakala = voile de poussière)
 	if murk <= 0.0:
