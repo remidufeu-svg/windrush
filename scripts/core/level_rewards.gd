@@ -12,7 +12,7 @@ const SailDesign := preload("res://scripts/player/sail_design.gd")
 const TITLES := [
 	"Mousse", "Novice", "Apprenti", "Glisseur", "Régatier", "Planeur", "Barreur", "Fonceur", "Équilibriste", "Rider confirmé",
 	"Chasseur de rafales", "Loup de mer", "Aviateur", "Gréeur", "Sauteur", "Compétiteur", "Maître du jibe", "Tacticien", "Cap Horn", "Rider d'élite",
-	"Champion de baie", "Foudre", "Légende locale", "Seigneur du large", "Virtuose", "Titan", "Tempête vivante", "Maître des vents", "Mythe", "Légende WINDRUSH",
+	"Champion de baie", "Foudre", "Légende locale", "Seigneur du large", "Virtuose", "Titan", "Tempête vivante", "Maître des vents", "Mythe", "Légende WINDCHASERS",
 ]
 
 

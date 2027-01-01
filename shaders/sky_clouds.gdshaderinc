@@ -43,6 +43,7 @@ uniform vec4 trail_par[TRAIL_N];
 #ifndef TEXEL_K
 #define TEXEL_K 0.0045   // km de texel par km de distance (quart de résolution) ; sky_hq : moitié
 #endif
+const float T_FIN = 0.12;      // transparence restante sous laquelle on cesse de calculer le nuage
 const float MAX_DIST = 30.0;   // au-delà, les nuages se fondent dans la brume d'horizon
 
 // Fonction de phase Henyey-Greenstein normalisée (moyenne 1 sur la sphère).
@@ -104,28 +105,46 @@ vec4 march_clouds(vec3 d, vec3 cam, vec3 ld, vec3 lcol, int steps, float jit) {
 	bool fine = false;
 	// Entrée dans un nuage : pas très courts qui s'allongent ensuite. C'est la surface qu'on voit ;
 	// avec de grands pas, le décalage par pixel y dessinait des hachures répétées (nuages lointains).
+	bool pres = false;   // tout près d'un bord : pas courts pour ne pas sauter les bouts fins (bords dentelés)
 	float fk = 1.0;      // longueur du pas dans le nuage, en part d'un grand pas (exposant)
 	float t_hit = 0.0;   // le nuage commence avant cette distance : on ne repasse pas en grands pas
-	for (int i = 0; i < steps * 2; i++) {
+	float t_vide = t;    // dernier point lu hors du nuage
+	for (int i = 0; i < steps * 4; i++) {
 		if (t >= t1) break;
-		float tn = t * (fine ? pow(rr, fk) : rr);
+		float tn = t * ((fine || pres) ? pow(rr, fine ? fk : 0.35) : rr);
 		float stp = tn - t;
 		vec3 p = vec3(0.0, cam.y, 0.0) + d * (t + 0.5 * stp);
-		float tprev = t;
+		float tm = t + 0.5 * stp;
 		t = tn;
 		// test d'entrée bon marché (2 lectures) ; érosion et lumière seulement dans le nuage
 		float h;
-		float dn = cloud_coarse(p, drift, h);
+		float marge;
+		float dn = cloud_coarse_m(p, drift, h, marge);
 		bool was_fine = fine;
 		fine = dn > 0.002 || (was_fine && t < t_hit);
-		if (!fine) continue;
-		if (!was_fine) { t_hit = t; t = tprev; fk = 0.12; continue; }   // entrée dans un nuage : on revient en arrière et on repasse en pas fins
+		if (!fine) { t_vide = tm; pres = marge < 0.15; continue; }
+		if (!was_fine) {
+			// Entrée dans un nuage : on cherche sa surface entre le dernier point vide et celui-ci, et les
+			// pas fins partent de là. Les faire partir du grand pas précédent alignait les lectures sur des
+			// sphères autour de la caméra : stries en couches sur les bords.
+			t_hit = t;
+			float ta = t_vide;
+			float tb = tm;
+			for (int k = 0; k < 5; k++) {
+				float tc = 0.5 * (ta + tb);
+				float hc;
+				if (cloud_coarse(vec3(0.0, cam.y, 0.0) + d * tc, drift, hc) > 0.002) tb = tc; else ta = tc;
+			}
+			t = ta;
+			fk = 0.12;
+			continue;
+		}
 		if (dn <= 0.002) continue;
 		dn = cloud_erode(p, drift, dn, h, t * TEXEL_K);
 		if (dn <= 0.002) continue;
 		// perfs : plus on s'enfonce dans le nuage, moins ce qu'on y lit compte dans l'image : pas plus longs
 		fk = min(fk * 1.3, mix(1.0, 0.5, T));
-		float od = light_od(p, ld, drift, t * TEXEL_K, T > 0.15) * SIGMA * 1.35;
+		float od = light_od(p, ld, drift, t * TEXEL_K, T > 0.4) * SIGMA * 1.35;
 		// soleil : Beer multi-octaves + « poudre » (les bords fins s'éclairent moins)
 		float beer = exp(-od) * ph0 + 0.5 * exp(-od * 0.5) * ph1 + 0.25 * exp(-od * 0.25) * ph2;
 		float powder = 1.0 - exp(-dn * 7.0);
@@ -141,8 +160,13 @@ vec4 march_clouds(vec3 d, vec3 cam, vec3 ld, vec3 lcol, int steps, float jit) {
 		float a = 1.0 - exp(-dn * SIGMA * stp);
 		L += T * a * S;
 		T *= 1.0 - a;
-		if (T < 0.025) break;
+		if (T < T_FIN) break;
 	}
+	// fond de nuage presque opaque non calculé : rendu opaque, avec la couleur moyenne déjà trouvée
+	// (fondu continu : aucun contour)
+	float T2 = max(T - T_FIN, 0.0) / (1.0 - T_FIN);
+	L *= (1.0 - T2) / max(1.0 - T, 1e-4);
+	T = T2;
 	// approche de l'horizon : la couche s'amincit et se perd dans la brume
 	float fade = smoothstep(0.0, 0.05, d.y) * (1.0 - smoothstep(MAX_DIST * 0.6, MAX_DIST, t0));
 	T = mix(1.0, T, fade);
@@ -258,6 +282,40 @@ vec3 high_layers(vec3 col, vec3 d, vec3 cam, vec3 ld, vec3 lcol) {
 	return col;
 }
 
+// STORM (storm_k, 0 partout ailleurs) : la nappe volumétrique de tempête est pleine et lisse vue de dessous.
+// On lui sculpte un plafond en pleine résolution : ventres sombres et creux clairs éclairés de côté, puis des
+// lambeaux bas et déchirés qui filent dessous. Huit lectures 2D, aucune marche.
+uniform float storm_k = 0.0;
+float st_n(vec2 w, float s, float foot) {
+	return textureLod(cloud_noise, w * s, max(log2(foot * s * 512.0), 0.0)).r;
+}
+vec3 storm_ceiling(vec3 col, vec3 d, vec3 cam, vec3 ld) {
+	if (storm_k <= 0.001 || d.y <= 0.01) return col;
+	vec2 wd = normalize(wind_dir + vec2(1e-4));
+	vec2 ls = normalize(ld.xz + vec2(1e-4)) * 0.11;
+	float hz = smoothstep(0.015, 0.16, d.y) * storm_k;
+	// plafond à 600 m : gros ventres de 1 km, bourgeons de 300 m, grain de 100 m
+	float foot = 0.0011 * 0.6 / (d.y * d.y);
+	vec2 w = cam.xz + d.xz * (0.6 / d.y) - wd * TIME * 0.012 + cloud_seed;
+	vec2 wp = vec2(st_n(w, 0.11, foot), st_n(w.yx + 3.7, 0.13, foot)) - 0.5;
+	w += wp * 0.45;
+	float a = st_n(w, 0.21, foot);
+	float b = st_n(w + 5.3, 0.57, foot);
+	float c = st_n(w.yx + 1.9, 1.63, foot);
+	float h0 = a * 0.50 + b * 0.30 + c * 0.20;
+	float h1 = st_n(w + ls, 0.21, foot) * 0.55 + st_n(w + 5.3 + ls, 0.57, foot) * 0.30 + c * 0.20;
+	float lum = mix(0.36, 1.32, smoothstep(0.30, 0.70, h0)) + clamp((h1 - h0) * 3.2, -0.3, 0.45);
+	col *= mix(1.0, lum, hz);
+	// lambeaux à 260 m, deux fois plus rapides à l'oeil
+	float foot2 = 0.0011 * 0.26 / (d.y * d.y);
+	vec2 v = cam.xz + d.xz * (0.26 / d.y) - wd * TIME * 0.019 + cloud_seed.yx;
+	v += wp * 0.15;
+	float s = st_n(v, 0.38, foot2) * 0.58 + st_n(v + 2.1, 1.21, foot2) * 0.27 + st_n(v.yx, 3.7, foot2) * 0.15;
+	float k = smoothstep(0.53, 0.68, s);
+	vec3 scud = cloud_shade * mix(0.95, 0.5, k);
+	return mix(col, scud, k * 0.72 * hz);
+}
+
 vec3 sky_base(vec3 d, vec3 ld, vec3 lcol, bool cubemap) {
 	float y = d.y;
 	float sd = max(dot(d, ld), 0.0);
@@ -299,8 +357,8 @@ void sky() {
 	vec3 ld = LIGHT0_DIRECTION;
 	vec3 lcol = LIGHT0_COLOR;
 	if (LOWRES_PASS) {
-		// 24 dec. : 3/4 des pas (le décalage par pixel masque les strates) pour payer l'érosion fine
-		int n = AT_CUBEMAP_PASS ? 12 : max(24, (cloud_steps * 3) / 4);
+		// 1er janv. 2027 : 11/16 des pas ; la surface des nuages est cherchée à part (march_clouds)
+		int n = AT_CUBEMAP_PASS ? 12 : max(24, (cloud_steps * 11) / 16);
 		// décalage de départ fixe par pixel (bruit à gradients entrelacés, immobile dans le
 		// temps) : casse les strates de la marche sans grain animé
 		float jit = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
@@ -327,6 +385,7 @@ void sky() {
 			vec3 Lr = avg * o2 * smoothstep(0.0, 0.03, o);
 			col = col * (1.0 - o2) + Lr;
 		}
+		if (!AT_CUBEMAP_PASS && clouds_on > 0.5) col = storm_ceiling(col, d, POSITION * 0.001, ld);
 		// voile de brume au ras de l'horizon (plus épais sous la pluie)
 		col = mix(col, horizon, (1.0 - smoothstep(0.0, 0.07 + rain * 0.1, max(d.y, 0.0))) * (0.6 + rain * 0.25) * step(0.0, d.y));
 		COLOR = col;

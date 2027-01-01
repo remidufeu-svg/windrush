@@ -15,7 +15,7 @@ const Tuning := preload("res://scripts/core/tuning.gd")  # casque / gilet replac
 const ImpactHelmet := preload("res://scripts/player/impact_helmet.gd")
 const ImpactVest := preload("res://scripts/player/impact_vest.gd")
 const RiderCollar := preload("res://scripts/player/rider_collar.gd")
-## remi 21 déc. : casquette collector WINDRUSH lovers et lunettes PAOLO, en code.
+## remi 21 déc. : casquette collector WINDCHASERS lovers et lunettes PAOLO, en code.
 const RiderAcc := preload("res://scripts/player/rider_acc.gd")
 ## remi 1er janv. 2027 : visage vivant (yeux, paupières, expressions) et carrures différentes.
 const RiderFace := preload("res://scripts/player/rider_face.gd")

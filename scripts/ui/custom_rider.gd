@@ -148,7 +148,7 @@ func _build_ui() -> void:
 		_caps("LOGO DU GILET")
 		_choice_row("vest_logo", [["SANS", false], ["AVEC", true]], 0.0)
 	# casquette collector et lunettes PAOLO (21 déc., rider_acc.gd)
-	_title("CASQUETTE WINDRUSH LOVERS", 1.0)
+	_title("CASQUETTE WINDCHASERS LOVERS", 1.0)
 	_toggle_row("cap", 1.0)
 	_caps("COULEUR DE LA CASQUETTE")
 	_swatch_row("cap_col", RiderLook.RiderAcc.CAP_COLS, Color.WHITE, 1.0)

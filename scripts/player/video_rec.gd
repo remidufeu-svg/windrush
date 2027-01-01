@@ -1,6 +1,6 @@
 extends Control
 ## Enregistrement vidéo en jeu : B lance, B arrête. On filme ce qui est à l'écran (vue choisie
-## avec C, HUD compris, sans le compteur FPS) dans un fichier .avi rangé dans Vidéos/WINDRUSH :
+## avec C, HUD compris, sans le compteur FPS) dans un fichier .avi rangé dans Vidéos/WINDCHASERS :
 ## image MJPEG à la taille de l'écran (1080 px de haut en temps réel) + son du jeu (PCM 16 bits stéréo).
 ##
 ## Coût minimal pour le jeu : l'écran est d'abord réduit à 1080 px sur la carte graphique (un
@@ -150,7 +150,7 @@ func start() -> bool:
 	_part = 1
 	_done_frames = 0
 	_done_audio = 0
-	_stem = "windrush_%s" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
+	_stem = "windchasers_%s" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
 	_path = _open_file()
 	if _path == "":
 		_toast("Impossible de créer la vidéo")
@@ -201,6 +201,8 @@ func start() -> bool:
 	# allure de départ : durée réelle des images juste avant la prise
 	_lk_real = clampf(get_process_delta_time() / maxf(Engine.time_scale, 0.05), FRAME_DT, 0.2)
 	_saved_max_fps = Engine.max_fps
+	if locked:
+		Engine.max_fps = FPS   # dès la première image, voir _process
 	_clk = 0.0
 	_pace_v = 1.0
 	_base_ts = Engine.time_scale
@@ -226,6 +228,7 @@ func stop() -> void:
 			main.rec_look(false)
 		if is_equal_approx(Engine.time_scale, _set_ts):
 			Engine.time_scale = _base_ts
+	if was_locked:
 		Engine.max_fps = _saved_max_fps
 	recording = false
 	_audio_stop()
@@ -281,6 +284,10 @@ func _process(delta: float) -> void:
 		_audio_flush()   # le son de la prise part avec la première image
 		_clk = -FRAME_DT
 	_pull_audio()
+	if locked:
+		# Une image rendue = une image de la vidéo : au-delà de FPS par seconde, le jeu et le son ne
+		# suivraient plus, et le son aurait un trou de 0,1 s plusieurs fois par seconde (Ciné Studio).
+		Engine.max_fps = FPS
 	if self_pace:
 		_pace()
 	elif locked:
@@ -332,7 +339,6 @@ func _pace() -> void:
 	_lk_real = real if _lk_real <= 0.0 else lerpf(_lk_real, real, 0.25)
 	if not is_equal_approx(Engine.time_scale, _set_ts):
 		_base_ts = Engine.time_scale
-	Engine.max_fps = 30
 	if can_take():
 		_pace_v = clampf(FRAME_DT / maxf(_lk_real, 0.001) * sync_gain(), 0.05, 1.1)
 	else:
@@ -571,6 +577,7 @@ func _pull_audio() -> void:
 const PILOT_BUS := &"RecTemoin"
 const PILOT_N := 480          # trames par tour du témoin à l'allure 1
 const WARP_BLK := 32          # l'allure est relue toutes les 32 trames
+const RESYNC := 0.2           # s : au-delà, recalage d'un coup (silence ou son sauté)
 const LOCK_DELAY := 2.0 / 30.0   # l'image filmée montre le jeu d'il y a 2 images
 
 var _pil: AudioStreamPlayer
@@ -629,8 +636,10 @@ func _warp(item: Array) -> void:
 	var i := 1
 	var last := _wp_in.size() - WARP_BLK - 2
 	var turn := PILOT_N / TAU
-	# petit écart image / son rattrapé en douceur (1 % au plus)
-	var slew := 1.0 - clampf(_wp_err / _a_rate * 0.5, -0.01, 0.01)
+	# petit écart image / son rattrapé en douceur : 1 % au plus, 4 % après une saccade du PC
+	var gap := _wp_err / _a_rate
+	var lim := 0.01 if absf(gap) < 0.05 else 0.04
+	var slew := 1.0 - clampf(gap * 0.5, -lim, lim)
 	while i <= last:
 		var p0 := _wp_pil[i]
 		var p1 := _wp_pil[i + WARP_BLK]
@@ -660,7 +669,7 @@ func _warp(item: Array) -> void:
 	_pcm.append_array(out)
 	# écart entre le son produit et l'image (positif : son en avance)
 	var err := _wp_o + _wp_in.size() * 0.5 - (float(item[2]) + LOCK_DELAY) * _a_rate
-	if absf(err) > 0.12 * _a_rate:
+	if absf(err) > RESYNC * _a_rate:
 		_wp_o -= err   # gros blocage du PC : on recale d'un coup
 		_wp_err = 0.0
 	else:
@@ -737,7 +746,7 @@ func _open_file() -> String:
 	var dirs: Array = []
 	var mov := OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
 	if mov != "":
-		dirs.append(mov.path_join("WINDRUSH"))
+		dirs.append(mov.path_join("WINDCHASERS"))
 	dirs.append(ProjectSettings.globalize_path("user://videos"))
 	for d in dirs:
 		if DirAccess.make_dir_recursive_absolute(d) != OK and not DirAccess.dir_exists_absolute(d):
@@ -918,7 +927,7 @@ func _mon_open() -> void:
 		return
 	var s := UITheme.ui_scale(self)
 	var w := Window.new()
-	w.title = "WINDRUSH REC"
+	w.title = "WINDCHASERS REC"
 	w.size = Vector2i(roundi(330.0 * s), roundi(62.0 * s))
 	w.set_flag(Window.FLAG_BORDERLESS, true)
 	w.set_flag(Window.FLAG_RESIZE_DISABLED, true)
@@ -928,7 +937,7 @@ func _mon_open() -> void:
 	add_child(w)
 	if w.is_embedded():
 		w.queue_free()
-		_title_saved = str(ProjectSettings.get_setting("application/config/name", "WINDRUSH"))   # pas de window_get_title() en Godot 4
+		_title_saved = str(ProjectSettings.get_setting("application/config/name", "WINDCHASERS"))   # pas de window_get_title() en Godot 4
 		return
 	var bg := ColorRect.new()
 	bg.color = Color(0.05, 0.07, 0.10, 1.0)
@@ -976,7 +985,7 @@ func _mon_tick(delta: float) -> void:
 	else:
 		t2 = "%s %d FPS  |  %s 30 FPS" % [tr("Rendu"), fps, tr("vidéo")]
 	if _mon == null:
-		DisplayServer.window_set_title("WINDRUSH - %s - %s" % [t1, t2])
+		DisplayServer.window_set_title("WINDCHASERS - %s - %s" % [t1, t2])
 		return
 	_mon_l1.text = t1
 	_mon_l2.text = t2
