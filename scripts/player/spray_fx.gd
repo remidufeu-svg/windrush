@@ -305,6 +305,28 @@ func tick(dt: float, on: bool, air: bool, speed: float, planing: float, lee: flo
 		mist.amount_ratio = clampf(smoothstep(5.0, 14.0, speed) * (0.5 + 0.5 * puff) + boost * 0.5, 0.05, 1.0)
 		mist.position = Vector3(lee * 0.25, 0.1, Gear.TAIL_Z - 0.1)
 
+## Filet de gouttes sous une main qui traîne dans l'eau (geste des adversaires) : gouttes seules, serrées.
+func trickle(p: Vector3, vel: Vector3) -> void:
+	if _bursts.is_empty():
+		return
+	var grp: Array = _bursts[_bi % _bursts.size()]
+	if grp.size() < 3:
+		return
+	_bi += 1
+	var e: GPUParticles3D = grp[2]
+	var pm := e.process_material as ParticleProcessMaterial
+	e.global_transform = Transform3D(Basis.IDENTITY, p)
+	pm.emission_box_extents = Vector3(0.04, 0.01, 0.04)
+	pm.spread = 28.0
+	pm.initial_velocity_min = 0.7
+	pm.initial_velocity_max = 1.7
+	pm.radial_velocity_min = 0.1
+	pm.radial_velocity_max = 0.5
+	pm.inherit_velocity_ratio = 0.0
+	pm.direction = Vector3(0, 1, 0) + Vector3(vel.x, 0.0, vel.z) * 0.06
+	e.amount_ratio = 0.4
+	e.restart()
+
 ## Gerbe ponctuelle (réception, chute, choc) : couronne le long de la planche + gouttes + brume.
 ## basis = orientation de la planche (la gerbe suit sa longueur), force 0..1.
 func burst(p: Vector3, force: float, b_basis := Basis.IDENTITY, vel := Vector3.ZERO) -> void:

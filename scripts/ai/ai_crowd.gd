@@ -136,6 +136,14 @@ var _kin_esc: Array = []       # cinématique : s restantes à fuir la terre ou 
 var _kin_esc_y: Array = []     # cap de fuite (rad)
 var _kin_roll: Array = []      # gîte affichée (rad), lissée
 var _kin_pitch: Array = []     # tangage affiché (rad), lissé
+var _kin_live: Array = []      # cinématique : délai avant de changer d'allure (s)
+var _kin_ext: Array = []       # cinématique : temps de pose ajouté pour que les mains arrivent
+var _kin_gust: Array = []      # cinématique : déjà dans la rafale
+var _kin_pu: Array = []        # cinématique : coups de pompe restants dans la série
+var _kin_pu_t: Array = []      # cinématique : s avant le prochain coup ou la prochaine série
+var _ge_cd: Array = []         # gestes : s avant le prochain
+var _ge_last := {}             # gestes : heure du dernier de chaque sorte, tous riders confondus
+var _kin_pl: Array = []        # cinématique : planait à la dernière pose
 var _rb_cd := 0.0
 var _duel_cd := 6.0            # course : délai avant la prochaine IA qui vient chercher le joueur
 var trails := Trails.new()   # traînées peintes par la mer (même forme que le sillage du joueur)
@@ -214,6 +222,16 @@ func build(n: int) -> void:
 		_kin_esc.append(0.0)
 		_kin_esc_y.append(0.0)
 		_kin_pitch.append(0.0)
+		_kin_live.append(_rng.randf_range(1.0, 10.0))
+		_kin_gust.append(false)
+		_kin_ext.append(0.0)
+		_kin_pl.append(false)
+		_kin_pu.append(0)
+		_kin_pu_t.append(_rng.randf_range(0.5, 4.0))
+		_ge_cd.append(_rng.randf_range(3.0, 22.0))
+		# deux sur trois portent une montre, presque toujours à gauche : ils ne la regardent donc que sur un bord
+		if not w.is_wing() and w.rider is MeshyRider and _rng.randf() < 0.67:
+			(w.rider as MeshyRider).set_watch("Left" if _rng.randf() < 0.8 else "Right")
 		_sail_material(w, {})
 		_built += 1
 
@@ -507,6 +525,9 @@ func _spawn(i: int, p: Vector2, dir: Vector2) -> void:
 	w.respawn({"pos": Vector3(p.x, 0.0, p.y), "yaw": y})
 	_kin_clear_fall(w)
 	w.visible = true
+	w.ai_loose = 0.7 if mode == "race" or mode == "speed" else 1.0
+	w.ai_mood_new()
+	w.ai_mood_step(0.0, true)
 	trails.reset(i)
 	_kin[i] = false
 	_tier[i] = -1
@@ -612,10 +633,10 @@ func _kin_clear_fall(w: Windsurfer) -> void:
 
 ## Réglage de voile approximatif en cinématique (le calcul aéro de _step n'y tourne pas) :
 ## vent apparent ramené vers l'avant par la vitesse, wishbone bordé en conséquence.
-func _kin_sail(w: Windsurfer) -> void:
+func _kin_sail(w: Windsurfer, p: AiPilot) -> void:
 	var vk := clampf(w.vf / 12.0, 0.0, 1.0)
 	w.awa = w.twa * lerpf(1.0, 0.5, vk)
-	w.sheet = 0.85
+	w.sheet = 0.3 if p.brake else 0.85
 	w.sheet_angle = clampf(absf(w.awa) - 0.3, 0.12, 1.75)
 	w.hooked = w.planing > 0.5
 	w.flip_anim = 0.0
@@ -1126,6 +1147,8 @@ func tick(dt: float) -> void:
 			if not w.visible:
 				w.visible = true
 			p.update(dt)
+			w.ai_mood_step(dt)
+			_gesture_tick(i, d, dt, true)
 			# deux sous-pas seulement si l'image est vraiment longue (avant : dès 55 images/s, donc
 			# toujours sur un PC à 30-50 images/s, ce qui doublait la physique des IA proches)
 			var ns := 2 if (tier == 0 and dt > 1.0 / 38.0) else 1
@@ -1170,7 +1193,9 @@ func tick(dt: float) -> void:
 				var lw: Vector4 = w._last_ws
 				var slope := lw.y * -sin(w.yaw) + lw.z * -cos(w.yaw)
 				var p_t := clampf(atan(slope) * 0.8, -0.18, 0.18)
-				var r_t := clampf(float(_kin_yr[i]) * w.vf * 0.05, -0.4, 0.4)
+				# chacune sa gîte, qui respire lentement : elle bouge à chaque image sans recalculer la pose
+				var hl := deg_to_rad(1.2 + 2.2 * sin(i * 2.4) + 1.5 * sin(main.time_s * (0.5 + 0.06 * i) + i * 2.1))
+				var r_t := clampf(float(_kin_yr[i]) * w.vf * 0.05 - w.side * hl, -0.4, 0.4)
 				var sk := 1.0 - exp(-6.0 * dt)
 				_kin_pitch[i] = lerpf(float(_kin_pitch[i]), p_t, sk)
 				_kin_roll[i] = lerpf(float(_kin_roll[i]), r_t, sk)
@@ -1185,18 +1210,30 @@ func tick(dt: float) -> void:
 				# lissages n'avançaient que de 20 %, la voile restait sur l'ancien bord)
 				if absf(wrapf(w.twa - float(_kin_ptwa[i]), -PI, PI)) > 0.3:
 					_kin_pose[i] = maxf(float(_kin_pose[i]), 1.0)
+				# départ ou fin de planing : le corps change de posture (avant, il gardait la précédente)
+				if not w.is_wing() and bool(_kin_pl[i]) != (w.planing > 0.5):
+					_kin_pl[i] = w.planing > 0.5
+					_kin_pose[i] = maxf(float(_kin_pose[i]), 2.0)
+				var living := _kin_living(i, d, dt)
 				# perf (remi 14 déc.) : la pose animée n'est calculée qu'une image sur 2-4 selon la
 				# distance (2 à 8), avec le temps cumulé : une pose complète coûte autant que celle du joueur
 				_kin_vacc[i] = float(_kin_vacc[i]) + dt
 				# wing toute proche : à chaque image, sinon la hauteur saute de 1 à 2 cm une image sur deux
 				var k_every := (1 if w.is_wing() and d < 25.0 else 2) if d < 40.0 else (3 if d < 100.0 else (5 if d < 200.0 else 8))
+				var busy_g := _kin_pump(i, d, dt)
+				busy_g = _gesture_tick(i, d, dt, false) or busy_g
+				if busy_g:
+					_kin_pose[i] = maxf(float(_kin_pose[i]), 0.3)     # pose calculée tant que le geste dure
+				elif living:
+					k_every += 1
 				var k_now: bool = _kin_dirty[i] or (Engine.get_process_frames() + i) % k_every == 0
 				if w.is_wing() and k_now and d < 260.0:
 					w.wing_ctl.call("ai_visuals", minf(float(_kin_vacc[i]), 0.2), float(_kin_yr[i]))
 					_kin_dirty[i] = false
 					_kin_pose[i] = 0.0
 				if (_kin_dirty[i] or float(_kin_pose[i]) > 0.0) and k_now:
-					_kin_sail(w)
+					_kin_sail(w, p)
+					w.ai_mood_step(minf(float(_kin_vacc[i]), 0.1))
 					w.lod = 2
 					# la voile passe de l'autre côté quand la planche franchit le lit du vent
 					# (pas dès la décision de changer de bord, planche encore sur l'ancien cap)
@@ -1215,7 +1252,17 @@ func tick(dt: float) -> void:
 					_kin_ptwa[i] = w.twa
 				if k_now:
 					_kin_vacc[i] = 0.0
-				_kin_pose[i] = maxf(float(_kin_pose[i]) - dt, 0.0)
+				# pas de gel avec les mains loin du wishbone : une seconde de plus au maximum
+				if float(_kin_pose[i]) > 0.0:
+					_kin_pose[i] = float(_kin_pose[i]) - dt
+					if float(_kin_pose[i]) <= 0.0:
+						var re: Variant = w.rider.get("reach_error")
+						if not w.is_wing() and d < RIDER_RANGE and re is float and float(re) > 0.02 and float(_kin_ext[i]) < 1.0:
+							_kin_ext[i] = float(_kin_ext[i]) + dt
+							_kin_pose[i] = 0.001
+						else:
+							_kin_ext[i] = 0.0
+							_kin_pose[i] = 0.0
 			us_step += t2 - t1
 			us_vis += Time.get_ticks_usec() - t2
 		PerfLog.b()
@@ -1290,6 +1337,129 @@ func _on_died(_reason: String, i: int) -> void:
 	else:
 		_respawn_ai(i)
 
+## Petits gestes (1er janv., remi) : regarder derrière, sa montre, régler son harnais, effleurer l'eau d'une
+## main. Chacun son délai (10 à 32 s), jamais deux fois le même geste à moins de 9 s d'écart dans le groupe, et
+## la main dans l'eau seulement à l'aise. Une manœuvre, un pompage ou une rafale ramène la main. Vrai tant qu'un geste dure.
+func _gesture_tick(i: int, d: float, dt: float, full: bool) -> bool:
+	var w: Windsurfer = riders[i]
+	if w.is_wing() or not (w.rider is MeshyRider):
+		return false
+	var r := w.rider as MeshyRider
+	var p: AiPilot = pilots[i]
+	var calm: bool = w.state == Windsurfer.S.SAILING and w.pump_anim <= 0.0 and w.flip_anim <= 0.0 and not p.busy() and not p.brake \
+			and (int(_kin_man[i]) == 0 if not full else w.force_ratio < 1.3 and p._pu_n <= 0)
+	if r.gesture_name() != "":
+		# les deux mains restent au wishbone pour regarder derrière : il peut pomper en même temps
+		if (w.state != Windsurfer.S.SAILING or p.busy()) if r.gesture_name() == "derriere" else (not calm or w.planing < 0.35):
+			r.gesture_stop()
+		if full:
+			w.ai_hand_drip(dt)
+		return true
+	_ge_cd[i] = float(_ge_cd[i]) - dt
+	if float(_ge_cd[i]) > 0.0 or not calm or d > 90.0 or w.vf < 2.0:
+		return false
+	# un seul adversaire simplifié calcule sa pose à la fois (même limite que les changements d'allure)
+	if not full and (_live_i >= 0 and _live_i != i and _kin[_live_i] and riders[_live_i].visible and float(_kin_pose[_live_i]) > 0.0):
+		return false
+	_ge_cd[i] = _rng.randf_range(0.8, 2.5)
+	var race_on: bool = mode == "speed" or (mode == "race" and main.race.phase == "racing")
+	var in_h: bool = w.planing > 0.9 and w.hooked and w.foil_fly < 0.5      # le harnais tient la voile : une main peut lâcher
+	var w_k := {"derriere": 1.0}
+	var fw := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
+	var alone := true
+	for j in _active + 1:
+		var q: Windsurfer = riders[j] if j < _active else main.player
+		if j == i or not q.visible:
+			continue
+		var rel := q.pos - w.pos
+		if rel.length() < 14.0:
+			alone = false
+		if rel.length() < 45.0 and rel.dot(fw) < -4.0:
+			w_k["derriere"] = 2.2      # quelqu'un le suit
+	if in_h:
+		w_k["harnais"] = 0.5 if race_on else 1.0
+		if r.watch_sd == r._back_sd() and not race_on:
+			w_k["montre"] = 1.2
+		var sl: Vector4 = w._last_ws
+		if alone and not race_on and mode != "race" and p.skill > 0.45 and p.nerve < 0.75 and Settings.wind_kts < 27.0 \
+				and absf(sl.y) + absf(sl.z) < 0.16 and w.vf > 6.0 and absf(w.twa) > deg_to_rad(70.0) and absf(w.twa) < deg_to_rad(125.0) \
+				and w.planing > 0.97 and not p._hazard and (not full or (w.force_ratio > 0.45 and w.force_ratio < 1.05 and absf(w.roll) < 0.2)):
+			w_k["eau"] = 1.6
+	var sum := 0.0
+	for k: String in w_k.keys():
+		if main.time_s - float(_ge_last.get(k, -99.0)) < 9.0:
+			w_k.erase(k)
+		else:
+			sum += float(w_k[k])
+	var x := _rng.randf() * sum
+	for k: String in w_k:
+		x -= float(w_k[k])
+		if x <= 0.0:
+			if r.gesture(k, _rng.randf_range(0.92, 1.18)):
+				_ge_last[k] = main.time_s
+				_ge_cd[i] = _rng.randf_range(10.0, 32.0) * (1.6 if _late else 1.0)
+				if not full:
+					_live_i = i
+				return true
+			break
+	return false
+
+## Pompage des adversaires simplifiés : mêmes séries que les autres (AiPilot.nerve), pour partir au planing. Le
+## geste est celui du joueur (Windsurfer.pump_anim). Deux à la fois au plus, chacun demande le calcul de sa pose.
+func _kin_pump(i: int, d: float, dt: float) -> bool:
+	var w: Windsurfer = riders[i]
+	var p: AiPilot = pilots[i]
+	w.pump_anim = maxf(w.pump_anim - dt * Windsurfer.PUMP_RATE, 0.0)
+	_kin_pu_t[i] = float(_kin_pu_t[i]) - dt
+	var twa := absf(w.twa)
+	var can: bool = not w.is_wing() and w.planing < 0.5 and w.vf > 1.5 and not p.brake and p.lazy < 0.5 and int(_kin_man[i]) == 0 \
+			and twa > deg_to_rad(65.0) and twa < deg_to_rad(145.0) and float(_kin_fall[i]) <= 0.0 and float(_kin_err[i]) <= 0.0 and d < 90.0
+	if not can:
+		_kin_pu[i] = 0
+		return w.pump_anim > 0.0
+	if float(_kin_pu_t[i]) <= 0.0:
+		if int(_kin_pu[i]) <= 0:
+			var n := 0
+			for j in _active:
+				if j != i and _kin[j] and int(_kin_pu[j]) > 0:
+					n += 1
+			if n >= (1 if _late else 2):
+				return false
+			_kin_pu[i] = _rng.randi_range(2, 3) + roundi(p.nerve * 5.0 * _rng.randf_range(0.5, 1.2))
+		w.pump_anim = 1.0
+		_kin_v[i] = float(_kin_v[i]) + 0.12
+		_kin_pu[i] = int(_kin_pu[i]) - 1
+		_kin_pu_t[i] = p.pump_gap() if int(_kin_pu[i]) > 0 else p.pump_rest()
+	return w.pump_anim > 0.0 or int(_kin_pu[i]) > 0
+
+## IA simplifiée : sa pose est figée hors manœuvre (chaque calcul coûte autant que celui du joueur). Toutes
+## les 7 à 15 s, ou peu après l'entrée dans une rafale, elle change d'allure pendant 1,4 s ; une seule à la fois,
+## deux fois moins souvent si le jeu passe sous 45 images/s. Vrai pendant ce changement.
+func _kin_living(i: int, d: float, dt: float) -> bool:
+	var w: Windsurfer = riders[i]
+	if w.is_wing():
+		return false
+	_kin_live[i] = float(_kin_live[i]) - dt
+	var in_gust: bool = main.wind.patch01(w.pos.x, w.pos.z) > 0.35
+	if in_gust and not _kin_gust[i]:
+		_kin_live[i] = minf(float(_kin_live[i]), _rng.randf_range(0.2, 1.5))
+	_kin_gust[i] = in_gust
+	if _live_i == i:
+		if float(_kin_pose[i]) > 0.0:
+			return int(_kin_man[i]) == 0
+		_live_i = -1
+	if float(_kin_live[i]) > 0.0 or d > RIDER_RANGE or float(_kin_pose[i]) > 0.0:
+		return false
+	if _live_i >= 0 and _kin[_live_i] and riders[_live_i].visible and float(_kin_pose[_live_i]) > 0.0:
+		return false
+	_live_i = i
+	_kin_live[i] = _rng.randf_range(7.0, 15.0) * (2.0 if _late else 1.0)
+	_kin_pose[i] = 1.4
+	w.ai_mood_new(0 if in_gust else -1)
+	return true
+
+var _live_i := -1
+
 # --- Mode libre : tâches ---------------------------------------------------------------------
 
 func _circuit_goal(i: int) -> Vector2:
@@ -1297,8 +1467,45 @@ func _circuit_goal(i: int) -> Vector2:
 	var ab := mark_b - mark_a
 	var perp := Vector2(-ab.y, ab.x).normalized()
 	var tgt := mark_b if m.to_b else mark_a
+	if m.has("end"):
+		return m.end
 	# on vise un peu au-delà de la bouée, dans son couloir : le virage se fait autour
 	return tgt + perp * float(m.lane) * 0.35 + ab.normalized() * (25.0 if m.to_b else -25.0)
+
+## Nouveau bord du mode libre. Avant, toutes allaient d'une bouée à l'autre, donc sur deux caps parallèles. Un
+## bord sur trois tourne encore la bouée ; sinon elle va où elle veut de ce côté du plan d'eau, plus près ou
+## plus loin, sur l'allure (62 à 128 degrés du vent) la plus différente de celles des autres.
+func _new_leg(i: int) -> void:
+	var m: Dictionary = mem[i]
+	m.erase("end")
+	if _rng.randf() < 0.33:
+		return
+	var w: Windsurfer = riders[i]
+	var p: AiPilot = pilots[i]
+	var pp := Vector2(w.pos.x, w.pos.z)
+	var ab := mark_b - mark_a
+	var perp := ab.orthogonal().normalized()
+	var ctr: Vector2 = spots.spot().get("c", pp) if spots != null else pp
+	var rad := float(spots.spot().get("r", 1e9)) * 0.9 if spots != null else 1e9
+	var best := -1e9
+	for k in 10:
+		var q := (mark_b if m.to_b else mark_a) + ab * _rng.randf_range(-0.25, 0.12) * (1.0 if m.to_b else -1.0) \
+				+ perp * _rng.randf_range(-0.4, 0.4) * ab.length()
+		var dq := q - pp
+		if dq.length() < 90.0 or q.distance_to(ctr) > rad or main.terrain.depth_at(q.x, q.y) < 5.0 or not p._safe_dir(dq.normalized(), dq.length()):
+			continue
+		var tw := absf(rad_to_deg(p._twa_of(dq)))
+		if tw < 62.0 or tw > 128.0:
+			continue
+		var sc := _rng.randf() * 0.15
+		var near := 0.6
+		for j in _active:
+			if j != i and riders[j].visible:
+				near = minf(near, absf(wrapf(atan2(-dq.x, -dq.y) - riders[j].yaw, -PI, PI)))
+		sc += near
+		if sc > best:
+			best = sc
+			m.end = q
 
 func _free_task(i: int, dt: float) -> void:
 	var m: Dictionary = mem[i]
@@ -1313,9 +1520,10 @@ func _free_task(i: int, dt: float) -> void:
 			var g := _circuit_goal(i)
 			p.set_goal(g)
 			var buoy := mark_b if m.to_b else mark_a
-			if pp.distance_to(buoy) < 45.0 or pp.distance_to(g) < 30.0:
+			if (not m.has("end") and pp.distance_to(buoy) < 45.0) or pp.distance_to(g) < 30.0:
 				m.to_b = not m.to_b
 				m.laps = int(m.laps) + 1
+				_new_leg(i)
 				if int(m.laps) >= 2 and _rng.randf() < 0.5:
 					_next_task(i)
 		"wave":
@@ -1370,6 +1578,9 @@ func _next_task(i: int, force := "") -> void:
 	m.task = task
 	m.t = 0.0
 	m.laps = 0
+	if not m.has("calm"):      # en balade, certains naviguent voile un peu choquée, moins vite
+		m.calm = _rng.randf_range(0.0, 0.28) if p.style in ["free", "wave"] else _rng.randf_range(0.0, 0.1)
+	p.lazy = 0.0 if task in ["show", "buzz", "speedrun"] else float(m.calm)
 	var pp := Vector2(riders[i].pos.x, riders[i].pos.z)
 	match task:
 		"explore":
@@ -1386,6 +1597,7 @@ func _next_task(i: int, force := "") -> void:
 		"circuit":
 			var ab := mark_b - mark_a
 			m.to_b = (pp - mark_a).dot(ab) < ab.length_squared() * 0.5
+			_new_leg(i)
 			p.set_goal(_circuit_goal(i))
 		"show":
 			# la 2e IA tourne plus large et plus loin devant : les deux ne se croisent pas
