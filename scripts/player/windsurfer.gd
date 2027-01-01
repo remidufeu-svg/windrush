@@ -98,6 +98,14 @@ var foil_s := 0.175            # surface de l'aile avant (m²)
 var foil_mast := Gear.FOIL_MAST # mât utile (m) : profondeur de l'aile, planche au ras de l'eau
 var foil_up := 0.0             # traction vers le haut de la wing à main (N), 0 en windfoil
 var foil_fly := 0.0            # 0 sur la coque, 1 en vol
+## Pose de vol en windfoil (remi 1er janv. 2027) : pas la pose de l'aileron. Le rider est plus droit
+## et plus vers l'avant, le mât bien moins incliné vers l'arrière, la voile ramenée au-dessus de lui.
+## Part de la quête et de l'inclinaison au vent de la pose aileron gardée en vol (1 = inchangé) :
+const FOIL_RAKE_K := 0.4
+const FOIL_RAKE_ADD := 0.0     # rad, ajouté à la quête en vol (négatif = mât vers l'avant)
+const FOIL_TILT_K := 0.8
+const FOIL_POSE_RATE := 1.4    # 1/s : passage pose aileron <-> pose de vol (décollage, retour sur l'eau)
+var _foil_pose := 0.0          # 0 pose aileron, 1 pose de vol, lissé
 var foil_trim := 0.0           # appui pied arrière (Espace) lissé, 0..1 (négatif : stick poussé, on rase l'eau)
 const FOIL_PUSH := 0.7         # stick poussé à fond : vol plus bas de cette part de l'écart FOIL_H_HI - FOIL_H_LO
 var foil_pitch := 0.0          # assiette de la planche (rad, + = nez haut)
@@ -4364,6 +4372,13 @@ func _update_visuals(dt: float) -> void:
 			+ deg_to_rad(float(tv["rake_hang"])) * _speed_hang - steer * deg_to_rad(float(tv["rake_steer"])) + (deg_to_rad(float(tv["rake_air"])) * air_back if state == S.AIR else 0.0)
 	if state != S.AIR:
 		rake = clampf(rake, deg_to_rad(float(tv["rake_min"])), deg_to_rad(float(tv["rake_max"])))
+	# windfoil en vol : gréement redressé (bien moins de quête), un peu moins couché au vent ; les
+	# manœuvres et le saut, réglés à part plus bas, gardent leurs inclinaisons
+	_foil_pose = move_toward(_foil_pose, foil_fly if (foil and wing_ctl == null and state != S.FALL and state != S.WATER) else 0.0, dt * FOIL_POSE_RATE)
+	if _foil_pose > 0.0:
+		var fpk := smoothstep(0.0, 1.0, _foil_pose)
+		tilt_target = lerpf(tilt_target, tilt_target * FOIL_TILT_K, fpk)
+		rake = lerpf(rake, rake * FOIL_RAKE_K + FOIL_RAKE_ADD, fpk)
 	if flip_anim > 0.0:
 		# pendant le passage de la voile : gréement droit, un peu vers l'avant
 		# remi 19 déc. : le gréement se redresse vite puis reprend son inclinaison dès la 2e moitié
@@ -4989,6 +5004,7 @@ func _pose_rider(vis_side: float) -> void:
 		"plane": smoothstep(0.1, 0.95, _step_k) if state == S.SAILING or state == S.TACK else 1.0,
 		"stand": 1.0 if (state == S.SAILING and beach_t <= 0.0) or state == S.TACK else 0.0,
 		"hang": 0.0 if ws_on else _speed_hang,
+		"foil": smoothstep(0.0, 1.0, _foil_pose) if state == S.SAILING else 0.0,
 		"pump": maxf(-_pump_door(), 0.0) * 1.4,
 		"hooked": hooked,
 		"crouch": crouch,

@@ -718,6 +718,7 @@ func update_pose(p: Dictionary) -> void:
 	if _tack_on:
 		_tack = tk   # gardé ensuite : le fondu de sortie s'en sert encore
 	_plane = clampf(float(p.get("plane", 1.0)), 0.0, 1.0)
+	_foil_t = clampf(float(p.get("foil", 0.0)), 0.0, 1.0)
 	_stand_t = clampf(float(p.get("stand", 0.0)), 0.0, 1.0)
 	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_rig_lines = p.get("rig_lines", PackedVector3Array())
@@ -854,6 +855,19 @@ func _rx(mi: MeshInstance3D) -> Transform3D:
 
 ## Mode réglage : repère des décalages (X vers le vent, Y haut, Z vers le nez), qui suit le
 ## bord du rider. _tw = poids (0 si aucun décalage), _tk = part « planing ».
+## Pose de vol en windfoil (remi 1er janv. 2027) : appliquée par-dessus la pose de navigation, quel
+## que soit son calcul (assis au harnais ou « corps détaché »). Le bassin revient au-dessus des pieds
+## et vers le pied avant, le corps se redresse, le buste ne part plus vers l'arrière.
+const FOIL_OUT := 0.55         # part de l'écart au vent du bassin gardée en vol
+const FOIL_FWD := 0.08         # m : bassin avancé vers le pied avant
+const FOIL_LEG := 0.93         # jambes au moins aussi tendues (part de leur longueur)
+const FOIL_TORSO_OUT := 0.6    # part de l'inclinaison au vent du buste gardée
+const FOIL_TORSO_FWD := 8.0    # deg : buste penché au plus vers le nez de la planche
+const FOIL_TORSO_AFT := 10.0   # deg : et au plus vers l'arrière (en aileron : 17 à 30)
+const FOIL_SH_FWD := 0.04      # m : épaules en avant du milieu des deux mains
+const FOIL_W_RATE := 2.5       # 1/s
+var _foil_t := 0.0             # pose de vol demandée par la planche, 0..1
+var _foil_w := 0.0             # lissée ; coupée pendant les manœuvres et le saut
 var _pel_add := Vector3.ZERO   # wingfoil : décalage du bassin (repère rider)
 var _lean_add := 0.0           # wingfoil : buste penché au vent en plus (rad)
 var _tune_base := true
@@ -2237,6 +2251,36 @@ func _drive() -> void:
 					pelvis -= dl_t / ln_t * (ln_t - legs * 0.995)
 	else:
 		_st_ok = false
+
+	# --- windfoil en vol : debout sur la planche, vers l'avant ----------------------------------------
+	var foil_t := _foil_t if (on_board and _man == "" and _tune_w == 0 and _air_t <= 0.0) else 0.0
+	_foil_w = move_toward(_foil_w, foil_t, FOIL_W_RATE * _sm_dt) if _sm_dt > 0.0 else foil_t
+	var foil_k := smoothstep(0.0, 1.0, _foil_w) * (1.0 - _tack_w) * (1.0 - _carve) * (1.0 - air_k) if on_board else 0.0
+	if foil_k > 0.001:
+		var f_ax := _hflat(ank[0] - ank[1], nose)                 # vers le pied avant
+		var f_wd := Vector3(s, 0.0, 0.0) - f_ax * (f_ax.x * s)    # au vent, en travers des pieds
+		f_wd = f_wd.normalized() if f_wd.length_squared() > 1e-6 else Vector3(s, 0.0, 0.0)
+		var f_m := (ank[0] + ank[1]) * 0.5
+		var f_v := pelvis - f_m
+		var f_o := f_v.dot(f_wd) * FOIL_OUT
+		var f_a := f_v.dot(f_ax) + FOIL_FWD
+		var f_len := maxf(f_v.length(), legs * FOIL_LEG)
+		var f_p := f_m + f_wd * f_o + f_ax * f_a + Vector3.UP * sqrt(maxf(f_len * f_len - f_o * f_o - f_a * f_a, pow(0.4 * legs, 2.0)))
+		var f_tw := atan2(tup.dot(f_wd), maxf(tup.y, 0.05)) * FOIL_TORSO_OUT
+		# épaules en face du milieu des deux prises, le long de la planche : les deux bras restent longs
+		# (trop en avant, le bras avant se plie et l'autre tire le buste en arrière)
+		var f_sa := ((grip[0] + grip[1]) * 0.5 - f_m).dot(f_ax) + FOIL_SH_FWD
+		var f_tp := asin(clampf((f_sa - f_a) / TORSO_LEN, -sin(deg_to_rad(FOIL_TORSO_AFT)), sin(deg_to_rad(FOIL_TORSO_FWD))))
+		var f_t := (Vector3.UP + f_wd * tan(f_tw) + f_ax * tan(f_tp)).normalized()
+		pelvis = pelvis.lerp(f_p, foil_k)
+		tup = tup.slerp(f_t, foil_k).normalized()
+		var f_rh := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
+		for _i in 2:
+			for i in 2:
+				var f_dl := pelvis + f_rh * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var f_ln := f_dl.length()
+				if f_ln > legs * 0.99:
+					pelvis -= f_dl / f_ln * (f_ln - legs * 0.99)
 
 	# distance mini buste / tête - wishbone : le haut du corps ne traverse jamais le tube
 	boom_push = 0.0
