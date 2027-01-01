@@ -132,7 +132,7 @@ func _export_one(variant: int, mark: int, nm: String) -> void:
 	# OBJ (groupes par pièce, V inversé, triangles en sens anti-horaire)
 	var mb = b.mb
 	var o := PackedStringArray()
-	o.append("# WINDRUSH balisage %s : unités = mètres, origine = ligne de flottaison (ou pied)" % nm)
+	o.append("# WINDCHASERS balisage %s : unités = mètres, origine = ligne de flottaison (ou pied)" % nm)
 	o.append("mtllib %s.mtl" % nm)
 	for p in mb.v:
 		o.append("v %.5f %.5f %.5f" % [p.x, p.y, p.z])

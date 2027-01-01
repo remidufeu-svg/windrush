@@ -793,6 +793,12 @@ func _open_studio() -> void:
 	if m != null and m.has_method("open_studio_mode"):
 		m.call("open_studio_mode", true, "video")
 
+## Mode trailer (plans de bande-annonce), aussi sur F8 en jeu.
+func _open_trailer() -> void:
+	var m := _main()
+	if m != null and m.has_method("open_trailer"):
+		m.call("open_trailer")
+
 ## Debug de l'accueil (caméra, ciel, mer, bord de l'eau, planchiste, matériel), aussi sur Ctrl+H.
 func _open_home_debug() -> void:
 	var m := _main()
@@ -1209,6 +1215,9 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	var studio_btn := _button("Ouvrir le Studio Mode (vidéo)", _open_studio)
 	studio_btn.custom_minimum_size.x = _p(380)
 	c.add_child(studio_btn)
+	var trailer_btn := _button("Ouvrir le mode trailer", _open_trailer)
+	trailer_btn.custom_minimum_size.x = _p(380)
+	c.add_child(trailer_btn)
 	var photo_btn := _button("Ouvrir le mode photo", _open_photo_mode)
 	photo_btn.custom_minimum_size.x = _p(380)
 	c.add_child(photo_btn)
@@ -1217,6 +1226,8 @@ func _tab_jeu(c: VBoxContainer) -> void:
 		var off: bool = m == null or not (str(m.get("mode")) in ["free", "race"])
 		if is_instance_valid(studio_btn):
 			studio_btn.disabled = m == null or str(m.get("mode")) in ["menu", "setup"]
+		if is_instance_valid(trailer_btn):
+			trailer_btn.disabled = off
 		if is_instance_valid(photo_btn):
 			photo_btn.disabled = off)
 	_sec(c, "Interface")
@@ -1237,6 +1248,7 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_check(c, "Pluie, embruns et gouttes", "weather_fx")
 	_check(c, "Gouttelettes", "droplets")
 	_check(c, "Sillage", "wake")
+	_slider(c, "Irrégularité de la trace d'eau", "wake_chaos", 0.0, 2.0, 0.1, _pct)
 	_check(c, "Gerbes de la planche", "spray")
 	_sec(c, "Planchiste")
 	# 61 = tout à droite = illimitée (gardée à 0)
@@ -1254,6 +1266,7 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	c.add_child(_spacer(4))
 	_check(c, "Planchistes IA en balade libre", "ai_free")
 	_slider(c, "Nombre de planchistes IA", "ai_n", 0.0, 12.0, 1.0, func(x: float) -> String: return str(roundi(x)))
+	_check(c, "Pseudos au-dessus des joueurs", "net_names")
 	_sec(c, "Saut windsurf")
 	_slider(c, "Angle du table top", "tt_deg", 20.0, 130.0, 5.0, func(x: float) -> String: return "%d°" % roundi(x))
 	_note(c, "Maintiens la touche table top en l'air. 90° = planche à la verticale, au-delà le dessus regarde le sol.")

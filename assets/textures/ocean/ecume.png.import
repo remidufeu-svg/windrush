@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cjbcl20hgglxf"
-path="res://.godot/imported/logo_windrush.png-3a73140f68874d5a41f35f3fe547c1f3.ctex"
+uid="uid://ct2fh7c6x07fs"
+path="res://.godot/imported/ecume.png-e88079a0f9750e71145cdaff761fb781.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ui/logo_windrush.png"
-dest_files=["res://.godot/imported/logo_windrush.png-3a73140f68874d5a41f35f3fe547c1f3.ctex"]
+source_file="res://assets/textures/ocean/ecume.png"
+dest_files=["res://.godot/imported/ecume.png-e88079a0f9750e71145cdaff761fb781.ctex"]
 
 [params]
 
@@ -23,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""
@@ -37,4 +37,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

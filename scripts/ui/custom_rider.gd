@@ -89,6 +89,11 @@ func _build_ui() -> void:
 		_choice_row("head", heads, 1.0)
 	_title("PEAU", 1.0)
 	_swatch_row("skin", RiderLook.SKINS, _orig("skin"), 1.0)
+	_title("CARRURE", 0.0)
+	var builds := []
+	for b in RiderLook.RiderBuild.BUILDS:
+		builds.append([b.label, b.id])
+	_choice_row("build", builds, 0.0)
 	# BASIQUE (page RUSHCUSTOM) : tête, peau, marque et haut de la combi ; le reste en AVANCÉ
 	var n0 := _list.get_child_count()
 	_title("CHEVEUX", 1.0)
@@ -143,7 +148,7 @@ func _build_ui() -> void:
 		_caps("LOGO DU GILET")
 		_choice_row("vest_logo", [["SANS", false], ["AVEC", true]], 0.0)
 	# casquette collector et lunettes PAOLO (21 déc., rider_acc.gd)
-	_title("CASQUETTE WINDRUSH LOVERS", 1.0)
+	_title("CASQUETTE WINDCHASERS LOVERS", 1.0)
 	_toggle_row("cap", 1.0)
 	_caps("COULEUR DE LA CASQUETTE")
 	_swatch_row("cap_col", RiderLook.RiderAcc.CAP_COLS, Color.WHITE, 1.0)

@@ -48,6 +48,7 @@ var sea_shadows: SeaShadows
 var tune: Control   # mode réglage caméra / personnage (F4), scripts/player/tune_mode.gd
 var _tune_from_pause := false
 const CineStudioScript := preload("res://scripts/player/cine_studio.gd")
+const TrailerModeScript := preload("res://scripts/player/trailer_mode.gd")
 ## Debug de l'accueil (Ctrl+H sur l'accueil, ou Réglages > En jeu) : voir scripts/ui/home_debug.gd
 const HomeDebugScript := preload("res://scripts/ui/home_debug.gd")
 var home_dbg: CanvasLayer
@@ -61,6 +62,7 @@ var _maptune_from_pause := false
 var sound_panel: CanvasLayer
 var _sound_from_pause := false
 var home_dbg_k := -1.0   # >= 0 : le debug impose l'avancement du travelling de l'accueil (0 = page 1, 1 = page 2)
+var trailer: Control  # mode trailer (F8) : riders, caméras et ralentis réglés d'avance, export 4K 60
 var studio: Control   # Ciné Studio (F6) : keypoints, orbite, caméra libre, flou, export TikTok
 var _studio_from_pause := false
 var free_cam: Control   # caméra libre de debug (Ctrl+T, F7) : toute la map
@@ -560,6 +562,11 @@ func _build() -> void:
 	studio.camera = camera
 	photo_layer.add_child(studio)
 	studio.closed.connect(_on_studio_closed)
+	# mode trailer (F8) : plans de bande-annonce, même calque, inactif il ne tourne pas
+	trailer = TrailerModeScript.new()
+	trailer.main = self
+	trailer.camera = camera
+	photo_layer.add_child(trailer)
 	# caméra libre de debug (Ctrl+T / F7) : même calque, inactive elle ne tourne pas
 	free_cam = FreeCamScript.new()
 	free_cam.main = self
@@ -1015,9 +1022,22 @@ func start_race() -> void:
 	race.start()
 	player.respawn(race.get_spawn())
 	var lvl := int(Settings.q.get("ai_race", 2))
-	crowd.start_race(maxi(lvl, 1) if tour.active else lvl)   # un tournoi se court toujours contre des IA
+	# un tournoi et une partie en réseau simulée se courent toujours contre des IA
+	crowd.start_race(maxi(lvl, 1) if tour.active or not crowd.cast.is_empty() else lvl)
 	camera.reset()
 	split.on_mode_started()
+	_race_helmets(race.format == "foil")
+
+## Casque pour tous en course de foil (joueur, second joueur, IA et joueurs en ligne), tenue normale sinon.
+func _race_helmets(on: bool) -> void:
+	var ws := [player, split.p2 if split != null else null]
+	if crowd != null:
+		ws.append_array(crowd.riders)
+	if netgame != null:
+		ws.append_array(netgame._avatars.values())
+	for w in ws:
+		if w != null and is_instance_valid(w) and w.rider != null and w.rider.has_method("set_race_helmet"):
+			w.rider.set_race_helmet(on)
 
 ## STORM CHALLENGE : coup de vent forcé en tempête, grosses vagues de bord, ciel noir et pluie ;
 ## départ devant la plage et 3 minutes pour marquer un maximum de points en figures.
@@ -1128,6 +1148,7 @@ func _enter_game(intro: bool = true) -> void:
 	menu.hide_all()
 	forecast.visible = false
 	hud.visible = true
+	_race_helmets(false)
 	player.visible = true
 	player.score = 0
 	player.max_speed = 0.0
@@ -1985,6 +2006,18 @@ func open_studio(from_pause: bool) -> void:
 	studio.open()
 
 ## Caméra libre de debug (Ctrl+T, F7, menu F3, Réglages > Debug) : on se balade dans toute la map.
+## Mode trailer : relance une session libre pour lui seul, puis une neuve en sortant.
+func open_trailer() -> void:
+	if trailer == null or trailer.active or photo.active or tune.active or studio.active or mapt.active or free_cam.active \
+			or sound_panel.active or forecast.visible or _respawn_t >= 0.0 or split.active or rec.recording or ScreenTransition.busy() \
+			or (netgame != null and netgame.in_session()) or not (mode == "free" or mode == "race"):
+		if hud != null and mode != "menu" and mode != "setup":
+			hud.notify("Mode trailer indisponible pour l'instant", "warn")
+		return
+	paused = false
+	menu.hide_all()
+	trailer.open()
+
 func open_free_cam(from_pause: bool) -> void:
 	if free_cam == null or free_cam.active or photo.active or tune.active or studio.active or mapt.active \
 			or _respawn_t >= 0.0 or not (mode == "free" or mode == "race") or split.active or ScreenTransition.busy():
@@ -2500,7 +2533,12 @@ func _input(e: InputEvent) -> void:
 	if not built or _dying or not (e is InputEventKey):
 		return
 	var ke := e as InputEventKey
-	if not ke.pressed or ke.echo:
+	if not ke.pressed or ke.echo or trailer.active:
+		return      # le mode trailer a ses propres touches
+	# F8 : mode trailer, en jeu comme en pause
+	if ke.physical_keycode == KEY_F8:
+		open_trailer()
+		get_viewport().set_input_as_handled()
 		return
 	# Ctrl+T / F7 : caméra libre de debug (ouvre / ferme), en jeu comme en pause
 	if ke.physical_keycode == KEY_F7 or (ke.ctrl_pressed and ke.physical_keycode == KEY_T):
@@ -2591,7 +2629,7 @@ func _input(e: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not built or _dying:
+	if not built or _dying or trailer.active:
 		return
 	if e is InputEventKey and e.pressed and not e.echo and (e.physical_keycode == KEY_F11 or (e.physical_keycode == KEY_ENTER and e.alt_pressed)):
 		Settings.set_value("fullscreen", not Settings.get_q("fullscreen"))
@@ -2662,7 +2700,7 @@ func _unhandled_input(e: InputEvent) -> void:
 ## Repères d'aide du jeu (bouées surlignées, ligne de départ / d'arrivée) cachés : photo, Ciné Studio,
 ## vue CINÉ, interface masquée (touche I). 23 déc. : remi voulait des images propres.
 func aids_hidden() -> bool:
-	return (photo != null and photo.active) or (studio != null and studio.active) or camera.mode == 5 \
+	return (photo != null and photo.active) or (studio != null and studio.active) or trailer.active or camera.mode == 5 \
 		or int(UITheme.qget("hud_mode", 0)) == 2
 
 func _process(delta: float) -> void:
@@ -2679,6 +2717,8 @@ func _process(delta: float) -> void:
 	# 22 déc. : un hoquet de plus de 0,25 s (chargement, compilation) compte pour une image normale,
 	# sinon la simulation rattrape 0,05 s d'un coup au milieu d'un saut ; ralenti, pas de catapulte
 	var dt := minf(delta, 0.05) if delta < 0.25 else 1.0 / 60.0
+	if trailer.active:
+		dt = trailer.frame_dt()      # pas exact du plan, hors de la borne ci-dessus
 	if _shot_mode:
 		_shot_tick(delta)
 	# tutoriel : arrêt sur image (la simulation et la caméra s'arrêtent, l'explication s'affiche)
@@ -2712,11 +2752,15 @@ func _process(delta: float) -> void:
 			PerfLog.b()
 			split.pre_tick()
 			_beach_walk_step(dt)
+			if trailer.active:
+				trailer.pre_tick()
 			player.tick(dt)
 			_game_rules()
 			PerfLog.e("player")
 			PerfLog.b()
 			crowd.tick(dt)
+			if trailer.active:
+				trailer.tick(dt)
 			PerfLog.e("crowd")
 			netgame.frame(dt)
 			sargasses.update(dt)
@@ -2736,6 +2780,8 @@ func _process(delta: float) -> void:
 			pass   # le Ciné Studio place la caméra lui-même (studio._process)
 		elif free_cam != null and free_cam.active:
 			pass   # idem pour la caméra libre (free_cam._process)
+		elif trailer.active:
+			trailer.camera_tick(dt)
 		elif victory != null and victory.cam_on and not photo.active and not (tune != null and tune.active):
 			victory.camera_tick(dt)
 		elif not tuto_hold and not photo.active and not (tune != null and tune.active and camera.tune_free) \
@@ -2791,6 +2837,8 @@ func _process(delta: float) -> void:
 	if not paused:
 		PerfLog.b()
 		weather.tick(dt, camera)
+		if trailer.active:
+			trailer.sky_tick()
 		PerfLog.e("weather")
 		if mode == "free" or mode == "race":
 			if race_sky.is_empty():
@@ -2860,7 +2908,7 @@ func _hear_rider() -> bool:
 	return mode != "menu" and mode != "setup" and camera.mode in CameraRig.MODES \
 			and not (camera.intro != null and camera.intro.active) \
 			and not (studio != null and studio.active) and not (free_cam != null and free_cam.active) \
-			and not (victory != null and victory.cam_on) and not photo.active \
+			and not (victory != null and victory.cam_on) and not photo.active and not trailer.active \
 			and not (tune != null and tune.active and camera.tune_free) and not (mapt != null and mapt.active)
 
 

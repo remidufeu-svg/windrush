@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dmd6qwexyynmc"
-path="res://.godot/imported/logo_windrush_blanc.png-6cec1b1d0e629cf9a36b0f03a50d6a86.ctex"
+uid="uid://bb3i685150bho"
+path="res://.godot/imported/logo_windchasers_accueil.png-b3b3de9dbb52b1f994e0005b0fd57378.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ui/logo_windrush_blanc.png"
-dest_files=["res://.godot/imported/logo_windrush_blanc.png-6cec1b1d0e629cf9a36b0f03a50d6a86.ctex"]
+source_file="res://assets/ui/logo_windchasers_accueil.png"
+dest_files=["res://.godot/imported/logo_windchasers_accueil.png-b3b3de9dbb52b1f994e0005b0fd57378.ctex"]
 
 [params]
 
@@ -23,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

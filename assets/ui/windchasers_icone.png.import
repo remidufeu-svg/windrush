@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cslj7l8gj5rkk"
-path="res://.godot/imported/logo_rond_wr.png-987339ca277850e255a8ce2c227f849f.ctex"
+uid="uid://lamods8405j6"
+path="res://.godot/imported/windchasers_icone.png-099bcb4492e0962d9033ef5812719fb9.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/characters/custom/logo_rond_wr.png"
-dest_files=["res://.godot/imported/logo_rond_wr.png-987339ca277850e255a8ce2c227f849f.ctex"]
+source_file="res://assets/ui/windchasers_icone.png"
+dest_files=["res://.godot/imported/windchasers_icone.png-099bcb4492e0962d9033ef5812719fb9.ctex"]
 
 [params]
 
@@ -23,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

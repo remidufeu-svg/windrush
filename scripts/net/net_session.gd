@@ -5,6 +5,7 @@ extends Node
 ## Pas de class_name : const NetSession = preload("res://scripts/net/net_session.gd").
 
 const Proto := preload("res://scripts/net/net_proto.gd")
+const Sim := preload("res://scripts/net/net_sim.gd")
 
 signal lobby_changed
 signal link_up                          # client : connecté et accepté ; hôte : serveur démarré
@@ -30,6 +31,8 @@ var my_slot := 0
 var ping_ms := 0.0
 var port := Proto.PORT
 var t_game := 0.0          # temps serveur du début de la partie
+var simulated := false     # partie simulée : lobby rempli de joueurs fictifs (net_sim.gd)
+var bot_prog := {}         # joueur fictif -> Vector2(progression, temps d'arrivée ou -1), écrit par net_game
 
 # --- horloge --------------------------------------------------------------------------------
 var _t0 := 0
@@ -87,7 +90,7 @@ func host(p_port: int = Proto.PORT, dedicated := false, p_cfg: Dictionary = {}) 
 	peers.clear()
 	cfg = Proto.sanitize_cfg(p_cfg)
 	if str(cfg.name) == "":
-		cfg["name"] = ("Lobby de " + my_name) if not dedicated else "Serveur WINDRUSH"
+		cfg["name"] = ("Lobby de " + my_name) if not dedicated else "Serveur WINDCHASERS"
 	phase = "lobby"
 	standings = []
 	if not dedicated:
@@ -122,6 +125,8 @@ func leave() -> void:
 		multiplayer.multiplayer_peer = null
 	_unbind_signals()
 	role = Role.NONE
+	simulated = false
+	bot_prog.clear()
 	peers.clear()
 	latest.clear()
 	remote.clear()
@@ -155,6 +160,37 @@ func _unbind_signals() -> void:
 
 func _entry(n: String, g: Dictionary, l: Dictionary) -> Dictionary:
 	return {"name": n, "gear": g, "look": l, "in_game": false, "slot": 0, "ready": false}
+
+# --- partie simulée -------------------------------------------------------------------------
+## Remplit le lobby de joueurs fictifs jusqu'au nombre de places, ou les retire. Hôte seul dans son lobby.
+func set_simulated(on: bool) -> void:
+	if role != Role.HOST or phase != "lobby" or (on and not can_simulate()):
+		return
+	simulated = on
+	_fill_bots()
+	_after_change()
+
+## Aucun vrai joueur n'est là à part l'hôte.
+func can_simulate() -> bool:
+	return role == Role.HOST and _real_count() == 1
+
+func _real_count() -> int:
+	return peers.keys().filter(func(id: int) -> bool: return not Sim.is_bot(id)).size()
+
+## Ajoute ou retire juste ce qu'il faut : les joueurs déjà là gardent leur pseudo.
+func _fill_bots() -> void:
+	var want := int(cfg.get("max", Proto.MAX_PLAYERS)) - _real_count() if simulated else 0
+	for id in peers.keys():
+		if Sim.is_bot(id) and -int(id) > want:
+			peers.erase(id)
+	var fresh: Dictionary = Sim.make(want, peers.values().map(func(p: Dictionary) -> String: return str(p.name)))
+	for id in fresh:
+		if not peers.has(id):
+			peers[id] = fresh[id]
+
+## Postes à prévenir : ni l'hôte lui-même, ni les joueurs fictifs.
+func _far_ids() -> Array:
+	return peers.keys().filter(func(id: int) -> bool: return not Sim.is_bot(id) and (id != 1 or role != Role.HOST))
 
 # --- événements de connexion ----------------------------------------------------------------
 func _on_connected() -> void:
@@ -199,6 +235,13 @@ func _c_hello(pname: String, g: Dictionary, l: Dictionary, ver: int) -> void:
 		rpc_id(id, "_s_reject", "version du jeu différente (%d / %d)" % [ver, Proto.VERSION])
 		multiplayer.multiplayer_peer.disconnect_peer(id)
 		return
+	if simulated and phase == "lobby":
+		simulated = false      # un vrai joueur arrive : les fictifs lui laissent la place
+		_fill_bots()
+	elif simulated:
+		rpc_id(id, "_s_reject", "partie simulée en cours")
+		multiplayer.multiplayer_peer.disconnect_peer(id)
+		return
 	if peers.size() >= int(cfg.get("max", Proto.MAX_PLAYERS)):
 		rpc_id(id, "_s_reject", "lobby plein")
 		multiplayer.multiplayer_peer.disconnect_peer(id)
@@ -240,8 +283,9 @@ func _srv_set_cfg(sender: int, c: Dictionary) -> void:
 	var n := Proto.sanitize_cfg(c)
 	if str(n.name) == "":
 		n["name"] = str(cfg.get("name", ""))
-	n["max"] = maxi(int(n.max), peers.size())      # on ne met personne dehors en réduisant les places
+	n["max"] = maxi(int(n.max), _real_count())      # on ne met personne dehors en réduisant les places
 	cfg = n
+	_fill_bots()
 	_after_change()
 
 ## « Prêt » : le chef lance quand tous les autres le sont.
@@ -287,8 +331,9 @@ func _srv_start(sender: int) -> void:
 	t_game = server_time()
 	standings = []
 	latest.clear()
+	bot_prog.clear()
 	var ids := peers.keys()
-	ids.sort()
+	ids.sort_custom(func(a: int, b: int) -> bool: return a < b if Sim.is_bot(a) == Sim.is_bot(b) else Sim.is_bot(b))
 	_slots_n = ids.size()
 	var k := 0
 	for id in ids:
@@ -298,7 +343,7 @@ func _srv_start(sender: int) -> void:
 	for id in ids:
 		if id == 1 and role == Role.HOST:
 			_begin_local(int(peers[id].slot))
-		else:
+		elif not Sim.is_bot(id):
 			rpc_id(id, "_s_start", cfg, int(peers[id].slot), _slots_n, t_game)
 	_after_change()
 
@@ -348,6 +393,10 @@ func _srv_in_game(sender: int, v: bool) -> void:
 	if not peers.has(sender):
 		return
 	peers[sender].in_game = v
+	if simulated and not v:       # les joueurs fictifs partent avec l'hôte
+		for id in peers:
+			if Sim.is_bot(id):
+				peers[id].in_game = false
 	if not v:
 		latest.erase(sender)
 	_check_all_out()
@@ -363,16 +412,15 @@ func _check_all_out() -> void:
 	phase = "lobby"
 	standings = []
 	for id in peers:
-		peers[id].ready = false
-		if id != 1 or role != Role.HOST:
-			rpc_id(id, "_s_stopped")
+		peers[id].ready = Sim.is_bot(id)
+	for id in _far_ids():
+		rpc_id(id, "_s_stopped")
 	session_stop.emit()
 
 func _after_change() -> void:
 	var st := _lobby_state()
-	for id in peers:
-		if id != 1 or role != Role.HOST:
-			rpc_id(id, "_s_lobby", st)
+	for id in _far_ids():
+		rpc_id(id, "_s_lobby", st)
 	lobby_changed.emit()
 
 func _lobby_state() -> Dictionary:
@@ -495,6 +543,9 @@ func _compute_standings() -> void:
 		var s: PackedFloat32Array = latest.get(id, PackedFloat32Array())
 		var prog := float(s[1]) if s.size() > 2 else 0.0
 		var fin := float(s[2]) if s.size() > 2 else -1.0
+		if bot_prog.has(id):
+			prog = bot_prog[id].x
+			fin = bot_prog[id].y
 		list.append({"id": id, "name": peers[id].name, "prog": prog, "fin": fin})
 	list.sort_custom(func(a, b) -> bool:
 		var af: bool = float(a.fin) >= 0.0
@@ -521,9 +572,8 @@ func _process(dt: float) -> void:
 		if _stand_acc >= 0.5 and phase == "running":
 			_stand_acc = 0.0
 			_compute_standings()
-			for id in peers:
-				if id != 1 or role != Role.HOST:
-					rpc_id(id, "_s_standings", standings)
+			for id in _far_ids():
+				rpc_id(id, "_s_standings", standings)
 			standings_changed.emit()
 	else:
 		# pas de serveur au bout de 6 s : on abandonne proprement (sinon le client reste « connecté à rien »)
@@ -548,8 +598,8 @@ func _broadcast_world() -> void:
 		flat.append_array(latest[id])
 	if role == Role.HOST:
 		_ingest(ids, flat)
-	for pid in peers:
-		if pid != 1 and peers[pid].in_game:
+	for pid in _far_ids():
+		if peers[pid].in_game:
 			rpc_id(pid, "_s_world", ids, flat)
 
 # --- horloge : ping / pong ------------------------------------------------------------------
@@ -590,8 +640,8 @@ func _poll_discovery_server() -> void:
 		var from_ip := _disc_srv.get_packet_ip()
 		var from_port := _disc_srv.get_packet_port()
 		if pkt.get_string_from_utf8() == "WINDRUSH?":
-			if bool(cfg.get("private", false)):
-				continue      # lobby privé : absent de la liste, on le rejoint par son adresse
+			if bool(cfg.get("private", false)) or simulated:
+				continue      # lobby privé (ou simulé) : absent de la liste, on le rejoint par son adresse
 			_disc_srv.set_dest_address(from_ip, from_port)
 			_disc_srv.put_packet(("WINDRUSH!" + JSON.stringify(lobby_info())).to_utf8_buffer())
 

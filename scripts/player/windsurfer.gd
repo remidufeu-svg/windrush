@@ -466,6 +466,9 @@ const JB_FLIP_RAKE := 0.2      # mât incliné vers l'arrière pendant le passag
 var _jb_lay := 0.0             # racing : voile couchée dans la courbe (0..1), lissé
 # 1er janv. 2027, remi (vidéo de Nico Prien à Bonaire) : en racing jibe la voile est « bien collée à
 # l'eau », mât presque à plat, rider accroupi au-dessus du wishbone. Dosé par F4 > NATUREL (nat_lay).
+const FOOT_DECK_GAP := 0.03    # m : espace gardé entre la bordure et le pont
+const FOOT_DECK_DOWN := 8.0    # 1/s : la bordure remonte vite
+const FOOT_DECK_UP := 2.0      # 1/s : et redescend en douceur
 const NAT_LAY_TILT := 0.50     # rad : inclinaison en plus vers l'intérieur, à nat_lay = 1
 const NAT_LAY_RAKE := 0.26     # rad : mât couché en plus vers l'arrière, à nat_lay = 1
 const NAT_LAY_HOLD := 0.25     # la voile reste couchée sans appui sur la carre (part en plus)
@@ -1048,6 +1051,9 @@ func _wing_gear() -> void:
 
 # ---------------------------------------------------------------------------
 
+## Mode trailer : rider mené par trailer_mode.gd (settle), sans chute, points, FINS ni obstacle. null en jeu.
+var scripted: Object = null
+
 func tick(dt: float) -> void:
 	if wing_ctl != null:
 		PerfLog.b()
@@ -1070,6 +1076,8 @@ func tick(dt: float) -> void:
 		PerfLog.e("j_physique")
 	_fall_vib_tick(dt)
 	_tune_freeze_check(dt)
+	if scripted != null:
+		scripted.settle(self)
 	PerfLog.b()
 	_update_visuals(dt)
 	if leash != null:
@@ -2859,6 +2867,8 @@ func _fly_update(dt: float) -> void:
 ## Points avec le multiplicateur de combo ; une figure ou un boost relance le combo.
 ## Une figure ("trick") du joueur rapporte aussi des FINS (fins < 0 : barème de base, 150).
 func _award(pts: int, msg: String, kind: String, chain: bool, fins: int = -1) -> void:
+	if scripted != null:
+		return
 	var gained := pts * combo
 	energy.reward(pts, kind)
 	score += gained
@@ -2952,7 +2962,7 @@ func recover() -> void:
 		_fall_restart()
 
 func _fall(kind: String, msg: String) -> void:
-	if state == S.FALL or state == S.WATER:
+	if scripted != null or state == S.FALL or state == S.WATER:
 		return
 	if dbg_easy and _crash_t <= 0.0:
 		return
@@ -3773,6 +3783,8 @@ func _ground(dt: float) -> void:
 
 ## Rochers, pontons, bateaux et base sous-marine autour de la planche (appelé aussi par le wingfoil).
 func _obstacles(spd: float) -> void:
+	if scripted != null:
+		return
 	var _obs_list: Array = main.props.obstacles_near(pos.x, pos.z)
 	if not main.props.dyn_obstacles.is_empty():
 		_obs_list = _obs_list + main.props.dyn_obstacles   # bateaux mouillés et zodiacs (lot bateaux_collision_a)
@@ -3944,6 +3956,8 @@ func _wind_farm_check() -> void:
 		sound.emit("pump")
 
 func _bounds(dt: float) -> void:
+	if scripted != null:
+		return
 	# zone navigable de la map (Porz Gwenn : le large jusqu'à 3,3 km au nord)
 	var pb := Terrain.play_bounds()
 	var out := pos.z < pb.position.y or pos.x < pb.position.x or pos.x > pb.end.x
@@ -3969,6 +3983,8 @@ const COAST_WAIT_START := 20.0   # s tant qu'on n'a pas quitté le bord depuis l
 const COAST_STOP := 1.2          # m/s
 
 func _coast_watch(dt: float) -> void:
+	if scripted != null:
+		return
 	if _coast_busy or _crash_t >= 0.0 or beach_t > 0.0 or state == S.FALL or state == S.AIR:
 		return
 	_coast_cd -= dt
@@ -4618,6 +4634,16 @@ func _update_visuals(dt: float) -> void:
 		_rig_fall(dt)
 	PerfLog.e("v_assiette")
 	PerfLog.b()
+	# bordure de la voile : elle longe le pont, mais ne le traverse pas quand le mât se couche (racing
+	# jibe, sauts). Le creux de la bordure diminue tant qu'un point est à moins de 3 cm du pont.
+	if lod == 0 and rig != null and not rig._wave:
+		var fg_min := INF
+		for fi in 18:
+			var fp: Vector3 = to_local(rig.foot_world(fi / 20.0))
+			if absf(fp.x) < Gear.half_width_t(Gear.station_t(fp.z)):
+				fg_min = minf(fg_min, fp.y - Gear.deck_y(fp.x, fp.z))
+		var fk_t := 1.0 if fg_min == INF else clampf(rig.foot_sag_k + (fg_min - FOOT_DECK_GAP) / 0.3, 0.0, 1.0)
+		rig.foot_sag_k = move_toward(rig.foot_sag_k, fk_t, (FOOT_DECK_DOWN if fk_t < rig.foot_sag_k else FOOT_DECK_UP) * dt)
 	if state == S.JIBE or state == S.SAILING or state == S.TACK:
 		# en navigation et en manœuvre, la voile frôle ou claque sur l'eau mais ne la traverse
 		# jamais : le gréement se redresse tant qu'un bout de toile est sous la surface

@@ -241,7 +241,42 @@ func _collect(n: Node, out: Array) -> void:
 	for c in n.get_children():
 		_collect(c, out)
 
+## Partie multijoueur simulée (net_game.gd) : les IA jouent les joueurs fictifs du lobby, une par fiche
+## {name, look} (pseudos dessinés par name_tags.gd). Liste vide : IA ordinaires, sans pseudo.
+var cast: Array = []
+func set_cast(list: Array) -> void:
+	if list.is_empty() and cast.is_empty():
+		return
+	cast = list
+	build(cast.size())
+	for i in riders.size():
+		var w: Windsurfer = riders[i]
+		if i < cast.size():
+			pilots[i].nick = str(cast[i].name)
+			if w.rider.has_method("set_look"):
+				w.rider.set_look(cast[i].look)
+		else:
+			pilots[i].nick = NAMES[i % NAMES.size()]
+
+## Progression d'une IA en course, comme celle envoyée par un vrai joueur (net_game._progress) :
+## x = bord en cours + part parcourue, y = temps d'arrivée ou -1.
+func net_progress(i: int) -> Vector2:
+	if mode != "race" or i >= _active:
+		return Vector2(0.0, -1.0)
+	var race: Race = main.race
+	var fin := float(mem[i].fin)
+	if fin >= 0.0:
+		return Vector2(race.headings.size() + 1, fin)
+	var leg := int(mem[i].leg)
+	if leg <= 0 or race.phase == "prep":
+		return Vector2(0.0, -1.0)
+	var ln := maxf(float(race.leg_lens[leg - 1]), 50.0) if leg - 1 < race.leg_lens.size() else 250.0
+	var d := Vector2(riders[i].pos.x, riders[i].pos.z).distance_to(_race_target(i))
+	return Vector2(leg + clampf(1.0 - d / ln, 0.0, 0.99), -1.0)
+
 func count_wanted() -> int:
+	if not cast.is_empty():
+		return mini(cast.size(), MAX_AI)
 	return clampi(int(Settings.q.get("ai_n", 5)), 0, MAX_AI)
 
 # --- Démarrage / arrêt --------------------------------------------------------------------
@@ -270,7 +305,7 @@ func stop() -> void:
 
 func start_free() -> void:
 	stop()
-	if not bool(Settings.q.get("ai_free", true)):
+	if cast.is_empty() and not bool(Settings.q.get("ai_free", true)):
 		return
 	var n := count_wanted()
 	build(n)
