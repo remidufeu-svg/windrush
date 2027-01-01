@@ -20,6 +20,7 @@ const G_AIR := 8.6         # un peu plus planant que 9,81
 const PRE := 2.6           # s de jeu avant le plan : sillages, voile et corps en place
 const PRE_SEEN := 0.9      # dont s dessinées (embruns), sous un écran noir
 const MAX_AUTRES := 5
+const MAX_RIDERS := 9        # construits à la demande (plans à dix)
 static var SIZES := {"2160": Vector2i(3840, 2160), "1440": Vector2i(2560, 1440), "1080": Vector2i(1920, 1080)}
 const DIR_N := Vector2(0.5, -0.866)      # les deux bords au travers du vent de 300 degrés
 const DIR_S := Vector2(-0.5, 0.866)
@@ -66,6 +67,7 @@ const Smooth := preload("res://scripts/player/film_smooth.gd")
 const Style := preload("res://scripts/player/trailer_style.gd")
 const WingMode := preload("res://scripts/player/wing_mode.gd")
 const Surf := preload("res://scripts/player/trailer_surf.gd")
+const Special := preload("res://scripts/player/trailer_special.gd")
 
 var main: Node
 var camera: CameraRig
@@ -105,6 +107,8 @@ var _sun_sg := 1.0
 var _noise := FastNoiseLite.new()
 var _attr: CameraAttributesPractical
 var _boat: Node3D
+var special := Special.new(self)  # zodiac, dauphins, chute, foudre, eau, voile (trailer_special.gd)
+var rythme: Dictionary = {}
 var surf := Surf.new(self)        # vague de surf des plans « surf » (trailer_surf.gd)
 var _boat_nm := ""
 var _equipped := ""
@@ -181,6 +185,7 @@ func close() -> void:
 	_end_shot()
 	_apercu(false)
 	surf.off()
+	special.ferme()
 	_filets(true)
 	Settings.set_value("wind_from_deg", _saved.vent)
 	active = false
@@ -336,9 +341,10 @@ func _prepare(c: Dictionary) -> void:
 	_end_shot()
 	_sport(c)
 	_habille(c)
-	var act: Dictionary = Shots.by(Shots.ACTIONS, c.act)
 	_cam = Shots.by(Shots.CAMERAS, c.cam)
+	var act: Dictionary = special.avant(Shots.by(Shots.ACTIONS, c.act), _cam, c)
 	var ryt: Dictionary = Shots.by(Shots.RYTHMES, c.ryt)
+	rythme = ryt
 	var lieu: Dictionary = Shots.by(Shots.LIEUX, c.lieu)
 	var lum: Dictionary = Shots.by(Shots.LUMIERES, c.lum)
 	_events(act, c)
@@ -362,6 +368,7 @@ func _prepare(c: Dictionary) -> void:
 	_time_table(ryt, c)
 	_cam_keys(c)
 	_place_boat(act)
+	special.debut()
 	_loading = false
 
 ## Style du plan sur le rider, seulement s'il a changé (refaire la voile et la planche prend une fraction de seconde).
@@ -377,6 +384,7 @@ func _habille(c: Dictionary) -> void:
 	Style.wear(main.player, look)
 
 func _end_shot() -> void:
+	special.fin()
 	for a: Dictionary in actors:
 		var w: Windsurfer = a.w
 		w.scripted = null
@@ -396,12 +404,13 @@ func _sea(lieu: Dictionary, lum: Dictionary, ciel: Dictionary) -> void:
 	if sf:
 		# clapot et houle réduits : on ne doit voir que la vague
 		mer = {"chop": 0.45 * float(lum.get("chop", 1.0)), "surf": 0.0}
-	Settings.set_value("wind_from_deg", surf.vent_de() if sf else 300.0)
+	Settings.set_value("wind_from_deg", surf.vent_de() if sf else special.vent())
 	main.waves.shore_on = bool(mer.get("shore", false))
 	main.waves.chop = float(mer.get("chop", lum.get("chop", 1.0)))
 	main.waves.surf = float(mer.get("surf", 1.0))
 	_filets(not sf)
 	main.weather.storm = 0.0
+	special.mer(lum)
 	main.weather._custom = {"kts": float(lum.kts), "gust": 6.0, "swell": 0.25 + 0.1 * float(lum.swell) if sf else maxf(float(mer.get("swell", 0.0)), float(lum.swell))}
 	var tg: Dictionary = main.weather._target()
 	for k in main.weather.cur:
@@ -482,6 +491,8 @@ func _windward(d: Vector2) -> Vector2:
 
 ## Place et bord du héros au décollage : le décor visé derrière lui dans l'image, et assez d'eau sur tout le tracé.
 func _site(act: Dictionary, lieu: Dictionary, c: Dictionary) -> Array:
+	if special.impose():
+		return special.site()
 	var ang := float(_cam.cadre) * (-1.0 if bool(c.get("cote", false)) else 1.0)
 	var tries: Array = []
 	for m in [1.0, 1.35, 0.8, 1.8]:
@@ -568,7 +579,7 @@ func _track(p: Vector2, d: Vector2, tr: float, v: float, o: Dictionary) -> Track
 			a += deg_to_rad(float(o.ondule[0])) * sin(TAU * tt / float(o.ondule[1]))
 		if o.has("jibe"):
 			# du travers au largue de l'autre bord, autour du milieu de l'action
-			var u := clampf((tt - float(ev.ap)) / 4.8 + 0.5, 0.0, 1.0)
+			var u := clampf((tt - float(ev.ap) - float(o.get("jt", 0.0))) / 4.8 + 0.5, 0.0, 1.0)
 			a += away * deg_to_rad(148.0) * (u * u * (3.0 - 2.0 * u))
 			vv *= 1.0 - 0.18 * sin(PI * u)
 		var tour := 0.0
@@ -617,11 +628,13 @@ func _cast(act: Dictionary, p: Vector2, d: Vector2, c: Dictionary) -> void:
 	var top := tr.pos(ev.ap)
 	var autres: Array = act.get("autres", [])
 	var key := "%s|%s|%d" % [c.get("sport", "windsurf"), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", autres.size() * 1000 + int(c.get("autres", 0))]
+	key += str(autres.map(func(o: Dictionary) -> String: return str(o.get("sport", ""))))
+	main.crowd.build(maxi(MAX_AUTRES, mini(autres.size(), MAX_RIDERS)))
 	if key != _equipped:
 		_equipped = key
-		for i in mini(autres.size(), MAX_AUTRES):
-			_gear(i, str(c.get("sport", "windsurf")), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", int(c.get("autres", 0)))
-	for i in mini(autres.size(), MAX_AUTRES):
+		for i in mini(autres.size(), MAX_RIDERS):
+			_gear(i, str(autres[i].get("sport", c.get("sport", "windsurf"))), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", int(c.get("autres", 0)))
+	for i in mini(autres.size(), MAX_RIDERS):
 		var o: Dictionary = autres[i]
 		var dd := -d if bool(o.get("rev", false)) else d
 		var v := float(o.get("v", act.v))
@@ -634,7 +647,8 @@ func _cast(act: Dictionary, p: Vector2, d: Vector2, c: Dictionary) -> void:
 			oo["ondule"] = act.ondule
 		var t_ref := float(ev.ap) if at_top else 0.0
 		var k0 := (float(ev.ap) - ta * 0.5) if at_top else 0.0
-		_actor(i, _track(q, dd, t_ref, v, oo), h, k0 + float(o.get("dt", 0.0)), str(o.get("fig", "droit")), false)
+		_actor(i, _track(q, dd, t_ref, v, oo), h, k0 + float(o.get("dt", 0.0)), str(o.get("fig", "droit")), o.has("jibe"))
+		actors[-1]["jt"] = float(o.get("jt", 0.0))
 
 func _gear(n: int, sport: String, style: String, tirage := 0) -> void:
 	var w: Windsurfer = main.crowd.riders[n]
@@ -705,6 +719,7 @@ func _light(lum: Dictionary, d: Vector2, c: Dictionary) -> void:
 	_lum = lum
 	main.sky.nuages_fixes = true
 	_sky_set(_lum_at(0.0))
+	special.ciel_pose()
 	main.sky.boost_radiance(2.0)
 
 const NUIT := {"sun": Color(0.62, 0.74, 1.0), "e": 0.34, "zen": Color(0.025, 0.045, 0.11), "hor": Color(0.1, 0.15, 0.26), "glow": Color(0, 0, 0),
@@ -759,6 +774,7 @@ func sky_tick() -> void:
 		_sky_set(_lum_at(clampf(_scr / maxf(duration(), 0.1), 0.0, 1.0)))
 	else:
 		main.sky.apply_weather(_sky[0], _sky[1], _sky[2])
+	special.ciel()
 
 func _place_boat(act: Dictionary) -> void:
 	var nm := str(act.get("bateau", ""))
@@ -799,7 +815,11 @@ func _sea_y(x: float, z: float) -> float:
 
 ## Hauteur visée par la caméra : l'eau lissée sous le rider, la parabole en vol, le tout adouci.
 func _ref_table() -> void:
-	var a: Dictionary = actors[0]
+	var l := _tables_de(actors[0])
+	_rw = l[0]
+	_ry = l[1]
+
+func _tables_de(a: Dictionary) -> Array:
 	_r0 = float(ev.deb) - 1.5
 	var n := int((float(ev.fin) + 1.5 - _r0) * 30.0)
 	var w := PackedFloat32Array()
@@ -807,16 +827,16 @@ func _ref_table() -> void:
 		var tt := _r0 + i / 30.0
 		var q := (a.tr as Track).pos(tt)
 		w.append(main.waves.sample(q.x, q.y, _base + tt).x)
-	_rw = _blur(w, 16)
-	if surf.w != null:
+	var rw := _blur(w, 16)
+	if surf.w != null and a.n < 0:
 		surf.reperes(a.tr, _r0, n)
 		surf.gerbes(a.tr, a.tk, a.ld)
-		_rw.fill(0.3)             # la caméra garde sa hauteur : c'est le rider qui monte et descend
+		rw.fill(0.3)             # la caméra garde sa hauteur : c'est le rider qui monte et descend
 	var y := PackedFloat32Array()
 	for i in n:
 		var tt := _r0 + i / 30.0
-		y.append(_air_y(a, tt) if tt > a.tk and tt < a.ld else (w[i] if surf.w != null else _rw[i]) + (0.62 if a.foil and not a.get("coque", false) else 0.0))
-	_ry = _blur(y, 8)
+		y.append(_air_y(a, tt) if tt > a.tk and tt < a.ld else (w[i] if surf.w != null else rw[i]) + (0.62 if a.foil and not a.get("coque", false) else 0.0))
+	return [rw, _blur(y, 8)]
 
 static func _blur(v: PackedFloat32Array, k: int) -> PackedFloat32Array:
 	var o := PackedFloat32Array()
@@ -879,7 +899,7 @@ func _screen_at(tt: float) -> float:
 	return float(clampi(_T.bsearch(tt), 0, _T.size() - 1)) / S_HZ
 
 const CHAN := {"az": -60.0, "d": 9.0, "f": 0.0, "w": 0.0, "y": 1.0, "m": 0.5, "k": 1.0, "fov": 45.0, "roll": 0.0, "ox": 0.0, "oy": 0.0,
-		"lh": 1.7, "vise": 1.0}
+		"lh": 1.7, "vise": 1.0, "qui": 0.0, "tete": 0.0, "yeux": 0.0, "avant": 0.0, "ras": 0.0}
 
 ## Une courbe monotone par valeur de caméra, en temps de vidéo : le mouvement reste régulier pendant les ralentis.
 func _cam_keys(c: Dictionary) -> void:
@@ -907,7 +927,11 @@ func _cam_keys(c: Dictionary) -> void:
 		for r in rows:
 			var v := float(r[ch])
 			match ch:
-				"d", "f", "w": v *= float(c.get("kd", 1.0))
+				"d":
+					v *= float(c.get("kd", 1.0))
+					if _cam.has("dlog"):
+						v = log(maxf(v, 0.001))
+				"f", "w": v *= float(c.get("kd", 1.0)) if not _cam.has("planche") else 1.0
 				"y": v *= float(c.get("ky", 1.0))
 				"fov": v = clampf(v / float(c.get("kf", 1.0)), 3.0, 110.0)
 			ys.append(v)
@@ -1123,6 +1147,7 @@ func tick(dt: float) -> void:
 		main.crowd.trails.send(main.crowd.riders, others, camera.global_position, main.time_s, main.ocean)
 	_boat_tick()
 	_freestyle(dt)
+	special.tick(dt)
 
 ## Spock, Vulcan, Culo, Flaka : la pose du jeu, par-dessus celle du rider.
 func _freestyle(dt: float) -> void:
@@ -1180,6 +1205,8 @@ func _man_start(a: Dictionary) -> void:
 
 func _drive(a: Dictionary) -> void:
 	var w: Windsurfer = a.w
+	if special.tombe(w):
+		return
 	var tr: Track = a.tr
 	var ax: Dictionary = a.pad.axis
 	ax.clear()
@@ -1203,7 +1230,7 @@ func _drive(a: Dictionary) -> void:
 	var was := tr.pos(t - _dt)
 	w.pos.x = was.x
 	w.pos.z = was.y
-	if a.jibe and not a.jd and t >= float(ev.ap) - 2.2:
+	if a.jibe and not a.jd and t >= float(ev.ap) - 2.2 + float(a.get("jt", 0.0)):
 		a.jd = true
 		w._jibe_start()
 	if w.state == Windsurfer.S.JIBE and w._jb_race and not w.jibe_flipped and w.jibe_phi >= Windsurfer.JB_FLIP_C:
@@ -1307,7 +1334,7 @@ func _fly(a: Dictionary) -> void:
 ## Appelé par le rider entre sa physique et sa pose : la place calculée a le dernier mot.
 func settle(w: Windsurfer) -> void:
 	var a: Dictionary = _by.get(w, {})
-	if a.is_empty():
+	if a.is_empty() or special.tombe(w):
 		return
 	var tr: Track = a.tr
 	var q := tr.pos(t)
@@ -1324,6 +1351,10 @@ func settle(w: Windsurfer) -> void:
 		w.pos.y = maxf(lerpf(w.pos.y, w.water_h + 0.02, 1.0 - exp(-14.0 * _dt)), w.water_h - 0.02)
 		w.vy = 0.0
 	elif w.state == Windsurfer.S.AIR:
+		if special.tempete() and not a.wing:
+			# la lame se dérobe sous lui : il la suit au lieu de s'envoler de dix mètres
+			var bas := w.water_h + (0.62 if a.foil else 0.02)
+			w.pos.y = minf(w.pos.y, maxf(bas, lerpf(w.pos.y, bas, 1.0 - exp(-9.0 * _dt))))
 		w.vy = minf(w.vy, 1.6)      # un clapot le décolle à peine : pas de saut qui ne soit pas au programme
 
 # --- Caméra ----------------------------------------------------------------------------------------
@@ -1347,6 +1378,12 @@ func camera_tick(dt: float) -> void:
 		hero = suivi.lerp(hero, 0.7)
 	var hy := _tab(_ry, t)
 	var hw := _tab(_rw, t)
+	if _ch("qui", s) > 0.0:
+		var q := special.sujet(_ch("qui", s), hero, hy, hw)
+		hero = q[0]
+		suivi = q[0]
+		hy = q[1]
+		hw = q[2]
 	# repère : suit le rider (k = 1) ou reste au point du plan (k = 0)
 	var k := _ch("k", s)
 	var tb: float = ev[_keys.b]
@@ -1358,14 +1395,17 @@ func camera_tick(dt: float) -> void:
 		off = d * _ch("f", s) + r * _ch("w", s)
 	else:
 		var az := deg_to_rad(_ch("az", s))
-		off = (d * cos(az) + r * sin(az)) * _ch("d", s)
+		off = (d * cos(az) + r * sin(az)) * (exp(_ch("d", s)) if _cam.has("dlog") else _ch("d", s))
 	var p := Vector3(o.x + off.x, 0.0, o.y + off.y)
 	p.y = lerpf(_tab(_rw, tb), hw, k) + _ch("y", s) + _ch("m", s) * (hy - hw)
-	var floor_y := maxf(_sea_y(p.x, p.z) + 0.28, main.terrain.height_fast(p.x, p.z) + 0.8)
+	var tgt := Vector3(hero.x, hy + _ch("lh", s), hero.y)
+	var cad := special.cadre(special.ras(p, s), tgt, off, s, dt)
+	p = cad[0]
+	tgt = cad[1]
+	var floor_y := special.sol(maxf(_sea_y(p.x, p.z) + 0.28, main.terrain.height_fast(p.x, p.z) + 0.8), p)
 	var over := (p.y - floor_y) / 0.12      # adouci près de l'eau ; plus haut, la hauteur demandée telle quelle
 	if over < 20.0:
 		p.y = floor_y + 0.12 * log(1.0 + exp(maxf(over, -20.0)))
-	var tgt := Vector3(hero.x, hy + _ch("lh", s), hero.y)
 	var recul := float(C_now().get("recul", 0.0))      # vise le milieu du groupe, m derrière le héros
 	if recul != 0.0:
 		tgt -= Vector3(d.x, 0.0, d.y) * recul
@@ -1377,6 +1417,8 @@ func camera_tick(dt: float) -> void:
 	var vs := get_viewport_rect().size
 	var th := tan(deg_to_rad(fov) * 0.5)
 	var f := (tgt - p).normalized()
+	if _ch("avant", s) > 0.0:
+		f = f.lerp(Vector3(d.x, -0.06, d.y), _ch("avant", s)).normalized()
 	f = f.rotated(Vector3.UP, atan(_ch("ox", s) * th * vs.x / maxf(vs.y, 1.0)))
 	var up := Vector3.UP if absf(f.y) < 0.995 else Vector3(d.x, 0.0, d.y)
 	f = f.rotated(f.cross(up).normalized(), -atan(_ch("oy", s) * th))
@@ -1398,6 +1440,7 @@ func camera_tick(dt: float) -> void:
 	if phase == "film" and _sm.on():
 		_sm.aim(camera, float(_out().y))
 	camera._update_underwater(p)
+	special.apres(tgt, s)
 	if camera.streaks != null:
 		camera.streaks.emitting = false
 	_lens(p.distance_to(tgt), fov)
@@ -1423,7 +1466,7 @@ func _windward_of(tr: Track, d: Vector2) -> Vector2:
 	return d.orthogonal() * signf(d0.orthogonal().dot(_windward(d0)))
 
 func _lens(dist: float, fov: float) -> void:
-	if dist <= 0.0 or not C_now().get("fond", true):
+	if dist <= 0.0 or not C_now().get("fond", true) or special.flou() <= 0.0:
 		_lens_off()
 		return
 	if _attr == null:
@@ -1436,6 +1479,17 @@ func _lens(dist: float, fov: float) -> void:
 	_attr.dof_blur_far_distance = dist + maxf(7.0, dist * 0.35)
 	_attr.dof_blur_far_transition = maxf(40.0, dist * 1.6)
 	_attr.dof_blur_near_enabled = false
+	var fl := special.flou()
+	if fl > 1.0:
+		# téléobjectif de course : net sur lui, tout le tour fondu, devant comme derrière
+		var u := clampf((fl - 1.0) * 0.5, 0.0, 1.0)
+		_attr.dof_blur_far_distance = dist + lerpf(maxf(5.0, dist * 0.25), maxf(1.6, dist * 0.05), u)
+		_attr.dof_blur_far_transition = maxf(3.0, dist * lerpf(1.0, 0.35, u))
+		_attr.dof_blur_near_enabled = dist > 2.0
+		_attr.dof_blur_near_distance = dist - lerpf(dist * 0.4, maxf(1.6, dist * 0.07), u)
+		_attr.dof_blur_near_transition = maxf(0.5, dist * 0.35)
+		_attr.dof_blur_amount = lerpf(0.06, 0.16, u)
+		return
 	_attr.dof_blur_amount = clampf(0.034 * sqrt(40.0 / maxf(fov, 4.0)), 0.02, 0.06)
 
 func _lens_off() -> void:
