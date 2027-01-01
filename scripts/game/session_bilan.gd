@@ -4,12 +4,11 @@ extends CanvasLayer
 ## (vitesse, vague, freestyle). Les FINS et l'XP gagnés sont lus sur Wallet et RiderLevel : rien à
 ## brancher dans les autres scripts, tout ce qui passe par Wallet.add compte.
 ##
-## Séquence (temps réel, le ralenti du jeu ne la rallonge pas) :
-##   voile sombre, bandeau bleu penché qui entre, grosse pièce FINS qui tourne, "+N" qui compte avec un
-##   tic par palier, pluie de pièces qui retombent dans le SOLDE (il monte à chaque pièce, la puce
-##   rebondit), puis barre de niveau qui se remplit (montée de niveau : éclair, "NIVEAU X" frappé,
-##   FINS de niveau). Une touche ou un clic termine l'animation, une seconde ferme.
-## Style : constantes et formes de shop_style.gd (même bleu, même pente que la boutique), pièce de hud.gd.
+## Séquence (temps réel, le ralenti du jeu ne la rallonge pas) : même style que l'écran de mort (end_style.gd),
+##   jeu flouté derrière, titre et mode à gauche, pièce FINS et "+N" qui compte avec un tic par palier, pièces
+##   qui retombent dans le SOLDE (il monte à chaque pièce), puis barre de niveau qui se remplit (montée de
+##   niveau : "NIVEAU X !" et ses FINS). Une touche ou un clic termine l'animation, une seconde ferme.
+## Fin de manche (non bloquant) : on navigue encore, seule la gauche de l'écran est assombrie, et ça se ferme seul.
 ## Sans class_name : const SessionBilan := preload("res://scripts/game/session_bilan.gd").
 
 const Wallet := preload("res://scripts/core/wallet.gd")
@@ -17,6 +16,9 @@ const RiderLevel := preload("res://scripts/core/rider_level.gd")
 const ShopStyle := preload("res://scripts/ui/shop_style.gd")
 const Hud := preload("res://scripts/ui/hud.gd")
 const FinCoin3D := preload("res://scripts/ui/fin_coin_3d.gd")   # la pièce qui tourne de l'accueil
+
+const EndStyle := preload("res://scripts/ui/end_style.gd")
+const PadUi := preload("res://scripts/ui/pad_ui.gd")
 
 const T_IN := 0.45            # voile + bandeau
 const T_COUNT_AT := 0.55      # début du compte des FINS
@@ -29,7 +31,8 @@ const AUTO_CLOSE := 3.0       # fermeture seule (manche non bloquante : 2,6 s de
 const COIN_MAX := 46
 const BLUE := ShopStyle.BLUE
 const CYAN := Color(0.36, 0.7, 1.0)
-const WHITE := Color(1.0, 0.99, 0.97)
+const WHITE := EndStyle.WHITE
+const GREEN := EndStyle.GREEN
 
 signal closed
 
@@ -69,43 +72,44 @@ var _lvl_done := 0
 var _skip := false
 var _rng := RandomNumberGenerator.new()
 var _chip_c := Vector2.ZERO   # point d'arrivée des pièces (début du chiffre du solde)
-var _blur: ColorRect = null   # jeu flouté derrière (même rendu que la pause) quand le bilan est bloquant
-var _coin3d: Control = null   # pièce 3D qui tourne, en gros
+var _veil: ColorRect          # jeu flouté et grisé (bloquant)
+var _shade: ColorRect         # gauche assombrie seulement (fin de manche, on navigue encore)
+var _coin3d: Control = null   # pièce FINS
+var _btn: EndStyle.Btn
 
 
 func _ready() -> void:
-	layer = 90
+	layer = 18                 # au-dessus du jeu, sous le cadre de la manette (19) et la transition (20)
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_blur = _make_blur()
-	_blur.visible = false
-	add_child(_blur)
+	_veil = EndStyle.make_veil()
+	_shade = EndStyle.make_veil(0.88, 0.0, 0.0, 0.0)
+	add_child(_veil)
+	add_child(_shade)
 	_ctl = Control.new()
 	_ctl.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_ctl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ctl.draw.connect(_draw_ui)
 	add_child(_ctl)
+	_btn = EndStyle.Btn.new()
+	_btn.label = "CONTINUER"
+	_btn.main_btn = true
+	_btn.visible = false
+	_ctl.add_child(_btn)       # dessin et sélection : _unhandled_input ferme sur n'importe quelle touche
 	visible = false
+	PadUi.scope(self, 50)
 	_rng.randomize()
 
 
-## Jeu flouté et assombri vers un bleu nuit : même rendu que le fond de la pause (menu.gd _make_pause_blur).
-func _make_blur() -> ColorRect:
-	var r := ColorRect.new()
-	r.set_anchors_preset(Control.PRESET_FULL_RECT)
-	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sh := Shader.new()
-	sh.code = """shader_type canvas_item;
-uniform sampler2D scr : hint_screen_texture, repeat_disable, filter_linear_mipmap;
-void fragment() {
-	vec3 c = textureLod(scr, SCREEN_UV, 3.5).rgb;
-	vec3 tint = vec3(0.02, 0.035, 0.07);
-	COLOR = vec4(mix(c, tint, 0.62), 1.0);
-}
-"""
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	r.material = mat
-	return r
+# --- Manette (pad_ui.gd) ---
+
+func pad_active() -> bool:
+	return active and _blocking and _btn.visible and _closing <= 0.0
+
+func pad_first() -> Control:
+	return _btn
+
+func pad_hints() -> Array:
+	return [["b:0", "Valider"]]
 
 
 ## Début de session : photographie du solde et de l'XP.
@@ -175,11 +179,14 @@ func show_bilan(title: String, blocking: bool, on_done: Callable = Callable()) -
 	_end_t = xp_start + xp_dur + T_HOLD
 	active = true
 	visible = true
-	_blur.visible = blocking
-	_blur.modulate.a = 0.0
+	_veil.visible = blocking
+	_shade.visible = not blocking
+	_btn.visible = false
 	if _coin3d == null:
 		_coin3d = FinCoin3D.new()
 		_ctl.add_child(_coin3d)
+		_ctl.move_child(_coin3d, 0)
+		_coin3d.set_process(false)   # elle se balance (_layout) : un tour complet la montrait par la tranche
 	_coin3d.visible = _gain > 0
 	_ctl.mouse_filter = Control.MOUSE_FILTER_STOP if blocking else Control.MOUSE_FILTER_IGNORE
 	UiSfx.play("open")
@@ -257,8 +264,8 @@ func _close() -> void:
 func _finish_close() -> void:
 	active = false
 	visible = false
-	_blur.visible = false
 	_coin3d.visible = false
+	_btn.visible = false
 	_coins.clear()
 	var cb := _on_done
 	_on_done = Callable()
@@ -289,6 +296,7 @@ func _process(delta: float) -> void:
 	_update_count(delta)
 	_update_coins(delta)
 	_update_levels()
+	_layout()
 	_ctl.queue_redraw()
 
 
@@ -326,9 +334,8 @@ func _update_count(_delta: float) -> void:
 
 
 func _spawn_coin(val: float) -> void:
-	var vp := _vp()
 	var s := _sc()
-	var origin := Vector2(vp.x * 0.5 - 170.0 * s, vp.y * 0.47)   # la grosse pièce
+	var origin := _coin_c()
 	var ang := _rng.randf_range(-PI * 0.95, -PI * 0.05)   # vers le haut
 	var spd := _rng.randf_range(260.0, 620.0) * s
 	_coins.append({
@@ -431,108 +438,63 @@ func _vp() -> Vector2:
 
 
 func _sc() -> float:
-	var vp := _vp()
-	return clampf(minf(vp.x / 1600.0, vp.y / 900.0), 0.5, 2.0)
+	return UITheme.ui_scale(_ctl)
 
 
 func _ease_out(k: float) -> float:
 	return 1.0 - pow(1.0 - clampf(k, 0.0, 1.0), 3.0)
 
 
-func _back(k: float) -> float:
-	# dépassement léger (rebond d'entrée)
-	var c1 := 1.7
-	var c3 := c1 + 1.0
-	k = clampf(k, 0.0, 1.0)
-	return 1.0 + c3 * pow(k - 1.0, 3.0) + c1 * pow(k - 1.0, 2.0)
-
-
-func _txt(pos: Vector2, s: String, size: float, col: Color, align: int = -1, title: bool = false, outline: bool = true) -> float:
-	var sc := _sc()
-	var f: Font = UITheme.font_title(0) if title else UITheme.font_hud(0)
-	var text := tr(s).to_upper()
-	var fs := maxi(8, roundi(size * sc))
-	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var x := pos.x
-	if align == 0:
-		x -= w * 0.5
-	elif align > 0:
-		x -= w
-	if outline:
-		var o := maxi(2, roundi((4.0 if size >= 30.0 else 3.0) * sc))
-		_ctl.draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, o, Color(0.0, 0.03, 0.08, 0.62 * col.a))
-	_ctl.draw_string(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
-	return w
-
-
 func _num(n: int) -> String:
 	return ShopStyle.fmt(n)
 
 
+func _top() -> float:
+	return _vp().y * 0.5 - 330.0 * _sc()
+
+
+func _coin_c() -> Vector2:
+	return Vector2((EndStyle.MARGIN + 47.0) * _sc(), _top() + 327.0 * _sc())
+
+
+## Fondus, pièce et bouton : le reste est dessiné dans _draw_ui.
+func _layout() -> void:
+	var s := _sc()
+	var fade := 1.0 - clampf(_closing / 0.28, 0.0, 1.0)
+	_ctl.modulate.a = fade
+	for v: ColorRect in [_veil, _shade]:
+		(v.material as ShaderMaterial).set_shader_parameter("k", _ease_out(_t / T_IN) * fade)
+	var sz := 118.0 * s
+	_coin3d.size = Vector2(sz, sz)
+	_coin3d.position = _coin_c() - _coin3d.size * 0.5
+	(_coin3d.get("_pivot") as Node3D).rotation.y = 0.55 * sin(_t * 1.3)
+	_coin3d.modulate.a = smoothstep(0.2, 0.5, _t)
+	if _blocking and _t >= _end_t:
+		var k := _ease_out((_t - _end_t) / 0.35)
+		_btn.sc = s
+		_btn.size = Vector2(320, 68) * s
+		_btn.position = Vector2(EndStyle.MARGIN * s, _top() + 592.0 * s + (1.0 - k) * 24.0 * s)
+		_btn.modulate.a = k
+		if not _btn.visible:
+			_btn.visible = true
+			_btn.grab_focus()
+
+
+## Même colonne que l'écran de mort : titre, mode, FINS et solde, niveau, bouton.
 func _draw_ui() -> void:
 	if not active:
 		return
-	var vp := _vp()
 	var s := _sc()
-	var fade_out := 1.0 - clampf(_closing / 0.28, 0.0, 1.0) if _closing > 0.0 else 1.0
-	var k_in := _ease_out(_t / T_IN)
-	var a := k_in * fade_out
-	# fond : flou de la pause (bloquant) ou simple voile léger (fin de manche)
-	_blur.modulate.a = a
-	if not _blocking:
-		_ctl.draw_rect(Rect2(Vector2.ZERO, vp), Color(0.0, 0.03, 0.08, 0.3 * a))
+	var x := EndStyle.MARGIN * s
+	var y0 := _top()
+	var ft: Font = UITheme.font_title()
+	var fh: Font = UITheme.font_hud()
+	var a := _ease_out(_t / T_IN)
+	var dx := -40.0 * s * (1.0 - a)
+	EndStyle.text(_ctl, ft, "BILAN DE SESSION" if _blocking else "MANCHE TERMINÉE", Vector2(x + dx - 4.0 * s, y0 + 118.0 * s), (150.0 if _blocking else 96.0) * s, Color(WHITE, a))
+	EndStyle.text(_ctl, fh, _title, Vector2(x, y0 + 190.0 * s), 46.0 * s, Color(WHITE, 0.86 * smoothstep(0.2, 0.55, _t)))
 
-	var cx := vp.x * 0.5
-	# --- titre : bande bleue penchée translucide, sans lueur ------------------------------
-	var bw := 520.0 * s
-	var bh := 54.0 * s
-	var bx := lerpf(-bw, cx - bw * 0.5, _back(_t / T_IN))
-	var by := vp.y * 0.16
-	var br := Rect2(bx, by, bw, bh)
-	ShopStyle.draw_slant(_ctl, br, Color(0.08, 0.47, 1.0, 0.62 * a))
-	_txt(Vector2(br.position.x + bw * 0.5, by + bh * 0.68), "BILAN DE SESSION", 26.0, Color(1, 1, 1, a), 0, true, false)
-	if _title != "":
-		_txt(Vector2(cx, by + bh + 28.0 * s), _title, 16.0, Color(1, 1, 1, 0.72 * a), 0, false)
-
-	# --- pièce 3D qui tourne (celle de l'accueil), en gros, sans cercles autour ----------------
-	var coin_c := Vector2(cx - 170.0 * s, vp.y * 0.47)
-	var pop := _back((_t - 0.15) / 0.5)
-	if _coin3d != null:
-		var sz := 250.0 * s
-		_coin3d.size = Vector2(sz, sz)
-		_coin3d.position = coin_c - Vector2(sz, sz) * 0.5
-		_coin3d.pivot_offset = Vector2(sz, sz) * 0.5
-		var cs := maxf(pop, 0.0) * (1.0 + 0.08 * _pulse)
-		_coin3d.scale = Vector2(cs, cs)
-		_coin3d.modulate.a = fade_out
-	var shown := roundi(float(_gain) * _count_k()) if not _skip else _gain
-	var npos := Vector2(coin_c.x + 140.0 * s, coin_c.y + 26.0 * s)
-	var scale_n := 1.0 + 0.06 * _pulse
-	_ctl.draw_set_transform(npos, 0.0, Vector2(scale_n, scale_n))
-	var nw := _txt(Vector2.ZERO, "+" + _num(shown), 92.0, Color(WHITE, a), -1, true)
-	_txt(Vector2(nw + 12.0 * s, 0.0), "FINS", 28.0, Color(CYAN, a), -1, false)
-	_ctl.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	if _lvl_fins > 0 and _t > T_COUNT_AT + T_COUNT:
-		var la := clampf((_t - T_COUNT_AT - T_COUNT) / 0.3, 0.0, 1.0) * a
-		_txt(Vector2(npos.x, npos.y + 36.0 * s), "dont %s FINS de niveau" % _num(_lvl_fins), 17.0, Color(WHITE, 0.8 * la), -1, false)
-
-	# --- SOLDE : une ligne claire, sans cadre ---------------------------------------------
-	var bal_y := vp.y * 0.47 + 170.0 * s
-	var bal_val := _b0 + roundi(_landed) if not _skip else _b0 + _gain
-	bal_val = mini(bal_val, _b0 + _gain)
-	var ba := clampf((_t - 0.3) / 0.35, 0.0, 1.0) * a
-	var bnum := _num(bal_val)
-	var bf: Font = UITheme.font_title(0)
-	var bfs := roundi(50.0 * s)
-	var lw := UITheme.font_hud(0).get_string_size(tr("SOLDE").to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(20.0 * s)).x
-	var nw2 := bf.get_string_size(bnum, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x
-	var gap := 18.0 * s
-	var bx0 := cx - (lw + gap + nw2) * 0.5
-	_txt(Vector2(bx0, bal_y), "SOLDE", 20.0, Color(WHITE, 0.6 * ba), -1, false, false)
-	_chip_c = Vector2(bx0 + lw + gap + nw2 * 0.5, bal_y - 14.0 * s)
-	_txt(Vector2(bx0 + lw + gap, bal_y + 4.0 * s), bnum, 50.0, Color(WHITE.lerp(CYAN, 0.7 * _pulse), ba), -1, true, false)
-
-	# --- pièces en vol (petites, aspirées par le solde) ---------------------------------------
+	# pièces en vol, aspirées par le solde (derrière les chiffres)
 	for c: Dictionary in _coins:
 		var rr: float = 9.0 * s * float(c.r) + 3.0 * s
 		var sq := absf(cos(float(c.spin) + float(c.t) * 9.0))
@@ -540,39 +502,37 @@ func _draw_ui() -> void:
 		Hud.fin_coin(_ctl, Vector2.ZERO, rr, 0.35)
 		_ctl.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	# --- niveau : barre d'XP, sobre ----------------------------------------------------
-	var lv_y := bal_y + 100.0 * s
-	var lv_a := clampf((_t - (T_COUNT_AT + T_COUNT if _gain > 0 else T_IN)) / 0.35, 0.0, 1.0) * a
+	# FINS gagnés, et le solde qui monte à chaque pièce
+	var fa := smoothstep(0.2, 0.5, _t)
+	var shown := roundi(float(_gain) * _count_k()) if not _skip else _gain
+	var fx := x + 128.0 * s
+	EndStyle.text(_ctl, ft, "+" + _num(shown), Vector2(fx, y0 + 360.0 * s), 92.0 * s, Color(GREEN, fa))
+	var bx := fx + EndStyle.width(_ctl, ft, "+" + _num(_gain), 92.0 * s) + 40.0 * s   # largeur finale : rien ne bouge
+	var bal := mini(_b0 + roundi(_landed), _b0 + _gain) if not _skip else _b0 + _gain
+	EndStyle.text(_ctl, fh, "SOLDE", Vector2(bx, y0 + 318.0 * s), 24.0 * s, Color(WHITE, 0.6 * fa))
+	var bw := EndStyle.text(_ctl, ft, _num(bal), Vector2(bx, y0 + 360.0 * s), 46.0 * s, Color(WHITE.lerp(GREEN, 0.8 * _pulse), fa))
+	_chip_c = Vector2(bx + bw * 0.5, y0 + 344.0 * s)
+	if _lvl_fins > 0:
+		var la := clampf((_t - T_COUNT_AT - T_COUNT) / 0.3, 0.0, 1.0)
+		EndStyle.text(_ctl, fh, "dont %s FINS de niveau" % _num(_lvl_fins), Vector2(fx, y0 + 398.0 * s), 24.0 * s, Color(WHITE, 0.6 * la))
+
+	# niveau : barre penchée de la largeur des deux boutons de l'écran de mort
+	var lv_a := clampf((_t - T_COUNT_AT - T_COUNT) / 0.35, 0.0, 1.0)
 	if _xp_gain > 0 and lv_a > 0.0:
 		var st := _bar_state()
-		var bw2 := 560.0 * s
-		var bh2 := 14.0 * s
-		var bar := Rect2(cx - bw2 * 0.5, lv_y, bw2, bh2)
-		var kk := bh2 * ShopStyle.SKEW
-		_ctl.draw_colored_polygon(ShopStyle.para(bar, kk), Color(1, 1, 1, 0.12 * lv_a))
+		var bar := Rect2(x, y0 + 496.0 * s, 664.0 * s, 20.0 * s)
+		var kk := bar.size.y * EndStyle.Btn.SKEW
+		_ctl.draw_colored_polygon(ShopStyle.para(bar, kk), Color(1, 1, 1, 0.16 * lv_a))
 		var fr := clampf(float(st.frac), 0.0, 1.0)
-		if fr > 0.002:
-			var fw := Rect2(bar.position.x, bar.position.y, bar.size.x * fr, bar.size.y)
-			_ctl.draw_colored_polygon(ShopStyle.para(fw, kk), Color(BLUE.lerp(CYAN, _flash), lv_a))
-		_txt(Vector2(bar.position.x, lv_y - 12.0 * s), "NIVEAU %d" % int(st.level), 26.0, Color(WHITE, lv_a), -1, true, false)
-		_txt(Vector2(bar.end.x, lv_y - 12.0 * s), "+%s XP" % _num(_xp_gain), 20.0, Color(CYAN, lv_a), 1, false, false)
-	# NIVEAU X frappé : texte seul, sans flash
-	if _stamp_t >= 0.0:
-		var k := _stamp_t
-		var pop2 := 1.0 + 0.5 * clampf(1.0 - k / 0.18, 0.0, 1.0)
-		var al := (1.0 - smoothstep(1.4, 2.0, k)) * fade_out
-		_ctl.draw_set_transform(Vector2(cx, lv_y + 96.0 * s), 0.0, Vector2(pop2, pop2))
-		_txt(Vector2.ZERO, "NIVEAU %d !" % _stamp_lv, 56.0, Color(WHITE, al), 0, true)
-		_txt(Vector2(0, 36.0 * s), "+%s FINS" % _num(RiderLevel.level_fins(_stamp_lv)), 22.0, Color(CYAN, al), 0, false, false)
-		_ctl.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if bar.size.x * fr > kk * 2.0:
+			_ctl.draw_colored_polygon(ShopStyle.para(Rect2(bar.position, Vector2(bar.size.x * fr, bar.size.y)), kk), Color(BLUE.lerp(CYAN, _flash), lv_a))
+		var ly := bar.position.y - 16.0 * s
+		var nw := EndStyle.text(_ctl, ft, "NIVEAU %d" % int(st.level), Vector2(x, ly), 38.0 * s, Color(WHITE, lv_a))
+		if _stamp_t >= 0.0:      # niveau gagné : ses FINS à côté du nom
+			EndStyle.text(_ctl, fh, "+%s FINS" % _num(RiderLevel.level_fins(_stamp_lv)), Vector2(x + nw + 24.0 * s, ly), 32.0 * s,
+				Color(GREEN, lv_a * smoothstep(0.0, 0.2, _stamp_t)))
+		var xp := "+%s XP" % _num(_xp_gain)
+		EndStyle.text(_ctl, fh, xp, Vector2(bar.end.x - EndStyle.width(_ctl, fh, xp, 32.0 * s), ly), 32.0 * s, Color(CYAN, lv_a))
 
-	# --- CONTINUER -----------------------------------------------------------------------
-	if _blocking and _t >= _end_t:
-		var blink := 0.7 + 0.3 * sin(_t * 5.0)
-		var bt := Rect2(cx - 150.0 * s, vp.y * 0.88, 300.0 * s, 46.0 * s)
-		ShopStyle.draw_slant(_ctl, bt, Color(0.08, 0.47, 1.0, 0.62 * blink * fade_out))
-		_txt(Vector2(cx, bt.position.y + bt.size.y * 0.7), "CONTINUER", 22.0, Color(1, 1, 1, fade_out), 0, true, false)
-	elif _blocking:
-		_txt(Vector2(cx, vp.y * 0.96), "Touche : passer", 13.0, Color(WHITE, 0.45 * a), 0, false, false)
-
-
+	if _blocking and _t < _end_t:
+		EndStyle.text(_ctl, fh, "Touche : passer", Vector2(x, y0 + 640.0 * s), 24.0 * s, Color(WHITE, 0.45 * a))

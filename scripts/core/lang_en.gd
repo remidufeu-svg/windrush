@@ -350,6 +350,7 @@ const D := {
 	"Couleur %s": "Color %s",
 	# bilan de session (18 déc.)
 	"BILAN DE SESSION": "SESSION SUMMARY",
+	"MANCHE TERMINÉE": "ROUND OVER",
 	"SOLDE": "BALANCE",
 	"CONTINUER": "CONTINUE",
 	"NIVEAU %d !": "LEVEL %d!",
