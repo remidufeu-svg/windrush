@@ -496,14 +496,10 @@ func _draw_marker(vp: Vector2) -> void:
 		var loc: Vector3 = cam.global_transform.affine_inverse() * wp
 		dir = Vector2.RIGHT if loc.x > 0.0 else Vector2.LEFT
 		tip = Vector2(area.end.x if loc.x > 0.0 else area.position.x, vp.y * 0.5)
-	var s := _p(13)
-	var n := Vector2(-dir.y, dir.x)
-	var tri := func(k: float) -> PackedVector2Array:
-		return PackedVector2Array([tip + dir * (k * 0.6), tip - dir * (s * 1.4 + k * 0.4) + n * (s + k), tip - dir * (s * 1.4 + k * 0.4) - n * (s + k)])
-	draw_colored_polygon(tri.call(_p(3)), SHADE)
-	draw_colored_polygon(tri.call(0.0), WHITE)
+	var s := _p(22)
+	UITheme.mark_pointer(self, tip, dir, s)   # même repère qu'en course
 	var pp: Vector3 = main.player.pos
-	_text(tip + Vector2(0, -s * 1.4 - _p(8)), "%d M" % roundi(Vector2(pp.x, pp.z).distance_to(b)), 16.0, WHITE, false, false, true)
+	_text(tip + (Vector2(0, -s * 1.7 - _p(10)) if dir == Vector2.DOWN else Vector2(-dir.x * s * 0.85, s + _p(32))), "%d M" % roundi(Vector2(pp.x, pp.z).distance_to(b)), 24.0, WHITE, false, false, true)
 
 ## Coche de validation, traits droits.
 func _check(c: Vector2, a: float) -> void:

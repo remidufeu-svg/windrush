@@ -613,6 +613,21 @@ static func text_mid(ci: CanvasItem, f: Font, pos: Vector2, s: String, size: int
 	var desc := f.get_descent(size)
 	return text(ci, f, Vector2(pos.x, pos.y + (asc - desc) * 0.5), s, size, color, align)
 
+## Repère « prochain objectif » (bouées, portes, lignes), le même partout : pointe jaune cernée de sombre,
+## lisible sur l'eau, l'écume et le ciel. tip = bout de la pointe, dir = sens visé, r = demi-largeur.
+const MARK := Color(1.0, 0.8, 0.1)
+static func mark_pointer(ci: CanvasItem, tip: Vector2, dir: Vector2, r: float, a: float = 1.0) -> void:
+	if r < 1.0 or dir.length_squared() < 1e-6:
+		return
+	dir = dir.normalized()
+	var n := Vector2(-dir.y, dir.x)
+	var pts := PackedVector2Array([tip, tip - dir * r * 1.7 + n * r, tip - dir * r * 1.25, tip - dir * r * 1.7 - n * r])
+	var edge := pts.duplicate()
+	edge.append(tip)
+	edge.append(pts[1])   # repasse sur le premier côté : coin de la pointe fermé
+	ci.draw_polyline(edge, Color(0.0, 0.03, 0.08, 0.8 * a), maxf(3.0, r * 0.36), true)
+	ci.draw_colored_polygon(pts, Color(MARK, a))
+
 ## Flèche pleine dessinée le long de dir (vecteur unitaire) depuis le centre c.
 static func arrow(ci: CanvasItem, c: Vector2, dir: Vector2, length: float, width: float, color: Color) -> void:
 	if dir.length_squared() < 1e-6:

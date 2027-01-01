@@ -397,7 +397,7 @@ func _complete(c: Dictionary, list: Array) -> void:
 	add_stat("daily_done", 1)
 	_give(int(c.fins))
 	_xp(150, "défi")
-	_notify("DÉFI RÉUSSI : %s · +%d FINS" % [str(c.text), int(c.fins)], "trick")
+	_notify("DÉFI RÉUSSI · +%d FINS" % int(c.fins), "trick")
 	var all := true
 	for o in list:
 		all = all and bool(o.done)
