@@ -124,11 +124,12 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(nrm, 0.0)).xyz);
 	ROUGHNESS = rough;
 	float ao = mix(0.45, 1.0, smoothstep(-0.6, 0.5, n0.y)) * mix(0.6, 1.0, smoothstep(-0.5, 1.2, wp.y));
-	ALBEDO = col * cloud_light(wp.xz);
+	vec4 rl = relief_sol4(wp, nrm, length(CAMERA_POSITION_WORLD - wp));
+	ALBEDO = col * cloud_light(wp.xz) * rl.rgb;
 	AO = mix(ao * cav, 1.0, pool_k);
 	AO_LIGHT_AFFECT = 0.4;
 	ALBEDO = tune_col(ALBEDO);
 	ROUGHNESS = clamp(ROUGHNESS + tune_rough, 0.02, 1.0);
 	SPECULAR *= tune_spec;
-	SPECULAR = mix(0.35 * ao, 0.55, pool_k);
+	SPECULAR = mix(0.35 * ao * rl.w, 0.55, pool_k);
 }

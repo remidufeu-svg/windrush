@@ -4,6 +4,7 @@ shader_type canvas_item;
 // chaudes, contraste doux. Plus les effets de vitesse (aberration, traits, flou radial).
 uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap;
 uniform float grading_on = 1.0;
+uniform float local_k = 0.0;      // exposition locale (réglage « local_tone ») : 0 = coupée
 uniform float vignette_on = 1.0;
 uniform float grain_on = 1.0;
 uniform float ca_on = 1.0;
@@ -50,10 +51,31 @@ float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.545
 // ~120 fois moins de lectures.
 varying vec3 v_rays;
 varying float v_occ;
+// exposition locale : luminance moyenne autour du point, calculée elle aussi aux sommets de la grille
+varying float v_loc;
 
 void vertex() {
 	v_rays = vec3(0.0);
 	v_occ = 0.0;
+	v_loc = 0.42;
+	if (local_k > 0.001) {
+		// moyenne large (environ un cinquième de l'image) qui ne déborde pas d'une zone claire sur une zone sombre :
+		// pas de liseré clair le long de l'horizon, des falaises ou de la voile
+		const vec3 LU = vec3(0.2126, 0.7152, 0.0722);
+		float lc = dot(textureLod(screen, UV, 4.0).rgb, LU);
+		float sw = 1.0;
+		float sl = lc;
+		for (int i = 0; i < 12; i++) {
+			float an = float(i) * 2.399963;
+			float ra = 0.035 + 0.011 * float(i);
+			float ll = dot(textureLod(screen, clamp(UV + vec2(cos(an) / aspect, sin(an)) * ra, vec2(0.0), vec2(1.0)), 5.5).rgb, LU);
+			float dl = (ll - lc) * 4.5;
+			float w = exp(-dl * dl) + 0.02;
+			sl += ll * w;
+			sw += w;
+		}
+		v_loc = sl / sw;
+	}
 	if (sun_vis > 0.01) {
 		vec2 uv = UV;
 		if (rays_on > 0.5) {
@@ -284,6 +306,15 @@ void fragment() {
 		float lm = dot(col, vec3(0.2126, 0.7152, 0.0722));
 		col = mix(col, vec3(lm) * vec3(0.96, 1.0, 1.0), murk * 0.28);
 		col = (col - 0.45) * (1.0 + 0.04 * murk) + 0.45;
+	}
+	if (local_k > 0.001) {
+		// exposition locale : une grande zone sombre (falaise, sous-bois, voile à contre-jour) remonte un peu, comme pour
+		// l'œil ou un appareil photo récent ; autour de la moyenne de la zone, le relief des matières est un peu accentué.
+		// Le ciel clair, les noirs francs et les reflets ne bougent pas.
+		float lp0 = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		float ev = clamp((0.34 - v_loc) * 1.6, 0.0, 0.40) * smoothstep(0.0, 0.10, lp0);
+		float det = clamp(lp0 - v_loc, -0.22, 0.22) * 0.9 * (1.0 - smoothstep(0.70, 0.95, lp0)) * smoothstep(0.0, 0.08, lp0);
+		col *= exp2((ev + det) * local_k);
 	}
 	if (grading_on > 0.5) {
 		// halo doux (bloom pellicule) : les hautes lumières bavent un peu, une seule lecture floue

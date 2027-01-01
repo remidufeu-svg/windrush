@@ -983,13 +983,13 @@ var _tune_btn: Button
 var _preset_lbl: Label
 
 ## Libellés des réglages graphiques qui n'ont pas d'entrée dans le menu debug.
-const GFX_EXTRA := {"render_auto": "Résolution dynamique", "cloud_shadows": "Ombres des nuages", "photo_fx": "Effets photoréalistes", "look": "Style d'image", "motion_blur": "Flou de mouvement",
+const GFX_EXTRA := {"render_auto": "Résolution dynamique", "cloud_shadows": "Ombres des nuages", "relief_light": "Ombres longues du relief", "local_tone": "Exposition locale", "photo_fx": "Effets photoréalistes", "look": "Style d'image", "motion_blur": "Flou de mouvement",
 	"speed_feel": "Sensation de vitesse", "speed_fov": "Champ de vision", "speed_shake": "Vibrations", "speed_zoom": "Rapprochement", "speed_wind": "Traits de vent",
 	"img_brightness": "Luminosité", "img_contrast": "Contraste", "img_saturation": "Saturation"}
 const GFX_GROUPS := [
 	["Mer", ["ocean_detail", "ocean_foam", "ocean_sss", "ocean_micro", "ocean_refraction", "ocean_caustics", "gust_patches", "breakers_3d", "ocean_ssr", "rig_reflect"]],
-	["Ciel et lumière", ["shadows", "ssao", "glow", "auto_exposure", "sun_rays", "clouds", "clouds_hq", "cloud_shadows", "fog", "volumetric_fog", "volfog_dist"]],
-	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "fxaa", "grading", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
+	["Ciel et lumière", ["shadows", "ssao", "glow", "auto_exposure", "sun_rays", "clouds", "clouds_hq", "cloud_shadows", "relief_light", "fog", "volumetric_fog", "volfog_dist"]],
+	["Image", ["photo_fx", "look", "img_brightness", "img_contrast", "img_saturation", "img_reset", "render_scale", "render_auto", "fxaa", "grading", "local_tone", "vignette", "grain", "chromatic", "motion_blur", "vsync", "fullscreen"]],
 	["Vitesse", ["speed_feel", "speed_fov", "speed_shake", "speed_zoom", "speed_wind"]],
 	["Décor", ["props", "rocks_detail", "veg_trees", "veg_mass", "veg_bush", "veg_oyat", "veg_debris", "rocks_coast", "shore_blocks"]],
 ]

@@ -34,8 +34,8 @@ void fragment() {
 	vec3 c = mix(ajonc, mix(ronce, prunel, smoothstep(0.6, 0.9, rnd.x)), genre);
 	c = mix(c, fleur, (1.0 - genre) * smoothstep(0.55, 0.8, d.r) * smoothstep(0.45, 0.9, COLOR.r) * rnd.y * 0.55);
 	c *= (0.75 + 0.5 * rnd.y) * (0.45 + 0.95 * d.r) * mix(0.5, 1.1, COLOR.r);
-	ALBEDO = tune_col(c * cloud_light(wp.xz));
 	vec3 n = normalize(normalize(wn) + vec3(d.g - 0.5, 0.12, d.b - 0.5) * 2.2);
+	ALBEDO = tune_col(c * cloud_light(wp.xz) * relief_sol(wp, n, length(CAMERA_POSITION_WORLD - wp)));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	ROUGHNESS = 1.0;
 	AO = mix(0.4, 1.0, COLOR.r);

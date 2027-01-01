@@ -2476,6 +2476,7 @@ func _apply_quality() -> void:
 		any = any or Settings.get_q(k)
 	post.visible = Settings.q.get("dbg_post", true)
 	post_mat.set_shader_parameter("grading_on", 1.0 if Settings.get_q("grading") else 0.0)
+	post_mat.set_shader_parameter("local_k", 1.0 if Settings.get_q("local_tone") else 0.0)
 	post_mat.set_shader_parameter("vignette_on", 1.0 if Settings.get_q("vignette") else 0.0)
 	post_mat.set_shader_parameter("grain_on", 1.0 if Settings.get_q("grain") else 0.0)
 	post_mat.set_shader_parameter("ca_on", 1.0 if Settings.get_q("chromatic") else 0.0)

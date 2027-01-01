@@ -626,6 +626,8 @@ func _build_porz() -> void:
 	stream.name = "PorzStream"
 	add_child(stream)
 	stream.call("setup", porz_scene)
+	if _br:
+		load("res://scripts/world/relief_light.gd").poser(PG, porz_scene)   # ombres longues du relief
 	Settings.changed.connect(func(key: String) -> void:
 		if key in ["veg_trees", "veg_bush", "shore_blocks", "veg_mass", "veg_oyat", "veg_debris", "rocks_coast", "all"]:
 			_porz_veg())
