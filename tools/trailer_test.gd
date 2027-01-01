@@ -1,9 +1,10 @@
 extends Node
 ## Banc du mode trailer (F8), jeu complet :
 ##   godot --headless --path . res://tools/trailer_test.tscn -- [plans=0,3,5]       joue les plans prêts, sans image
-##   options : actions (toutes les actions), cameras (toutes les caméras), pas=2 (une image vidéo sur 2)
+##   options : figures=windsurf|windfoil|wingfoil (toutes les figures), actions (toutes les actions), cameras (toutes les caméras), pas=2 (une image vidéo sur 2)
 ##   image : xvfb-run godot --path . --resolution 640x360 res://tools/trailer_test.tscn -- film=/dossier plans=0 [taille=960x540] [fps=30] [de=0] [a=99]
 ##   ui film=/dossier : la page par les vraies touches (F8, onglets, H, Échap), une image par onglet
+##   styles (un plan par style tout fait), hasard=sport, reglages (onglet STYLE : chaque valeur posée, relue, et rendue au joueur)
 ##   raccord : le premier plan choisi sous cinq temps ; export=1080 [son] : vraie prise, relue par trailer_export.py
 ##   instants=0.2,0.5,0.8 : seulement ces images de chaque plan (part de sa durée), pour juger le cadre
 ## Mesures par plan : hauteur et durée du vol, état à la réception, saccade de caméra (degrés par image au carré), rider hors cadre,
@@ -45,6 +46,18 @@ func _ready() -> void:
 			_pas = int(a.substr(4))
 		elif a == "actions":
 			_plans = S.ACTIONS.map(func(e): return {"nom": e.id, "act": e.id, "cam": "lateral", "ryt": "ralenti", "lieu": "phare_rouge", "lum": "soleil"})
+		elif a.begins_with("figures="):
+			_plans = S.suite(a.substr(8))       # « toutes les figures » d'un sport
+		elif a == "styles" or a.begins_with("hasard="):
+			# un plan par style tout fait, ou trois styles au hasard d'un sport
+			var St := preload("res://scripts/player/trailer_style.gd")
+			var l := St.ready_made()
+			if a != "styles":
+				l = {}
+				for g in 3:
+					l["h%d" % g] = St.au_hasard(a.substr(7), 11 + g)
+			_plans = l.values().map(func(k): return {"nom": k.nom, "act": "croisiere", "cam": "lateral", "ryt": "normal", "lieu": "phare_rouge",
+				"lum": "soleil", "sport": k.sport, "looks": {k.sport: k}, "kd": 0.75})
 		elif a == "cameras":
 			_plans = S.CAMERAS.map(func(e): return {"nom": e.id, "act": "grand_saut", "cam": e.id, "ryt": e.get("ryt", "ralenti"), "lieu": "phare_rouge", "lum": "soleil"})
 	for a in OS.get_cmdline_user_args():
@@ -81,6 +94,10 @@ func _process(_d: float) -> void:
 		return
 	_busy = true
 	ScreenTransition._inst._changes.clear()
+	if not OS.get_cmdline_user_args().has("ui"):
+		# le rideau du lancement, encore en attente, rendrait une image à la caméra du jeu (F8 est refusé pendant ce temps-là)
+		ScreenTransition._inst.set_process(false)
+		ScreenTransition._inst._phase = 0
 	main.set_process(false)
 	main.camera.set_process(false)
 	print("PRET ", Time.get_ticks_msec())
@@ -93,6 +110,10 @@ func _process(_d: float) -> void:
 	print("OUVERT ", tr.active, " ", Time.get_ticks_msec())
 	if OS.get_cmdline_user_args().has("ui"):
 		await _ui()
+		get_tree().quit()
+		return
+	if OS.get_cmdline_user_args().has("reglages"):
+		_styles()
 		get_tree().quit()
 		return
 	if _export != "":
@@ -111,6 +132,49 @@ func _process(_d: float) -> void:
 			main._process(1.0 / 30.0)
 	get_tree().quit()
 
+## Onglet STYLE : chaque réglage de chaque sport est vraiment changé et relu ; rien ne doit rester chez le joueur après.
+func _styles() -> void:
+	const St := preload("res://scripts/player/trailer_style.gd")
+	var w: Windsurfer = main.player
+	tr.close()
+	var avant := [St.Custom._file().encode_to_text(), FileAccess.get_file_as_string(St.Custom.PATH), Settings.board_model, Settings.sail_model, Settings.boom_model, Settings.sail_m2,
+		w._gs("board_model"), w._gs("sail_model"), w.area, St.SailDesignS.player(), St.RiderLook.player_look(), w.rig.design]
+	tr.open()
+	for sp in ["windsurf", "windfoil", "wingfoil"]:
+		tr.C.sport = sp
+		tr.C.looks = {}
+		tr.play()
+		for base in [{}, St.au_hasard(sp, 5)]:
+			tr._porte(base.duplicate(true))
+			var n := 0
+			for g in St.groupes(sp):
+				for f: Dictionary in St.champs(g[0], sp, w):
+					var vals: Array = f.pal.slice(0, 2) + [Color(0.2, 0.4, 0.6)] if f.type == "col" else (f.opts.map(func(o): return o[1]) if f.type == "choix" else [f.de, f.a])
+					if f.get("carbone", false):
+						vals.append("carbon")
+					if str(f.s) == "" and f.type == "choix":
+						vals.append(St.valeur(f, w))      # autre modèle = autres lignes : on revient au premier
+					if f.k == "country":
+						vals = vals.slice(0, 2)
+					for v in vals:
+						tr._regle(f, v)
+						var lu = St.valeur(f, w)
+						var veut: String = (v as Color).to_html(false) if v is Color else str(v).trim_prefix("#")
+						n += 1
+						if (absf(float(lu) - float(v)) > 0.06) if f.type == "num" else str(lu).trim_prefix("#").to_lower() != veut.to_lower():
+							print("ECART %s %s : voulu %s, lu %s" % [sp, f.k, veut, lu])
+				tr._groupe = g[0]
+				tr.tab = "style"
+				tr._fill()
+			print("REGLAGES %s %s : %d valeurs posees et relues" % [sp, "style" if base.has("nom") else "mon materiel", n])
+	tr.close()
+	var apres := [St.Custom._file().encode_to_text(), FileAccess.get_file_as_string(St.Custom.PATH), Settings.board_model, Settings.sail_model, Settings.boom_model, Settings.sail_m2,
+		w._gs("board_model"), w._gs("sail_model"), w.area, St.SailDesignS.player(), St.RiderLook.player_look(), w.rig.design]
+	for i in avant.size():
+		if avant[i] != apres[i]:
+			print("PAS RENDU %d : %s | %s" % [i, str(avant[i]).left(300), str(apres[i]).left(300)])
+	print("JOUEUR RENDU ", avant == apres)
+
 func _cfg(i: int) -> Dictionary:
 	var c: Dictionary = tr.C.duplicate()
 	c.sport = "windsurf"
@@ -119,6 +183,7 @@ func _cfg(i: int) -> Dictionary:
 	c.cote = false
 	c.raccord = false
 	c.recul = 0.0
+	c.looks = {}
 	c.merge(_plans[i], true)
 	tr.C = c
 	return c
@@ -156,8 +221,17 @@ func _measure(i: int) -> void:
 	var pb := Basis.IDENTITY
 	var pw := Vector3.ZERO
 	var cam: Camera3D = main.camera
+	var vu := {}            # figures vraiment lancées par le jeu
 	for k in n:
 		_step(maxf((k - 1) * h, 0.0), k * h)
+		if w.is_wing() and w.wing_ctl.fig != "":
+			vu["%s jusqu'à %.0f %%" % [w.wing_ctl.fig, 100.0 * w.wing_ctl.fig_t]] = w.wing_ctl.fig_t
+		if w.state == Windsurfer.S.JIBE:
+			vu["jibe %s flip %.1f" % [["lent", "planant", "racing"][w._jb_kind], w._jb_flip_q]] = 1.0
+		for e in [["table", w._tt], ["tweak", w._tw], ["pied", w._fo1], ["pieds", w._fo2], ["grab", w.wing_ctl.grab if w.is_wing() else 0.0],
+				["tours %.0f" % (w.air_rot / TAU), absf(w.air_rot) / TAU if absf(w.air_rot) > 6.0 else 0.0], ["hélico %.0f" % (w.air_spin / TAU), absf(w.air_spin) / TAU if absf(w.air_spin) > 6.0 else 0.0]]:
+			if float(e[1]) > 0.9:
+				vu[e[0]] = 1.0
 		var st := w.state_name()
 		if states.is_empty() or states[-1] != st:
 			states.append(st)
@@ -188,6 +262,8 @@ func _measure(i: int) -> void:
 			pw = e
 		pb = b
 	var dep: float = main.terrain.height_fast(w.pos.x, w.pos.z)
+	if not vu.is_empty():
+		print("  figure : ", vu.keys()[-1] if w.is_wing() and str(vu.keys()[-1]).contains("jusqu") else ", ".join(vu.keys()))
 	print("%-2d %-34s %4.1f s  h=%4.1f  %s  hors=%d/%d  saccade=%.0f a %.1f s  ecart=%.2f  hop=%.2f  empreinte=%.5f  noyee=%d  fond=%.0f  riders=%d  (%d ms)" % [i, c.nom, tr.duration(), hmax,
 		">".join(states), out, n, rad_to_deg(jerk), tj, gap, pop, sig, wet, dep, tr.actors.size(), Time.get_ticks_msec() - t0])
 
@@ -222,8 +298,11 @@ func _shoot(i: int) -> void:
 				vp.disable_3d = k < kj - 1
 				_play(k, h)
 				if k >= kj - 1:
-					await RenderingServer.frame_post_draw
+					await (get_tree().process_frame if DisplayServer.get_name() == "headless" else RenderingServer.frame_post_draw)
 				k += 1
+			print("  rider vu en %s, camera %s, rider %s" % [main.camera.unproject_position(main.player.global_position) / vp.get_visible_rect().size, main.camera.global_position, main.player.global_position])
+			if DisplayServer.get_name() == "headless":
+				continue
 			var im := vp.get_texture().get_image()
 			im.convert(Image.FORMAT_RGB8)
 			im.save_jpg(_film + "/p%02d_%d.jpg" % [i, j], 0.93)
@@ -272,7 +351,7 @@ func _ui() -> void:
 	print("F8 ", tr.active, " phase=", tr.phase)
 	if not tr.active:
 		return
-	for nm in ["PLANS", "ACTION", "CAMÉRA", "RALENTIS", "DÉCOR", "EXPORT"]:
+	for nm in ["PLANS", "ACTION", "CAMÉRA", "RALENTIS", "DÉCOR", "STYLE", "EXPORT"]:
 		var b: Button = null
 		for o in tr.find_children("*", "Button", true, false):
 			if o.text == nm and o.is_visible_in_tree():
