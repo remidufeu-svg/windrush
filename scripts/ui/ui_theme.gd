@@ -30,6 +30,8 @@ static var _titles: Dictionary = {}
 const FONT_DIR := "res://assets/fonts/"
 static var _caps: Dictionary = {}
 static var _hud_fonts: Dictionary = {}
+static var _game: Font = null
+static var _game_fonts: Dictionary = {}
 
 # --- Polices ----------------------------------------------------------------
 
@@ -100,6 +102,32 @@ static func font_hud(spacing: int = 0) -> Font:
 			v.spacing_glyph = spacing
 			_hud_fonts[spacing] = v
 	return _hud_fonts[spacing]
+
+## Police de tous les textes affichés en jeu : Barlow Condensed Black Italic (remi, 1er janv. :
+## « augmente le weight »). spacing en pixels.
+static func font_game(spacing: int = 0) -> Font:
+	if _game == null:
+		_game = _sport("BarlowCondensed-BlackItalic.ttf", ["Bahnschrift Bold", "Segoe UI Black", "Arial Black"], 900)
+	spacing = maxi(spacing, 0) + 1   # lettres très grasses : un peu d'air entre elles
+	if not _game_fonts.has(spacing):
+		var v := FontVariation.new()
+		v.base_font = _game
+		v.spacing_glyph = spacing
+		_game_fonts[spacing] = v
+	return _game_fonts[spacing]
+
+## Seul tracé des textes en jeu : liseré fin et net, et une ombre portée qui s'éteint vers le bas.
+## Épaisseurs proportionnelles au corps, donc même rendu à toutes les tailles. L'ombre reprend
+## le liseré décalé : une seule épaisseur à calculer par taille de texte.
+const GAME_INK := Color(0.01, 0.045, 0.11)
+const GAME_SHADOW := [[0.085, 0.12], [0.06, 0.18], [0.035, 0.28]]   # décalage (part du corps), opacité
+static func game_text(ci: CanvasItem, f: Font, pos: Vector2, text: String, fs: int, color: Color) -> void:
+	var k := float(fs)
+	var w := maxi(2, roundi(pow(k, 0.75) * 0.24))
+	for sh in GAME_SHADOW:
+		ci.draw_string_outline(f, pos + Vector2(k * sh[0] * 0.25, k * sh[0]), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, w, Color(GAME_INK, sh[1] * color.a))
+	ci.draw_string_outline(f, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, w, Color(GAME_INK, 0.9 * pow(color.a, 1.4)))
+	ci.draw_string(f, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
 
 ## Police des petits libellés en capitales espacées. spacing en pixels.
 static func font_caps(spacing: int = 2) -> Font:

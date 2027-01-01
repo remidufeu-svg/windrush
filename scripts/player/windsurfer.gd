@@ -98,6 +98,14 @@ var foil_s := 0.175            # surface de l'aile avant (m²)
 var foil_mast := Gear.FOIL_MAST # mât utile (m) : profondeur de l'aile, planche au ras de l'eau
 var foil_up := 0.0             # traction vers le haut de la wing à main (N), 0 en windfoil
 var foil_fly := 0.0            # 0 sur la coque, 1 en vol
+## Pose de vol en windfoil (remi 1er janv. 2027) : pas la pose de l'aileron. Le rider est plus droit
+## et plus vers l'avant, le mât bien moins incliné vers l'arrière, la voile ramenée au-dessus de lui.
+## Part de la quête et de l'inclinaison au vent de la pose aileron gardée en vol (1 = inchangé) :
+const FOIL_RAKE_K := 0.4
+const FOIL_RAKE_ADD := 0.0     # rad, ajouté à la quête en vol (négatif = mât vers l'avant)
+const FOIL_TILT_K := 0.8
+const FOIL_POSE_RATE := 1.4    # 1/s : passage pose aileron <-> pose de vol (décollage, retour sur l'eau)
+var _foil_pose := 0.0          # 0 pose aileron, 1 pose de vol, lissé
 var foil_trim := 0.0           # appui pied arrière (Espace) lissé, 0..1 (négatif : stick poussé, on rase l'eau)
 const FOIL_PUSH := 0.7         # stick poussé à fond : vol plus bas de cette part de l'écart FOIL_H_HI - FOIL_H_LO
 var foil_pitch := 0.0          # assiette de la planche (rad, + = nez haut)
@@ -456,6 +464,16 @@ var _jb_step := 0.0            # courbe : pied arrière sorti du strap, posé su
 var _jb_hk := 0.0              # mains posées sans lissage pendant le jibe (0..1)
 const JB_FLIP_RAKE := 0.2      # mât incliné vers l'arrière pendant le passage de la voile (rad)
 var _jb_lay := 0.0             # racing : voile couchée dans la courbe (0..1), lissé
+# 1er janv. 2027, remi (vidéo de Nico Prien à Bonaire) : en racing jibe la voile est « bien collée à
+# l'eau », mât presque à plat, rider accroupi au-dessus du wishbone. Dosé par F4 > NATUREL (nat_lay).
+const NAT_LAY_TILT := 0.50     # rad : inclinaison en plus vers l'intérieur, à nat_lay = 1
+const NAT_LAY_RAKE := 0.26     # rad : mât couché en plus vers l'arrière, à nat_lay = 1
+const NAT_LAY_HOLD := 0.25     # la voile reste couchée sans appui sur la carre (part en plus)
+const NAT_LAY_SHEET := 0.07    # rad : voile bordée à fond pendant qu'elle est couchée
+const NAT_LAY_GAP := 0.14      # m : hauteur gardée entre la toile et l'eau
+const NAT_LAY_DOWN := 2.2      # 1/s : la voile se relève quand elle frôle l'eau
+const NAT_LAY_UP := 0.7        # 1/s : ... et redescend quand elle est au sec
+var _jb_lay_cap := 1.0         # part de la voile couchée permise par l'eau (0..1), lissée : elle rase l'eau sans y entrer
 const JB_LAY_TILT := 0.34      # racing : inclinaison ajoutée vers l'intérieur du virage (rad)
 const JB_LAY_RAKE := 0.16      # racing : mât couché vers l'arrière au lieu de l'avant (rad)
 const JB_STEP_FRONT := 0.30    # changement de pieds : nouveau pied avant, derrière le pied de mât (m)
@@ -4302,6 +4320,8 @@ func _update_visuals(dt: float) -> void:
 	# jibe planant / racing : wishbone tenu près de l'axe pendant que le gréement se couche
 	# vers l'intérieur du virage (la toile s'ouvre à plat au-dessus de l'eau)
 	sa_t = lerpf(sa_t, JibeTune.sheet_angle(_jt_open), _jb_rig)
+	# voile couchée : bordée à fond, le wishbone reste parallèle à l'eau (sinon son bout plonge)
+	sa_t = lerpf(sa_t, NAT_LAY_SHEET, _jb_lay * clampf(float(Tuning.body_g_of().get("nat_lay", 1.0)), 0.0, 1.0))
 	# waterstart (remi 18 déc.) : la voile ne s'ouvre pas en sortant de l'eau, elle reste bordée
 	# pendant la sortie puis se desserre doucement quand la planche a pris de la vitesse
 	if state == S.WATERSTART:
@@ -4369,6 +4389,13 @@ func _update_visuals(dt: float) -> void:
 			+ deg_to_rad(float(tv["rake_hang"])) * _speed_hang - steer * deg_to_rad(float(tv["rake_steer"])) + (deg_to_rad(float(tv["rake_air"])) * air_back if state == S.AIR else 0.0)
 	if state != S.AIR:
 		rake = clampf(rake, deg_to_rad(float(tv["rake_min"])), deg_to_rad(float(tv["rake_max"])))
+	# windfoil en vol : gréement redressé (bien moins de quête), un peu moins couché au vent ; les
+	# manœuvres et le saut, réglés à part plus bas, gardent leurs inclinaisons
+	_foil_pose = move_toward(_foil_pose, foil_fly if (foil and wing_ctl == null and state != S.FALL and state != S.WATER) else 0.0, dt * FOIL_POSE_RATE)
+	if _foil_pose > 0.0:
+		var fpk := smoothstep(0.0, 1.0, _foil_pose)
+		tilt_target = lerpf(tilt_target, tilt_target * FOIL_TILT_K, fpk)
+		rake = lerpf(rake, rake * FOIL_RAKE_K + FOIL_RAKE_ADD, fpk)
 	if flip_anim > 0.0:
 		# pendant le passage de la voile : gréement droit, un peu vers l'avant
 		# remi 19 déc. : le gréement se redresse vite puis reprend son inclinaison dès la 2e moitié
@@ -4408,12 +4435,14 @@ func _update_visuals(dt: float) -> void:
 	_jb_lean = lerpf(_jb_lean, jl_t, 1.0 - exp(-3.0 * dt))
 	# racing : voile couchée (laydown) vers l'intérieur et l'arrière, toile presque à plat sur l'eau,
 	# tant que la carre est tenue ; elle se relève avec le redressement d'avant passage
-	var lay_t := (0.6 + 0.4 * _jb_press) * (1.0 - up_t) if (state == S.JIBE and not jibe_flipped and _jb_kind == JK_RACE and man_t > 0.25) else 0.0
+	var nat_lay := clampf(float(Tuning.body_g_of().get("nat_lay", 1.0)), 0.0, 1.5)
+	var lay_b := minf(0.6 + NAT_LAY_HOLD * nat_lay, 0.9)
+	var lay_t := (lay_b + (1.0 - lay_b) * _jb_press) * (1.0 - up_t) if (state == S.JIBE and not jibe_flipped and _jb_kind == JK_RACE and man_t > 0.25) else 0.0
 	_jb_lay = lerpf(_jb_lay, lay_t, 1.0 - exp(-(2.6 if lay_t > _jb_lay else 4.0) * dt))
 	if _jb_rig > 0.001:
 		# ramené vers le rider si ses mains n'atteignent plus le wishbone (curseurs extrêmes)
-		tilt_target = lerpf(tilt_target, -(JibeTune.TILT_IN + JB_LAY_TILT * _jb_lay) * JibeTune.rig_mult(_jt_rig) + minf(_reach_tilt, 0.12), _jb_rig)
-		rake = lerpf(rake, lerpf(JibeTune.RAKE_IN, JB_LAY_RAKE, _jb_lay) * JibeTune.rig_mult(_jt_rig), _jb_rig)
+		tilt_target = lerpf(tilt_target, -(JibeTune.TILT_IN + (JB_LAY_TILT + NAT_LAY_TILT * nat_lay * _jb_lay_cap) * _jb_lay) * JibeTune.rig_mult(_jt_rig) + minf(_reach_tilt, 0.12), _jb_rig)
+		rake = lerpf(rake, lerpf(JibeTune.RAKE_IN, JB_LAY_RAKE + NAT_LAY_RAKE * nat_lay * _jb_lay_cap, _jb_lay) * JibeTune.rig_mult(_jt_rig), _jb_rig)
 	if _jb_up > 0.001:
 		# redressé : mât droit, un peu au vent, toile bordée = elle tire
 		tilt_target = lerpf(tilt_target, 0.12, _jb_up * (1.0 - _jb_rig))
@@ -4446,7 +4475,7 @@ func _update_visuals(dt: float) -> void:
 		tilt_target = lerpf(tilt_target, AIR_TILT, _air_pose) + lerpf(0.09, 0.03, _air_pose) * sin(air_time * 4.7 + _air_drift.x * 3.0) * smoothstep(0.1, 0.4, air_time) * clampf(true_wind.length() / 10.0, 0.3, 1.2)
 		rake = lerpf(rake, lerpf(AIR_RAKE_LOW, AIR_RAKE, _tuck) + deg_to_rad(float(tv["rake_air"])) * air_back, _air_pose)
 	# jibe : le rider manie le gréement à bras (plus vif que le réglage de navigation)
-	var jb_k := maxf(_jb_rig, _jb_up) if state == S.JIBE else 0.0
+	var jb_k := maxf(_jb_rig, _jb_up) if (state == S.JIBE and _jb_kind != JK_SLOW) else 0.0
 	_rig_tilt = lerpf(_rig_tilt, tilt_target, 1.0 - exp(-float(tv["tilt_smooth"]) * (2.0 if state == S.WATER else 1.0) * (1.0 + 1.2 * jb_k) * (1.0 + 1.2 * (_air_pose if state == S.AIR else 0.0)) * (2.2 if (state == S.JIBE and jibe_flipped) else 1.0) * dt))
 	var pc_t := 0.5 * clampf(_shk_lp_p, -0.5, 0.5) if (state == S.SAILING or state == S.JIBE or state == S.TACK) else 0.0
 	_rig_pc = lerpf(_rig_pc, pc_t, 1.0 - exp(-4.0 * dt))
@@ -4508,6 +4537,13 @@ func _update_visuals(dt: float) -> void:
 		# en navigation et en manœuvre, la voile frôle ou claque sur l'eau mais ne la traverse
 		# jamais : le gréement se redresse tant qu'un bout de toile est sous la surface
 		# (jibe : plus de chute « voile plantée », remi veut un jibe facile)
+		if _jb_lay > 0.05 and lod == 0:
+			# voile couchée du racing jibe : elle rase l'eau. Dès qu'un bout de toile approche de la
+			# surface, la part couchée diminue en douceur (au lieu du redressement sec plus bas)
+			var skim: bool = _sail_wet2(main.time_s, -NAT_LAY_GAP, -NAT_LAY_GAP)[0].x > 0.0
+			_jb_lay_cap = clampf(_jb_lay_cap + (-NAT_LAY_DOWN if skim else NAT_LAY_UP) * dt, 0.0, 1.0)
+		else:
+			_jb_lay_cap = minf(_jb_lay_cap + NAT_LAY_UP * dt, 1.0)
 		var wts := _sail_wet2(main.time_s, 0.0, 0.35)
 		var wt: Vector3 = wts[0]
 		_sail_splash_cd -= dt
@@ -4734,11 +4770,14 @@ func _look_turn() -> float:
 	var k := 1.0
 	if state == S.JIBE and jibe_flipped:
 		k = smoothstep(0.35, 0.95, flip_anim)
+	# 1er janv. 2027, remi : « la tête regarde là où elle va ». En jibe le regard porte plus loin dans
+	# la courbe, vers la sortie (F4 > NATUREL, nat_look ; 0 = comme avant)
+	var nl := clampf(float(Tuning.body_g_of().get("nat_look", 1.0)), 0.0, 1.5) if (state == S.JIBE and _jb_kind != JK_SLOW) else 0.0
 	if state == S.JIBE or state == S.TACK or flip_anim > 0.0:
-		g = lerpf(0.45, 1.1, k)
-	var lt := clampf(yaw_rate * g, -1.3, 1.3)
+		g = lerpf(0.45, 1.1 + 0.2 * nl, k)
+	var lt := clampf(yaw_rate * g, -1.3 - 0.1 * nl, 1.3 + 0.1 * nl)
 	if (state == S.JIBE or state == S.TACK) and absf(yaw_rate) > 0.15:
-		lt = signf(yaw_rate) * maxf(absf(lt), 0.75 * k)
+		lt = signf(yaw_rate) * maxf(absf(lt), (0.75 + 0.1 * nl) * k)
 	return lt
 
 ## Planchiste le plus proche (repère de la planche) à moins de 12 m, pour le joueur seulement ;
@@ -4965,7 +5004,7 @@ func _pose_rider(vis_side: float) -> void:
 		_pre_crouch = maxf(jump_charge * 0.85, _ramp_c)
 	var crouch := maxf(maxf(maxf(jump_charge, 0.0), _stumble * 0.9), _ramp_c)
 	# jibe : genoux fléchis dans la courbe (racing : bien bas sur le rail), fondu
-	crouch = maxf(crouch, 0.5 * _jb_rig + 0.35 * _jb_lay)
+	crouch = maxf(crouch, 0.5 * _jb_rig + (0.35 + 0.3 * clampf(float(Tuning.body_g_of().get("nat_low", 1.0)), 0.0, 1.5)) * _jb_lay)
 	# remi 12 déc. : au waterstart le rider garde la pose de planing (pas accroupi) : il est
 	# seulement plus bas dans l'eau, au vent ; il remonte pendant que la voile se relève
 	if state == S.AIR:
@@ -5021,6 +5060,7 @@ func _pose_rider(vis_side: float) -> void:
 		"plane": smoothstep(0.1, 0.95, _step_k) if state == S.SAILING or state == S.TACK else 1.0,
 		"stand": 1.0 if (state == S.SAILING and beach_t <= 0.0) or state == S.TACK else 0.0,
 		"hang": 0.0 if ws_on else _speed_hang,
+		"foil": smoothstep(0.0, 1.0, _foil_pose) if state == S.SAILING else 0.0,
 		"pump": maxf(-_pump_door(), 0.0) * 1.4,
 		"hooked": hooked,
 		"crouch": crouch,
