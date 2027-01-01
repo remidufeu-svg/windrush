@@ -78,7 +78,7 @@ func _ready() -> void:
 			for p in _plans:
 				p["sport"] = a.substr(6)
 
-	Settings.apply_preset(3 if _film != "" else 0)
+	Settings.apply_preset(int(OS.get_environment("QUAL")) if OS.has_environment("QUAL") else 3 if _film != "" else 0)
 	for k in ["render_auto", "fullscreen", "vsync", "grain", "motion_blur"]:
 		Settings.q[k] = false
 	Settings.q["ai_n"] = 5

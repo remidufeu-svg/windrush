@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_always, cull_back, diffuse_burley, specular_schlick_ggx, shadows_disabled;
 #include "res://shaders/cloud_shadow.gdshaderinc"
+//VAGUE_SURF (ligne remplacée par scripts/world/surf_wave.gd quand la vague de surf du mode trailer est là)
 // perfs : la mer ne lit pas la carte d'ombre du soleil (ombres douces PCSS sur toute l'eau à
 // moins de 60 m : coûteux). Les ombres sur l'eau sont calculées ici : planchistes (gear_shadow),
 // phares, bouées, bateaux, rochers et éoliennes (sea_shadow), choisis par sea_shadows.gd.
@@ -189,6 +190,7 @@ varying float v_height;
 varying float v_dist;
 varying float v_roll;    // STORM : épaisseur du rouleau d'écume (m)
 varying float v_bw;      // > 0 : un bateau remue l'eau près d'ici (évite le calcul au pixel partout ailleurs)
+varying float v_fin;     // 1 : maillage fin de la vague de surf
 varying vec2 v_world;   // position monde (x, z) de l'eau, houle comprise : les sillages y sont dessinés
 
 // les cartes du relief ont leur premier et leur dernier point sur les bords du rectangle (Terrain.height_fast) : sans
@@ -985,9 +987,27 @@ float rg_grain(vec2 q, float fw) {
 	return a * 0.75 + b * 0.45 + c * 0.25;
 }
 
+#ifdef VAGUE_SURF
+#include "res://shaders/surf_wave.gdshaderinc"
+#endif
+
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec2 p = w.xz;
+	v_fin = 0.0;
+#ifdef VAGUE_SURF
+	// maillage fin accroché à la vague : VERTEX = (q, place dans la lèvre, x)
+	bool vs_fin = UV2.x > 0.5;
+	float vs_q = VERTEX.x;
+	float vs_v = VERTEX.y;
+	if (vs_fin) {
+		v_fin = 1.0;
+		float fc = vs_p.x * (time_s - vs_p.w) + vs_n * vs_p.z;
+		float a = fc * vs_p.y / vs_p.x - vs_q;
+		p = vs_o + vs_s * a + vs_d * (fc + vs_off(vs_q, a, vs_n) + VERTEX.z);
+		VERTEX = vec3(p.x, 0.0, p.y);
+	}
+#endif
 	float dist = length(p - cam_center.xz);
 	float depth = water_depth(p);
 	vec3 co = coast_at(p);
@@ -998,6 +1018,9 @@ void vertex() {
 	vec3 zn = zone(p);
 	float zm = sz_mask(p, depth, lg.x);
 	float pk = port_k(p);
+#ifdef VAGUE_SURF
+	float vs_ca = vs_calm(p);
+#endif
 	vec3 roll = vec3(0.0);   // STORM : rouleau d'écume (épaisseur, et lèvre poussée vers l'avant)
 	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
@@ -1011,6 +1034,9 @@ void vertex() {
 		if (fade <= 0.0) continue;
 		float A = a.w * kind_mask(b.z, depth, co.z) * lag_k(b.z, lg.x) * sz_damp(b.z, zm) * port_damp(b.z, pk) * grp(p, a, b, zn) * deep_k(a, b, depth);
 		if (b.z > 0.5 && b.z < 1.5) A = sat_amp(A, k);
+#ifdef VAGUE_SURF
+		A *= vs_ca;
+#endif
 		if (b.z < 0.5 && rage > 0.0) A = shore_sat(A, depth);
 		vec2 se = shore_env(a, b, p, co, time_s);
 		// vagues de bord : hauteur limitée par le fond ; sr > ~0,9 = elle casse ici
@@ -1092,6 +1118,32 @@ void vertex() {
 		v_roll = roll.y * cl * bk;
 	}
 	v_world = p + disp.xz;
+#ifdef VAGUE_SURF
+	v_ln = vec3(0.0, 1.0, 0.0);
+	v_lp = vec3(0.0);
+	{
+		vec4 l = vs_loc(v_world);
+		float hA = vs_amp(l.y, l.z, l.w);
+		disp.y += vs_shape(l.x, l.y, hA) + (vs_fin ? vs_boil(l.x, l.y, l.w, l.z, 20.0) : vs_boil(l.x, l.y, l.w, l.z, 300.0) * (1.0 - smoothstep(150.0, 400.0, dist)));
+		if (vs_fin && vs_v > 0.001 && vs_v < 0.999) {
+			vec2 o = vs_lip(vs_v, l.y, hA, l.z, l.w);
+			float e = 0.12;
+			vec2 oq = vs_lip(vs_v, l.y + e, hA, l.z, l.w - e);
+			vec2 ov = vs_lip(min(vs_v + 0.02, 0.999), l.y, hA, l.z, l.w);
+			vec2 ow = vs_lip(max(vs_v - 0.02, 0.001), l.y, hA, l.z, l.w);
+			vec3 tq = vec3(oq.x - o.x, oq.y - o.y, e);      // (avant, haut, -le long)
+			vec3 tv = vec3(ov - ow, 0.0);
+			vec3 nl = cross(tv, tq);
+			vec3 nw = vec3(vs_d.x, 0.0, vs_d.y) * nl.x + vec3(0.0, nl.y, 0.0) - vec3(vs_s.x, 0.0, vs_s.y) * nl.z;
+			v_ln = normalize(nw + vec3(0.0, 1e-5, 0.0));
+			float boil = smoothstep(VS_LAND + 1.0, VS_LAND + 8.0, l.y);
+			float on = smoothstep(0.0, 1.0, l.y);
+			v_lp = vec3(vs_v, l.y, on * (1.0 - boil));
+			vec2 rel = vec2(o.x - l.x, o.y - vs_shape(l.x, l.y, hA)) * (1.0 - boil) * on;
+			disp += vec3(vs_d.x, 0.0, vs_d.y) * rel.x + vec3(0.0, rel.y, 0.0);
+		}
+	}
+#endif
 	disp.y += wake_eval(v_world, wake_seg(v_world), false).x;
 	// relief de 13 cm au plus : inutile au-delà de 200 m
 	if (dist < 200.0) {
@@ -1116,6 +1168,15 @@ void vertex() {
 
 void fragment() {
 	vec2 p = base_xz;
+#ifdef VAGUE_SURF
+	bool vs_out = false;      // discard à la toute fin : avant, il fausse les dérivées des pixels voisins (pointillés blancs)
+	{
+		// le maillage fin de chaque vague remplace ici la mer ordinaire
+		vec4 lb = vs_loc(p);
+		float vm = clamp(v_dist * 0.07, 1.0, 5.0);      // recouvrement : pas de jour entre les deux maillages vus en rasant
+		if (v_fin < 0.5 && lb.z < 0.5 && lb.z > -2.5 && lb.y > VS_BOX.x + vm && lb.y < VS_BOX.y - vm && lb.x > VS_BOX.z + vm && lb.x < VS_BOX.w - vm) vs_out = true;
+	}
+#endif
 	// taille du pixel sur l'eau, en texels du bruit doux : niveau de mip explicite pour les
 	// bruits lus dans les branches de la boucle des vagues (dérivées non fiables dans une branche)
 	float fwp = max(length(dFdx(p)), length(dFdy(p))) * float(textureSize(smooth_tex, 0).x);
@@ -1181,6 +1242,9 @@ void fragment() {
 	bool pc_past = v_dist < 450.0;
 	vec3 zn = zone(p);
 	float zm = sz_mask(p, depth, lg.x);
+#ifdef VAGUE_SURF
+	float vs_ca = vs_calm(p);
+#endif
 	float pk = port_k(p);
 	for (int i = 0; i < 16; i++) {
 		vec4 a = wave_a[i];
@@ -1203,6 +1267,9 @@ void fragment() {
 		if (fade <= 0.0 && b.z > 0.5 && b.z < 1.5 && pc_aa <= 0.0) continue;
 		float A = a.w * km * grp(p, a, b, zn) * deep_k(a, b, depth);
 		if (b.z > 0.5 && b.z < 1.5) A = sat_amp(A, k);
+#ifdef VAGUE_SURF
+		A *= vs_ca;
+#endif
 		if (b.z < 0.5 && rage > 0.0) A = shore_sat(A, depth);
 		vec2 se = shore_env(a, b, p, co, time_s);
 		float sr = 0.0;
@@ -1500,7 +1567,57 @@ void fragment() {
 		vec2 rp = p * 0.9 + vec2(time_s * 0.55, -time_s * 0.4);
 		grad += rr * 0.16 * (vec2(texture(smooth_tex, rp).r, texture(smooth_tex, rp + 0.5).r) - 0.5) * 2.0;
 	}
+#ifdef VAGUE_SURF
+	vec4 vs_l = vs_loc(v_world);
+	float vsA = vs_amp(vs_l.y, vs_l.z, vs_l.w);
+	float vs_y = vs_shape(vs_l.x, vs_l.y, vsA);
+	float vs_st = vs_steep(vs_l.y) * smoothstep(0.3, 2.0, vsA);
+	float vs_lv = v_lp.z;                                   // 1 : on est sur la lèvre
+	float vs_fc = smoothstep(-0.5, 0.4, vs_l.x) * (1.0 - smoothstep(5.0, 10.0, vs_l.x)) * vs_st;   // 1 : sur la face
+	float vs_bo = 0.0;
+	float vs_blum = 1.0;
+	{
+		float e = clamp(fwp / float(textureSize(smooth_tex, 0).x), 0.06, 2.0);
+		float h0 = vs_h(v_world);
+		grad += vec2(vs_h(v_world + vec2(e, 0.0)) - h0, vs_h(v_world + vec2(0.0, e)) - h0) / e;
+		vs_bo = vs_boil(vs_l.x, vs_l.y, vs_l.w, vs_l.z, fwp);
+		if (vs_bo > 0.01) {
+			float be = max(e, 0.15);
+			float ba = vs_boil(vs_l.x, vs_l.y, vs_l.w + be, vs_l.z, fwp);
+			float bx = vs_boil(vs_l.x + be, vs_l.y, vs_l.w, vs_l.z, fwp);
+			grad += (vs_s * (ba - vs_bo) + vs_d * (bx - vs_bo)) / be * 0.6;      // mousse : la lumière y pénètre, relief adouci
+			vec2 gq = vec2(vs_l.w, vs_l.x + vs_bo * 1.4 - time_s * 2.2);
+			float ge = clamp(e * 1.5, 0.1, 1.5);
+			float g0 = rg_grain(gq, fwp);
+			float gk = (1.0 - smoothstep(0.25, 1.6, e)) * smoothstep(0.02, 0.3, vs_bo);
+			vec2 gg = vec2(rg_grain(gq + vec2(ge, 0.0), fwp) - g0, rg_grain(gq + vec2(0.0, ge), fwp) - g0) / ge * 0.3 * gk;
+			grad += vs_s * gg.x + vs_d * gg.y;
+			vs_blum = mix(1.0, mix(0.72, 1.06, smoothstep(0.3, 1.1, g0)), gk) * mix(0.8, 1.05, smoothstep(0.1, 1.2, vs_bo));
+		}
+		// l'eau aspirée vers le haut de la face : stries verticales
+		float se = max(e, 0.05);
+		vec2 sq = vec2(vs_l.w * 0.55, vs_l.x * 0.07 + time_s * 0.16);
+		float s0 = tsm(sq, 0.55, fwp) + 0.5 * tsm(sq * 2.3 + 0.3, 1.26, fwp);
+		float s1 = tsm(sq + vec2(se * 0.55, 0.0), 0.55, fwp) + 0.5 * tsm((sq + vec2(se * 0.55, 0.0)) * 2.3 + 0.3, 1.26, fwp);
+		grad += vs_s * (s1 - s0) / se * 0.16 * vs_fc * (1.0 - smoothstep(40.0, 140.0, v_dist));
+	}
+#endif
 	vec3 n = normalize(vec3(-(grad.x + gface.x), 1.0, -(grad.y + gface.y)));
+#ifdef VAGUE_SURF
+	if (vs_lv > 0.0) {
+		vec3 ln = normalize(v_ln);
+		ln.y = mix(ln.y, abs(ln.y) + 0.3, smoothstep(VS_LAND - 3.0, VS_LAND + 1.0, vs_l.y));      // devenue mousse : éclairée par le ciel
+		float se = 0.06;
+		vec2 sq = vec2((vs_l.w + 2.6 * tsm(vec2(vs_l.w * 0.07, vs_l.z * 0.31), 0.07, 1.0)) * 0.8, v_lp.x * 0.9);
+		ln += vec3(vs_s.x, 0.0, vs_s.y) * (tsm(sq, 0.8, fwp) - tsm(sq + vec2(se * 0.8, 0.0), 0.8, fwp)) / se * 0.14;
+		n = normalize(mix(n, ln, vs_lv));
+	}
+	// la mousse diffuse la lumière dans sa masse : relief presque effacé à contre-jour
+	float vs_cj = pow(clamp(dot(-normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz), normalize(sun_dir)) * 0.5 + 0.5, 0.0, 1.0), 2.0);
+	// sommet du bouillon, entre la lèvre et la mousse : l'arête de la crête y ferait une facette bleue, à l'ombre
+	float vs_top = smoothstep(VS_LAND - 1.0, VS_LAND + 3.0, vs_l.y) * (1.0 - smoothstep(26.0, 40.0, vs_l.y)) * smoothstep(-9.0, -5.0, vs_l.x) * smoothstep(3.0, 1.5, vs_l.x);
+	n = normalize(mix(n, vec3(0.0, 1.0, 0.0), max((0.25 + 0.65 * vs_cj) * smoothstep(0.02, 0.3, vs_bo), 0.85 * vs_top) * (1.0 - vs_lv)));
+#endif
 
 	// risées : plaques de rides plus serrées et plus sombres qui avancent avec le vent
 	float g = gust_at(p);
@@ -1653,6 +1770,17 @@ void fragment() {
 
 	vec3 view_w = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
 	vec3 emit = vec3(0.0);
+#ifdef VAGUE_SURF
+	{
+		// plus la vague est mince (haut de la face, lèvre), plus la lumière la traverse
+		float hi = clamp(vs_y / max(vs_H, 0.5), 0.0, 1.0);
+		float thin_k = max(vs_fc * smoothstep(0.12, 0.95, hi), vs_lv);
+		float toward = pow(clamp(dot(-view_w, normalize(sun_dir)) * 0.5 + 0.5, 0.0, 1.0), 2.0);
+		water = mix(water, vec3(0.012, 0.085, 0.085), vs_fc * 0.6);
+		water = mix(water, vec3(0.04, 0.235, 0.195), thin_k * 0.75);
+		emit += vec3(0.035, 0.27, 0.20) * sun_col * sun_k * thin_k * thin_k * (0.10 + 0.75 * toward);
+	}
+#endif
 	float transp = 0.0;
 	if (refr_on > 0.5) {
 		vec2 ruv = SCREEN_UV + n.xz * 0.025 * clamp(thick * 0.3, 0.0, 1.0);
@@ -1851,6 +1979,24 @@ void fragment() {
 		float vein_cov = max(foam_cov, wc_halo * VEIN_K * (0.42 + 0.5 * vz) * mix(1.0, 0.65, smoothstep(40.0, 160.0, v_dist)));
 		foam_cov = max(smoothstep(0.3, 1.25, foam_cov), wc_cov);
 		foam_cov = max(foam_cov, rg_cov * 0.8);
+#ifdef VAGUE_SURF
+		float vs_cr = 0.0;
+		{
+			float w1 = tsm(vec2(vs_l.w * 0.06 + vs_l.z * 0.37, vs_l.x * 0.03), 0.06, fwp);
+			float w2 = tsm(vec2(vs_l.w * 0.31, vs_l.x * 0.045 + time_s * 0.06), 0.31, fwp);
+			float q = vs_l.y;
+			// nappe laissée derrière la vague cassée, qui s'ouvre en dentelle
+			float age = max(-vs_l.x, 0.0) / 30.0;
+			float back = smoothstep(VS_LAND - 2.0, VS_LAND + 8.0, q) * smoothstep(3.0, -2.0, vs_l.x) * exp(-age * 1.6) * (1.0 - smoothstep(110.0, 190.0, q));
+			// mousse de la vague d'avant, aspirée en filets sur la face
+			float fil = vs_fc * smoothstep(0.50, 0.70, w2) * smoothstep(-16.0, 2.0, q) * 0.55;
+			// pied de la lèvre et du bouillon : l'eau battue s'étale devant
+			float pied = smoothstep(VS_LAND - 3.0, VS_LAND + 3.0, q) * smoothstep(9.0 + 4.0 * w1, 4.5, vs_l.x) * step(0.0, vs_l.x);
+			foam_cov = max(foam_cov, max(back * (0.55 + 0.7 * (w1 - 0.3)), max(fil, pied * 0.85)) * smoothstep(0.1, 0.6, vsA) * (1.0 - vs_lv));
+			// crête qui fume
+			vs_cr = smoothstep(-14.0, -2.0, q) * exp(-pow((vs_l.x + 0.25) / 0.45, 2.0)) * smoothstep(0.42, 0.66, w2 * 0.5 + w1 * 0.3 + 0.25 * smoothstep(-8.0, 2.0, q));
+		}
+#endif
 		foam_cov = clamp(foam_cov + streak * 0.85 * (1.0 - foam_cov), 0.0, 1.0);
 		vein_cov = clamp(vein_cov + streak * 0.85 * (1.0 - vein_cov), 0.0, 1.0);
 		// tempête : mer blanchie partout, nappes et traînées d'écume de tailles variées
@@ -1984,6 +2130,24 @@ void fragment() {
 			foam = max(foam, 0.97 * smoothstep(0.0, 0.38, rg_core * 1.42 - (1.0 - det) * 1.05));
 			rg_lum *= mix(clamp(0.88 + 1.1 * (fi2 - fi) + 0.55 * (fi - 0.5), 0.5, 1.12), 0.9, far_r);
 		}
+#ifdef VAGUE_SURF
+		{
+			float fi = texture(foam_tex, fp * 0.19).r * 0.6 + texture(foam_tex, fp * 0.53 + 0.3).r * 0.4;
+			float det = lace * 0.45 + fi * 0.6;
+			foam = max(foam, 0.97 * smoothstep(0.0, 0.4, smoothstep(0.02, 0.3, vs_bo) * 2.0 - (1.0 - det) * 0.95));
+			foam = max(foam, vs_cr * 0.9 * (1.0 - vs_lv));
+			// sommet du bouillon : jamais d'eau nue entre la lèvre et la mousse
+			foam = max(foam, 0.95 * vs_top);
+			// lèvre : vitreuse à la racine, blanche au bout et de plus en plus en tombant
+			float u = 1.0 - abs(v_lp.x * 2.0 - 1.0);
+			float lx = vs_l.w + 2.6 * tsm(vec2(vs_l.w * 0.07, vs_l.z * 0.31), 0.07, 1.0);      // filets inégaux : ni peigne ni rideau
+			float ls = tsm(vec2(lx * 0.55, v_lp.x * 0.30), 0.55, fwp) * 0.45 + tsm(vec2(lx * 1.9, v_lp.x * 0.8 + 0.4), 1.9, fwp) * 0.35
+				+ tsm(vec2(lx * 5.3, v_lp.x * 2.3 + 0.7), 5.3, fwp) * 0.2;
+			float lw = smoothstep(0.55, 1.0, u + (ls - 0.5) * 0.9 + 0.35 * smoothstep(2.0, VS_LAND, v_lp.y));
+			lw = max(lw, smoothstep(VS_LAND - 3.0, VS_LAND + 2.0, v_lp.y));      // elle finit blanche, dans le bouillon
+			foam = mix(foam, lw * 0.96, vs_lv);
+		}
+#endif
 		foam *= clamp(1.0 - v_dist / 2500.0, 0.0, 1.0);
 	}
 
@@ -2173,6 +2337,18 @@ void fragment() {
 	}
 	fcol *= mix(vec3(1.0), mix(vec3(0.38, 0.48, 0.54), vec3(1.02, 1.0, 0.98), clamp(wk_rel, 0.0, 1.1)), smoothstep(0.02, 0.3, wk.y));
 	water *= 1.0 - 0.55 * rg_toe;
+#ifdef VAGUE_SURF
+	fcol *= mix(1.0, vs_blum, smoothstep(0.02, 0.3, vs_bo) * (1.0 - vs_lv) * (1.0 - vs_top * (1.0 - smoothstep(0.3, 0.9, vs_bo))));
+	// sous la lèvre : creux à l'ombre
+	float vs_cave = smoothstep(0.5, VS_LAND * 0.7, vs_l.y) * (1.0 - smoothstep(VS_LAND + 1.0, VS_LAND + 7.0, vs_l.y)) * smoothstep(-0.2, 0.3, vs_l.x) * (1.0 - smoothstep(2.5, 5.0, vs_l.x));
+	vs_cave = mix(vs_cave, 0.45 * step(v_lp.x, 0.5) * smoothstep(1.5, 6.0, vs_l.y), vs_lv);
+	vs_cave *= 1.0 - vs_top * (1.0 - vs_lv) * smoothstep(1.2, 0.3, vs_l.x);
+	water *= 1.0 - 0.5 * vs_cave;
+	// bouillon et lèvre blanche : de l'air et de l'eau, le soleil les traverse (sans ça, à contre-jour, on voit un rocher enneigé)
+	float vs_mo = max(max(smoothstep(0.02, 0.3, vs_bo), vs_lv), vs_top) * foam;
+	emit += fcol * sun_col * sun_k * vs_mo * (0.05 + 0.22 * vs_cj);
+	emit *= 1.0 - 0.35 * vs_cave;
+#endif
 	vec3 thin = mix(water * 1.8 + sss_col * 0.6, fcol, 0.55);
 	vec3 foam_c = mix(thin, fcol, smoothstep(0.35, 0.9, foam));
 	// les traits de vent : à peine plus clairs (reflet du ciel plus net)
@@ -2327,4 +2503,7 @@ void fragment() {
 		EMISSION *= mix(jour, 1.0, ssr_hit);
 		SPECULAR *= jour;
 	}
+#ifdef VAGUE_SURF
+	if (vs_out) discard;
+#endif
 }
