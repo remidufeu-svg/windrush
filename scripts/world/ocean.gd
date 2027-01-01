@@ -68,6 +68,7 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 	var bub := _wave_tex("foam_bubbles", -1, 0.0)
 	if bub != null:
 		mat.set_shader_parameter("bub_tex", bub)
+	mat.set_shader_parameter("foam_mat", load("res://assets/textures/ocean/ecume.png"))
 	mat.set_shader_parameter("foam_tex", _foam_noise())
 	mat.set_shader_parameter("lace_tex", _lace_noise())
 	mat.set_shader_parameter("smooth_tex", _smooth_noise())
@@ -327,6 +328,7 @@ func _dof_active() -> bool:
 func apply_settings() -> void:
 	build_mesh(int(Settings.get_q("ocean_detail")))
 	mat.set_shader_parameter("foam_on", 1.0 if Settings.get_q("ocean_foam") else 0.0)
+	mat.set_shader_parameter("wake_chaos", clampf(float(Settings.q.get("wake_chaos", 1.0)), 0.0, 2.0))
 	mat.set_shader_parameter("sss_on", 1.0 if Settings.get_q("ocean_sss") else 0.0)
 	mat.set_shader_parameter("micro_on", 1.0 if Settings.get_q("ocean_micro") else 0.0)
 	mat.set_shader_parameter("refr_on", 1.0 if Settings.get_q("ocean_refraction") else 0.0)

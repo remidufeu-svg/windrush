@@ -312,6 +312,9 @@ func _wet_tick(dt: float) -> void:
 		_wet_set = _wet
 		for m in _mats:
 			m.set_shader_parameter("wet_x", _wet)
+		var co := find_child("RiderCollar", true, false) as MeshInstance3D   # col de la combi
+		if co != null:
+			(co.get_surface_override_material(0) as ShaderMaterial).set_shader_parameter("wet_x", _wet)
 		var hm := find_child("ProcHands", true, false) as MeshInstance3D   # mains procédurales
 		if hm != null and hm.material_override is ShaderMaterial:
 			(hm.material_override as ShaderMaterial).set_shader_parameter("wet_x", _wet)
@@ -610,6 +613,7 @@ const JIBE_CLEAR_HEAD := 0.32     # m : distance mini de la tête au mât et au 
 const JIBE_CLEAR_BODY := 0.27     # m : distance mini du buste
 var _jb_free := Vector3.BACK      # côté libre du corps pendant le passage (horizontal, repère de la planche)
 var _jb_hang := 0.0               # 0..1 : corps pendu aux prises (passage de la voile, puis fondu)
+const JIBE_FLIP_SPEED := 4.5      # m/s : vitesse maxi du bassin pendant le passage de la voile (planant, racing)
 const JIBE_SPEED := 2.6           # m/s : vitesse maxi du bassin pendant un jibe
 var _jb_soft := 0.0
 
@@ -1467,12 +1471,24 @@ func _gaze(s: float, nose: Vector3, head_p: Vector3, chest_f: Vector3) -> Vector
 	_gl_was_near = near
 	if _gl_t <= 0.0:
 		_gl_side = 0.0
+	if _ge_head > 0.0:
+		if _ge == "derriere":
+			# par-dessus l'épaule arrière, puis un petit balayage
+			yaw_t = lerpf(yaw_t, s * (2.5 + 0.12 * sin(_ge_t * 2.6)), _ge_head)
+			pitch_t = lerpf(pitch_t, -0.06, _ge_head)
+		elif _ge_look != Vector3.INF:
+			var gd := _ge_look - head_p
+			var gy := atan2(-gd.x, -gd.z)
+			if _ge == "eau" and gy * s < -0.3:
+				gy += TAU * s     # main derrière lui : toujours par l'épaule arrière, sans changer de côté
+			yaw_t = lerpf(yaw_t, clampf(gy, -2.6, 2.6), _ge_head)
+			pitch_t = lerpf(pitch_t, clampf(atan2(gd.y, Vector2(gd.x, gd.z).length()), -1.05, 0.3), _ge_head)
 	# remi 14 déc. : tête limitée à 90° des épaules, sans butée sèche (saturation douce
 	# autour de l'axe du buste)
 	var cf := Vector3(chest_f.x, 0.0, chest_f.z)
 	var cy := 0.0
 	if cf.length_squared() > 1e-6:
-		cy = clampf(nose.signed_angle_to(cf.normalized(), Vector3.UP), -1.2, 1.2)
+		cy = clampf(nose.signed_angle_to(cf.normalized(), Vector3.UP), -1.2 - 0.6 * _ge_head, 1.2 + 0.6 * _ge_head)
 	var rel := yaw_t - cy
 	yaw_t = cy + HEAD_SOFT * tanh(rel / HEAD_SOFT)
 	if dt <= 0.0 or _sm_us == 0:
@@ -1480,11 +1496,12 @@ func _gaze(s: float, nose: Vector3, head_p: Vector3, chest_f: Vector3) -> Vector
 			_gz = Vector2(yaw_t, pitch_t)
 	else:
 		# ressort amorti lent + vitesse plafonnée : la tête tourne en douceur, jamais d'un coup
-		var w := minf(float(_bp["head_speed"]), HEAD_W_MAX)
+		var w := lerpf(minf(float(_bp["head_speed"]), HEAD_W_MAX), 8.0, _ge_head)
+		var v_max := lerpf(HEAD_V_MAX, 4.0, _ge_head)
 		var ry := _spring_f(_gz.x, _gz_v.x, yaw_t, w, dt)
 		var rp := _spring_f(_gz.y, _gz_v.y, pitch_t, w, dt)
-		var vy := clampf(ry.y, -HEAD_V_MAX, HEAD_V_MAX)
-		var vp := clampf(rp.y, -HEAD_V_MAX, HEAD_V_MAX)
+		var vy := clampf(ry.y, -v_max, v_max)
+		var vp := clampf(rp.y, -v_max, v_max)
 		_gz = Vector2(_gz.x + vy * dt, _gz.y + vp * dt)
 		_gz_v = Vector2(vy, vp)
 	if _tack_w > 0.0 and not _turn_jibe() and cf.length_squared() > 1e-6:
@@ -1549,6 +1566,7 @@ static func _clamp_rel(ref: Quaternion, q: Quaternion, max_deg: float) -> Quater
 	return (ref * rel).normalized()
 
 
+var _style_lean := 0.0   # rad : buste plus (+) ou moins (-) couché au vent. Ajouté à « torso_lean », il ne se voyait pas : réglage en butée
 var _style := {}   # décalages de posture propres à une IA (set_style) ; vide pour le joueur
 
 # --- 22 déc. : calcul de pose v2 (remi : « comme un planchiste assis dans le harnais ») ----------
@@ -1647,6 +1665,77 @@ static func _torso_clamp(t: Vector3, t_max: float, s: float) -> Vector3:
 ## torso_lean, hip_open, arm_ext) et facteur de harnais (harness_k, 0..1).
 func set_style(d: Dictionary) -> void:
 	_style = d
+
+
+## Adversaire au planing (1er janv. 2027, remi : « jambes trop pliées, harnais bien trop long, personne navigue
+## comme ça » et « au planing les bras sont tendus »). Jambes et buste presque en ligne, pieds en bas, épaules à
+## longueur de bras du wishbone : une seule inconnue, l'inclinaison au vent, cherchée par dichotomie. L'allure
+## (set_style) ne joue que sur l'angle entre jambes et buste, un peu sur les genoux. Rend [bassin, axe du buste].
+const AH_RATE := 2.0                     # 1/s : entrée et sortie de la posture
+const AH_LEG := 0.985                    # jambe la plus tendue (part de sa longueur)
+const AH_ARM := 0.97                     # bras (part de leur longueur)
+const AH_FLEX := 3.0                    # degrés entre les jambes et le buste, buste plus droit
+const AH_MAX := 62.0                     # inclinaison maxi des jambes, degrés
+const AH_BACK := 0.12                     # m : bassin en arrière du milieu des pieds, au plus (jambe arrière pliée au-delà)
+const AH_FORE := 0.04                     # m : bassin en avant, au plus (jambe avant pliée au-delà)
+const AH_EAU := 38.0                     # degrés : buste couché en plus, main dans l'eau
+const AH_FIX := 5.0                      # 1/s : vitesse de la correction des bras
+var _ah_w := 0.0
+var _ah_lat := 0.0
+var _ah_out := 0.0
+func _ai_hang(s: float, ank: Array[Vector3], grip: Array[Vector3], legs: float, arm: float, lft: Vector3, nose: Vector3) -> Array:
+	var ax := _hflat(ank[0] - ank[1], nose)
+	var wd := Vector3(s, 0.0, 0.0) - ax * (ax.x * s)
+	wd = wd.normalized() if wd.length_squared() > 1e-6 else Vector3(s, 0.0, 0.0)
+	var eau := _ge_body if _ge == "eau" else 0.0
+	var e := clampf(AH_LEG + 0.2 * float(_style.get("leg_ext", 0.0)) - 0.05 * eau, 0.92, 0.99)
+	var flex := clampf(deg_to_rad(AH_FLEX) - 0.6 * _style_lean, deg_to_rad(-8.0), deg_to_rad(17.0)) - deg_to_rad(AH_EAU) * eau
+	var fm := (ank[0] + ank[1]) * 0.5
+	var wm := (grip[0] + grip[1]) * 0.5
+	var hh := maxf((grip[0] - grip[1]).length() * 0.5 - M_SHOULDER_HALF, 0.0)
+	var r := sqrt(maxf(pow(arm * AH_ARM, 2.0) - hh * hh, 0.04))
+	# bras réels de l'image précédente : l'un plié, l'autre tendu = les épaules glissent le long du wishbone ;
+	# le plus long des deux reste juste sous la butée (les épaules exactes dépendent de toute la torsion du buste)
+	if _sm_dt > 0.0 and _ah_w > 0.3 and _ge_hand <= 0.0 and _g.size() > 0:
+		var f := "Right" if s > 0.0 else "Left"
+		var bk := "Left" if s > 0.0 else "Right"
+		var lf := _g[_idx[f + "Arm"]].origin.distance_to(_g[_idx[f + "Hand"]].origin)
+		var lb := _g[_idx[bk + "Arm"]].origin.distance_to(_g[_idx[bk + "Hand"]].origin)
+		var q := 1.0 - exp(-AH_FIX * minf(_sm_dt, 0.1))
+		_ah_lat = clampf(_ah_lat + (lf - lb) * 0.7 * q, -0.3, 0.3)
+		_ah_out = clampf(_ah_out + (arm * AH_ARM - maxf(lf, lb)) * q * 2.0, -0.1, 0.25)
+	r += _ah_out
+	# main dans l'eau : il pend à la seule main avant, bras tendu, et le buste se couche vers l'eau
+	wm = wm.lerp(grip[0], 0.6 * eau)
+	r += 0.17 * eau
+	# le long de la planche : bassin entre les pieds, épaules en face des mains
+	var aw := (wm - fm).dot(ax) + _ah_lat
+	# (et un peu en face des attaches du bout de harnais, sinon il part de travers et s'allonge)
+	var ap := clampf(aw * 0.55 + 0.45 * clampf(((_ha + _hb) * 0.5 - wm).dot(ax), -0.2, 0.2), -AH_BACK, AH_FORE) - 0.25 * float(_style.get("hip_back", 0.0))
+	ap = clampf(ap, -AH_BACK, AH_FORE)
+	var tl := asin(clampf((aw - ap) / TORSO_LEN, -0.42, 0.42))
+	var pel := fm
+	var top := Vector3.UP
+	var lo := deg_to_rad(4.0)
+	var hi := deg_to_rad(AH_MAX + 18.0 * eau)
+	for it in 12:
+		var th := (lo + hi) * 0.5
+		var dir := Vector3.UP * cos(th) + wd * sin(th)
+		var tt := th - flex
+		top = ((Vector3.UP * cos(tt) + wd * sin(tt)) * cos(tl) + ax * sin(tl)).normalized()
+		var rh := _basis_lu(Vector3.UP.slerp(top, 0.5).normalized(), lft)
+		# distance pieds - bassin : la jambe la plus longue arrive à e
+		var d := INF
+		for i in 2:
+			var b := fm + ax * ap + rh * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+			var q := b.dot(dir)
+			d = minf(d, -q + sqrt(maxf(q * q - b.length_squared() + e * e * legs * legs, 0.01)))
+		pel = fm + ax * ap + dir * d
+		if (pel + top * TORSO_LEN).distance_to(wm) < r:
+			lo = th
+		else:
+			hi = th
+	return [pel, top]
 
 
 ## Posture debout, voile tenue sans harnais : poids sur les deux pieds, genoux souples, bassin sous les
@@ -1778,11 +1867,25 @@ func _drive() -> void:
 	_st_k = smoothstep(0.0, 1.0, _st_w) * (1.0 - _tk)
 	PerfLog.e("r_tuning")
 	# IA : chacune a sa posture (hauteur, buste, pieds, bras, harnais), tirée une fois
+	_style_lean = 0.0
 	for sk in _style:
 		if sk == "harness_k":
 			_bp[sk] = clampf(float(_bp.get(sk, 1.0)) * float(_style[sk]), 0.0, 1.0)
+		elif sk == "torso_lean" and _tune_w == 0:
+			_style_lean = deg_to_rad(float(_style[sk]))   # appliqué au buste lui-même, après les retouches F4
 		else:
 			_bp[sk] = float(_bp.get(sk, 0.0)) + float(_style[sk])
+	_ge_step(on_board)
+	if _ge_body > 0.0:
+		match _ge:
+			"derriere", "montre":
+				_style_lean -= deg_to_rad(5.0) * _ge_body     # il se redresse un peu
+			"harnais":
+				_style_lean -= deg_to_rad(7.0) * _ge_body
+			"eau":
+				_style_lean += deg_to_rad(GE_LEAN) * _ge_body
+				_bp["hip_out"] = float(_bp.get("hip_out", 0.0)) + 0.1 * _ge_body
+				_bp["leg_ext"] = float(_bp.get("leg_ext", 0.9)) - 0.06 * _ge_body
 	# courbe du jibe planant avec « corps détaché » : la posture de courbe remplace la retouche, avec
 	# le calcul qui suit la voile (sinon le corps reste au vent et les mains lâchent)
 	# jusqu'à la fin du jibe : pendant le passage de la voile le corps doit rester près du mât
@@ -2095,6 +2198,8 @@ func _drive() -> void:
 			var bt := _tune_t("buste")
 			if bt != Vector3.ZERO:
 				tup = (tup * TORSO_LEN + bt).normalized()
+		if _style_lean != 0.0:
+			tup = tup.rotated(Vector3.BACK, -s * _style_lean).normalized()
 		# wingfoil : bassin sorti au vent / reculé et buste penché, donnés par wing_mode
 		# (repère du rider, x déjà signé par le bord) ; les jambes restent à portée des chevilles
 		if _pel_add != Vector3.ZERO or _lean_add != 0.0:
@@ -2242,6 +2347,8 @@ func _drive() -> void:
 			var bt2 := _tune_t("buste")
 			if bt2 != Vector3.ZERO:
 				t_cur = (t_cur * TORSO_LEN + bt2).normalized()
+		if _style_lean != 0.0:
+			t_cur = t_cur.rotated(Vector3.BACK, -s * _style_lean).normalized()
 		# mains cramponnées : si une prise est hors de portée du bras, le BUSTE seul se penche
 		# vers le wishbone, juste assez pour que l'épaule l'atteigne (le bassin et les jambes ne
 		# bougent pas, et la retouche F4 des mains n'entre pas dans ce calcul). Une seule
@@ -2255,7 +2362,7 @@ func _drive() -> void:
 				var worst := -INF
 				for kk in 2:
 					var shp := p_cur + tq * TORSO_LEN + lat_c * (M_SHOULDER_HALF * (-s if kk == 0 else s))
-					worst = maxf(worst, shp.distance_to(grip[kk]) - reach_s)
+					worst = maxf(worst, shp.distance_to(grip[kk]) - reach_s - (_ge_hand if kk == 1 else 0.0))
 				return worst
 			if far.call(t_cur) > 0.0:
 				var to_w := wm_s - p_cur
@@ -2450,7 +2557,7 @@ func _drive() -> void:
 				var g_f := "Right" if s > 0.0 else "Left"
 				var g_b := "Left" if s > 0.0 else "Right"
 				var g_df := _g[_idx[g_f + "Arm"]].origin.distance_to(_g[_idx[g_f + "Hand"]].origin) - _g[_idx[g_b + "Arm"]].origin.distance_to(_g[_idx[g_b + "Hand"]].origin)
-				_gap_lat = clampf(_gap_lat + g_df * (1.0 - exp(-GAP_LAT_RATE * _sm_dt)), -0.2, 0.2)
+				_gap_lat = clampf(_gap_lat + (g_df if _ge_hand <= 0.0 else 0.0) * (1.0 - exp(-GAP_LAT_RATE * _sm_dt)), -0.2, 0.2)
 			g_lat += _gap_lat
 			var g_sl := -g_h * clampf(g_lat - clampf(g_lat, -GAP_LAT, GAP_LAT), -0.3, 0.3) * smoothstep(0.0, 0.4, _st_k)
 			gap_t = (g_n * minf(g_need, 0.6) + g_sl) * boom_w * smoothstep(0.0, 1.0, _st_w) * (1.0 - _tack_w)
@@ -2516,6 +2623,22 @@ func _drive() -> void:
 		if hooked_k > 0.0:
 			var rh3 := _basis_lu(Vector3.UP.slerp(tup, 0.5), lft)
 			line_error = absf((pelvis + rh3 * hook_rel).distance_to(line_mid) - float(_bp["harness_len"]))
+
+	# --- adversaires au planing : pendus au harnais, jambes et bras tendus --------------------------
+	var hang_t := _tk if (on_board and not _style.is_empty() and _man == "" and _tune_w == 0 and _air_t <= 0.0 and _foil_t <= 0.0 and _pel_add == Vector3.ZERO) else 0.0
+	_ah_w = move_toward(_ah_w, hang_t, AH_RATE * _sm_dt) if _sm_dt > 0.0 else hang_t
+	var hang_k := smoothstep(0.0, 1.0, _ah_w) * (1.0 - _tack_w) * (1.0 - _carve) * (1.0 - air_k) * (1.0 - _jb_hang) * (1.0 - ws_k) * (1.0 - foil_k) if on_board else 0.0
+	if hang_k > 0.001:
+		var ho: Array = _ai_hang(s, ank, grip, legs, arm, lft, nose)
+		pelvis = pelvis.lerp(ho[0] + (sway_p * 0.35).limit_length(0.03), hang_k)
+		tup = tup.slerp((ho[1] + sway_t * 0.5).normalized(), hang_k).normalized()
+		var h_rh := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
+		for _i in 2:
+			for i in 2:
+				var h_dl := pelvis + h_rh * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var h_ln := h_dl.length()
+				if h_ln > legs * 0.99:
+					pelvis -= h_dl / h_ln * (h_ln - legs * 0.99)
 
 	# --- virement : tour du mât ------------------------------------------------------------------
 	# Remplace l'assise de navigation : le bassin suit un arc autour du mât, par l'avant, debout,
@@ -2738,6 +2861,8 @@ func _drive() -> void:
 			r_chest = Basis(Quaternion(r_chest.orthonormalized()).slerp(Quaternion(g_ch), grab_k))
 	if absf(_air_twist) > 0.01:
 		r_chest = Basis(Vector3.UP, 0.7 * _air_twist) * r_chest
+	if _ge_body > 0.0:
+		r_chest = Basis(Vector3.UP, s * {"derriere": 0.5, "montre": -0.1, "harnais": 0.06, "eau": 0.42}.get(_ge, 0.0) * _ge_body) * r_chest
 	if absf(_air_ctr.x) > 0.002 or absf(_air_ctr.y) > 0.002:
 		r_chest = Basis(Vector3.BACK, _air_ctr.x) * Basis(Vector3.RIGHT, _air_ctr.y * (1.0 - air_k)) * r_chest
 	if _tw > 0.0:
@@ -2753,6 +2878,11 @@ func _drive() -> void:
 		var hed := _rx(_head_mi)
 		look = -hed.basis.z
 		hup = hed.basis.y
+	elif _ge_head > 0.0 and _ge != "derriere":
+		# geste : la nuque se penche vraiment vers ce qu'il regarde (d'habitude la tête reste droite et pivote)
+		var hq := hup - look * hup.dot(look)
+		if hq.length_squared() > 1e-4:
+			hup = hup.slerp(hq.normalized(), 0.85 * _ge_head).normalized()
 	var r_head := _frame(hup, look)
 	if _tw > 0.0:
 		r_head = _tune_r("tete") * r_head
@@ -2836,6 +2966,8 @@ func _drive() -> void:
 							d2 = ds2
 							dl2 = ds2.length()
 							over2 = os2
+					if k == 1:
+						over2 -= _ge_hand     # main libre : elle ne retient plus l'épaule
 					if over2 > 0.0:
 						pull2 += d2 / dl2 * over2
 						worst2 = maxf(worst2, over2)
@@ -2911,7 +3043,7 @@ func _drive() -> void:
 				var do: Vector3 = sh_a[1 - kb] + mv_a - gr_a[1 - kb]
 				if do.length() > want_a[1 - kb]:
 					mv_a -= do / do.length() * (do.length() - want_a[1 - kb])
-			push_t = mv_a.limit_length(PLANE_ARM_MAX) * _tk
+			push_t = mv_a.limit_length(PLANE_ARM_MAX) * _tk * (1.0 - hang_k)   # adversaires : déjà réglé par _ai_hang
 	_arm_push = _arm_push.lerp(push_t, 1.0 - exp(-PLANE_ARM_RATE * maxf(_sm_dt, 0.0))) if _sm_dt > 0.0 else push_t
 	pelvis += _arm_push
 	if _arm_push != Vector3.ZERO:
@@ -2971,7 +3103,10 @@ func _drive() -> void:
 		var om := 2.0 / lerpf(JIBE_SMOOTH * 0.3, JIBE_SMOOTH, _jb_soft)
 		var xx := om * _sm_dt
 		var ex := 1.0 / (1.0 + xx + 0.48 * xx * xx + 0.235 * xx * xx * xx)
-		var ch := (_jb_pel - pelvis).limit_length(lerpf(JIBE_SPEED * 3.0, JIBE_SPEED, _jb_soft) * 2.0 / om)
+		# passage de la voile : le corps quitte sa place basse au vent pour se pendre derrière le mât,
+		# 45 cm plus loin. À 2,6 m/s il arrivait 0,2 s après les prises et une main décrochait de 12 à 15 cm.
+		var flip_k := 1.0 + (JIBE_FLIP_SPEED / JIBE_SPEED - 1.0) * sin(PI * clampf(_jb_hang, 0.0, 1.0)) if _man == "jibe" else 1.0
+		var ch := (_jb_pel - pelvis).limit_length(lerpf(JIBE_SPEED * 3.0, JIBE_SPEED * flip_k, _jb_soft) * 2.0 / om)
 		var tmp := (_jb_vel + om * ch) * _sm_dt
 		_jb_vel = (_jb_vel - om * tmp) * ex
 		pelvis = (_jb_pel - ch) + (ch + tmp) * ex
@@ -3350,6 +3485,26 @@ func _drive() -> void:
 							hdir[k] = hdir[k].slerp((wt[k] - elbow).normalized(), minf(fr * 2.0, 1.0)).slerp(gs[1], maxf(fr * 2.0 - 1.0, 0.0)).normalized()   # paume : voir l'os « Hand »
 							strap_error = wt[k].distance_to(gs[0])
 							_off_w[k] = maxf(_off_w[k], fr)
+						elif k == 1 and _ge_hand > 0.0:
+							# geste : la main quitte le tube, passe par un point devant ou derrière le corps, arrive
+							var fg := _ge_hand
+							var gt := _ge_target(sh, pelvis + tup * TORSO_LEN, r_chest, s)
+							var p0 := wt[k]
+							var e0 := (elbow - sh).normalized()
+							var p1 := p0.lerp(gt[4], fg).lerp((gt[4] as Vector3).lerp(gt[0], fg), fg)
+							wt[k] = sh + (p1 - sh).limit_length(_m_uarm + _m_farm - 0.002)
+							elbow = _ik(sh, wt[k], _m_uarm, _m_farm, _ge_elbow((wt[k] - sh).normalized(), e0, gt[3], fg))
+							arm_o[sd + "ForeArm"] = elbow
+							arm_o[sd + "Hand"] = wt[k]
+							var qa := Quaternion(_aim_frame(Vector3.BACK, Vector3.UP, hdir[k], hpalm[k]).orthonormalized())
+							var qb := Quaternion(_aim_frame(Vector3.BACK, Vector3.UP, gt[1], gt[2]).orthonormalized())
+							var qh := Basis(qa.slerp(qb, smoothstep(0.1, 0.95, fg)))
+							hdir[k] = qh.z
+							hpalm[k] = qh.y
+							_off_w[k] = maxf(_off_w[k], smoothstep(0.0, 0.18, fg))
+							ge_tip = wt[k] + hdir[k] * 0.16
+							ge_touch = _ge == "eau" and fg > 0.9 and ge_plane.distance_to(ge_tip) < 0.01
+							_ge_look = gt[0]
 					for _r in (0 if (on_board and tn != Vector3.ZERO) else 2):
 						var pn := tube.cross(fa)
 						pn = pn.normalized() if pn.length_squared() > 1e-6 else Vector3.DOWN
@@ -3373,7 +3528,7 @@ func _drive() -> void:
 						xf.basis = _aim(i, _idx[sd + "Hand"], wt[k] - xf.origin, lim[bn], Vector3.FORWARD)
 				"Hand":
 					# écart SANS l'étirement : la voile continue de venir vers le rider (_reach_tilt)
-					if not (k == 1 and _air_hand > 0.0 and on_board):   # main au footstrap : la voile n'a pas à venir
+					if not (k == 1 and (_air_hand > 0.0 or _ge_hand > 0.0) and on_board):   # main au footstrap : la voile n'a pas à venir
 						reach_error = maxf(reach_error, (xf.origin - wt[k]).length() if not arm_o.has(bn) else _g[_idx[sd + "Arm"]].origin.distance_to(wt[k]) - (_m_uarm + _m_farm))
 					xf.origin = xf.origin.lerp(arm_o.get(bn, xf.origin), g_snap[k])
 					var dh := hdir[k]
@@ -3399,7 +3554,8 @@ func _drive() -> void:
 					# jibe, pas réaliste »). La prise idéale (paume à plat sur le tube) pliait le poignet jusqu'à
 					# 125° et le mettait de travers de 80° pendant le passage de la voile : au-delà des limites la
 					# main se réaligne sur l'avant-bras, sans bouger de place. Rien ne change en navigation.
-					if on_board and _idx.has(sd + "ForeArm"):
+					# (ni pendant un geste d'adversaire : la main n'est plus sur le tube, sa pose est déjà naturelle)
+					if on_board and _idx.has(sd + "ForeArm") and not (k == 1 and _ge_hand > 0.0):
 						var wq := _wrist_w(_wrist_limit(sd, xf.origin - _g[_idx[sd + "ForeArm"]].origin, _g[_idx[sd + "ForeArm"]].basis, xf.basis, dh, pn))
 						if not wq.is_equal_approx(Basis.IDENTITY):
 							xf.basis = wq * xf.basis
@@ -3412,7 +3568,7 @@ func _drive() -> void:
 						# avant-bras vrillé progressivement du coude à la main (RiderHands.TWIST_N)
 						if part.ends_with("1"):
 							_tw_arm[k] = _fore_twist(sd, _tw_arm[k])
-							_swivel(k, on_board and hand_w < 1.0 and g_snap[k] > 0.5, _g[_idx[sd + "Arm"]].origin, xf.origin, _g[_idx[sd + "Hand"]].origin, _tn_g[k])
+							_swivel(k, on_board and hand_w < 1.0 and g_snap[k] > 0.5 and not (k == 1 and _ge_hand > 0.0), _g[_idx[sd + "Arm"]].origin, xf.origin, _g[_idx[sd + "Hand"]].origin, _tn_g[k])
 						var ax_t := (_g[_idx[sd + "Hand"]].origin - xf.origin).normalized()
 						xf.basis = Basis(ax_t, _tw_arm[k] * float(part.right(1).to_int()) / RiderHands.TWIST_N) * xf.basis
 					# doigts enroulés autour du tube
@@ -3444,14 +3600,14 @@ func _drive() -> void:
 							xf.basis = (hb * dl * hb.inverse()) * xf.basis
 							if _off_w[hk] > 0.001:
 								# fondu vers les doigts relâchés (main hors de portée), jamais d'un coup
-								var a_rel := (0.4 if thumb else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))) * (lerpf(1.0, AIR_GRAB_CURL, _air_hand) if hk == 1 else 1.0)
+								var a_rel := (0.4 if thumb else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))) * ((_ge_curl() if _ge_hand > 0.0 else lerpf(1.0, AIR_GRAB_CURL, _air_hand)) if hk == 1 else 1.0)
 								b_rel = Basis(curl[sd], a_rel) * b_rel
 								var sc_b := xf.basis.get_scale()
 								xf.basis = Basis(Quaternion(xf.basis.orthonormalized()).slerp(Quaternion(b_rel.orthonormalized()), smoothstep(0.0, 1.0, _off_w[hk]))).scaled(sc_b)
 						else:
 							var ang := 0.4 if thumb else (1.15 if bn.ends_with("1") else (1.25 if bn.ends_with("2") else 0.8))
 							if int(fing[sd][2]) == 1 and on_board:
-								ang *= lerpf(1.0, AIR_GRAB_CURL, _air_hand)   # doigts autour de la sangle, pas en poing
+								ang *= _ge_curl() if _ge_hand > 0.0 else lerpf(1.0, AIR_GRAB_CURL, _air_hand)   # doigts autour de la sangle, pas en poing
 							if hand_off[int(fing[sd][2])]:
 								pass             # 22 déc. : plus de main ouverte (remi : « quelle horreur »), le poing reste fermé
 							xf.basis = Basis(curl[sd], ang) * xf.basis
@@ -3667,6 +3823,197 @@ func _palm(sd: String) -> Vector3:
 	var inward := Vector3(-1.0 if sd == "Left" else 1.0, 0.0, 0.0)
 	return nrm if nrm.dot(inward) > 0.0 else -nrm
 
+
+# --- Gestes des adversaires (1er janv. 2027, remi) --------------------------------------------------
+## Regarder derrière, regarder sa montre, régler son harnais, effleurer l'eau. Une seule main lâche le
+## wishbone, toujours l'arrière ; l'avant et le harnais tiennent la voile. La tête part la première, la main
+## suit en arc autour du corps, le buste accompagne. Joueur : jamais lancé, tout reste à zéro.
+const GEST_DUR := {"derriere": 2.9, "montre": 3.1, "harnais": 3.7, "eau": 6.1}
+const GE_LEAN := 25.0          # ° : buste couché en plus, main dans l'eau
+const GE_WATER_UP := 0.035     # m : poignet au-dessus de l'eau, doigts dedans
+const GE_CUT := 1.5            # 1/s : retour de la main quand le geste est interrompu
+var _ge := ""
+var _ge_t := 0.0
+var _ge_len := 1.0             # lenteur propre au rider
+var _ge_cut := 1.0             # 1 = geste libre, descend à 0 quand il est interrompu
+var _ge_stop := false
+var _ge_hand := 0.0            # 0 = main au wishbone, 1 = arrivée
+var _ge_head := 0.0
+var _ge_body := 0.0
+var _ge_look := Vector3.INF    # point regardé (repère de la planche), image d'avant
+var _ge_side := 1.0
+var _ge_ep := Vector3.ZERO     # côté du coude (perpendiculaire au bras), image d'avant
+var _ge_eu := Vector3.ZERO
+var _ge_fp := 0.0
+var ge_plane := Plane()        # surface de l'eau dans le repère de la planche (geste « eau »)
+var ge_touch := false          # doigts dans l'eau
+var ge_tip := Vector3.ZERO     # bout des doigts (repère de la planche)
+var watch_sd := ""             # poignet qui porte la montre
+
+## Lance un geste. Refusé si un autre est en cours, ou si la montre n'est pas au bras arrière.
+func gesture(kind: String, slow := 1.0) -> bool:
+	if _ge != "" or not GEST_DUR.has(kind) or (kind == "montre" and watch_sd != _back_sd()):
+		return false
+	_ge = kind
+	_ge_t = 0.0
+	_ge_len = slow
+	_ge_cut = 1.0
+	_ge_stop = false
+	_ge_side = _side
+	_ge_look = Vector3.INF
+	_ge_ep = Vector3.ZERO
+	_ge_fp = 0.0
+	return true
+
+func gesture_name() -> String:
+	return _ge
+
+## La main revient au wishbone en douceur, d'où qu'elle soit.
+func gesture_stop() -> void:
+	_ge_stop = true
+
+func _back_sd() -> String:
+	return "Left" if _side > 0.0 else "Right"
+
+## Monte de a à b, redescend de c à d, départ et arrivée sans à-coup (accélération nulle aux deux bouts).
+func _ge_env(a: float, b: float, c: float, d: float) -> float:
+	var t := _ge_t / _ge_len
+	var x := clampf((t - a) / (b - a), 0.0, 1.0) if t < c else clampf((d - t) / (d - c), 0.0, 1.0)
+	return x * x * x * (10.0 + x * (6.0 * x - 15.0))
+
+func _ge_step(on_board: bool) -> void:
+	_ge_hand = 0.0
+	_ge_head = 0.0
+	_ge_body = 0.0
+	if _ge == "":
+		return
+	_ge_t += maxf(_sm_dt, 0.0)
+	if not on_board or _side != _ge_side or _air_w > 0.3:
+		_ge = ""
+		ge_touch = false
+		return
+	if _man != "" or _ge_stop:
+		_ge_cut -= GE_CUT * maxf(_sm_dt, 0.0)
+	if _ge_cut <= 0.0 or _ge_t >= float(GEST_DUR[_ge]) * _ge_len:
+		_ge = ""
+		ge_touch = false
+		return
+	match _ge:
+		"derriere":
+			_ge_head = _ge_env(0.0, 0.8, 1.9, 2.8)
+			_ge_body = _ge_env(0.12, 1.0, 1.8, 2.9)
+		"montre":
+			_ge_head = _ge_env(0.25, 0.8, 2.0, 2.6)
+			_ge_hand = _ge_env(0.0, 0.85, 2.1, 3.0)
+			_ge_body = _ge_env(0.0, 0.9, 2.0, 3.1)
+		"harnais":
+			_ge_head = _ge_env(0.0, 0.5, 2.5, 3.1)
+			_ge_hand = _ge_env(0.15, 0.9, 2.75, 3.6)
+			_ge_body = _ge_env(0.1, 1.0, 2.6, 3.7)
+		"eau":
+			_ge_body = _ge_env(0.0, 1.6, 4.3, 6.0)
+			_ge_head = _ge_env(0.3, 1.3, 3.0, 4.0)
+			_ge_hand = _ge_env(0.5, 1.8, 4.3, 5.8)
+	var c := smoothstep(0.0, 1.0, _ge_cut)
+	_ge_hand *= c
+	_ge_head *= c
+	_ge_body *= c
+
+## Écart de voile demandé par le geste (degrés : au vent, vers l'arrière) : elle se couche avec le corps.
+func ge_sail() -> Vector2:
+	return Vector2(14.0, 3.0) * _ge_body if _ge == "eau" else Vector2.ZERO
+
+## Main libre : [poignet, direction de la main, paume, côté du coude, passage entre le tube et l'arrivée].
+func _ge_target(sh: Vector3, mid: Vector3, chest: Basis, s: float) -> Array:
+	var out := (sh - mid)
+	out = (out - chest.y * out.dot(chest.y)).normalized()     # du buste vers l'épaule de cette main
+	var fw := chest.z.normalized()
+	var up := chest.y.normalized()
+	var t := _ge_t / _ge_len
+	match _ge:
+		"montre":
+			var w := mid + fw * (0.27 + 0.004 * sin(t * 3.1)) + up * (-0.1 + 0.006 * sin(t * 2.3)) + out * 0.12
+			var eye := _g[_idx["Head"]].origin
+			return [w, (-out * 0.93 + fw * 0.2 + up * 0.22).normalized(), ((w - eye).normalized() - up * 1.3).normalized(), out * 0.75 - up * 0.65, (sh + w) * 0.5 + fw * 0.3]
+		"harnais":
+			var hk := _g[_idx["Hips"]] * (_rest[_idx["Hips"]].affine_inverse() * _hook_rest)
+			# deux tractions sur la boucle, la seconde plus courte
+			var tug := exp(-pow((t - 1.45) / 0.16, 2.0)) + 0.65 * exp(-pow((t - 2.1) / 0.14, 2.0))
+			var w := hk + up * (0.055 + 0.04 * tug) + out * (0.085 + 0.012 * sin(t * 5.0)) + fw * (0.05 + 0.012 * tug)
+			return [w, (-up * 0.72 - out * 0.62 - fw * 0.1).normalized(), -fw, out * 0.85 - fw * 0.35 - up * 0.1, (sh + w) * 0.5 + fw * 0.22 + out * 0.08]
+		_:
+			var n := ge_plane.normal if ge_plane.normal != Vector3.ZERO else Vector3.UP
+			var w := sh + Vector3(s * 0.16, 0.0, 0.2)
+			w -= n * (ge_plane.distance_to(w) - GE_WATER_UP - 0.008 * sin(t * 6.0))
+			return [w, Vector3(s * 0.12, -0.5, 0.86).normalized(), Vector3(0.0, -0.86, -0.5), Vector3(s * 0.35, 0.25, 0.9), sh + Vector3(s * 0.14, -0.22, 0.46)]
+
+## Côté du coude pendant le geste : il suit le bras et tourne autour de lui à vitesse bornée. Visé d'un coup, il
+## passait d'un côté à l'autre en une image quand la main longe le corps. `e0` : coude qui tiendrait le tube.
+func _ge_elbow(u: Vector3, e0: Vector3, goal: Vector3, f: float) -> Vector3:
+	var home := (e0 - u * e0.dot(u))
+	home = home.normalized() if home.length_squared() > 1e-6 else goal
+	if _ge_ep == Vector3.ZERO:
+		_ge_ep = home
+	else:
+		_ge_ep = Quaternion(_ge_eu, u) * _ge_ep if _ge_eu.dot(u) > -0.99 else _ge_ep
+	_ge_eu = u
+	var p := (_ge_ep - u * _ge_ep.dot(u)).normalized()
+	var g := goal - u * goal.dot(u)
+	g = g.normalized() if g.length_squared() > 1e-4 else p
+	var back := f < _ge_fp     # main qui revient : le coude reprend sa place sur le wishbone
+	_ge_fp = f
+	var w := smoothstep(0.35, 0.95, f) if back else smoothstep(0.0, 0.5, f)
+	var a := p.signed_angle_to(home, u) * (1.0 - w) + p.signed_angle_to(g, u) * w
+	p = p.rotated(u, a * (1.0 - exp(-9.0 * _sm_dt)))
+	_ge_ep = p
+	return p.slerp(home, 1.0 - smoothstep(0.0, 0.12, f)) if p.dot(home) > -0.98 else p
+
+## Doigts de la main libre : elle s'ouvre en lâchant le tube, puis prend la forme du geste (1 = poing).
+func _ge_curl() -> float:
+	return lerpf(0.45, {"montre": 0.75, "harnais": 0.8, "eau": 0.12}.get(_ge, 0.6), smoothstep(0.2, 0.9, _ge_hand))
+
+## Petite montre de sport, au poignet demandé (adversaires).
+func set_watch(sd: String) -> void:
+	watch_sd = sd
+	var bn := sd + "Hand"
+	var wr := _rp(bn)
+	var ax := (wr - _rp(sd + "ForeArm")).normalized()
+	var nrm := -_palm(sd)
+	nrm = (nrm - ax * nrm.dot(ax)).normalized()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var band := CylinderMesh.new()
+	band.top_radius = 1.0
+	band.bottom_radius = 1.0
+	band.height = 0.02
+	band.radial_segments = 14
+	band.rings = 1
+	band.cap_top = false
+	band.cap_bottom = false
+	st.append_from(band, 0, Transform3D(Basis.from_scale(Vector3(0.031, 1.0, 0.026)), Vector3.ZERO))
+	var dial := CylinderMesh.new()
+	dial.top_radius = 0.0165
+	dial.bottom_radius = 0.0185
+	dial.height = 0.01
+	dial.radial_segments = 14
+	dial.rings = 1
+	st.append_from(dial, 0, Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, 0.0, 0.029)))
+	var mi := MeshInstance3D.new()
+	mi.name = "Montre"
+	mi.mesh = st.commit()
+	var mt := StandardMaterial3D.new()
+	mt.albedo_color = Color(0.03, 0.03, 0.035)
+	mt.roughness = 0.35
+	mt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = mt
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 35.0
+	var ba := BoneAttachment3D.new()
+	ba.bone_name = bn
+	_sk.add_child(ba)
+	ba.add_child(mi)
+	# axe du bracelet = avant-bras, cadran sur le dos du poignet
+	mi.transform = _rest[_idx[bn]].affine_inverse() * Transform3D(Basis(ax.cross(nrm), ax, nrm), wr - ax * 0.03)
 
 ## Recalage instantané (téléport après une chute) : ressorts remis à zéro au prochain calcul.
 func snap_pose() -> void:

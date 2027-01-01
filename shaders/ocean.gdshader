@@ -38,11 +38,15 @@ uniform sampler2D foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D lace_tex : filter_linear_mipmap_anisotropic, repeat_enable;     // réseau de bulles
 uniform sampler2D smooth_tex : filter_linear_mipmap, repeat_enable;   // bruit doux
 uniform sampler2D bub_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;   // écume : bulles (couleur seulement)
+// matière de l'écume (tools/ecume_tex.py) : ordre de disparition, relief du bouillon, grandes plaques
+uniform sampler2D foam_mat : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 splashes[2];   // chutes du rider : x, z, instant, force
 uniform vec4 wake_pts[24];  // sillage : x, z (monde), âge (s), force ; le plus récent en premier
 uniform float wake_s[24];   // distance parcourue à chaque point (m) : le motif d'écume y est accroché
 uniform int wake_n = 0;
 uniform float wake_r0 = 0.0;   // rayon du disque de départ du sillage (80 % de la largeur de la planche / 2)
+// Réglages > Game > Irrégularité de la trace d'eau : 0 = deux cordons réguliers, 1 = normal, 2 = très cassée
+uniform float wake_chaos = 1.0;
 // traînées des autres planchistes (rider_trails.gd) : 12 x 20 points (x, z monde, âge s, force), distance
 // parcourue, boîte (cx, cz, rayon, nb points)
 const int AI_PTS = 20;
@@ -626,6 +630,18 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float n2 = texture(smooth_tex, p * 0.7 + 0.17).r * 0.6 + texture(smooth_tex, p * 2.1 + 0.53).r * 0.4;
 	float n3 = texture(smooth_tex, vec2(along * 0.035 + 0.6, 0.21)).r;
 	float ad = best;
+	// 1er janv. (remi : trace trop régulière ; photos aériennes de kite et de windsurf) : la planche tape le
+	// clapot, donc l'eau part par paquets, jamais pareil des deux côtés. kc = dosage (wake_chaos).
+	// pk : paquets (2 à 4 m, puis 1 m) ; lus en 2D (distance, côté signé) : chaque bord a les siens, sans couture
+	// dans l'axe. Toutes les fréquences le long de la trace bouclent sur WRAP (1000 m, rider_trails.gd).
+	float kc = wake_chaos * (1.0 - fk);
+	float kn = kc * smoothstep(0.5, 2.8, dh);   // la poupe reste nette : la trace ne se casse qu'après elle
+	// sous le vent / au vent, fondu dans l'axe (lee saute d'un coup : il ferait un trait droit au milieu)
+	float leek = mix(0.55, 1.0, smoothstep(-0.25, 0.25, sd * (dot(side_v, wind_dir) > 0.0 ? 1.0 : -1.0)));
+	float pk = smoothstep(0.28, 0.72, texture(smooth_tex, vec2(along * 0.094 + 0.31, along * 0.037 + sd * 0.11 + 0.77)).r);
+	// (le second terme en along décale la ligne lue à chaque tour de texture : aucune boucle visible)
+	// l'axe serpente un peu
+	ad += abs(sd + (n3 - 0.5) * 0.55 * kn * min(bage, 1.5)) - abs(sd);
 	// écartement lent et irrégulier (pas un V tiré à la règle)
 	// étroit sous la planche, puis le V s'ouvre franchement en vieillissant, avec des bords qui ondulent
 	// comme derrière un bateau : le V s'ouvre lentement et régulièrement (linéaire avec l'âge),
@@ -639,6 +655,7 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float off = 0.07 * near + (0.14 + 0.24 * bstr) * bage + (n3 - 0.5) * 0.4 * (1.0 + 1.2 * plan) * min(bage, 2.0) * smoothstep(0.5, 2.5, dh);
 	// 14 déc. (remi) : le sillage part d'un DISQUE (80 % de la largeur de la planche), pas d'un point
 	off += r0 * 0.7;
+	off *= 1.0 + kn * ((pk - 0.5) * 0.55 + (leek - 0.775) * 0.5);   // sous le vent la trace s'ouvre plus
 	off = mix(off, 0.02 + 0.03 * bage, fk);   // foil : trace fine qui ne s'ouvre presque pas
 	float wdt = 0.06 + 0.05 * near + bage * 0.17;
 	float x = (ad - off) / wdt;
@@ -649,24 +666,32 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float boil = (n2 - 0.5) * exp(-pow(ad / max(off * 0.7, 0.05), 2.0)) * exp(-bage / 1.6);
 	// relief seulement derrière la poupe (tête au tiers avant + ~1,6 m) : avant, bourrelets et
 	// creux montaient sous la planche elle-même et noyaient les rails à pleine vitesse
-	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) - 0.06 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage) * smoothstep(0.7, 2.0, dh);
+	float h = bstr * (0.13 * (1.0 - 0.3 * min(kc, 1.0)) * ridge * hfade * (0.75 + 0.25 * lee) * mix(1.0, 0.25 + 1.5 * pk, min(kn, 1.3) * 0.75) - 0.06 * trough * (1.0 - 0.85 * min(kc, 1.0)) + 0.05 * boil
+		+ 0.055 * min(kc, 1.0) * pk * exp(-pow(ad / (off + 0.25), 4.0)) * hfade) * smoothstep(0.0, 0.09, bage) * smoothstep(0.7, 2.0, dh);
 	// rides en V (19 déc.) : petites crêtes régulières qui s'étalent de part et d'autre de la trace
 	// et s'éteignent vite, comme derrière une coque ; plus nettes avec la vitesse
 	float rwave = sin((ad - off) * 17.0 - bage * 9.0);
 	h += bstr * 0.007 * rwave * exp(-pow(abs(ad - off) / (0.28 + 0.22 * bage), 2.0)) * exp(-bage / 2.2) * smoothstep(0.35, 1.1, dh) * (0.6 + 0.4 * n3);
 	h *= (1.0 - fk) * env;   // le foil ne déforme pas l'eau
 	if (!full) return vec2(h, 0.0);
+	// hors de portée de la mousse (flocons compris) : on s'arrête avant les lectures de bruit
+	if (ad - off > 0.6 + 2.4 * max((0.04 + 0.05 * near + bage * 0.16) * 1.3 * (1.0 + 1.6 * kc), 0.55 + 0.75 * min(bage, 2.0) * (0.6 + 0.4 * kc))) return vec2(h, 0.0);
 	// Écume : on ne renvoie qu'une DENSITÉ douce (0..1) ; la dentelle est découpée dans fragment() avec la
 	// même texture que l'écume de la mer (pleine quand c'est dense, trouée puis effilochée en vieillissant).
 	// Tous les motifs sont accrochés à l'eau (p, along) : la traînée se dissout sur place, sans sauter.
 	// filets étirés dans le sens de la route, bords rongés par les remous
-	float fil = texture(smooth_tex, vec2(along * 0.06, sd * 0.55 + sign(sd) * 0.23)).r;
+	float fil = texture(smooth_tex, vec2(along * 0.06, along * 0.023 + sd * 0.55 + sign(sd) * 0.23)).r;
 	float big = texture(smooth_tex, p * 0.21 + 0.37).r;
-	float wob = ((n2 - 0.5) * 0.5 + (big - 0.5) * 0.7) * min(0.25 + bage, 1.6) * (1.0 - 0.9 * fk);
+	// une seule lecture de la matière (tuile de 5 m, tournée) : bords, flocons
+	vec3 nf = texture(foam_mat, mat2(vec2(0.84, 0.54), vec2(-0.54, 0.84)) * p * 0.2 + 0.19).rgb;
+	float wob = ((mix(n2, 0.36 + 0.28 * nf.b, min(kc, 1.0)) - 0.5) * 0.5 + (big - 0.5) * 0.7) * min(0.25 + bage, 1.6) * (1.0 - 0.9 * fk);
+	// griffes : langues d'eau projetées vers l'extérieur et couchées vers l'arrière, surtout sous le vent
+	float gr = texture(foam_mat, vec2(along * 0.085 + 0.13, along * 0.031 + sd * 0.075 + 0.4) + vec2(ad * 0.1, 0.0)).b * 0.6 + 0.2;
+	float claw = smoothstep(0.42, 0.8, gr * 0.7 + pk * 0.3) * kn;
 	float wf = mix((0.04 + 0.05 * near + bage * 0.16) * (1.0 + 0.3 * plan), 0.03 + 0.025 * bage, fk);
 	// deux cordons, plus fournis sous le vent ; ils s'étalent plus vers l'intérieur que vers l'extérieur
 	float xb = (ad + wob * 0.55 - off) / wf;
-	xb *= xb < 0.0 ? 0.62 : 1.0;
+	xb *= xb < 0.0 ? 0.62 : 1.0 / (1.0 + 1.6 * claw * leek);
 	float band = exp(-xb * xb) * mix(0.75, 1.0, lee) * exp(-bage * dk * 0.5);
 	// eau brassée entre les deux cordons : blanche et pleine à la poupe, vite dissoute
 	float wc = off + wf * 0.7 + 0.02;
@@ -675,7 +700,26 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	// voile de mousse résiduelle, large et clairsemé
 	float xr = ad / (off + wf * 2.2);
 	float resid = exp(-xr * xr * xr * xr) * exp(-bage * dk * 0.3) * 0.3 * (1.0 - fk);
-	float dens = max(max(band * 1.05, churn * 1.1), resid);
+	// paquets : là où la planche a tapé, l'eau est bien blanche ; entre deux, le cordon s'ouvre
+	float cut = min(kn, 1.4) * 0.7;
+	band *= mix(1.0, 0.12 + 1.35 * pk, cut) * mix(1.0, leek * 1.15, cut * 0.6);
+	churn *= mix(1.0, 0.45 + 0.9 * (1.0 - gr), cut);
+	// 1er janv. (remi : « trop creux ») : mousse brassée sur toute la largeur, en nappes trouées, qui tient
+	// presque aussi longtemps que les bords ; le creux et les bourrelets du relief sont adoucis (h)
+	float xf = ad / (off + wf * 0.4);
+	float fill = exp(-xf * xf * xf * xf) * exp(-bage * dk * 0.42) * (0.6 + 0.7 * smoothstep(0.3, 0.7, gr * 0.5 + big * 0.5));
+	// écume éparpillée (remi : « pas assez d'écume dispersée ») : flocons et petites plaques retombés autour
+	// de la trace, de plus en plus loin en vieillissant, plus nombreux sous le vent et là où l'eau a giclé
+	float fleck = smoothstep(0.6, 0.82, nf.g * 0.62 + nf.r * 0.38);
+	float xs = max(ad - off, 0.0) / (0.55 + 0.75 * min(bage, 2.0) * (0.6 + 0.4 * kc) * leek);
+	float scat = fleck * exp(-xs * xs) * (0.55 + 0.75 * pk) * smoothstep(0.6, 2.2, dh) * exp(-bage * 0.35) * (0.55 + 0.45 * leek);
+	// bord extérieur effiloché : filets fins couchés vers l'arrière et paquets de gouttes détachés
+	float fine = texture(foam_mat, vec2(along * 0.23 + 0.27, along * 0.043 + sd * 0.17) + vec2(ad * 0.3, 0.0)).b;
+	float outer = smoothstep(-0.1, 1.1, xb) * cut;
+	band *= mix(1.0, smoothstep(-0.1, 0.65, fine) * 1.25, min(outer, 1.0));
+	float drops = smoothstep(0.6, 0.85, fine * 0.5 + nf.g * 0.5) * smoothstep(0.35, 0.8, pk) * leek
+		* exp(-pow((ad - off - wf * 1.3) / (0.25 + 0.3 * bage), 2.0)) * exp(-bage * 1.1);
+	float dens = max(max(max(band * 1.05, churn * 1.1), resid), max(max(drops * cut, scat * min(kc, 1.6) * 1.05), fill * min(kc, 1.0)));
 	// densité modulée : filets et grandes taches, de plus en plus marqués avec l'âge
 	float brk = mix(0.3, 0.85, smoothstep(0.0, 0.8, bage));
 	dens *= 1.0 + brk * ((fil - 0.5) * 2.0 + (big - 0.5) * 1.6 + (n2 - 0.5) * 0.7);
@@ -1587,6 +1631,7 @@ void fragment() {
 	// à travers quand elle est mince.
 	float foam = 0.0;
 	float foam_cov = 0.0;
+	float wk_rel = 1.0;     // relief de la mousse de la trace (1 = bosse éclairée, 0 = creux)
 	if (foam_on > 0.5) {
 		vec2 wd = normalize(wind_dir);
 		vec2 sp = vec2(dot(p, wd), dot(p, vec2(-wd.y, wd.x)));
@@ -1759,15 +1804,32 @@ void fragment() {
 		// 23 déc. (réf. photo aérienne de remi) : par vent fort le sillage est plus dense et plus large (+35 % à 35 nds)
 		float wl = clamp(wk.y * (1.0 + 0.35 * wd_k), 0.0, 1.0);
 		if (wl > 0.004) {
-			// dentelle à deux échelles : parois de bulles claires, trous qui s'ouvrent quand la densité baisse
-			// (celle de la mer, `web`), brouillée par un bruit doux pour ne jamais lire un pavage de cellules
-			float wl1 = 1.0 - smoothstep(0.0, 0.55, texture(lace_tex, p * 1.25 + (blob - 0.5) * 0.35 + 0.61).r);
-			float wl2 = texture(smooth_tex, p * 1.7 + 0.13).r * 0.55 + texture(smooth_tex, p * 4.3 + 0.71).r * 0.45;
-			float wlace = mix(web * 0.42 + wl1 * 0.2 + wl2 * 0.62, 0.78, smoothstep(20.0, 60.0, v_dist));
-			float wth = 1.0 - wl;
-			float wfoam = smoothstep(wth - 0.2, wth + 0.32, wlace + 0.06) * smoothstep(0.02, 0.3, wl);
-			// léger relief dans le blanc plein, voile laiteux dessous
-			wfoam *= mix(0.7, 1.0, wl) * (0.62 + 0.38 * smoothstep(0.25, 0.75, wl2 * 0.75 + web * 0.35));
+			// matière de la mousse : deux échelles et deux angles qui se relaient par plaques :
+			// rien ne se répète vu de haut (1er janv., remi)
+			vec2 wq = pw;
+			const mat2 WR = mat2(vec2(0.84, 0.54), vec2(-0.54, 0.84));
+			float wm = smoothstep(0.35, 0.65, texture(smooth_tex, pw * 0.083 + 0.57).r);
+			float wnear = 1.0 - smoothstep(18.0, 42.0, v_dist);
+			vec2 sl = normalize(sun_dir.xz + vec2(1e-4));
+			if (wnear > 0.0) {
+				// épaisseur : la mousse monte jusqu'à 5 cm ; on lit la bosse que l'oeil touche vraiment (parallaxe)
+				float h0 = texture(foam_mat, wq * 0.17).r * wl;
+				wq += view_w.xz / max(view_w.y, 0.3) * 0.05 * h0 * wnear;
+			}
+			vec3 wa = texture(foam_mat, wq * 0.17).rgb;
+			vec3 wb2 = texture(foam_mat, WR * wq * 0.43 + 0.37).rgb;
+			float wmat = mix(wa.r * 0.7 + wb2.r * 0.3, wb2.r * 0.75 + wa.r * 0.25, wm);
+			// la matière garde exactement la part demandée : on la pousse pour une nappe pleine, percée de trous
+			float wth = pow(1.0 - wl, 1.9);
+			float wfoam = smoothstep(wth - 0.2, wth + 0.16, wmat) * smoothstep(0.02, 0.25, wl);
+			float wthick = smoothstep(wth - 0.2, wth + 0.85, wmat);   // bords minces, coeur bombé
+			wk_rel = mix(0.12, 0.92, wthick) * (0.72 + 0.28 * mix(wa.g, wb2.g, 0.6));
+			if (wnear > 0.0) {
+				// côté soleil clair, côté ombre bleuté : même matière relue un peu plus loin vers le soleil
+				float wsh = mix(texture(foam_mat, (wq + sl * 0.1) * 0.17).r * 0.7 + wb2.r * 0.3,
+					texture(foam_mat, WR * (wq + sl * 0.055) * 0.43 + 0.37).r * 0.75 + wa.r * 0.25, wm);
+				wk_rel += clamp(wmat - wsh, -0.5, 0.5) * 1.5 * wnear;
+			}
 			foam = max(foam, max(wfoam * 0.97, wl * wl * 0.45));
 		}
 		// micro-mousse : petites bulles blanches éparses autour de la planche et du rider,
@@ -1841,7 +1903,7 @@ void fragment() {
 
 	// sous la pluie et le ciel bouché, l'écume est grise, pas éclatante
 	// l'écume éteint les petites rides : sa surface ne suit plus que les vagues
-	n = normalize(mix(n, n_waves, foam * 0.75));
+	n = normalize(mix(n, n_waves, foam * mix(0.75, 0.3, clamp(wk.y * 2.0, 0.0, 1.0))));   // la trace garde ses bosses
 	n = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.35 * smoothstep(0.1, 0.6, rg_core)));   // le bouillon diffuse la lumière
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
@@ -2010,6 +2072,7 @@ void fragment() {
 		float rel_l = rg_lum * clamp(1.0 + 0.22 * tilt - 0.05 * min(length(rg_g), 2.0), 0.6, 1.2);
 		fcol *= mix(vec3(1.0), mix(vec3(0.78, 0.86, 0.90), vec3(1.0), smoothstep(0.35, 0.9, rel_l)) * rel_l, smoothstep(0.1, 0.6, rg_core));
 	}
+	fcol *= mix(vec3(1.0), mix(vec3(0.38, 0.48, 0.54), vec3(1.02, 1.0, 0.98), clamp(wk_rel, 0.0, 1.1)), smoothstep(0.02, 0.3, wk.y));
 	water *= 1.0 - 0.55 * rg_toe;
 	vec3 thin = mix(water * 1.8 + sss_col * 0.6, fcol, 0.55);
 	vec3 foam_c = mix(thin, fcol, smoothstep(0.35, 0.9, foam));

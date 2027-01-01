@@ -81,7 +81,13 @@ var _want_twa := 0.0
 var _hazard := false
 var _lay_this := false
 var lay_p := 0.2             # probabilité d'empannage couché quand ça plane
-var pump_p := 0.5
+## Nervosité (1er janv., remi : « les IA doivent pomper aussi selon la nervosité »). 0 calme : deux ou trois
+## coups espacés, puis il attend la rafale ; 1 nerveux : longues séries serrées, et il relance dès qu'il ralentit.
+var nerve := 0.5
+var _pu_n := 0               # coups restants dans la série
+var _pu_gap := 0.0           # s avant le prochain coup
+var _pu_rest := 0.0          # s de repos entre deux séries
+var _pu_v := 0.0             # vitesse moyenne récente (relance quand elle chute)
 
 # --- Sauts et figures ---------------------------------------------------------------
 var jump_rate := 0.0         # 0 jamais .. 1 dès que possible
@@ -130,7 +136,9 @@ func configure() -> void:
 	twa_up = deg_to_rad(lerpf(55.0, 46.0, skill) + clampf(rng.randfn(0.0, 1.8), -3.5, 3.5))
 	twa_dn = deg_to_rad(lerpf(140.0, 155.0, skill) + clampf(rng.randfn(0.0, 3.0), -6.0, 6.0))
 	tack_margin = deg_to_rad(rng.randf_range(4.0, 22.0))
-	pump_p = lerpf(0.25, 0.9, skill)
+	nerve = clampf(0.25 + 0.3 * aggr + 0.2 * skill + rng.randfn(0.0, 0.3), 0.0, 1.0)
+	if style == "race" or style == "speed":
+		nerve = maxf(nerve, 0.45)     # en course, personne ne regarde passer les autres
 	match style:
 		"speed":
 			jump_rate = 0.05
@@ -287,7 +295,7 @@ func update(dt: float) -> void:
 		_jibe_tap -= 1
 		_str["border"] = 0.0
 		_str["deborder"] = 1.0
-	_pump()
+	_pump(dt)
 	_jump_logic(dt)
 
 ## Barre : vise un TWA (signé) sur le bord courant.
@@ -404,11 +412,35 @@ func _sheet(dt: float) -> void:
 	elif sh < 0.0:
 		_press("deborder", -sh)
 
-func _pump() -> void:
-	if w.planing < 0.35 and w.pump_cd <= 0.0 and w.stamina > 0.3 and w.force_ratio > 0.25 \
-			and absf(w.twa) > deg_to_rad(65.0) and absf(w.twa) < deg_to_rad(145.0) and lazy < 0.5:
-		if rng.randf() < pump_p * 0.25:
-			_tap_("pomper")
+func _pump(dt: float) -> void:
+	_pu_gap -= dt
+	_pu_rest -= dt
+	_pu_v = lerpf(_pu_v, w.vf, 1.0 - exp(-0.5 * dt))
+	var twa := absf(w.twa)
+	var can := lazy < 0.5 and not brake and not w.is_wing() and w.stamina > lerpf(0.45, 0.2, nerve) and w.force_ratio > 0.25 \
+			and w.force_ratio < 1.05 and twa > deg_to_rad(65.0) and twa < deg_to_rad(145.0) and _plan == ""
+	# à pomper : pas encore au planing, ou (les nerveux) vitesse qui retombe dans une molle
+	var slow := w.planing < 0.35 or (nerve > 0.4 and w.planing < 0.97 and w.vf < _pu_v - 0.5)
+	if not can or (w.planing > 0.97 and w.vf >= _pu_v):
+		_pu_n = 0
+		return
+	if _pu_n <= 0:
+		if slow and _pu_rest <= 0.0:
+			_pu_n = rng.randi_range(2, 3) + roundi(nerve * 5.0 * rng.randf_range(0.5, 1.2))
+		return
+	if _pu_gap <= 0.0 and w.pump_cd <= 0.0:
+		_tap_("pomper")
+		_pu_n -= 1
+		_pu_gap = pump_gap()
+		if _pu_n <= 0:
+			_pu_rest = pump_rest()
+
+## Temps entre deux coups (les nerveux enchaînent dès que le geste est fini) et repos entre deux séries.
+func pump_gap() -> float:
+	return lerpf(0.85, 0.38, nerve) * rng.randf_range(0.92, 1.15)
+
+func pump_rest() -> float:
+	return lerpf(4.5, 0.7, nerve) * rng.randf_range(0.7, 1.3)
 
 # --- Empannage -----------------------------------------------------------------------
 

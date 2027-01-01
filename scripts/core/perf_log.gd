@@ -68,6 +68,38 @@ static func e(nm: String) -> void:
 	_st.resize(_st.size() - 1)
 	sect[nm] = int(sect.get(nm, 0)) + (Time.get_ticks_usec() - t0)
 
+## Blocages (1er janv.) : chaque image de plus de HITCH_MS a sa ligne, avec le dernier événement noté par mark().
+## Les moyennes sur 2 s ne permettaient pas de retrouver un blocage d'une seule image.
+const HITCH_MS := 80.0
+static var _ev := ""
+static var _ev_at := 0
+var _last_us := 0
+var _pipes := 0
+
+static func mark(nm: String) -> void:
+	_ev = nm
+	_ev_at = Time.get_ticks_msec()
+
+static func _pipe_count() -> int:
+	var n := 0
+	for m in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH, Performance.PIPELINE_COMPILATIONS_SURFACE,
+			Performance.PIPELINE_COMPILATIONS_DRAW, Performance.PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		n += int(Performance.get_monitor(m))
+	return n
+
+func _hitch() -> void:
+	var now := Time.get_ticks_usec()
+	var ms := (now - _last_us) / 1000.0
+	var first := _last_us == 0
+	_last_us = now
+	if first or ms < HITCH_MS:
+		return
+	var p := _pipe_count()
+	var ev := "aucun" if _ev == "" else "%s (%.1f s avant)" % [_ev, (Time.get_ticks_msec() - _ev_at) / 1000.0]
+	_append(["#   blocage %s : %.0f ms | scripts %.0f ms | gpu %.1f ms | shaders compilés +%d | dernier événement : %s" % [
+		Time.get_time_string_from_system(), ms, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, _gpu_ms(), p - _pipes, ev]])
+	_pipes = p
+
 static func _found_key(want: float) -> String:
 	var sz := DisplayServer.window_get_size()
 	return "%.2f_%d_%dx%d" % [want, int(Settings.q.get("gfx_preset", -1)), sz.x, sz.y]
@@ -307,6 +339,7 @@ func _exit_tree() -> void:
 		_found_save()
 
 func _process(delta: float) -> void:
+	_hitch()
 	var g := _gpu_ms()
 	if _bench > -2:
 		_bench_tick(delta, g)
@@ -345,6 +378,7 @@ func _process(delta: float) -> void:
 		line += _menu_views()
 	_watch_pc(_t * 1000.0 / _n)
 	_append([Time.get_time_string_from_system() + " " + line + " | processeur %d %%" % roundi(100.0 * _probe()) + (" | prise video" if _rec_from > 0.0 else "")])
+	_pipes = _pipe_count()
 	_watch_vram()
 	_t = 0.0
 	_dt_max = 0.0
