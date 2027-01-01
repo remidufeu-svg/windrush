@@ -99,7 +99,7 @@ const ACTIONS := [
 		"zodiac": [{"f": 2.5, "w": -7.5, "dv": 1.0}], "autres": [{"f": -11.0, "w": 4.5, "dv": 0.3}]},
 	{"id": "dauphin_entre", "nom": "Un dauphin saute entre deux riders", "v": 13.5, "pre": 3.0, "post": 3.0,
 		"autres": [{"f": -1.5, "w": 8.0}, {"f": -14.0, "w": 2.0}, {"f": -19.0, "w": 10.0}],
-		"dauphins": [{"t": 0.0, "f": 2.5, "w": 4.0, "saut": 8.0, "ang": 5.0}, {"t": -0.45, "f": -4.0, "w": 4.6, "saut": 6.6, "ang": -4.0, "taille": 0.7},
+		"dauphins": [{"t": 0.0, "f": 2.5, "w": 4.0, "saut": 7.4, "ang": 5.0}, {"t": -0.45, "f": -4.0, "w": 4.6, "saut": 6.6, "ang": -4.0, "taille": 0.7},
 			{"t": 1.5, "f": -7.0, "w": 5.5, "saut": 8.4, "ang": 6.0}]},
 	{"id": "chute_violente", "nom": "Chute violente", "v": 16.5, "pre": 2.2, "post": 2.2, "chute": {"t": 0.0, "k": "catapult"},
 		"autres": [{"f": -12.0, "w": 6.0}, {"f": -19.0, "w": -6.0}]},
@@ -117,8 +117,8 @@ const ACTIONS := [
 	{"id": "saut_eolienne", "nom": "Saut à côté de l'éolienne", "v": 14.5, "pre": 2.6, "post": 2.4, "h": 12.5, "fig": "table", "eolienne": [0, 9.0], "cap": 30.0,
 		"autres": [{"f": -24.0, "w": 9.0}, {"f": -33.0, "w": 2.0}]},
 	{"id": "saut_tidebull", "nom": "Grand saut du Tide Bull", "v": 13.5, "pre": 2.4, "post": 2.4, "h": 4.4, "fig": "tweak", "tk_en": Vector2(645.7, -489.9), "cap": 210.0},
-	{"id": "signature", "nom": "Plan signature : le grand saut final", "v": 14.5, "pre": 0.9, "post": 0.1, "h": 13.0, "fig": "droit",
-		"foudre": [["ap", 0.7, 0.22, 1.0, 0.0]]},
+	{"id": "signature", "nom": "Plan signature : le grand saut final", "v": 14.5, "pre": 1.2, "post": -0.78, "h": 13.0, "fig": "droit",
+		"foudre": [["ap", 0.46, 0.26, 1.0, 0.0]]},
 ]
 
 const CAMERAS := [
@@ -206,17 +206,17 @@ const CAMERAS := [
 		["ap", -0.5, {"qui": 1.0, "az": 52.0}], ["ap", 1.0, {"az": 38.0, "fov": 12.5}], ["ap", 2.0, {"qui": 2.0, "az": 30.0, "fov": 14.0}],
 		["fin", 0.0, {"az": 22.0, "ox": -0.1}]]},
 	{"id": "mi_eau", "nom": "À moitié sous l'eau", "cadre": -60.0, "flou": 0.0, "cles": [
-		["deb", 0.0, {"az": -38.0, "d": 4.2, "y": 0.0, "ras": 1.0, "m": 0.0, "fov": 72.0, "lh": 0.5}], ["ap", 0.0, {"az": -66.0, "d": 3.3, "y": -0.05}],
-		["fin", 0.0, {"az": -104.0, "d": 3.8, "y": 0.02}]]},
-	{"id": "hyper_loin", "nom": "D'hyper loin, minuscule dans la mer", "cadre": -78.0, "cles": [
-		["deb", 0.0, {"az": -74.0, "d": 250.0, "y": 9.0, "m": 0.0, "k": 0.0, "b": "ap", "vise": 0.55, "fov": 12.0, "lh": 5.0, "ox": 0.28, "oy": -0.1}],
-		["ap", 0.0, {"fov": 11.0, "ox": 0.05}], ["fin", 0.0, {"az": -79.0, "fov": 10.5, "ox": -0.22}]]},
-	{"id": "plan_continu", "nom": "Des yeux du rider jusqu'au point au loin", "cadre": -72.0, "dlog": true, "cles": [
-		["deb", 0.0, {"az": 180.0, "d": 0.03, "y": 0.05, "yeux": 1.0, "tete": 1.0, "avant": 1.0, "fov": 78.0}],
-		["tk", -0.15, {"az": 180.0, "d": 0.05}], ["tk", 0.12, {"d": 0.5, "y": 0.45}], ["tk", 0.45, {"az": 172.0, "d": 3.2, "y": 0.9, "fov": 66.0, "avant": 0.25}],
+		["deb", 0.0, {"az": -38.0, "d": 3.7, "y": 0.0, "ras": 1.0, "m": 0.0, "fov": 72.0, "lh": 0.25}], ["ap", 0.0, {"az": -66.0, "d": 2.8, "y": -0.05}],
+		["fin", 0.0, {"az": -104.0, "d": 3.2, "y": 0.02}]]},
+	{"id": "hyper_loin", "nom": "D'hyper loin, minuscule dans la mer", "cadre": -78.0, "degage": [-77.0, 170.0, 16.0], "cles": [
+		["deb", 0.0, {"az": -74.0, "d": 170.0, "y": 16.0, "m": 0.0, "k": 0.0, "b": "ap", "vise": 0.55, "fov": 17.0, "lh": 5.0, "ox": 0.28, "oy": -0.1}],
+		["ap", 0.0, {"fov": 15.5, "ox": 0.05}], ["fin", 0.0, {"az": -79.0, "fov": 14.5, "ox": -0.22}]]},
+	{"id": "plan_continu", "nom": "Des yeux du rider jusqu'au point au loin", "cadre": -72.0, "dlog": true, "degage": [-72.0, 170.0, 17.0], "cles": [
+		["deb", 0.0, {"az": 180.0, "d": 0.03, "y": 0.15, "yeux": 1.0, "tete": 1.0, "avant": 1.0, "fov": 78.0}],
+		["deb", 0.4, {"y": 0.2, "d": 0.06}], ["tk", -0.15, {"az": 180.0, "d": 0.09, "y": 0.24}], ["tk", 0.12, {"d": 0.5, "y": 0.5}], ["tk", 0.45, {"az": 172.0, "d": 3.2, "y": 0.9, "fov": 66.0, "avant": 0.25}],
 		["ap", -0.6, {"az": 60.0, "d": 7.0, "y": -0.4, "avant": 0.0, "fov": 56.0}], ["ap", -0.1, {"az": -20.0, "d": 15.0, "y": -1.5, "fov": 46.0}],
-		["ap", 0.35, {"az": -58.0, "d": 70.0, "y": 2.0, "fov": 38.0, "yeux": 0.6}], ["ap", 0.8, {"az": -72.0, "d": 170.0, "y": 17.0, "fov": 30.0, "yeux": 0.0, "tete": 0.4, "lh": 2.0}],
-		["fin", 0.0, {"az": -76.0, "d": 260.0, "y": 22.0, "fov": 28.0}]]},
+		["ap", 0.35, {"az": -58.0, "d": 70.0, "y": 2.0, "fov": 38.0, "yeux": 0.6}], ["ap", 0.75, {"az": -72.0, "d": 165.0, "y": 17.0, "fov": 30.0, "yeux": 0.0, "tete": 0.4, "lh": 2.0}],
+		["fin", 0.0, {"az": -76.0, "d": 180.0, "y": 17.5, "fov": 29.5}]]},
 	{"id": "voile_sort", "nom": "La voile passe et cache l'image (fin de plan)", "cadre": -70.0, "masque": "sort", "cles": [
 		["deb", 0.0, {"az": -58.0, "d": 9.0, "y": 1.2, "m": 0.4, "fov": 40.0, "ox": 0.1}], ["fin", 0.0, {"az": -84.0, "d": 5.5, "fov": 44.0}]]},
 	{"id": "voile_entre", "nom": "La voile découvre l'image (début de plan)", "cadre": -70.0, "masque": "entre", "cles": [

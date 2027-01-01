@@ -21,17 +21,8 @@ void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
 }
 
-float h2(vec2 p) {
-	p = fract(p * vec2(0.1031, 0.1030));
-	p += dot(p, p.yx + 33.33);
-	return fract((p.x + p.y) * p.x);
-}
-float vn(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y);
-}
+#include "res://shaders/trailer_eau_ligne.gdshaderinc"
+
 float fbm(vec2 p) {
 	float s = 0.0;
 	float a = 0.5;
@@ -62,8 +53,7 @@ void fragment() {
 	float ny = 1.0 - 2.0 * SCREEN_UV.y;
 	float nx = 2.0 * SCREEN_UV.x - 1.0;
 	float asp = VIEWPORT_SIZE.x / VIEWPORT_SIZE.y;
-	float h = ligne.y + nx * (ligne.z - ligne.x) * 0.5 + nx * nx * ((ligne.x + ligne.z) * 0.5 - ligne.y);
-	h += 0.028 * sin(nx * 5.3 + tv * 6.1) + 0.014 * sin(nx * 13.7 - tv * 9.3) + 0.05 * (vn(vec2(nx * 3.0 + tv * 2.2, tv * 1.7)) - 0.5);
+	float h = bord(nx, ligne, tv);
 	float sd = h - ny;
 	float sous = smoothstep(-0.004, 0.004, sd);
 	float tout = couvre;
