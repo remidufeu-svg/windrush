@@ -163,6 +163,8 @@ func _hand_gap() -> float:
 	for sd: String in ["Left", "Right"]:
 		if r._air_hand > 0.0 and sd == ("Left" if w.side > 0.0 else "Right"):
 			continue   # main au footstrap en saut
+		if r._ge_hand > 0.0 and sd == r._back_sd():
+			continue   # main arrière occupée par un geste
 		var h := sk.get_bone_global_pose(sk.find_bone(sd + "Hand"))
 		var c := sk.get_bone_global_pose(sk.find_bone(sd + "HandMiddle1")).origin
 		var x := (c - h.origin).normalized()

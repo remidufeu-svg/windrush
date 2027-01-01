@@ -466,6 +466,9 @@ const JB_FLIP_RAKE := 0.2      # mât incliné vers l'arrière pendant le passag
 var _jb_lay := 0.0             # racing : voile couchée dans la courbe (0..1), lissé
 # 1er janv. 2027, remi (vidéo de Nico Prien à Bonaire) : en racing jibe la voile est « bien collée à
 # l'eau », mât presque à plat, rider accroupi au-dessus du wishbone. Dosé par F4 > NATUREL (nat_lay).
+const FOOT_DECK_GAP := 0.03    # m : espace gardé entre la bordure et le pont
+const FOOT_DECK_DOWN := 8.0    # 1/s : la bordure remonte vite
+const FOOT_DECK_UP := 2.0      # 1/s : et redescend en douceur
 const NAT_LAY_TILT := 0.50     # rad : inclinaison en plus vers l'intérieur, à nat_lay = 1
 const NAT_LAY_RAKE := 0.26     # rad : mât couché en plus vers l'arrière, à nat_lay = 1
 const NAT_LAY_HOLD := 0.25     # la voile reste couchée sans appui sur la carre (part en plus)
@@ -2241,14 +2244,81 @@ func _ai_style(seed_v: int) -> void:
 		# un tiers des IA tiennent le corps surtout par les jambes (harnais peu sollicité)
 		"harness_k": 0.55 + 0.45 * r.randf() if r.randf() < 0.35 else 1.0,
 	}
+	_ai_st = st
+	_ai_sail0 = Vector2(r.randf_range(-3.5, 3.5), r.randf_range(-3.5, 3.5))
+	_ai_open0 = r.randf_range(-2.0, 4.0)
+	_mood_rng.seed = seed_v * 104729 + 7
+	ai_mood_new()
+	ai_mood_step(0.0, true)
+
+## Allure du moment d'une IA (1er janv. 2027, remi : « même position de corps, de voile et de direction »).
+## Au style fixe ci-dessus s'ajoute une allure qui change toutes les 5 à 12 s, chacune à son rythme.
+## Colonnes : les clés de AI_MOOD_KEYS, puis voile au vent, vers l'arrière et ouverte (degrés).
+const AI_MOOD_KEYS := ["leg_ext", "hip_out", "hip_back", "torso_lean", "hip_open", "arm_ext", "head_sail"]
+const AI_MOODS := [
+	[0.0, 0.05, 0.05, 4.0, -4.0, 0.0, 0.0, 2.0, 4.0, -4.0],          # calé dans la rafale, voile fermée
+	[0.0, -0.22, -0.10, -24.0, 6.0, -0.04, 0.1, -12.0, -5.0, 9.0],   # redressé, voile droite et ouverte
+	[-0.14, -0.05, 0.0, -9.0, 0.0, -0.05, -0.2, -4.0, 1.0, 2.0],     # genoux fléchis, encaisse le clapot
+	[-0.03, -0.12, -0.05, -15.0, 10.0, -0.02, 0.45, -7.0, -2.0, 5.0],  # regarde dans sa voile
+	[-0.05, -0.10, -0.30, -9.0, -8.0, 0.0, -0.5, -3.0, -8.0, 0.0],   # poids vers l'avant, regarde au vent
+]
+var ai_loose := 1.0               # ampleur des allures (course : plus serré)
+var ai_open := 0.0                # degrés, ouverture de voile ajoutée à l'écran seulement
+var _ai_st := {}
+var _ai_sail0 := Vector2.ZERO
+var _ai_open0 := 0.0
+var _mood_rng := RandomNumberGenerator.new()
+var _mood := PackedFloat32Array()
+var _mood_to := PackedFloat32Array()
+var _mood_i := -1
+var _mood_t := 0.0
+
+## Tire la prochaine allure, jamais deux fois la même de suite ; kind impose la ligne de AI_MOODS.
+func ai_mood_new(kind := -1) -> void:
+	if kind < 0:
+		kind = _mood_rng.randi_range(0, AI_MOODS.size() - 1)
+		if kind == _mood_i:
+			kind = (kind + 1) % AI_MOODS.size()
+	_mood_i = kind
+	_mood_t = _mood_rng.randf_range(5.0, 12.0)
+	var k := _mood_rng.randf_range(0.65, 1.1) * ai_loose
+	_mood_to.resize(AI_MOODS[kind].size())
+	for j in _mood_to.size():
+		_mood_to[j] = float(AI_MOODS[kind][j]) * k
+
+## Fait glisser le corps et la voile vers l'allure visée (snap : tout de suite). Aucun calcul de pose ici.
+func ai_mood_step(dt: float, snap := false) -> void:
+	_mood_t -= dt
+	if _mood_t <= 0.0:
+		ai_mood_new()
+	if snap or _mood.size() != _mood_to.size():
+		_mood = _mood_to.duplicate()
+	else:
+		var a := 1.0 - exp(-1.8 * dt)
+		for j in _mood.size():
+			_mood[j] = lerpf(_mood[j], _mood_to[j], a)
+	var st := _ai_st.duplicate()
+	for j in AI_MOOD_KEYS.size():
+		st[AI_MOOD_KEYS[j]] = float(st.get(AI_MOOD_KEYS[j], 0.0)) + _mood[j]
 	rider.call("set_style", st)
-	ai_sail_off = Vector2(r.randf_range(-3.5, 3.5), r.randf_range(-3.5, 3.5))
+	ai_sail_off = _ai_sail0 + Vector2(_mood[7], _mood[8])
+	ai_open = _ai_open0 + _mood[9]
+
+## Geste « main dans l'eau » : filet de gouttes sous les doigts (adversaires proches seulement).
+var _ge_drip := 0.0
+func ai_hand_drip(dt: float) -> void:
+	_ge_drip -= dt
+	if _ge_drip <= 0.0 and lod <= 1 and spray_fx and rider.get("ge_touch") == true and Settings.qv("embruns", true):
+		_ge_drip = 0.16
+		spray_fx.trickle(hull.to_global(rider.ge_tip), vh)
 
 func _sail_pose_target() -> Vector2:
 	var k := planing
 	if rider != null and rider.has_method("tune_state"):
 		k = (rider.call("tune_state") as Vector2).x
 	var d := Tuning.sail_pose_blend(k) + ai_sail_off
+	if ai != null and "_ge" in rider:
+		d += rider.ge_sail()
 	return Vector2(deg_to_rad(d.x), deg_to_rad(d.y))
 
 ## Mode réglage, jeu en pause : réapplique tout de suite la position de la voile (et les mains
@@ -4346,6 +4416,8 @@ func _update_visuals(dt: float) -> void:
 	var op_fast := float(tv["open_fast_max"]) + OPEN_EASE * (1.0 - smoothstep(0.0, 0.5, sheet))
 	var op_max := float(tv["open_max"])
 	sa_t = minf(sa_t, deg_to_rad(lerpf(op_max, minf(op_max, op_fast), clampf(sspd * 2.0, 0.0, 1.0))))
+	if ai_open != 0.0 and state == S.SAILING:
+		sa_t = maxf(sa_t + deg_to_rad(ai_open), deg_to_rad(float(tv["open_min"])))   # IA : chacune sa façon de border
 	# jibe planant / racing : wishbone tenu près de l'axe pendant que le gréement se couche
 	# vers l'intérieur du virage (la toile s'ouvre à plat au-dessus de l'eau)
 	sa_t = lerpf(sa_t, JibeTune.sheet_angle(_jt_open), _jb_rig)
@@ -4562,6 +4634,16 @@ func _update_visuals(dt: float) -> void:
 		_rig_fall(dt)
 	PerfLog.e("v_assiette")
 	PerfLog.b()
+	# bordure de la voile : elle longe le pont, mais ne le traverse pas quand le mât se couche (racing
+	# jibe, sauts). Le creux de la bordure diminue tant qu'un point est à moins de 3 cm du pont.
+	if lod == 0 and rig != null and not rig._wave:
+		var fg_min := INF
+		for fi in 18:
+			var fp: Vector3 = to_local(rig.foot_world(fi / 20.0))
+			if absf(fp.x) < Gear.half_width_t(Gear.station_t(fp.z)):
+				fg_min = minf(fg_min, fp.y - Gear.deck_y(fp.x, fp.z))
+		var fk_t := 1.0 if fg_min == INF else clampf(rig.foot_sag_k + (fg_min - FOOT_DECK_GAP) / 0.3, 0.0, 1.0)
+		rig.foot_sag_k = move_toward(rig.foot_sag_k, fk_t, (FOOT_DECK_DOWN if fk_t < rig.foot_sag_k else FOOT_DECK_UP) * dt)
 	if state == S.JIBE or state == S.SAILING or state == S.TACK:
 		# en navigation et en manœuvre, la voile frôle ou claque sur l'eau mais ne la traverse
 		# jamais : le gréement se redresse tant qu'un bout de toile est sous la surface
@@ -5068,6 +5150,12 @@ func _pose_rider(vis_side: float) -> void:
 	_seat += (seat_t - _seat) * clampf(_pdt() * (1.5 if seat_t > _seat else 5.0), 0.0, 1.0)
 	# deck_y & co. suivent la planche de CE planchiste (les IA n'ont pas toutes la même)
 	Gear.use_shape(_shape_model, board_vol)
+	if ai != null and rider.get("_ge") == "eau":
+		# surface de l'eau sous la main, dans le repère de la planche
+		var wn := Vector3(-_last_ws.y, 1.0, -_last_ws.z).normalized()
+		var hi := hull.global_transform.affine_inverse()
+		var n_l := (hi.basis * wn).normalized()
+		rider.ge_plane = Plane(n_l, hi * Vector3(global_position.x, water_h, global_position.z))
 	rider.update_pose({
 		"dt": _pose_dt,
 		"side": s,

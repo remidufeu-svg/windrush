@@ -371,6 +371,7 @@ const BODY_G_PARAMS := [
 	["nat_lay", "Racing jibe : voile couchée sur l'eau", 0.0, 1.5, 0.05, "x"],
 	["nat_low", "Racing jibe : rider accroupi au-dessus du wishbone", 0.0, 1.5, 0.05, "x"],
 	["nat_look", "Jibes : la tête regarde la sortie du virage", 0.0, 1.5, 0.05, "x"],
+	["nat_pose", "PLANING PENDU : pose du jeu, jambes tendues, pendu au harnais (1) ou tes retouches du corps (0), rien n'est effacé", 0.0, 1.0, 1.0, ""],
 	["__", "Harnais", 0, 0, 0, ""],
 	["harness_len", "Longueur des bouts de harnais (X)", 0.3, 1.2, 0.01, "m"],
 	["harness_k", "Le harnais place le corps (0 non, 1 oui)", 0.0, 1.0, 0.01, ""],
@@ -413,7 +414,7 @@ const BODY_G_PARAMS := [
 	["hg_lift_ar", "Main ARRIÈRE : paume au-dessus du tube", -15.0, 15.0, 0.5, "mm"],
 	["hg_slide_ar", "Main ARRIÈRE : doigts plus loin / plus près du tube", -25.0, 25.0, 0.5, "mm"],
 ]
-const BODY_G_DEFAULTS := {"nat_lay": 1.0, "nat_low": 1.0, "nat_look": 1.0, "line_pos": 0.0, "line_gap": 0.0, "harness_len": 0.5, "harness_k": 1.0, "free_body": 0.0,
+const BODY_G_DEFAULTS := {"nat_lay": 1.0, "nat_low": 1.0, "nat_look": 1.0, "nat_pose": 0.0, "line_pos": 0.0, "line_gap": 0.0, "harness_len": 0.5, "harness_k": 1.0, "free_body": 0.0,
 	"pose_v2": 1.0, "seat_len": 0.36, "body_line": 1.0, "seat_torso": -12.0, "seat_aft": 12, "limb_arms": 1.0, "limb_legs": 1.0, "seat_arms": 1.0, "v2_man": 1, "seat_reach": 1.0,
 	"ws_out": 0.75, "ws_depth": 0.45, "ws_lean": 62.0,
 	"head_turn": 1.0, "head_var": 7.0, "head_glance": 1.6, "head_glance_dist": 9.0, "head_speed": 2.4,

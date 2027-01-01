@@ -217,7 +217,11 @@ static func player(model: String = "") -> Dictionary:
 
 
 ## Wishbone équipé par le joueur.
+static var boom_over := ""     # mode trailer : wishbone du style, à la place de celui du joueur
+
 static func boom_id() -> String:
+	if boom_over in BOOM_IDS:
+		return boom_over
 	var ml := Engine.get_main_loop()
 	var st: Node = (ml as SceneTree).root.get_node_or_null("Settings") if ml is SceneTree else null
 	var id := str(st.get("boom_model")) if st != null else ""
