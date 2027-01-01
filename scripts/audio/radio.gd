@@ -63,8 +63,9 @@ static func step(dir: int) -> void:
 	var i := index() + dir
 	if auto():
 		i = 0 if dir > 0 else WHEEL.size() - 2
-	Settings.set_value("radio", WHEEL[posmod(i, WHEEL.size())])
-	Settings.save_cfg()
+	# sans set_value : il écrit le fichier de réglages à chaque cran, en pleine partie. radio_vinyls.gd
+	# l'écrit une seule fois, quand les vinyles se rangent.
+	Settings.radio = WHEEL[posmod(i, WHEEL.size())]
 
 
 ## À chaque image. on = on navigue, rien d'autre ne prend la musique.
