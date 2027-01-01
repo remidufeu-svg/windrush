@@ -1154,6 +1154,8 @@ const D := {
 	"Recommencer (maintenir)": "Restart (hold)",
 	"Vue arrière": "Rear view",
 	"Manette": "Controller",
+	"J1": "P1",
+	"J2": "P2",
 	"J1 (ZQSD)": "P1 (WASD)",
 	"J2 (Flèches)": "P2 (Arrows)",
 	"BORDER": "SHEET IN",

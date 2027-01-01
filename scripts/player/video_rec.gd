@@ -1025,7 +1025,7 @@ func _toast(s: String) -> void:
 
 func _draw() -> void:
 	var s := UITheme.ui_scale(self)
-	var fh := UITheme.font_hud()
+	var fh := UITheme.font_game()
 	var vs := get_viewport_rect().size
 	# plus de carré rouge : tout ce qui est dessiné ici serait filmé
 	if _msg_t > 0.0 and _msg != "":
