@@ -18,11 +18,14 @@ vec4 relief_lu(vec2 xz) {
 	return max(e.x, e.y) < 0.499 ? textureLod(relief_map, uv, 0.0) : vec4(-100.0, 1.0, -100.0, -100.0);
 }
 
-// Part du soleil cachée par le relief seul (mer) ; objets compris.
+// Part du soleil cachée, pour la mer ; objets compris. Trois lectures en travers du soleil : sur l'eau lisse le bord
+// d'une ombre de falaise, tombée de loin, se lisait comme un trait droit.
 float relief_ombre(vec3 p) {
 	if (relief_force <= 0.001) return 0.0;
+	vec2 t = normalize(vec2(-relief_dir.z, relief_dir.x) + vec2(1e-5, 0.0)) * 7.0;
 	vec4 m = relief_lu(p.xz);
-	return max(smoothstep(-0.3, 1.5, m.r - p.y), 0.8 * smoothstep(0.0, 2.0, m.b - p.y)) * relief_force;
+	vec3 r = smoothstep(-0.3, 4.0, vec3(relief_lu(p.xz - t).r, m.r, relief_lu(p.xz + t).r) - p.y);
+	return max(dot(r, vec3(0.3, 0.4, 0.3)), 0.8 * smoothstep(0.0, 2.0, m.b - p.y)) * relief_force;
 }
 
 // ny = normale.y : une face verticale ou un dessous reçoit aussi le soleil renvoyé par le sol ou l'eau devant elle.
