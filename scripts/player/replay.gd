@@ -708,7 +708,7 @@ func _draw() -> void:
 		return
 	var vs := get_viewport_rect().size
 	var s := UITheme.ui_scale(self)
-	var fh := UITheme.font_hud()
+	var fh := UITheme.font_game()
 	var W := Color(1, 1, 1)
 	# dégradé léger en bas pour la lisibilité (pas de panneau plein)
 	var gh := 170.0 * s

@@ -133,7 +133,7 @@ func _draw_ui() -> void:
 		_ctl.draw_texture_rect(_sheen, box, false, col)
 	_ctl.draw_set_transform(Vector2.ZERO)
 	# RADIO et le titre, sur une seule petite ligne ; l'ancien titre glisse et s'efface, le nouveau arrive
-	var f := UITheme.font_hud(0)
+	var f := UITheme.font_game(0)
 	var fs := roundi(13.0 * s)
 	var k := smoothstep(0.0, 1.0, _title_k)
 	var w0 := _width(f, "RADIO", fs)
@@ -155,5 +155,4 @@ func _width(f: Font, t: String, fs: int) -> float:
 
 ## Texte avec le liseré sombre du HUD, pour rester lisible sur le ciel.
 func _text(f: Font, pos: Vector2, t: String, fs: int, a: float, s: float) -> void:
-	_ctl.draw_string_outline(f, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(1, roundi(3.0 * s)), Color(0.0, 0.03, 0.08, 0.5 * a))
-	_ctl.draw_string(f, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(WHITE, a))
+	UITheme.game_text(_ctl, f, pos, t, fs, Color(WHITE, a))

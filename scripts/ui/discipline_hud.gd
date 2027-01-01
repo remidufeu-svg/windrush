@@ -58,7 +58,7 @@ func _draw_gauge(vp: Vector2, g: Dictionary) -> void:
 	var h := _p(12)
 	var x := (vp.x - w) * 0.5
 	var y := vp.y * 0.68
-	UITheme.text(self, UITheme.font_title(), Vector2(vp.x * 0.5, y - _p(16)), str(g.name), int(_p(34)), Color.WHITE, 0)
+	UITheme.text(self, UITheme.font_game(), Vector2(vp.x * 0.5, y - _p(16)), str(g.name), int(_p(34)), Color.WHITE, 0)
 	_skew_rect(x, y, w, h, Color(1, 1, 1, 0.16))
 	var lo := float(g.lo)
 	var hi := float(g.hi)
@@ -126,13 +126,12 @@ const SHADE := Color(0.0, 0.03, 0.08, 0.62)
 const MARGIN := 24.0
 
 func _txt(pos: Vector2, text: String, sz: float, col: Color, align: int, spacing := 0) -> float:
-	var f: Font = UITheme.font_hud(UITheme.px(spacing, _s) if spacing > 0 else 0)
+	var f: Font = UITheme.font_game(UITheme.px(spacing, _s) if spacing > 0 else 0)
 	text = tr(text).to_upper()
 	var fs := int(round(_p(sz) * 1.12))
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var x := pos.x - (w if align > 0 else (w * 0.5 if align == 0 else 0.0))
-	draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(2, roundi(_p(3))), Color(SHADE, SHADE.a * col.a))
-	draw_string(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	UITheme.game_text(self, f, Vector2(x, pos.y), text, fs, col)
 	return w
 
 func _draw_speed_board(vp: Vector2) -> void:
