@@ -38,6 +38,7 @@ class Pad extends AiPilot:
 ## Tracé d'un rider : place, cap et vitesse tous les 1/60 s.
 class Track:
 	const HZ := 60.0
+	var c := PackedFloat32Array()     # cap suivi par la caméra : celui du rider, sans les tours complets
 	var t0 := 0.0
 	var p := PackedVector2Array()
 	var a := PackedFloat32Array()     # angle du cap (dans le plan x, z), continu
@@ -50,6 +51,9 @@ class Track:
 	func ang(t: float) -> float:
 		var k := _k(t)
 		return lerpf(a[int(k)], a[int(k) + 1], k - floorf(k))
+	func cam(t: float) -> float:
+		var k := _k(t)
+		return lerpf(c[int(k)], c[int(k) + 1], k - floorf(k))
 	func dir(t: float) -> Vector2:
 		return Vector2.from_angle(ang(t))
 	func speed(t: float) -> float:
@@ -57,6 +61,8 @@ class Track:
 	func rate(t: float) -> float:
 		var k := int(_k(t))
 		return (a[k + 1] - a[k]) * HZ
+
+const WingMode := preload("res://scripts/player/wing_mode.gd")
 
 var main: Node
 var camera: CameraRig
@@ -94,6 +100,10 @@ var _boat_nm := ""
 var _equipped := ""
 var _saved := {}
 var _loading := false
+var _man := {}                 # figure sur l'eau du plan : durée, virage, perte de vitesse (voir _plan_fig)
+var _fs: FreestyleContest      # pose des figures freestyle
+var _suite: Array = []         # « toutes les figures » en lecture : plans, l'un après l'autre
+var _si := 0
 # --- prise
 var _queue: Array = []
 var _qi := 0
@@ -229,11 +239,40 @@ func _load() -> void:
 # --- Préparer un plan ------------------------------------------------------------------------------
 
 ## Joue le plan réglé, en boucle.
-func play() -> void:
+func play(suite := false) -> void:
 	if not active or _loading or phase in ["film", "fin", "son"]:
 		return
+	if not suite:
+		_suite = []
+	if not Shots.pour(Shots.by(Shots.ACTIONS, C.act), C.sport):
+		C.act = "grand_saut"          # cette figure n'existe pas dans ce sport
+		C.erase("nom")
+		_fill.call_deferred()
 	_prepare(C)
 	_start("pre")
+
+## Toutes les figures du sport choisi, l'une après l'autre.
+func play_suite() -> void:
+	_suite = Shots.suite(C.sport)
+	_si = -1
+	_suite_next()
+
+func _suite_next() -> void:
+	if _suite.is_empty() or not active:
+		return
+	_si = (_si + 1) % _suite.size()
+	_plan(_suite[_si])
+	play(true)
+
+## Charge un plan tout fait, réglages de la caméra remis à leur valeur.
+func _plan(p: Dictionary) -> void:
+	for k in ["kd", "ky", "kf", "kh", "ks"]:
+		C[k] = 1.0
+	C.cote = false
+	C.raccord = false
+	C.recul = 0.0
+	C.sport = "windsurf"
+	C.merge(p, true)
 
 func _start(ph: String) -> void:
 	_warm()
@@ -316,7 +355,66 @@ func _sea(lieu: Dictionary, lum: Dictionary, ciel: Dictionary) -> void:
 func _events(act: Dictionary, c: Dictionary) -> void:
 	var h := float(act.get("h", 0.0)) * float(c.get("kh", 1.0))
 	var ta := sqrt(8.0 * h / G_AIR) if h > 0.0 else 2.4
+	_man = _plan_fig(act)
+	if not _man.is_empty():
+		ta = _man.dur
 	ev = {"tk": 0.0, "ap": ta * 0.5, "ld": ta, "deb": -float(act.pre), "fin": ta + float(act.post)}
+
+## Figure sur l'eau : durée, virage (rad, + = abattre), angle au vent d'entrée et vitesse gardée, avec les nombres du jeu.
+func _plan_fig(act: Dictionary) -> Dictionary:
+	if act.has("vire"):
+		# la courbe de _tack_update : de 50 degrés du vent sur un bord à 52 sur l'autre
+		return {"dur": Windsurfer.TACK_DUR, "turn": -deg_to_rad(102.0), "twa": 50.0, "k": "vire"}
+	if act.has("wing"):
+		var m: Dictionary = WingMode.FIGS[act.wing]
+		var o := {"dur": float(m.dur), "turn": 0.0, "twa": 90.0, "k": "wing", "loss": float(m.loss)}
+		match str(m.turn):
+			"360": o.turn = TAU
+			"jibe":
+				o.turn = deg_to_rad(110.0)
+				o.twa = 125.0
+			"tack":
+				o.turn = -deg_to_rad(110.0)
+				o.twa = 55.0
+		return o
+	if not act.has("eau"):
+		return {}
+	# même calcul que FreestyleContest._run_move, direction de la figure tenue et voile bordée
+	var m: Dictionary = FreestyleContest.MOVES[act.eau]
+	var o := {"turn": 0.0, "twa": 90.0, "k": "eau", "th": PackedFloat32Array(), "h": PackedFloat32Array(), "v": PackedFloat32Array()}
+	var dt := 1.0 / FS_HZ
+	var om := float(m.om0) * clampf(float(act.v) * FreestyleContest.KTS / 14.0, 0.6, 1.3)
+	var th := 0.0
+	var hv := float(m.hv0)
+	var hh := 0.0
+	var vk := 1.0
+	while o.th.size() < int(FS_HZ * 5.0):
+		if hh > 0.0 or hv > 0.0:
+			hh += hv * dt
+			hv -= FreestyleContest.G * dt
+			if hh <= 0.0:
+				hh = 0.0
+				hv = 0.0
+		var sur := hh <= 0.0 and hv <= 0.0
+		var sd := absf(sin(th))
+		om = maxf(om + (float(m.tq) * 0.8 * (1.0 if sur else 0.3) - (float(m.cd) * (1.0 + sd) if sur else 0.02) * om) * dt, 0.0)
+		th += om * dt
+		if sur:
+			vk *= exp(-dt * (0.2 + float(m.brk) * sd))
+		o.th.append(th / float(m.rot))
+		o.h.append(hh)
+		o.v.append(vk)
+		if sur and th >= float(m.rot):
+			break
+	o["dur"] = o.th.size() * dt
+	return o
+
+const FS_HZ := 240.0
+const APPROCHE := 2.4      # s avant la figure : il loffe ou il abat pour se placer
+
+static func _smooth5(u: float) -> float:
+	u = clampf(u, 0.0, 1.0)
+	return u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
 
 func _windward(d: Vector2) -> Vector2:
 	var r := Vector2(-d.y, d.x)
@@ -394,6 +492,9 @@ func _track(p: Vector2, d: Vector2, tr: float, v: float, o: Dictionary) -> Track
 	tk.p.resize(n)
 	tk.a.resize(n)
 	tk.v.resize(n)
+	tk.c.resize(n)
+	var man: Dictionary = _man if (o.has("eau") or o.has("wing") or o.has("vire")) else {}
+	var tw0 := acos(clampf(d.normalized().dot(-Settings.wind_to_dir().normalized()), -1.0, 1.0))
 	# sens de rotation qui abat
 	var away := -1.0 if d.rotated(0.1).dot(_windward(d)) > d.dot(_windward(d)) else 1.0
 	for i in n:
@@ -407,6 +508,25 @@ func _track(p: Vector2, d: Vector2, tr: float, v: float, o: Dictionary) -> Track
 			var u := clampf((tt - float(ev.ap)) / 4.8 + 0.5, 0.0, 1.0)
 			a += away * deg_to_rad(148.0) * (u * u * (3.0 - 2.0 * u))
 			vv *= 1.0 - 0.18 * sin(PI * u)
+		var tour := 0.0
+		if not man.is_empty():
+			a += away * (deg_to_rad(float(man.twa)) - tw0) * _smooth5((tt + APPROCHE) / (APPROCHE - 0.3))
+			var u := clampf(tt / float(man.dur), 0.0, 1.0)
+			match str(man.k):
+				"vire":
+					a += away * float(man.turn) * Windsurfer._smoother(u)
+					vv *= lerpf(lerpf(1.0, Windsurfer.TACK_V_MID, smoothstep(0.0, 0.55, u)), Windsurfer.TACK_V_OUT, smoothstep(0.55, 1.0, u))
+				"wing":
+					var g := away * float(man.turn) * (0.5 - 0.5 * cos(PI * u))
+					a += g
+					if absf(float(man.turn)) > 6.0:
+						tour = g
+					vv *= 1.0 - float(man.loss) * u
+				"eau":
+					vv *= (man.v as PackedFloat32Array)[clampi(int(tt * FS_HZ), 0, man.v.size() - 1)] if tt > 0.0 else 1.0
+			if tt > float(man.dur):
+				vv = lerpf(vv, v, smoothstep(0.0, 2.5, tt - float(man.dur)))      # il relance
+		tk.c[i] = a - tour
 		vv += float(o.get("dv", 0.0)) * (tt - float(ev.ap))
 		tk.a[i] = a
 		tk.v[i] = vv
@@ -423,6 +543,14 @@ func _cast(act: Dictionary, p: Vector2, d: Vector2, c: Dictionary) -> void:
 	var kh := float(c.get("kh", 1.0))
 	var tr := _track(p, d, 0.0, float(act.v), act)
 	_actor(-1, tr, float(act.get("h", 0.0)) * kh, 0.0, str(act.get("fig", "")), act.has("jibe"))
+	var a0: Dictionary = actors[0]
+	a0["act"] = act
+	a0["lent"] = act.has("lent")
+	a0["coque"] = act.has("coque")
+	a0["man"] = _man
+	a0["fait"] = false
+	if a0.wing and act.has("toe"):
+		main.player.wing_ctl.toe = true
 	var top := tr.pos(ev.ap)
 	var autres: Array = act.get("autres", [])
 	var key := "%s|%s|%d" % [c.get("sport", "windsurf"), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", autres.size()]
@@ -617,7 +745,7 @@ func _ref_table() -> void:
 	var y := PackedFloat32Array()
 	for i in n:
 		var tt := _r0 + i / 30.0
-		y.append(_air_y(a, tt) if tt > a.tk and tt < a.ld else _rw[i] + (0.62 if a.foil else 0.0))
+		y.append(_air_y(a, tt) if tt > a.tk and tt < a.ld else _rw[i] + (0.62 if a.foil and not a.get("coque", false) else 0.0))
 	_ry = _blur(y, 8)
 
 static func _blur(v: PackedFloat32Array, k: int) -> PackedFloat32Array:
@@ -790,6 +918,14 @@ func frame_dt() -> float:
 			if _scr >= duration():
 				if phase == "son":
 					_sound_end()
+				elif not _suite.is_empty():
+					_scr = duration()
+					t = old
+					if not _loading:
+						_loading = true
+						(func() -> void:
+							_loading = false
+							_suite_next()).call_deferred()
 				else:
 					_start("pre")      # en boucle
 					old = t
@@ -876,6 +1012,61 @@ func tick(dt: float) -> void:
 		main.crowd.visible = true
 		main.crowd.trails.send(main.crowd.riders, others, camera.global_position, main.time_s, main.ocean)
 	_boat_tick()
+	_freestyle(dt)
+
+## Spock, Vulcan, Culo, Flaka : la pose du jeu, par-dessus celle du rider.
+func _freestyle(dt: float) -> void:
+	if str(_man.get("k", "")) != "eau" or t < 0.0 or t >= float(_man.dur):
+		return
+	var w: Windsurfer = actors[0].w
+	if _fs == null:
+		_fs = FreestyleContest.new()
+		_fs.main = main
+		add_child(_fs)
+	var i := clampi(int(t * FS_HZ), 0, _man.th.size() - 1)
+	var h0 := _fs._h
+	_fs.move = actors[0].act.eau
+	_fs.mt = _man.th[i]
+	_fs._h = _man.h[i]
+	if not actors[0].fait:
+		actors[0].fait = true
+		_fs._mdir = -w.side
+		_fs._spl_cd = 0.0
+		h0 = 0.0
+		w.sound.emit("sail_flap")
+	_fs.after_player(dt, w)
+	if h0 > 0.0 and _fs._h <= 0.0:
+		w.sound.emit("land_soft")
+		_fs._splash(w, 0.5)
+	elif _fs._h <= 0.0:
+		_fs._spl_cd -= dt
+		if _fs._spl_cd <= 0.0:
+			_fs._spl_cd = 0.11
+			_fs._splash(w, clampf(0.35 + 0.25 * absf(sin(_fs.mt * TAU)), 0.2, 0.7))
+
+## Virement et figures de wing : lancés comme par la touche du jeu, au temps 0 du plan.
+func _man_start(a: Dictionary) -> void:
+	var w: Windsurfer = a.w
+	a.fait = true
+	w.hooked = false
+	if a.man.k == "vire":
+		w.state = Windsurfer.S.TACK
+		w.man_t = 0.0
+		w.tack_from = w.yaw
+		w.tack_d = -signf(w.twa) * absf(float(a.man.turn))
+		w._tk_dur = a.man.dur
+		w.flip_from_side = w.side
+		w._tk_v0 = w.vf
+		return
+	var wc: Object = w.wing_ctl
+	wc.fig = a.act.wing
+	wc.fig_t = 0.0
+	wc._fig_press = 0.82            # figure propre
+	wc._fig_yaw0 = w.yaw
+	wc._fig_side0 = w.side
+	wc._fig_wb0 = wc._wb
+	wc._fig_turn = 0.0              # le cap suit le tracé
+	w.sound.emit("sail_flap")
 
 func _drive(a: Dictionary) -> void:
 	var w: Windsurfer = a.w
@@ -888,8 +1079,9 @@ func _drive(a: Dictionary) -> void:
 		ax["deborder"] = 0.7
 	w.stamina = 1.0
 	w.energy.value = 1.0
-	w.in_straps = 1.0
-	w.planing = 1.0
+	var lent: bool = a.get("lent", false)
+	w.in_straps = 0.0 if lent else 1.0
+	w.planing = 0.0 if lent else 1.0
 	var d := tr.dir(t)
 	var v := tr.speed(t)
 	w.yaw = _yaw(d)
@@ -902,6 +1094,10 @@ func _drive(a: Dictionary) -> void:
 	if a.jibe and not a.jd and t >= float(ev.ap) - 2.2:
 		a.jd = true
 		w._jibe_start()
+	if w.state == Windsurfer.S.JIBE and w._jb_race and not w.jibe_flipped and w.jibe_phi >= Windsurfer.JB_FLIP_C:
+		w._jibe_flip()             # au moment parfait, pas en retard
+	if a.has("man") and a.man.get("k", "eau") != "eau" and not a.fait and t >= 0.0:
+		_man_start(a)
 	if t >= float(a.tk) and t < float(a.ld):
 		if w.state != Windsurfer.S.AIR:
 			a.p0 = w.pitch
@@ -925,7 +1121,7 @@ func _drive(a: Dictionary) -> void:
 	if w.state == Windsurfer.S.SAILING:
 		if w.lean > 0.2:
 			w.hooked = true
-		if a.foil:
+		if a.foil and not a.get("coque", false):
 			w.foil_fly = 1.0
 			w.pos.y = lerpf(w.pos.y, w.water_h + 0.62, 1.0 - exp(-5.0 * _dt))
 			w.vy = 0.0
@@ -940,6 +1136,7 @@ func _touch(a: Dictionary) -> void:
 		wc.hv = vy
 		wc.air_p = roundf(wc.air_p / TAU) * TAU + 0.05
 		wc.air_s = roundf(wc.air_s / TAU) * TAU
+		wc.air_r = roundf(wc.air_r / TAU) * TAU
 	else:
 		w.pos.y = w.water_h + w._foil_air_h - 0.03
 		w.vy = vy
@@ -950,6 +1147,10 @@ func _touch(a: Dictionary) -> void:
 static func _ease(u: float) -> float:
 	u = clampf(u, 0.0, 1.0)
 	return u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+
+const FLIPS := {"back": 1.0, "front": -1.0, "back2": 2.0, "front2": -2.0}      # tours
+const SPINS := {"helico": 1.0, "helico2": 2.0}
+const LOOPS := {"bloop": -1.0, "floop": 1.0}                                    # autour de l'axe de la planche (wing)
 
 ## Vol calculé : hauteur, assiette et figure à l'instant t.
 func _fly(a: Dictionary) -> void:
@@ -964,34 +1165,32 @@ func _fly(a: Dictionary) -> void:
 	var hold := smoothstep(0.14, 0.38, u) * (1.0 - smoothstep(0.64, 0.86, u))
 	var turn := _ease((u - 0.08) / 0.78)
 	var nose := lerpf(float(a.p0), 0.1 + 0.52 * smoothstep(0.0, 0.3, u) * (1.0 - smoothstep(0.55, 0.97, u)), smoothstep(0.0, 0.16, u))
-	var rot := 0.0
-	match a.fig:
-		"back": rot = TAU * turn
-		"front": rot = -TAU * turn
-		"back2": rot = 2.0 * TAU * turn
-	var spin := TAU * turn * float(a.side) if a.fig == "helico" else 0.0
+	var tours := float(FLIPS.get(a.fig, 0.0))
+	var rot := TAU * tours * turn
+	var spin := TAU * turn * float(a.side) * float(SPINS.get(a.fig, 0.0))
 	if a.wing:
 		var wc: Object = w.wing_ctl
 		wc.h = y - w.water_h
 		wc.hv = w.vy
 		wc.air_p = nose * 0.5 + rot
 		wc.air_s = spin
-		wc.air_r = 0.0
+		wc.air_r = TAU * turn * float(a.side) * float(LOOPS.get(a.fig, 0.0))
 		wc.grab = hold if a.fig in ["table", "pieds", "droit"] else 0.0
-		w.air_rot = absf(rot)
+		w.air_rot = maxf(absf(rot), absf(wc.air_r))
 		return
 	w._air_drift = Vector2.ZERO
 	w.pitch = nose + rot
 	var du := 0.01
 	w.air_pitch_rate = 0.0
 	if rot != 0.0:
-		w.air_pitch_rate = signf(rot) * TAU * (2.0 if a.fig == "back2" else 1.0) * (_ease((u + du - 0.08) / 0.78) - turn) / (du * ta)
+		w.air_pitch_rate = TAU * tours * (_ease((u + du - 0.08) / 0.78) - turn) / (du * ta)
 	w.air_rot = rot
 	w.air_spin = spin
 	w.air_spin_rate = 0.0
 	w._tt = hold if a.fig == "table" else 0.0
-	w._fo1 = hold if a.fig == "pieds" else 0.0
-	w._fo2 = w._fo1
+	w._tw = hold if a.fig == "tweak" else 0.0
+	w._fo1 = hold if a.fig in ["pied", "pieds"] else 0.0
+	w._fo2 = hold if a.fig == "pieds" else 0.0
 
 ## Appelé par le rider entre sa physique et sa pose : la place calculée a le dernier mot.
 func settle(w: Windsurfer) -> void:
@@ -1026,7 +1225,7 @@ func camera_tick(dt: float) -> void:
 	var k := _ch("k", s)
 	var tb: float = ev[_keys.b]
 	var o := tr.pos(tb).lerp(hero, k)
-	var d := Vector2.from_angle(lerpf(tr.ang(tb), _ang_s(tr), k))
+	var d := Vector2.from_angle(lerpf(tr.cam(tb), _ang_s(tr), k))
 	var r := _windward_of(tr, d) * float(_keys.sg)
 	var off: Vector2
 	if _keys.xy:
@@ -1082,7 +1281,7 @@ func C_now() -> Dictionary:
 func _ang_s(tr: Track) -> float:
 	var s := 0.0
 	for i in 9:
-		s += tr.ang(t + (i - 4) * 0.28)
+		s += tr.cam(t + (i - 4) * 0.28)
 	return s / 9.0
 
 ## Côté au vent du cap de départ : il ne change pas de signe pendant un jibe.
@@ -1320,7 +1519,8 @@ func _process(_d: float) -> void:
 	if phase in ["film", "fin"]:
 		main.rec.note = "%s %d/%d  |  %d %%  |  %s" % [tr("plan"), _qi + 1, _queue.size(), int(100.0 * _fi / maxf(_n, 1.0)), tr("Échap : arrêter")]
 	elif _info != null and is_instance_valid(_info):
-		_info.text = "%.1f s  ·  x%.2f" % [duration(), _speed_now()]
+		var s := "%.1f s  ·  x%.2f" % [duration(), _speed_now()]
+		_info.text = s if _suite.is_empty() else "%d/%d  %s  ·  %s" % [_si + 1, _suite.size(), tr(label(C)), s]
 
 func _speed_now() -> float:
 	return (_time_at(_scr + 0.01) - _time_at(_scr)) / 0.01 if _T.size() > 2 else 1.0
@@ -1528,19 +1728,15 @@ func _fill() -> void:
 			var grp := ButtonGroup.new()
 			for p: Dictionary in Shots.PLANS:
 				_toggle(g, p.nom, str(C.get("nom", "")) == str(p.nom), grp, func() -> void:
-					for k in ["kd", "ky", "kf", "kh", "ks"]:
-						C[k] = 1.0
-					C.cote = false
-					C.raccord = false
-					C.recul = 0.0
-					C.sport = "windsurf"
-					C.merge(p, true)
+					_plan(p)
 					play())
 			_button(_body, "FILMER LES %d PLANS PRÊTS" % Shots.PLANS.size(), func() -> void: film(Shots.PLANS), true)
 		"act":
 			_seg(C, "sport", [["windsurf", "WINDSURF"], ["windfoil", "WINDFOIL"], ["wingfoil", "WINGFOIL"]], true)
 			_slider("Hauteur des sauts", "kh", 0.6, 1.8)
-			_pick(Shots.ACTIONS, "act")
+			_button(_body, "JOUER TOUTES LES FIGURES", play_suite)
+			_button(_body, "FILMER TOUTES LES FIGURES (UNE VIDÉO CHACUNE)", func() -> void: film(Shots.suite(C.sport)))
+			_pick(Shots.ACTIONS.filter(func(e: Dictionary) -> bool: return Shots.pour(e, C.sport)), "act")
 		"cam":
 			_slider("Distance", "kd", 0.5, 2.5)
 			_slider("Hauteur de la caméra", "ky", 0.4, 3.0)

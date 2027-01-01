@@ -1,7 +1,7 @@
 extends Node
 ## Banc du mode trailer (F8), jeu complet :
 ##   godot --headless --path . res://tools/trailer_test.tscn -- [plans=0,3,5]       joue les plans prêts, sans image
-##   options : actions (toutes les actions), cameras (toutes les caméras), pas=2 (une image vidéo sur 2)
+##   options : figures=windsurf|windfoil|wingfoil (toutes les figures), actions (toutes les actions), cameras (toutes les caméras), pas=2 (une image vidéo sur 2)
 ##   image : xvfb-run godot --path . --resolution 640x360 res://tools/trailer_test.tscn -- film=/dossier plans=0 [taille=960x540] [fps=30] [de=0] [a=99]
 ##   ui film=/dossier : la page par les vraies touches (F8, onglets, H, Échap), une image par onglet
 ##   raccord : le premier plan choisi sous cinq temps ; export=1080 [son] : vraie prise, relue par trailer_export.py
@@ -45,6 +45,8 @@ func _ready() -> void:
 			_pas = int(a.substr(4))
 		elif a == "actions":
 			_plans = S.ACTIONS.map(func(e): return {"nom": e.id, "act": e.id, "cam": "lateral", "ryt": "ralenti", "lieu": "phare_rouge", "lum": "soleil"})
+		elif a.begins_with("figures="):
+			_plans = S.suite(a.substr(8))       # « toutes les figures » d'un sport
 		elif a == "cameras":
 			_plans = S.CAMERAS.map(func(e): return {"nom": e.id, "act": "grand_saut", "cam": e.id, "ryt": e.get("ryt", "ralenti"), "lieu": "phare_rouge", "lum": "soleil"})
 	for a in OS.get_cmdline_user_args():
@@ -156,8 +158,17 @@ func _measure(i: int) -> void:
 	var pb := Basis.IDENTITY
 	var pw := Vector3.ZERO
 	var cam: Camera3D = main.camera
+	var vu := {}            # figures vraiment lancées par le jeu
 	for k in n:
 		_step(maxf((k - 1) * h, 0.0), k * h)
+		if w.is_wing() and w.wing_ctl.fig != "":
+			vu["%s jusqu'à %.0f %%" % [w.wing_ctl.fig, 100.0 * w.wing_ctl.fig_t]] = w.wing_ctl.fig_t
+		if w.state == Windsurfer.S.JIBE:
+			vu["jibe %s flip %.1f" % [["lent", "planant", "racing"][w._jb_kind], w._jb_flip_q]] = 1.0
+		for e in [["table", w._tt], ["tweak", w._tw], ["pied", w._fo1], ["pieds", w._fo2], ["grab", w.wing_ctl.grab if w.is_wing() else 0.0],
+				["tours %.0f" % (w.air_rot / TAU), absf(w.air_rot) / TAU if absf(w.air_rot) > 6.0 else 0.0], ["hélico %.0f" % (w.air_spin / TAU), absf(w.air_spin) / TAU if absf(w.air_spin) > 6.0 else 0.0]]:
+			if float(e[1]) > 0.9:
+				vu[e[0]] = 1.0
 		var st := w.state_name()
 		if states.is_empty() or states[-1] != st:
 			states.append(st)
@@ -188,6 +199,8 @@ func _measure(i: int) -> void:
 			pw = e
 		pb = b
 	var dep: float = main.terrain.height_fast(w.pos.x, w.pos.z)
+	if not vu.is_empty():
+		print("  figure : ", vu.keys()[-1] if w.is_wing() and str(vu.keys()[-1]).contains("jusqu") else ", ".join(vu.keys()))
 	print("%-2d %-34s %4.1f s  h=%4.1f  %s  hors=%d/%d  saccade=%.0f a %.1f s  ecart=%.2f  hop=%.2f  empreinte=%.5f  noyee=%d  fond=%.0f  riders=%d  (%d ms)" % [i, c.nom, tr.duration(), hmax,
 		">".join(states), out, n, rad_to_deg(jerk), tj, gap, pop, sig, wet, dep, tr.actors.size(), Time.get_ticks_msec() - t0])
 
