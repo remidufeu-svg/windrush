@@ -3,6 +3,7 @@ extends "res://tools/jump_pose_bench.gd"
 ##   godot --headless --path . res://tools/foil_pose_bench.tscn -- foil              mesures
 ##   xvfb-run godot --path . res://tools/foil_pose_bench.tscn -- foil img=/dossier   + images (au vent, arrière, avant)
 ## Options : foil, wing, libre, vent=22, bord=1|-1, twa=95 (allure), nom= (préfixe des images),
+##   saut=petit|grab|backflip|spin (wing : un saut après le bord),
 ##   reglages=/chemin.json (réglages F4 à essayer, rien n'est enregistré), gite=0.4 (wing : part de la gîte au vent)
 ## Mesures (repère de la planche) : mat = quête vers l'arrière et inclinaison au vent (deg),
 ##   buste = penché au vent et vers l'arrière (deg), bassin = au vent / derrière / au-dessus du milieu
@@ -11,6 +12,7 @@ extends "res://tools/jump_pose_bench.gd"
 
 var _twa := 95.0
 var _name := ""
+var _jump := ""
 
 func _ready() -> void:
 	_kts = 22.0
@@ -24,6 +26,8 @@ func _ready() -> void:
 			Tuning.load_text(FileAccess.get_file_as_string(a.substr(9)))
 		elif a.begins_with("gite="):
 			Settings.q["wing_heel"] = float(a.substr(5))
+		elif a.begins_with("saut="):
+			_jump = a.substr(5)
 		elif a.begins_with("nom="):
 			_name = a.substr(4)
 	super()
@@ -52,7 +56,7 @@ func _tack(side: float) -> void:
 		_free_on()
 		_frame()
 		var hp := _bone("Hips").origin
-		if prev != Vector3.INF and i > 30:
+		if prev != Vector3.INF and i > (300 if _wing else 30):
 			vmax = maxf(vmax, hp.distance_to(prev) * 60.0)
 		prev = hp
 		if not _wing and i > 30:
@@ -62,6 +66,53 @@ func _tack(side: float) -> void:
 	print("  BILAN : main au pire %.1f cm, bassin au plus vite %.2f m/s" % [gmax, vmax])
 	if _img != "":
 		await _views3("%s%s" % [_name, "tri" if side > 0.0 else "bab"])
+	if _wing and _jump != "":
+		await _wing_jump(side)
+
+## Saut en wing : charge, décollage, images à la montée, en haut, à la descente et à la réception.
+## saut=petit|grab|backflip|spin (touches tenues en l'air comme dans wing_bench).
+func _wing_jump(side: float) -> void:
+	var wc: Object = w.wing_ctl
+	for i in 240:
+		_hold(_twa * side)
+		fi.s["saut"] = 1.0
+		_frame()
+		if float(wc.get("charge")) >= 0.9:
+			break
+	fi.s["saut"] = 0.0
+	var shots := [0.35, 0.9, 1.5, 2.2]
+	var si := 0
+	var hmax := 0.0
+	var tmax := 0.0
+	var landed := -1
+	for i in 60 * 8:
+		_hold(_twa * side)
+		var air := w.state == Windsurfer.S.AIR
+		var at := float(wc.get("air_t"))
+		fi.s["manoeuvre"] = 1.0 if (_jump == "grab" and air and at < 1.2) else 0.0
+		if _jump == "backflip":
+			fi.s["border"] = 1.0 if (air and absf(float(wc.get("air_p"))) < TAU - 0.45) else fi.s.get("border", 0.0)
+		if _jump == "spin":
+			fi.s["gauche"] = 1.0 if (air and absf(float(wc.get("air_s"))) < TAU - 0.5) else fi.s.get("gauche", 0.0)
+		_frame()
+		if air:
+			hmax = maxf(hmax, float(wc.get("h")))
+			tmax = at
+			if si < shots.size() and at >= shots[si]:
+				print("  saut %.2f s : h %.1f m, portance %.2f, wing haute %.2f" % [at, float(wc.get("h")), float(wc.get("air_lift")), float(wc.get("air_over"))])
+				_line2("air")
+				if _img != "":
+					await _views3("%ssaut%d" % [_name, si])
+				si += 1
+		elif tmax > 0.2 and landed < 0:
+			landed = i
+		if landed >= 0 and i == landed + 9:
+			_line2("recep")
+			if _img != "":
+				await _views3("%ssaut_recep" % _name)
+		if landed >= 0 and i > landed + 90:
+			break
+	print("  SAUT %s : %s, hauteur %.1f m, %.1f s en l'air" % [_jump, w.state_name(), hmax, tmax])
 
 func _line2(tag: String) -> void:
 	var r := w.rider as MeshyRider

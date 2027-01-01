@@ -326,7 +326,7 @@ const BOARD_PARAMS := [
 const WING_DEFAULTS := {"p_fwd": 0.0, "p_out": 0.0, "p_up": 0.0, "p_roll": 0.0, "p_pitch": 0.0, "p_yaw": 0.0,
 	"p_roll_speed": 0.0, "p_pitch_speed": 0.0,
 	"w_up": 0.0, "w_fwd": 0.0, "w_out": 0.0, "w_tilt": 0.0, "w_rake": 0.0, "w_open": 0.0,
-	"f_back": 0.0, "f_out": 0.0, "b_out": 0.15, "b_out_speed": 0.15, "b_back": 0.05, "b_low": 0.16, "b_lean": 4.0, "b_lean_speed": 10.0}
+	"f_back": 0.0, "f_out": 0.0, "b_out": 0.3, "b_out_speed": 0.75, "b_back": -0.04, "b_low": 0.04, "b_lean": 2.0, "b_lean_speed": 19.0}
 static var wing := {}
 ## Deux poses : à basse vitesse (debout) et au planing (au harnais). Le jeu passe de l'une à
 ## l'autre en fondu, comme la posture du code.
@@ -647,8 +647,14 @@ static func load_text(txt: String) -> void:
 				sail[k] = float(dsl[k])
 	# wing_v 2 (remi 14 déc. soir) : pose de vol refaite, les valeurs de la 1re version sont ignorées
 	var dwg = d.get("wing", {}) if int(d.get("wing_v", 1)) >= 2 else {}
+	# wing_v 3 (remi 1er janv. 2027 : « pas du tout réaliste ») : pose de navigation refaite d'après des
+	# photos (debout, bras devant, corps droit penché au vent). Les anciennes retouches de la wing et du
+	# corps (w_*, b_*, f_*) visaient l'ancienne pose et repartent de zéro ; la planche (p_*) est gardée.
+	var wing_old := int(d.get("wing_v", 1)) < 3
 	if dwg is Dictionary:
 		for k in dwg:
+			if wing_old and not str(k).begins_with("p_"):
+				continue
 			if wing.has(k):
 				wing[k] = float(dwg[k])
 	var dsp = d.get("sail_pose", {})
@@ -1169,7 +1175,7 @@ static func to_dict() -> Dictionary:
 		for k in kf[st]:
 			e[k] = snappedf(float(kf[st][k]), 0.0001)
 		dkf[st] = e
-	return {"version": 4, "mains_v": 2, "arret_v": 1, "keyframes": dkf, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 2, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
+	return {"version": 4, "mains_v": 2, "arret_v": 1, "keyframes": dkf, "camera": sf["camera"], "sail": ds, "wing": dwg, "wing_v": 3, "sail_pose": dsp, "corps": sf["corps"], "pose": sf["pose"], "equipement": deq,
 		"camera_perso": _mine_dict(), "wingfoil": _bank_dict(w_cam, w_body, w_body_g, w_pose)}
 
 
