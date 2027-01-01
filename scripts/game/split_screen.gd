@@ -191,6 +191,7 @@ func start() -> void:
 	p2.apply_gear()
 	if main.crowd != null and main.crowd.has_method("_sail_material"):
 		main.crowd._sail_material(p2, {"sail_design": SailDesign.preset(P2_SAIL)})
+	_views_big(true)
 	_layer.visible = true
 	_hud.get_parent().visible = true
 	apply_quality()
@@ -199,6 +200,14 @@ func start() -> void:
 	_help_t = 10.0
 	if test_ai:
 		_setup_test_ai()
+
+## Hors écran partagé, les deux vues tiennent dans 2 pixels : arrêtées à leur taille, elles gardaient 250 à 350 Mo de
+## mémoire vidéo en 4K jusqu'à la fermeture du jeu.
+func _views_big(on: bool) -> void:
+	for i in _vp.size():
+		(_vpc[i] as SubViewportContainer).stretch = on
+		if not on:
+			(_vp[i] as SubViewport).size = Vector2i(2, 2)
 
 func stop() -> void:
 	if not active:
@@ -224,6 +233,7 @@ func stop() -> void:
 	_hud.get_parent().visible = false
 	for v in _vp:
 		(v as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_views_big(false)
 	main.get_viewport().disable_3d = false
 	if main.hud and main.mode != "menu" and main.mode != "setup":
 		main.hud.visible = true

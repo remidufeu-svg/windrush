@@ -671,13 +671,21 @@ var _cata_v := 0.0
 const CATA_RED := Color(0.88, 0.33, 0.29)  # rouge (remi), saturation réduite le 13 déc. au soir
 var _cata_pos := Vector2.ZERO
 var _cata_has := false
+var _cata_pre_s := 0.0         # pré-alerte lissée
+const CATA_FOLLOW := 5.0       # 1/s : suivi du wishbone à l'écran (avant 18 : le mot recopiait le clapot)
 func _draw_cata(vp: Vector2) -> void:
 	var v := float(_d.get("cata", 0.0))
 	var pre := float(_d.get("cata_pre", 0.0))
 	var dt := get_process_delta_time()
-	_cata_v = lerpf(_cata_v, v, 1.0 - exp(-14.0 * dt))
+	# remi 1er janv. : « le texte tremblote trop, il doit être beaucoup plus régulier ». Le mot ne tremble
+	# plus du tout. Le niveau d'alerte est lissé avant de servir (il saute d'une image à l'autre quand on
+	# borde par à-coups : l'opacité clignotait), le mot apparaît et s'efface plus lentement, et il suit
+	# le wishbone de loin au lieu de recopier chaque mouvement de la voile.
+	_cata_pre_s = lerpf(_cata_pre_s, pre, 1.0 - exp(-(3.0 if pre > _cata_pre_s else 1.2) * dt))
+	pre = _cata_pre_s
+	_cata_v = lerpf(_cata_v, v, 1.0 - exp(-5.0 * dt))
 	var want := maxf(clampf(pre * 1.4 - 0.2, 0.0, 1.0) * 0.85, 1.0 if v > 0.03 else 0.0)
-	_cata_a = move_toward(_cata_a, want, dt * (8.0 if want > _cata_a else 2.2))
+	_cata_a = move_toward(_cata_a, want, dt * (3.0 if want > _cata_a else 1.5))
 	if _cata_a <= 0.01:
 		_cata_has = false
 		return
@@ -699,17 +707,17 @@ func _draw_cata(vp: Vector2) -> void:
 	if wc is Vector3 and ww is Vector3 and not cam.is_position_behind(wc):
 		dir = 1.0 if cam.unproject_position(ww).x >= cam.unproject_position(wc).x else -1.0
 	# lissé à l'écran pour ne pas suivre le tangage, puis gardé dans l'écran
-	_cata_pos = sp if not _cata_has else _cata_pos.lerp(sp, 1.0 - exp(-18.0 * dt))
+	_cata_pos = sp if not _cata_has else _cata_pos.lerp(sp, 1.0 - exp(-CATA_FOLLOW * dt))
 	_cata_has = true
 	var a := _cata_a
 	var k := clampf(_cata_v, 0.0, 1.0)
 	var hot := maxf(k, 0.35 * clampf(pre, 0.0, 1.0))
-	# tremblement fort et nerveux, de plus en plus violent jusqu'à la catapulte
-	var amp := _p(0.8 + 2.4 * hot)   # remi 13 déc. soir : tremble moins
-	var shake := Vector2(sin(_time * 57.0) + 0.55 * sin(_time * 91.0 + 1.3), cos(_time * 63.0) + 0.5 * sin(_time * 103.0)) * amp
+	# plus de tremblement (avant : 9 à 16 secousses par seconde, jusqu'à 3 px) ; le danger se lit à la
+	# jauge, à la taille du mot et à une pulsation lente de sa couleur
+	var shake := Vector2.ZERO
 	var sz := lerpf(15.0, 20.0, k)   # remi 26 déc. : mot plus petit (avant 24 -> 31)
 	var red := CATA_RED
-	var blink := 0.5 + 0.5 * sin(_time * lerpf(9.0, 24.0, k))
+	var blink := 0.5 + 0.5 * sin(_time * 3.5)
 	var col := Color(red.lerp(Color(1, 1, 1), 0.28 * blink * k), a * (0.82 + 0.18 * blink))
 	# le mot flotte juste au-dessus du wishbone, décalé au vent ; le filet le relie au wishbone
 	var c := _cata_pos + Vector2(dir * _p(46), -_p(48)) + shake
@@ -718,11 +726,48 @@ func _draw_cata(vp: Vector2) -> void:
 	c.y = clampf(c.y, _p(90), vp.y - _p(200))
 	_cata_word(c, sz, col, col.a, a, k)
 
-## Le mot et sa jauge (remi 26 déc. : plus de losange rouge au wishbone ni de « surtoilé » dessous).
-## a_txt / a_bar : opacités du mot et de la jauge ; k : remplissage de la jauge.
+## Étiquette de l'alerte (remi 1er janv. : « l'étiquette sheet out fait IA slop »). Avant : mot rouge penché
+## qui pulse + dix petits tirets rouges. Maintenant une case dans le style des touches du HUD (fond sombre,
+## contour blanc, mot blanc) qui se remplit de corail jusqu'à la catapulte. Plus de clignotement.
+## a_txt / a_bar : opacités du mot et de la case ; k : remplissage.
+## cata_style : "A" (en jeu, choisie par remi le 1er janv. sur image), "B" (mot blanc et un trait), "C" (ancienne).
+static var cata_style := "A"
 func _cata_word(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k: float) -> void:
+	if cata_style == "C":
+		_cata_word_old(c, sz, col, a_txt, a_bar, k)
+		return
+	var sp := UITheme.px(2, _s)
+	var f: Font = UITheme.font_title(sp)
+	var text := tr("CHOQUEZ").to_upper()
+	var fs := _fs(sz)
+	var tw := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var kk := clampf(k, 0.0, 1.0)
+	if cata_style == "B":
+		# mot blanc et un seul trait dessous
+		draw_string(f, Vector2(c.x - tw * 0.5, c.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.95 * a_txt))
+		var ly := c.y + _p(7)
+		var lw := maxf(2.0, _p(2.5))
+		draw_line(Vector2(c.x - tw * 0.5, ly), Vector2(c.x + tw * 0.5, ly), Color(1, 1, 1, 0.25 * a_bar), lw, true)
+		if kk > 0.01:
+			draw_line(Vector2(c.x - tw * 0.5, ly), Vector2(c.x - tw * 0.5 + tw * kk, ly), Color(CATA_RED, a_bar), lw, true)
+		return
+	var hw := tw * 0.5 + _p(sz * 0.7)
+	var h := _p(sz * 1.75)
+	var sk := h * 0.22                       # même pente que les cases de touche
+	var yb := c.y + _p(sz * 0.42)
+	var yt := yb - h
+	var x0 := c.x - hw
+	var x1 := c.x + hw
+	draw_colored_polygon(PackedVector2Array([Vector2(x0 + sk, yt), Vector2(x1 + sk, yt), Vector2(x1 - sk, yb), Vector2(x0 - sk, yb)]), Color(KEY_FILL, KEY_FILL.a * a_bar))
+	var xf := x0 + (x1 - x0) * kk
+	if xf - x0 > 1.5:
+		draw_colored_polygon(PackedVector2Array([Vector2(x0 + sk, yt), Vector2(xf + sk, yt), Vector2(xf - sk, yb), Vector2(x0 - sk, yb)]), Color(CATA_RED, 0.85 * a_bar))
+	var outl := PackedVector2Array([Vector2(x0 + sk, yt), Vector2(x1 + sk, yt), Vector2(x1 - sk, yb), Vector2(x0 - sk, yb), Vector2(x0 + sk, yt)])
+	draw_polyline(outl, Color(1, 1, 1, KEY_LINE_A * a_bar), maxf(1.5, _p(KEY_LINE_W * 0.8)), true)
+	draw_string(f, Vector2(c.x - tw * 0.5, c.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, a_txt))
+
+func _cata_word_old(c: Vector2, sz: float, col: Color, a_txt: float, a_bar: float, k: float) -> void:
 	_t_flat(c, "CHOQUEZ", sz, Color(col, a_txt), true)
-	# jauge sous le mot, à sa taille : se remplit jusqu'à la catapulte
 	var n := 10
 	var gap := _p(2)
 	var bw := _p(sz * 3.3)

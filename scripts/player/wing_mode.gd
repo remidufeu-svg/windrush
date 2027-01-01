@@ -1292,6 +1292,7 @@ func _visuals(dt: float) -> void:
 			# changement de pieds : le pied arrière passe devant
 			front = ff.lerp(bf, 0.5 * sin(_tack_k() * PI))
 		w.rider.update_pose({
+			"dt": dt,   # pas du jeu, pas l'horloge réelle (voir Windsurfer._pdt)
 			"side": s,
 			"front_foot": front,
 			"back_foot": back,

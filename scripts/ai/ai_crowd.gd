@@ -1196,11 +1196,7 @@ func tick(dt: float) -> void:
 						w._rig_snap = true     # voile posée d'un coup du bon côté
 					w.vis_every = 1
 					w.rig.uh_near = false
-					# mains, pieds et buste avancent du vrai temps écoulé (avant, d'un seul pas de physique :
-					# la pose se figeait avant que les mains aient rejoint le wishbone)
-					w.pose_dt = minf(float(_kin_vacc[i]), 0.1)
-					w._update_visuals(w.pose_dt)
-					w.pose_dt = 0.0
+					w._update_visuals(minf(float(_kin_vacc[i]), 0.1))
 					w.rotation = Vector3(float(_kin_pitch[i]), w.yaw, float(_kin_roll[i]))
 					w.side = s_real
 					_kin_ptwa[i] = w.twa
