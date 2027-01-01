@@ -9,7 +9,7 @@ extends RefCounted
 
 const BOX := Vector4(-85.0, 75.0, -15.0, 17.0)      # VS_BOX
 const WAVES := 3
-const SPRAY := [260, 1700, 220, 700]                # fumée, gouttes de l'impact, nuage, gouttes de la lèvre
+const SPRAY := [260, 1700, 420, 700]                # fumée, gouttes de l'impact, nuage, gouttes de la lèvre
 
 var H := 4.0
 var o := Vector2.ZERO          # point de cassure de la vague 0 à l'instant t0

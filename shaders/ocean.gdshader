@@ -1580,7 +1580,7 @@ void fragment() {
 			float be = max(e, 0.15);
 			float ba = vs_boil(vs_l.x, vs_l.y, vs_l.w + be, vs_l.z, fwp);
 			float bx = vs_boil(vs_l.x + be, vs_l.y, vs_l.w, vs_l.z, fwp);
-			grad += (vs_s * (ba - vs_bo) + vs_d * (bx - vs_bo)) / be;
+			grad += (vs_s * (ba - vs_bo) + vs_d * (bx - vs_bo)) / be * 0.6;      // mousse : la lumière y pénètre, relief adouci
 			vec2 gq = vec2(vs_l.w, vs_l.x + vs_bo * 1.4 - time_s * 2.2);
 			float ge = clamp(e * 1.5, 0.1, 1.5);
 			float g0 = rg_grain(gq, fwp);
@@ -1601,11 +1601,15 @@ void fragment() {
 #ifdef VAGUE_SURF
 	if (vs_lv > 0.0) {
 		vec3 ln = normalize(v_ln);
+		ln.y = mix(ln.y, abs(ln.y) + 0.3, smoothstep(VS_LAND - 3.0, VS_LAND + 1.0, vs_l.y));      // devenue mousse : éclairée par le ciel
 		float se = 0.06;
 		vec2 sq = vec2((vs_l.w + 2.6 * tsm(vec2(vs_l.w * 0.07, vs_l.z * 0.31), 0.07, 1.0)) * 0.8, v_lp.x * 0.9);
 		ln += vec3(vs_s.x, 0.0, vs_s.y) * (tsm(sq, 0.8, fwp) - tsm(sq + vec2(se * 0.8, 0.0), 0.8, fwp)) / se * 0.14;
 		n = normalize(mix(n, ln, vs_lv));
 	}
+	// la mousse diffuse la lumière dans sa masse : relief presque effacé à contre-jour
+	float vs_cj = pow(clamp(dot(-normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz), normalize(sun_dir)) * 0.5 + 0.5, 0.0, 1.0), 2.0);
+	n = normalize(mix(n, vec3(0.0, 1.0, 0.0), (0.25 + 0.65 * vs_cj) * smoothstep(0.02, 0.3, vs_bo) * (1.0 - vs_lv)));
 #endif
 
 	// risées : plaques de rides plus serrées et plus sombres qui avancent avec le vent
@@ -2125,6 +2129,8 @@ void fragment() {
 			float det = lace * 0.45 + fi * 0.6;
 			foam = max(foam, 0.97 * smoothstep(0.0, 0.4, smoothstep(0.02, 0.3, vs_bo) * 2.0 - (1.0 - det) * 0.95));
 			foam = max(foam, vs_cr * 0.9 * (1.0 - vs_lv));
+			// sommet du bouillon : jamais d'eau nue entre la lèvre et la mousse
+			foam = max(foam, 0.95 * smoothstep(VS_LAND - 1.0, VS_LAND + 3.0, vs_l.y) * (1.0 - smoothstep(26.0, 40.0, vs_l.y)) * smoothstep(-3.5, -1.5, vs_l.x) * smoothstep(3.0, 1.5, vs_l.x));
 			// lèvre : vitreuse à la racine, blanche au bout et de plus en plus en tombant
 			float u = 1.0 - abs(v_lp.x * 2.0 - 1.0);
 			float lx = vs_l.w + 2.6 * tsm(vec2(vs_l.w * 0.07, vs_l.z * 0.31), 0.07, 1.0);      // filets inégaux : ni peigne ni rideau
@@ -2329,6 +2335,9 @@ void fragment() {
 	float vs_cave = smoothstep(0.5, VS_LAND * 0.7, vs_l.y) * (1.0 - smoothstep(VS_LAND + 1.0, VS_LAND + 7.0, vs_l.y)) * smoothstep(-0.2, 0.3, vs_l.x) * (1.0 - smoothstep(2.5, 5.0, vs_l.x));
 	vs_cave = mix(vs_cave, 0.45 * step(v_lp.x, 0.5) * smoothstep(1.5, 6.0, vs_l.y), vs_lv);
 	water *= 1.0 - 0.5 * vs_cave;
+	// bouillon et lèvre blanche : de l'air et de l'eau, le soleil les traverse (sans ça, à contre-jour, on voit un rocher enneigé)
+	float vs_mo = max(smoothstep(0.02, 0.3, vs_bo), vs_lv) * foam;
+	emit += fcol * sun_col * sun_k * vs_mo * (0.05 + 0.22 * vs_cj);
 	emit *= 1.0 - 0.35 * vs_cave;
 #endif
 	vec3 thin = mix(water * 1.8 + sss_col * 0.6, fcol, 0.55);

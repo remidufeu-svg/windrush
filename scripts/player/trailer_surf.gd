@@ -43,7 +43,7 @@ func on(act: Dictionary, lieu: Dictionary, c: Dictionary, cadre: float, base: fl
 	w.t0 = base
 	_dur = [float(tm.ev.deb) - tm.PRE, float(tm.ev.fin) + 0.5]
 	var centre: Vector2 = lieu.get("l", lieu.get("p", Vector2.ZERO))
-	var dist := float(lieu.get("dist", 110.0))
+	var dist := float(lieu.get("dist", 110.0)) * 0.8      # plus près : la vague cache le bas du décor
 	var r := deg_to_rad(cadre)
 	var best := -INF
 	var bo := [w.o, w.d, w.s]

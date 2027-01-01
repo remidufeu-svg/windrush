@@ -82,8 +82,8 @@ const ACTIONS := [
 	{"id": "surf_virages", "nom": "Surf : bottom turn et roller", "v": 11.0, "pre": 5.2, "post": 3.6, "sp": ["windsurf"], "surf": [[-6.6, 0.8, -3.0], [-3.1, 0.5, -1.5], [0.4, 0.45, -0.5], [3.9, 0.5, -1.0], [7.4, 1.0, -3.0]]},
 	{"id": "surf_cutback", "nom": "Surf : grand cutback vers la mousse", "v": 11.0, "pre": 4.4, "post": 3.2, "sp": ["windsurf"], "surf": [[-5.6, 0.6, -2.0], [-1.9, 1.4, -11.0], [2.2, 0.45, 0.0], [5.8, 0.8, -3.0]]},
 	{"id": "surf_aerien", "nom": "Surf : aérien sur la lèvre", "v": 11.0, "pre": 4.4, "post": 3.4, "h": 2.6, "fig": "tweak", "sp": ["windsurf"], "surf": [[-3.9, 0.6, -2.0], [0.35, -0.2, -1.0], [4.4, 0.6, -2.0], [8.0, 1.0, -3.0]]},
-	{"id": "surf_creux", "nom": "Surf : calé sous la lèvre", "v": 11.0, "pre": 4.5, "post": 4.5, "sp": ["windsurf"], "surf": [], "surf_x": [[-8.0, 6.0], [-5.0, 2.0], [-3.0, 4.4], [-0.5, 3.4], [2.0, 4.2], [4.5, 3.4], [6.5, 7.5], [8.5, 2.0]],
-		"surf_q": [[-8.0, -14.0], [-3.0, -3.0], [-0.5, -0.5], [2.0, 0.5], [4.5, 0.0], [6.5, -6.0], [8.5, -8.0]]},
+	{"id": "surf_creux", "nom": "Surf : calé sous la lèvre", "v": 11.0, "pre": 4.5, "post": 4.5, "sp": ["windsurf"], "surf": [], "surf_x": [[-8.0, 6.0], [-5.2, 2.0], [-3.4, 4.9], [-1.0, 3.9], [1.5, 4.5], [3.6, 3.8], [5.6, 7.0], [8.5, 2.0]],
+		"surf_q": [[-8.0, -11.0], [-3.4, 1.0], [-1.0, 5.0], [1.5, 6.5], [3.6, 5.0], [5.6, -2.0], [8.5, -7.0]]},
 	{"id": "peloton", "nom": "Peloton de course", "v": 14.0, "pre": 4.0, "post": 4.0,
 		"autres": [{"f": -6.0, "w": 4.5}, {"f": -9.0, "w": -3.0}, {"f": -14.5, "w": 3.0}, {"f": -18.0, "w": -4.5}, {"f": -23.0, "w": 5.5}]},
 	{"id": "coude_a_coude", "nom": "Coude à coude", "v": 14.5, "pre": 3.5, "post": 3.5, "autres": [{"f": -1.6, "w": 4.2, "dv": 0.35}]},
@@ -168,10 +168,10 @@ const CAMERAS := [
 		["deb", 0.0, {"xy": true, "f": 2.7, "w": -1.3, "y": 0.85, "m": 1.0, "fov": 72.0, "lh": 1.25, "ox": 0.1}], ["fin", 0.0, {"f": 2.5}]]},
 	{"id": "gros_plan", "nom": "Gros plan sur le rider", "cadre": -50.0, "cles": [
 		["deb", 0.0, {"az": -58.0, "d": 7.0, "y": 1.5, "m": 0.9, "fov": 21.0, "lh": 1.35}], ["fin", 0.0, {"az": -42.0, "d": 6.0}]]},
-	{"id": "surf_eau", "nom": "Surf : photographe dans l'eau", "cadre": 12.0, "cles": [
+	{"id": "surf_eau", "nom": "Surf : photographe dans l'eau", "cadre": -16.0, "cles": [
 		["deb", 0.0, {"az": 22.0, "d": 15.0, "y": 0.9, "m": 0.25, "fov": 46.0, "lh": 1.6, "ox": -0.1}], ["ap", 0.0, {"az": 10.0, "d": 11.0}],
 		["fin", 0.0, {"az": -4.0, "d": 12.0}]]},
-	{"id": "surf_epaule", "nom": "Surf : depuis l'épaule, face au creux", "cadre": -30.0, "cles": [
+	{"id": "surf_epaule", "nom": "Surf : depuis l'épaule, face au creux", "cadre": -44.0, "cles": [
 		["deb", 0.0, {"az": -28.0, "d": 17.0, "y": 2.4, "m": 0.3, "fov": 40.0, "lh": 1.4, "ox": 0.12}], ["fin", 0.0, {"az": -18.0, "d": 12.0, "y": 1.6}]]},
 	{"id": "surf_drone", "nom": "Surf : drone devant la vague", "cadre": 50.0, "cles": [
 		["deb", 0.0, {"az": 62.0, "d": 27.0, "y": 11.0, "m": 0.1, "fov": 42.0, "lh": 0.5}], ["fin", 0.0, {"az": 30.0, "d": 17.0, "y": 5.5}]]},

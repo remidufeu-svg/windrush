@@ -70,7 +70,7 @@ void vertex() {
 	float fade = born * (1.0 - smoothstep(kind == 1 || kind == 3 ? 0.75 : 0.3, 1.0, u));
 	float here = smoothstep(0.35, 1.0, hk) * (kind == 0 ? smoothstep(-16.0, -2.0, q) : 1.0) * (kind == 2 ? 1.0 - smoothstep(30.0, 46.0, q) : 1.0);
 	size = kind == 0 ? mix(0.35, 1.5, u) * (0.6 + 0.9 * s2) : (kind == 2 ? mix(0.8, 2.6, u) * (0.6 + 0.8 * s4) : mix(0.010, 0.038, s2 * s2 * s2));
-	v_a = fade * here * (kind == 0 ? 0.34 : (kind == 2 ? 0.30 : 0.9));
+	v_a = fade * here * (kind == 0 ? 0.34 : (kind == 2 ? 0.42 : 0.9));
 	}
 	vec3 tc = CAMERA_POSITION_WORLD - pos;
 	float dist = length(tc);

@@ -91,12 +91,14 @@ float vs_boil(float x, float q, float a, float n, float fw) {
 	// paquets ronds qui roulent vers l'avant (choux-fleurs) : des bosses, jamais des pointes
 	vec2 g = vec2(a, x - time_s * 2.2 + n * 7.0);
 	float l0 = tsm(g * 0.045 + 0.2, 0.045, fw);
-	float l1 = 1.0 - abs(tsm(g.yx * 0.085 + n * 0.3, 0.085, fw) * 2.0 - 1.0);
-	float l2 = 1.0 - abs(tsm(g * 0.21 + 0.6, 0.21, fw) * 2.0 - 1.0);
+	float l1 = tsm(g.yx * 0.085 + n * 0.3, 0.085, fw) * 2.0 - 1.0;
+	l1 = 1.0 - min(l1 * l1 * 1.6, 1.0);
+	float l2 = tsm(g * 0.21 + 0.6, 0.21, fw) * 2.0 - 1.0;
+	l2 = 1.0 - min(l2 * l2 * 1.6, 1.0);
 	float foot = mix(3.0, 5.6, smoothstep(VS_LAND, VS_LAND + 16.0, q)) + (l0 - 0.5) * 6.0 + (l1 - 0.5) * 1.2;
 	float f = clamp((foot - x) / 2.4, 0.0, 1.0);
 	float back = exp(-max(foot - 3.4 - x, 0.0) / 3.2);
 	float splash = exp(-pow((q - VS_LAND - 5.0) / 6.0, 2.0));      // l'eau rebondit là où la lèvre s'écrase
-	return on * sqrt(f * (2.0 - f)) * back * (0.3 + 0.75 * l1 + 0.35 * l2) * (0.75 + 0.6 * splash) * vs_H / 4.0;
+	return on * sqrt(f * (2.0 - f)) * back * (0.45 + 0.6 * l1 + 0.25 * l2) * (0.75 + 0.6 * splash) * vs_H / 4.0;
 }
 #endif
