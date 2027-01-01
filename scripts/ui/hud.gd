@@ -1998,13 +1998,12 @@ func _draw_finish_banner(cam: Camera3D, vp: Vector2, xz: Vector2) -> void:
 	var k := clampf(lerpf(1.25, 0.8, dist / 500.0), 0.8, 1.25)
 	# juste « ARRIVÉE » précédé d'un petit damier : pas de fond, pas de fil, pas de distance
 	var cs := _p(7) * k
-	var tw := _p(62) * k          # demi-largeur approximative du texte
+	var tw := _tw("ARRIVÉE", 22) * 0.5 * k
 	var ox := p.x - tw - cs * 3.0 - _p(8) * k
-	var oy := p.y - cs
+	var oy := p.y - _p(9) * k - cs   # centré sur les capitales
 	for i in 3:
 		for j in 2:
-			if (i + j) % 2 == 0:
-				draw_rect(Rect2(Vector2(ox + float(i) * cs, oy + float(j) * cs), Vector2(cs, cs)), WHITE)
+			draw_rect(Rect2(Vector2(ox + float(i) * cs, oy + float(j) * cs), Vector2(cs, cs)), WHITE if (i + j) % 2 == 0 else UITheme.GAME_INK)
 	draw_set_transform(p, 0.0, Vector2(k, k))
 	_t(Vector2.ZERO, "ARRIVÉE", 22, WHITE, 0, 0, true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
