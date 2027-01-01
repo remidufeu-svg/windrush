@@ -1467,6 +1467,7 @@ static func _clamp_rel(ref: Quaternion, q: Quaternion, max_deg: float) -> Quater
 	return (ref * rel).normalized()
 
 
+var _style_lean := 0.0   # rad : buste plus (+) ou moins (-) couché au vent. Ajouté à « torso_lean », il ne se voyait pas : réglage en butée
 var _style := {}   # décalages de posture propres à une IA (set_style) ; vide pour le joueur
 
 # --- 22 déc. : calcul de pose v2 (remi : « comme un planchiste assis dans le harnais ») ----------
@@ -1681,9 +1682,12 @@ func _drive() -> void:
 	_st_k = smoothstep(0.0, 1.0, _st_w) * (1.0 - _tk)
 	PerfLog.e("r_tuning")
 	# IA : chacune a sa posture (hauteur, buste, pieds, bras, harnais), tirée une fois
+	_style_lean = 0.0
 	for sk in _style:
 		if sk == "harness_k":
 			_bp[sk] = clampf(float(_bp.get(sk, 1.0)) * float(_style[sk]), 0.0, 1.0)
+		elif sk == "torso_lean" and _tune_w == 0:
+			_style_lean = deg_to_rad(float(_style[sk]))   # appliqué au buste lui-même, après les retouches F4
 		else:
 			_bp[sk] = float(_bp.get(sk, 0.0)) + float(_style[sk])
 	# courbe du jibe planant avec « corps détaché » : la posture de courbe remplace la retouche, avec
@@ -1998,6 +2002,8 @@ func _drive() -> void:
 			var bt := _tune_t("buste")
 			if bt != Vector3.ZERO:
 				tup = (tup * TORSO_LEN + bt).normalized()
+		if _style_lean != 0.0:
+			tup = tup.rotated(Vector3.BACK, -s * _style_lean).normalized()
 		# wingfoil : bassin sorti au vent / reculé et buste penché, donnés par wing_mode
 		# (repère du rider, x déjà signé par le bord) ; les jambes restent à portée des chevilles
 		if _pel_add != Vector3.ZERO or _lean_add != 0.0:
@@ -2145,6 +2151,8 @@ func _drive() -> void:
 			var bt2 := _tune_t("buste")
 			if bt2 != Vector3.ZERO:
 				t_cur = (t_cur * TORSO_LEN + bt2).normalized()
+		if _style_lean != 0.0:
+			t_cur = t_cur.rotated(Vector3.BACK, -s * _style_lean).normalized()
 		# mains cramponnées : si une prise est hors de portée du bras, le BUSTE seul se penche
 		# vers le wishbone, juste assez pour que l'épaule l'atteigne (le bassin et les jambes ne
 		# bougent pas, et la retouche F4 des mains n'entre pas dans ce calcul). Une seule

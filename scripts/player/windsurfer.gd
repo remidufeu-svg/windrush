@@ -2217,8 +2217,66 @@ func _ai_style(seed_v: int) -> void:
 		# un tiers des IA tiennent le corps surtout par les jambes (harnais peu sollicité)
 		"harness_k": 0.55 + 0.45 * r.randf() if r.randf() < 0.35 else 1.0,
 	}
+	_ai_st = st
+	_ai_sail0 = Vector2(r.randf_range(-3.5, 3.5), r.randf_range(-3.5, 3.5))
+	_ai_open0 = r.randf_range(-2.0, 4.0)
+	_mood_rng.seed = seed_v * 104729 + 7
+	ai_mood_new()
+	ai_mood_step(0.0, true)
+
+## Allure du moment d'une IA (1er janv. 2027, remi : « même position de corps, de voile et de direction »).
+## Au style fixe ci-dessus s'ajoute une allure qui change toutes les 5 à 12 s, chacune à son rythme.
+## Colonnes : les clés de AI_MOOD_KEYS, puis voile au vent, vers l'arrière et ouverte (degrés).
+const AI_MOOD_KEYS := ["leg_ext", "hip_out", "hip_back", "torso_lean", "hip_open", "arm_ext", "head_sail"]
+const AI_MOODS := [
+	[0.0, 0.05, 0.05, 4.0, -4.0, 0.0, 0.0, 2.0, 4.0, -4.0],          # calé dans la rafale, voile fermée
+	[0.0, -0.22, -0.10, -24.0, 6.0, -0.04, 0.1, -12.0, -5.0, 9.0],   # redressé, voile droite et ouverte
+	[-0.14, -0.05, 0.0, -9.0, 0.0, -0.05, -0.2, -4.0, 1.0, 2.0],     # genoux fléchis, encaisse le clapot
+	[-0.03, -0.12, -0.05, -15.0, 10.0, -0.02, 0.45, -7.0, -2.0, 5.0],  # regarde dans sa voile
+	[-0.05, -0.10, -0.30, -9.0, -8.0, 0.0, -0.5, -3.0, -8.0, 0.0],   # poids vers l'avant, regarde au vent
+]
+var ai_loose := 1.0               # ampleur des allures (course : plus serré)
+var pose_dt := 0.0                # IA simplifiée : temps écoulé depuis sa dernière pose (0 = un pas de physique)
+var ai_open := 0.0                # degrés, ouverture de voile ajoutée à l'écran seulement
+var _ai_st := {}
+var _ai_sail0 := Vector2.ZERO
+var _ai_open0 := 0.0
+var _mood_rng := RandomNumberGenerator.new()
+var _mood := PackedFloat32Array()
+var _mood_to := PackedFloat32Array()
+var _mood_i := -1
+var _mood_t := 0.0
+
+## Tire la prochaine allure, jamais deux fois la même de suite ; kind impose la ligne de AI_MOODS.
+func ai_mood_new(kind := -1) -> void:
+	if kind < 0:
+		kind = _mood_rng.randi_range(0, AI_MOODS.size() - 1)
+		if kind == _mood_i:
+			kind = (kind + 1) % AI_MOODS.size()
+	_mood_i = kind
+	_mood_t = _mood_rng.randf_range(5.0, 12.0)
+	var k := _mood_rng.randf_range(0.65, 1.1) * ai_loose
+	_mood_to.resize(AI_MOODS[kind].size())
+	for j in _mood_to.size():
+		_mood_to[j] = float(AI_MOODS[kind][j]) * k
+
+## Fait glisser le corps et la voile vers l'allure visée (snap : tout de suite). Aucun calcul de pose ici.
+func ai_mood_step(dt: float, snap := false) -> void:
+	_mood_t -= dt
+	if _mood_t <= 0.0:
+		ai_mood_new()
+	if snap or _mood.size() != _mood_to.size():
+		_mood = _mood_to.duplicate()
+	else:
+		var a := 1.0 - exp(-1.8 * dt)
+		for j in _mood.size():
+			_mood[j] = lerpf(_mood[j], _mood_to[j], a)
+	var st := _ai_st.duplicate()
+	for j in AI_MOOD_KEYS.size():
+		st[AI_MOOD_KEYS[j]] = float(st.get(AI_MOOD_KEYS[j], 0.0)) + _mood[j]
 	rider.call("set_style", st)
-	ai_sail_off = Vector2(r.randf_range(-3.5, 3.5), r.randf_range(-3.5, 3.5))
+	ai_sail_off = _ai_sail0 + Vector2(_mood[7], _mood[8])
+	ai_open = _ai_open0 + _mood[9]
 
 func _sail_pose_target() -> Vector2:
 	var k := planing
@@ -4296,6 +4354,8 @@ func _update_visuals(dt: float) -> void:
 	var op_fast := float(tv["open_fast_max"]) + OPEN_EASE * (1.0 - smoothstep(0.0, 0.5, sheet))
 	var op_max := float(tv["open_max"])
 	sa_t = minf(sa_t, deg_to_rad(lerpf(op_max, minf(op_max, op_fast), clampf(sspd * 2.0, 0.0, 1.0))))
+	if ai_open != 0.0 and state == S.SAILING:
+		sa_t = maxf(sa_t + deg_to_rad(ai_open), deg_to_rad(float(tv["open_min"])))   # IA : chacune sa façon de border
 	# jibe planant / racing : wishbone tenu près de l'axe pendant que le gréement se couche
 	# vers l'intérieur du virage (la toile s'ouvre à plat au-dessus de l'eau)
 	sa_t = lerpf(sa_t, JibeTune.sheet_angle(_jt_open), _jb_rig)
@@ -4764,6 +4824,7 @@ func stand_back() -> Vector3:
 
 func _pose_rider(vis_side: float) -> void:
 	var s := vis_side
+	var pdt := pose_dt if pose_dt > 0.0 else get_physics_process_delta_time()
 	# hors planing les deux pieds sont devant les straps, de part et d'autre du pied de mât ; on les
 	# enfile en trois pas, chacun levé puis posé : pied arrière entre les straps, pied avant dans le
 	# sien, pied arrière dans le sien. À l'arrêt, les mêmes pas dans l'autre sens.
@@ -4780,10 +4841,10 @@ func _pose_rider(vis_side: float) -> void:
 	bf.x *= s
 	# les mains reculent sur le wishbone quand on borde et qu'on va vite
 	if state == S.SAILING or state == S.JIBE:
-		rig.update_hands(0.2 + 0.45 * planing * clampf(vh.length() / 12.0, 0.0, 1.0) + 0.9 * (sheet - 0.55), get_physics_process_delta_time())
+		rig.update_hands(0.2 + 0.45 * planing * clampf(vh.length() / 12.0, 0.0, 1.0) + 0.9 * (sheet - 0.55), pdt)
 	# jibe et waterstart : la main avant garde la prise sur laquelle ces animations ont été réglées
 	var old_grip := state == S.JIBE or flip_anim > 0.0 and state != S.TACK or state == S.WATER or state == S.WATERSTART
-	rig.man_hands = move_toward(rig.man_hands, 1.0 if old_grip else 0.0, get_physics_process_delta_time() * 4.0)
+	rig.man_hands = move_toward(rig.man_hands, 1.0 if old_grip else 0.0, pdt * 4.0)
 	var hands := rig.hand_targets(s)
 	# remi 19 déc. : pendant le flip les bras partaient en l'air (mains à 1,6 m, bras tendus à fond) :
 	# la prise du mât est maintenant à hauteur d'épaule, un peu sous l'ancien point
@@ -4888,7 +4949,7 @@ func _pose_rider(vis_side: float) -> void:
 		ws_foot = smoothstep(WS_FOOT_UP.x, WS_FOOT_UP.y, wk)
 		bf.x += s * WS_HEEL_OUT * (1.0 - smoothstep(0.25, 0.7, wk))
 	# lissage : pieds et mains rejoignent leur cible, le pied se lève quand il se déplace
-	var dt := get_physics_process_delta_time()
+	var dt := pdt
 	var fh_t: Vector3 = hull.to_local(hands.get("front", Vector3.ZERO))
 	var bh_t: Vector3 = hull.to_local(hands.get("back", Vector3.ZERO))
 	if _v_side == 0.0:
@@ -4954,7 +5015,7 @@ func _pose_rider(vis_side: float) -> void:
 		# contrepoids seulement si la voile tire vraiment : voile choquée = rider plus droit
 		# remi : au planing on est toujours bas et assis au harnais, même petite voile / peu de traction
 		seat_t = smoothstep(0.2, 0.7, planing) * (0.95 if hooked else 0.7) * lerpf(0.75, 1.0, smoothstep(0.1, 0.5, force_ratio))
-	_seat += (seat_t - _seat) * clampf(get_physics_process_delta_time() * (1.5 if seat_t > _seat else 5.0), 0.0, 1.0)
+	_seat += (seat_t - _seat) * clampf(pdt * (1.5 if seat_t > _seat else 5.0), 0.0, 1.0)
 	# deck_y & co. suivent la planche de CE planchiste (les IA n'ont pas toutes la même)
 	Gear.use_shape(_shape_model, board_vol)
 	rider.update_pose({
@@ -5029,7 +5090,7 @@ func _pose_rider(vis_side: float) -> void:
 	# rider (plus de contre-gîte) au lieu d'étirer les bras ; elle repart quand c'est réglé
 	var re := float(rider.get("reach_error")) if rider.get("reach_error") != null else 0.0
 	var want := clampf((re - 0.015) * 3.0, -0.1, 0.4) if ((state == S.SAILING or state == S.JIBE) and flip_anim <= 0.0) else -0.5
-	_reach_tilt = clampf(_reach_tilt + want * get_physics_process_delta_time() * 2.0, 0.0, 0.4)
+	_reach_tilt = clampf(_reach_tilt + want * pdt * 2.0, 0.0, 0.4)
 
 # --- Données pour l'interface et le son ----------------------------------
 
