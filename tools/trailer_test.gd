@@ -114,6 +114,8 @@ func _process(_d: float) -> void:
 func _cfg(i: int) -> Dictionary:
 	var c: Dictionary = tr.C.duplicate()
 	c.sport = "windsurf"
+	for k in ["kd", "ky", "kf", "kh", "ks"]:      # pas les réglages gardés d'une partie précédente
+		c[k] = 1.0
 	c.cote = false
 	c.raccord = false
 	c.recul = 0.0
