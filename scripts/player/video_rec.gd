@@ -37,6 +37,11 @@ const MAX_PENDING := 4       # relectures GPU en vol au-delà desquelles on saut
 # Le son suit l'allure du jeu et est remis à vitesse normale dans le fichier. Remis à false à l'arrêt.
 var locked := false
 var hold := false                 # prise verrouillée : ne pas capturer cette image (fin de prise)
+# Mode trailer : image du jeu relue telle quelle (déjà à la taille de la vidéo), sans son, nom choisi
+var direct := false
+var muet := false
+var nom := ""
+var note := ""                     # avancement affiché dans la fenêtre de contrôle
 var _take_frame := -1
 var _take_ok := true
 
@@ -150,7 +155,7 @@ func start() -> bool:
 	_part = 1
 	_done_frames = 0
 	_done_audio = 0
-	_stem = "windchasers_%s" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
+	_stem = (nom if nom != "" else "windchasers") + "_%s" % Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
 	_path = _open_file()
 	if _path == "":
 		_toast("Impossible de créer la vidéo")
@@ -168,7 +173,10 @@ func start() -> bool:
 	_msg_t = 0.0
 	queue_redraw()
 	_uniq = 0
-	_make_scaler()
+	if direct:
+		_skip = 0      # c'est au mode trailer de dire quelle image est la première (hold)
+	else:
+		_make_scaler()
 	_queue.clear()
 	_done.clear()
 	_seq_in = 0
@@ -193,7 +201,8 @@ func start() -> bool:
 		var th := Thread.new()
 		th.start(_worker)
 		_threads.append(th)
-	_audio_start()
+	if not muet:
+		_audio_start()
 	_t0 = Time.get_ticks_usec()
 	recording = true
 	set_process(true)
@@ -201,7 +210,7 @@ func start() -> bool:
 	# allure de départ : durée réelle des images juste avant la prise
 	_lk_real = clampf(get_process_delta_time() / maxf(Engine.time_scale, 0.05), FRAME_DT, 0.2)
 	_saved_max_fps = Engine.max_fps
-	if locked:
+	if locked and not muet:
 		Engine.max_fps = FPS   # dès la première image, voir _process
 	_clk = 0.0
 	_pace_v = 1.0
@@ -280,17 +289,20 @@ func _process(delta: float) -> void:
 		if _msg_t <= 0.0:
 			set_process(false)
 		return
-	if locked and _queued == 0:
+	if muet:
+		pass
+	elif locked and _queued == 0:
 		_audio_flush()   # le son de la prise part avec la première image
 		_clk = -FRAME_DT
-	_pull_audio()
-	if locked:
+	if not muet:
+		_pull_audio()
+	if locked and not muet:
 		# Une image rendue = une image de la vidéo : au-delà de FPS par seconde, le jeu et le son ne
 		# suivraient plus, et le son aurait un trou de 0,1 s plusieurs fois par seconde (Ciné Studio).
 		Engine.max_fps = FPS
 	if self_pace:
 		_pace()
-	elif locked:
+	elif locked and not muet:
 		# Ciné Studio : il règle Engine.time_scale, le son prend la même allure
 		_clk += minf(_real_step() * _pace_v, MAX_STEP)
 		_pace_v = Engine.time_scale
@@ -369,6 +381,23 @@ func can_take() -> bool:
 		_take_ok = _queue.size() < _max_queue and _pending < MAX_PENDING
 		_mutex.unlock()
 	return _take_ok
+
+## Place pour une image de plus (le mode trailer attend, il ne saute jamais d'image).
+func room() -> bool:
+	_mutex.lock()
+	var ok := _queue.size() < _max_queue
+	_mutex.unlock()
+	return ok
+
+## Fichiers AVI de la dernière prise, et nom de sa copie MP4.
+func last_parts() -> PackedStringArray:
+	var parts := PackedStringArray()
+	for k in range(1, _part + 1):
+		parts.append(_stem + ("" if k == 1 else "_%d" % k) + ".avi")
+	return parts
+
+func last_out() -> String:
+	return _path.get_base_dir().path_join(_stem + ".mp4")
 
 ## Plus aucune image en vol ni en attente d'encodage.
 func idle() -> bool:
@@ -730,10 +759,7 @@ func _flush_locked() -> void:
 
 ## Copie .mp4 à côté de l'AVI, en tâche de fond. Les morceaux d'une longue prise sont réunis.
 func _mp4() -> void:
-	var parts := PackedStringArray()
-	for k in range(1, _part + 1):
-		parts.append(_stem + ("" if k == 1 else "_%d" % k) + ".avi")
-	RecMp4.launch(parts, _path.get_base_dir().path_join(_stem + ".mp4"), "-preset medium -crf 14", "-c:a aac -b:a 256k",
+	RecMp4.launch(last_parts(), last_out(), "-preset medium -crf 14", "-c:a aac -b:a 256k",
 		true, float(_frames) / FPS if bool(UITheme.qget("rec_trash", true)) else 0.0)
 
 # --- Fichier AVI (MJPEG) ---------------------------------------------------------------
@@ -984,6 +1010,8 @@ func _mon_tick(delta: float) -> void:
 		t2 = "%s %d FPS  |  %s 30 FPS  |  %s x%.2f" % [tr("Rendu"), fps, tr("vidéo"), tr("jeu"), Engine.time_scale]
 	else:
 		t2 = "%s %d FPS  |  %s 30 FPS" % [tr("Rendu"), fps, tr("vidéo")]
+	if note != "" and muet:
+		t2 = note
 	if _mon == null:
 		DisplayServer.window_set_title("WINDCHASERS - %s - %s" % [t1, t2])
 		return
