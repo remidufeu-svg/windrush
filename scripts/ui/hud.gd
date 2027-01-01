@@ -401,9 +401,9 @@ func _fs(v: float) -> int:
 
 ## Texte blanc avec contour sombre léger. align -1 gauche, 0 centre, 1 droite. Renvoie la largeur.
 func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int = -1, kind: int = 0, ttl: bool = false) -> float:
-	# tout le HUD en Barlow Condensed gras italique, en capitales ; titres (ttl) en ExtraBold Italic
+	# tout le HUD en capitales, même police et même liseré (UITheme.game_text)
 	var sp := UITheme.px(2, _s) if kind == 2 else 0
-	var f: Font = UITheme.font_title(sp) if ttl else UITheme.font_hud(sp)
+	var f: Font = UITheme.font_game(sp)
 	text = tr(text).to_upper()
 	var fs := _fs(sz)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -412,15 +412,13 @@ func _t(pos: Vector2, text: String, sz: float, color: Color = WHITE, align: int 
 		x -= w * 0.5
 	elif align > 0:
 		x -= w
-	var outline := maxi(2, roundi(_p(4) if sz >= 30.0 else _p(3)))
-	draw_string_outline(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, outline, Color(SHADE, SHADE.a * color.a))
-	draw_string(f, Vector2(x, pos.y), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
+	UITheme.game_text(self, f, Vector2(x, pos.y), text, fs, color)
 	return w
 
 ## Texte centré sans contour ni ombre (alerte CHOQUEZ), même police et espacement que _t(kind 2).
 func _t_flat(pos: Vector2, text: String, sz: float, color: Color, ttl: bool) -> void:
 	var sp := UITheme.px(2, _s)
-	var f: Font = UITheme.font_title(sp) if ttl else UITheme.font_hud(sp)
+	var f: Font = UITheme.font_game(sp)
 	text = tr(text).to_upper()
 	var fs := _fs(sz)
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -1029,7 +1027,7 @@ func _draw_prompt(vp: Vector2) -> void:
 
 ## Largeur d'un texte du HUD (même police et même corps que _t, kind 0).
 func _tw(text: String, sz: float) -> float:
-	return UITheme.font_hud(0).get_string_size(tr(text).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(sz)).x
+	return UITheme.font_game(0).get_string_size(tr(text).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(sz)).x
 
 # --- Haut gauche : score et régate ----------------------------------------------
 
@@ -1312,12 +1310,11 @@ func _paint_minimap(ci: CanvasItem) -> void:
 	ci.draw_colored_polygon(tri, WHITE)
 
 	# Nord en haut, dans la zone lisible du masque
-	var f := UITheme.font_hud()
+	var f := UITheme.font_game()
 	var fs := _fs(13)
 	var nw := f.get_string_size("N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var np := Vector2(r.size.x * 0.5 - nw * 0.5, r.size.y * 0.16 + _p(5))
-	ci.draw_string_outline(f, np, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(2, roundi(_p(3))), SHADE)
-	ci.draw_string(f, np, "N", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WHITE)
+	UITheme.game_text(ci, f, np, "N", fs, WHITE)
 	ci.draw_line(Vector2(r.size.x * 0.5, r.size.y * 0.16 + _p(9)), Vector2(r.size.x * 0.5, r.size.y * 0.16 + _p(15)), WHITE, maxf(1.0, _p(1.5)), true)
 
 # --- Bas centre : rappel des commandes (discret, s'efface) ------------------------
@@ -1396,7 +1393,7 @@ func _draw_hints(vp: Vector2) -> void:
 			_t(Vector2(gx - _p(5), y), str(h[1]), 12, Color(WHITE, 0.75 * a), 1, 0)
 			y += row
 			continue
-		var kw := UITheme.font_hud().get_string_size(tr(key).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(11)).x + _p(12)
+		var kw := UITheme.font_game().get_string_size(tr(key).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(11)).x + _p(12)
 		var x1 := x
 		var x0 := x - kw
 		var y0 := y - _p(13)
@@ -1738,7 +1735,7 @@ func _paint_marks(ci: CanvasItem, r: Rect2, to_screen: Callable) -> void:
 			ci.draw_circle(a, _p(2.5), col, true, -1.0, true)
 			ci.draw_circle(b, _p(2.5), col, true, -1.0, true)
 	# bouées d'empannage, numérotées
-	var f := UITheme.font_hud()
+	var f := UITheme.font_game()
 	var fs := _fs(9)
 	for i in n_buoys:
 		var mp: Vector2 = pts[i]
@@ -1860,7 +1857,7 @@ func _draw_mark_pointer() -> void:
 ## Distance du repère, précédée du picto de la ligne (deux bouées reliées) pour le départ.
 ## pos : milieu, ligne de base. Renvoie la demi-largeur.
 func _mark_label(pos: Vector2, label: String, line: bool, draw := true) -> float:
-	var lw := UITheme.font_hud(0).get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(26)).x
+	var lw := UITheme.font_game(0).get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(26)).x
 	var iw := _p(34) if line else 0.0
 	var gap := _p(14) if line else 0.0
 	var half := (lw + iw + gap) * 0.5
