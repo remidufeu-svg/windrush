@@ -653,7 +653,7 @@ static func mark_pointer(ci: CanvasItem, tip: Vector2, dir: Vector2, r: float, a
 	var edge := pts.duplicate()
 	edge.append(tip)
 	edge.append(pts[1])   # repasse sur le premier côté : coin de la pointe fermé
-	ci.draw_polyline(edge, Color(0.0, 0.03, 0.08, 0.8 * a), maxf(3.0, r * 0.36), true)
+	ci.draw_polyline(edge, Color(0.0, 0.03, 0.08, 0.75 * a), maxf(2.5, r * 0.25), true)
 	ci.draw_colored_polygon(pts, Color(MARK, a))
 
 ## Flèche pleine dessinée le long de dir (vecteur unitaire) depuis le centre c.
