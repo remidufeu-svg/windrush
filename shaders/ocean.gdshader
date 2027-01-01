@@ -663,7 +663,7 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float boil = (n2 - 0.5) * exp(-pow(ad / max(off * 0.7, 0.05), 2.0)) * exp(-bage / 1.6);
 	// relief seulement derrière la poupe (tête au tiers avant + ~1,6 m) : avant, bourrelets et
 	// creux montaient sous la planche elle-même et noyaient les rails à pleine vitesse
-	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) * mix(1.0, 0.25 + 1.5 * pk, min(kn, 1.3) * 0.75) - 0.06 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage) * smoothstep(0.7, 2.0, dh);
+	float h = bstr * (0.13 * (1.0 - 0.3 * min(kc, 1.0)) * ridge * hfade * (0.75 + 0.25 * lee) * mix(1.0, 0.25 + 1.5 * pk, min(kn, 1.3) * 0.75) - 0.06 * trough * (1.0 - 0.85 * min(kc, 1.0)) + 0.05 * boil) * smoothstep(0.0, 0.09, bage) * smoothstep(0.7, 2.0, dh);
 	// rides en V (19 déc.) : petites crêtes régulières qui s'étalent de part et d'autre de la trace
 	// et s'éteignent vite, comme derrière une coque ; plus nettes avec la vitesse
 	float rwave = sin((ad - off) * 17.0 - bage * 9.0);
@@ -696,13 +696,24 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float cut = min(kn, 1.4) * 0.7;
 	band *= mix(1.0, 0.12 + 1.35 * pk, cut) * mix(1.0, leek * 1.15, cut * 0.6);
 	churn *= mix(1.0, 0.45 + 0.9 * (1.0 - gr), cut);
+	// 1er janv. (remi : « trop creux ») : mousse brassée sur toute la largeur, en nappes trouées, qui tient
+	// presque aussi longtemps que les bords ; le creux et les bourrelets du relief sont adoucis (h)
+	float xf = ad / (off + wf * 0.4);
+	float fill = exp(-xf * xf * xf * xf) * exp(-bage * dk * 0.42) * (0.6 + 0.7 * smoothstep(0.3, 0.7, gr * 0.5 + big * 0.5));
+	// écume éparpillée (remi : « pas assez d'écume dispersée ») : flocons et petites plaques retombés autour
+	// de la trace, de plus en plus loin en vieillissant, plus nombreux sous le vent et là où l'eau a giclé
+	float sp1 = texture(smooth_tex, p * 1.37 + 0.41).r;
+	float sp2 = texture(smooth_tex, p * 3.9 + 0.09).r;
+	float fleck = smoothstep(0.53, 0.66, sp1 * 0.5 + sp2 * 0.5) + 0.7 * smoothstep(0.56, 0.7, sp2 * 0.6 + n2 * 0.4);
+	float xs = max(ad - off, 0.0) / (0.55 + 0.75 * min(bage, 2.0) * (0.6 + 0.4 * kc) * leek);
+	float scat = fleck * exp(-xs * xs) * (0.55 + 0.75 * pk) * smoothstep(0.6, 2.2, dh) * exp(-bage * 0.35) * (0.55 + 0.45 * leek);
 	// bord extérieur effiloché : filets fins couchés vers l'arrière et paquets de gouttes détachés
 	float fine = texture(smooth_tex, vec2(along * 0.72 + 0.27, sd * 0.16) + vec2(ad * 0.95, 0.0)).r;
 	float outer = smoothstep(-0.1, 1.1, xb) * cut;
 	band *= mix(1.0, smoothstep(0.34, 0.66, fine) * 1.25, min(outer, 1.0));
 	float drops = smoothstep(0.6, 0.78, fine * 0.55 + n2 * 0.45) * smoothstep(0.35, 0.8, pk) * leek
 		* exp(-pow((ad - off - wf * 1.3) / (0.25 + 0.3 * bage), 2.0)) * exp(-bage * 1.1);
-	float dens = max(max(max(band * 1.05, churn * 1.1), resid), drops * cut);
+	float dens = max(max(max(band * 1.05, churn * 1.1), resid), max(max(drops * cut, scat * min(kc, 1.6) * 0.75), fill * min(kc, 1.0)));
 	// densité modulée : filets et grandes taches, de plus en plus marqués avec l'âge
 	float brk = mix(0.3, 0.85, smoothstep(0.0, 0.8, bage));
 	dens *= 1.0 + brk * ((fil - 0.5) * 2.0 + (big - 0.5) * 1.6 + (n2 - 0.5) * 0.7);
