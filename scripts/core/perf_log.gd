@@ -368,6 +368,9 @@ func _set_scale(s: float) -> void:
 	_found[_found_key(float(Settings.get_q("render_scale")))] = s
 	_rs_dirty = true
 
+## Prise du Ciné Studio en qualité max : l'échelle posée par le Studio ne bouge plus.
+var hold := false
+
 func rec_begin() -> void:
 	_rec_from = get_viewport().scaling_3d_scale
 	_rs_reset()
@@ -421,6 +424,11 @@ func _rs_reset() -> void:
 
 ## Résolution dynamique : moyenne GPU sur 1 s, pas lents et hystérésis (pas de va-et-vient).
 func _auto_scale(delta: float, g: float) -> void:
+	if hold:
+		if get_viewport().scaling_3d_scale < 0.99:
+			_apply_scale(1.0)   # un réglage réappliqué pendant la prise l'a baissée
+		_rs_reset()
+		return
 	var vp := get_viewport()
 	var want: float = float(Settings.get_q("render_scale"))
 	if not Settings.q.get("render_auto", true) or DisplayServer.get_name() == "headless":
