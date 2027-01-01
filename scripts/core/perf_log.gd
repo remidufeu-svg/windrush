@@ -18,6 +18,11 @@ const BENCH_KEYS := ["shadows", "ocean_detail", "ocean_foam", "ocean_sss", "ocea
 	"sun_rays", "speed_lines", "wake", "rider", "props", "weather_fx", "droplets",
 	"ssao", "ocean_ssr", "clouds_hq", "cloud_shadows", "relief_light", "local_tone", "volumetric_fog", "rig_reflect", "auto_exposure",
 	"breakers_3d", "fxaa", "vignette", "embruns", "veg_trees", "veg_bush", "veg_mass", "rocks_coast", "rocks_detail"]
+## Effets légers : la scène bouge plus que leur coût entre deux mesures. En fin de banc, chacun est coupé et remis
+## FINE_N fois de suite, et on garde la médiane des écarts entre tranches voisines.
+const FINE_KEYS := ["relief_light", "local_tone", "volumetric_fog"]
+const FINE_N := 8          # paires avec / sans
+const FINE_S := 1.0        # s par tranche, les 0,4 premières ignorées (mesure GPU en retard, réglage qui s'applique)
 const SHOW_KEYS := ["gfx_preset", "render_scale", "render_auto", "ocean_detail", "ocean_ssr", "fxaa", "shadows",
 	"ssao", "volumetric_fog", "clouds_hq", "cloud_shadows", "relief_light", "local_tone", "rocks_detail", "photo_fx", "ai_n", "ai_free", "ai_race"]
 # 20 déc. : cible 45 images/s (22 ms par image, ~3 ms de CPU hors GPU) : le GPU ne doit pas dépasser ~18 ms
@@ -533,11 +538,65 @@ static func next_scale(cur: float, want: float, avg: float, over: int, lines: fl
 		return minf(want, cur + RS_UP)
 	return cur
 
+## Mesure fine : tranches alternées avec / sans le même effet.
+var _fine := -1            # -1 : pas de mesure fine ; sinon indice dans FINE_KEYS
+var _fine_on := true
+var _fine_t: Array[float] = []   # temps GPU moyen de chaque tranche : avec, sans, avec, sans...
+
+func _fine_start() -> void:
+	_saved = Settings.q.get(FINE_KEYS[_fine], true)
+	_fine_t.clear()
+	_fine_set(true)
+
+func _fine_set(on: bool) -> void:
+	_fine_on = on
+	Settings.q[FINE_KEYS[_fine]] = on
+	Settings.changed.emit(FINE_KEYS[_fine])
+	_bt = 0.0
+	_bacc = 0.0
+	_bn = 0
+
+func _fine_tick(delta: float, g: float) -> void:
+	_bt += delta
+	if _bt > 0.4:
+		_bacc += g
+		_bn += 1
+	if _bt < FINE_S:
+		return
+	_fine_t.append(_bacc / maxf(_bn, 1))
+	if _fine_t.size() < FINE_N * 2:
+		_fine_set(not _fine_on)
+		return
+	var key: String = FINE_KEYS[_fine]
+	_append(["cout fin %-14s %s [reglage etait %s]" % [key, fine_text(_fine_t), str(_saved)]])
+	Settings.q[key] = _saved
+	Settings.changed.emit(key)
+	_fine += 1
+	if _fine < FINE_KEYS.size():
+		_fine_start()
+	else:
+		_fine = -1
+		_bench = -2
+
+## Médiane et étendue des écarts « avec - sans » (ms) : chaque tranche contre la moyenne de ses deux voisines, ce qui
+## annule une scène qui s'alourdit ou s'allège peu à peu.
+static func fine_text(t: Array[float]) -> String:
+	var d: Array[float] = []
+	for i in range(1, t.size() - 1):
+		var e := t[i] - (t[i - 1] + t[i + 1]) * 0.5
+		d.append(e if i % 2 == 0 else -e)
+	d.sort()
+	var n := d.size()
+	return "%+.2f ms (milieu des mesures : %+.2f a %+.2f, %d ecarts)" % [(d[(n - 1) / 2] + d[n / 2]) * 0.5, d[n / 4], d[n - 1 - n / 4], n]
+
 func _bench_tick(delta: float, g: float) -> void:
 	var vpb := get_viewport()
 	if not is_equal_approx(vpb.scaling_3d_scale, _bscale):
 		vpb.scaling_3d_scale = _bscale
 		vpb.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if _bscale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	if _fine >= 0:
+		_fine_tick(delta, g)
+		return
 	_bt += delta
 	if _bt > 0.8:
 		_bacc += g
@@ -556,7 +615,9 @@ func _bench_tick(delta: float, g: float) -> void:
 	_bench += 1
 	if _bench >= BENCH_KEYS.size():
 		_append(_lines)
-		_bench = -2
+		_lines.clear()
+		_fine = 0
+		_fine_start()
 		return
 	var key: String = BENCH_KEYS[_bench]
 	_saved = Settings.q.get(key, true)
