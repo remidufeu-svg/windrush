@@ -35,7 +35,7 @@ func start() -> void:
 	left = HEAT_S
 	_warned = {}
 	# plus de banderoles sur la plage (remi, 10 déc.)
-	message.emit("STORM CHALLENGE  ·  3 min de figures", "info")
+	message.emit("STORM CHALLENGE", "info")
 
 func stop() -> void:
 	active = false
