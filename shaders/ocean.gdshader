@@ -2338,13 +2338,14 @@ void fragment() {
 	fcol *= mix(vec3(1.0), mix(vec3(0.38, 0.48, 0.54), vec3(1.02, 1.0, 0.98), clamp(wk_rel, 0.0, 1.1)), smoothstep(0.02, 0.3, wk.y));
 	water *= 1.0 - 0.55 * rg_toe;
 #ifdef VAGUE_SURF
-	fcol *= mix(1.0, vs_blum, smoothstep(0.02, 0.3, vs_bo) * (1.0 - vs_lv));
+	fcol *= mix(1.0, vs_blum, smoothstep(0.02, 0.3, vs_bo) * (1.0 - vs_lv) * (1.0 - vs_top * (1.0 - smoothstep(0.3, 0.9, vs_bo))));
 	// sous la lèvre : creux à l'ombre
 	float vs_cave = smoothstep(0.5, VS_LAND * 0.7, vs_l.y) * (1.0 - smoothstep(VS_LAND + 1.0, VS_LAND + 7.0, vs_l.y)) * smoothstep(-0.2, 0.3, vs_l.x) * (1.0 - smoothstep(2.5, 5.0, vs_l.x));
 	vs_cave = mix(vs_cave, 0.45 * step(v_lp.x, 0.5) * smoothstep(1.5, 6.0, vs_l.y), vs_lv);
+	vs_cave *= 1.0 - vs_top * (1.0 - vs_lv) * smoothstep(1.2, 0.3, vs_l.x);
 	water *= 1.0 - 0.5 * vs_cave;
 	// bouillon et lèvre blanche : de l'air et de l'eau, le soleil les traverse (sans ça, à contre-jour, on voit un rocher enneigé)
-	float vs_mo = max(smoothstep(0.02, 0.3, vs_bo), vs_lv) * foam;
+	float vs_mo = max(max(smoothstep(0.02, 0.3, vs_bo), vs_lv), vs_top) * foam;
 	emit += fcol * sun_col * sun_k * vs_mo * (0.05 + 0.22 * vs_cj);
 	emit *= 1.0 - 0.35 * vs_cave;
 #endif
