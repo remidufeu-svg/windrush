@@ -38,9 +38,12 @@ void vertex() {
 	ic = INSTANCE_CUSTOM;
 	volet = VOLETS[int(clamp(round(ic.z * 10.0), 0.0, 9.0))];
 	lp = VERTEX;
-	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	vec3 wn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
-	lum = cloud_light(wp.xz) * relief_objet(wp, max(dot(wn, relief_dir), 0.0), wn.y);
+	lum = vec3(1.0);
+	if (!IN_SHADOW_PASS) {   // la passe d'ombre n'a pas de couleur
+		vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		vec3 wn = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+		lum = cloud_light(wp.xz) * relief_objet(wp, max(dot(wn, relief_dir), 0.0), wn.y);
+	}
 	vec3 t = abs(NORMAL.y) > 0.98 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), NORMAL));
 	vec3 b = cross(NORMAL, t);
 	tw = normalize(MODEL_NORMAL_MATRIX * t);

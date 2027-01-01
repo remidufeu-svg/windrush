@@ -32,7 +32,7 @@ void vertex() {
 	lod_k = lod_weights(INSTANCE_CUSTOM, MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
 	if (lod_k.x <= 0.0 || lod_k.y >= 1.0) {
 		VERTEX = vec3(0.0);   // niveau caché : triangles réduits à un point, rien à remplir
-	} else {
+	} else if (!IN_SHADOW_PASS) {   // la passe d'ombre n'a pas de couleur
 		lum = cloud_light(wp.xz) * relief_objet(wp, 0.6, 0.3);
 	}
 }

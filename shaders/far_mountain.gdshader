@@ -170,7 +170,7 @@ void fragment() {
 					float h;
 					float dn = cloud_coarse(p, drift, h);
 					if (dn <= 0.002) continue;
-					dn = cloud_erode(p, drift, dn, h);
+					dn = cloud_erode(p, drift, dn, h, t * 0.0012);
 					if (dn <= 0.002) continue;
 					float hh;
 					float od = (cloud_coarse(p + ld * 0.16, drift, hh) * 0.3 + cloud_coarse(p + ld * 0.5, drift, hh) * 0.7) * SIGMA * 1.5;
