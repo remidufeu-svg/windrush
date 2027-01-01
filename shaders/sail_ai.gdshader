@@ -11,7 +11,10 @@ uniform float rough = 0.4;
 
 varying vec2 v_win;
 
+#include "res://shaders/foot_shift.gdshaderinc"
+
 void vertex() {
+	VERTEX = foot_shifted(VERTEX);
 	v_win = vec2(UV.x * 1000.0, UV.y * 1500.0);
 }
 

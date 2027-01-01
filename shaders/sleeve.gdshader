@@ -115,6 +115,12 @@ float height(vec2 uv, vec2 uv2, float aa, out float st, out float hole, out floa
 	return h;
 }
 
+#include "res://shaders/foot_shift.gdshaderinc"
+
+void vertex() {
+	VERTEX = foot_shifted(VERTEX);
+}
+
 void fragment() {
 	vec2 uv = UV;
 	vec2 uv2 = UV2;

@@ -23,9 +23,12 @@ uniform float boom_alu = 0.0;   // 1 : bras de wishbone (zone alpha 0,25) en alu
 varying vec3 o_pos;
 varying vec3 o_nrm;
 
+#include "res://shaders/foot_shift.gdshaderinc"
+
 void vertex() {
 	o_pos = VERTEX;
 	o_nrm = NORMAL;
+	VERTEX = foot_shifted(VERTEX);
 }
 
 vec3 tri_w(vec3 n) {
