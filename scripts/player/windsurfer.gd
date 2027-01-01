@@ -2421,6 +2421,11 @@ func _tune_freeze_check(dt: float) -> void:
 		if tm != null and tm.has_method("_set_profile"):
 			tm.call("_set_profile", Tuning.freeze_step)
 
+## Le pied du gréement reste sur le pied de mât, même quand l'amorti du clapot décale le gréement.
+func _rig_foot() -> void:
+	if rig != null:
+		rig.set_foot_shift(rig.transform.basis.inverse() * (mast_foot_pos() - rig.transform.origin))
+
 func tune_refresh_rig() -> void:
 	if wing_ctl != null:
 		wing_ctl.tune_refresh()
@@ -4669,12 +4674,13 @@ func _update_visuals(dt: float) -> void:
 		_rig_fall(dt)
 	PerfLog.e("v_assiette")
 	PerfLog.b()
+	_rig_foot()
 	# bordure de la voile : elle longe le pont, mais ne le traverse pas quand le mât se couche (racing
 	# jibe, sauts). Le creux de la bordure diminue tant qu'un point est à moins de 3 cm du pont.
 	if lod == 0 and rig != null and not rig._wave:
 		var fg_min := INF
 		for fi in 18:
-			var fp: Vector3 = to_local(rig.foot_world(fi / 20.0))
+			var fp: Vector3 = hull.to_local(rig.foot_world(fi / 20.0))
 			if absf(fp.x) < Gear.half_width_t(Gear.station_t(fp.z)):
 				fg_min = minf(fg_min, fp.y - Gear.deck_y(fp.x, fp.z))
 		var fk_t := 1.0 if fg_min == INF else clampf(rig.foot_sag_k + (fg_min - FOOT_DECK_GAP) / 0.3, 0.0, 1.0)
@@ -4718,6 +4724,7 @@ func _update_visuals(dt: float) -> void:
 		_jibe_dip_cd = maxf(_jibe_dip_cd - dt, 0.0)
 	else:
 		_jibe_dip_cd = 0.4
+	_rig_foot()
 	PerfLog.e("v_mouille")
 	_lz_prev = -vis_side * (_rig_tilt + _wet_c.x + pt)
 	var tw := clampf(float(tv["twist_base"]) + float(tv["twist_sheet"]) * (1.0 - sheet) + float(tv["twist_gust"]) * (gust - 1.0), 0.1, 1.0)
