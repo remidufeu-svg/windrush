@@ -2,7 +2,7 @@ extends "res://tools/cam_bench.gd"
 ## Banc de la pose des trois jibes, sans la carte (quelques secondes en mesures seules) :
 ##   godot --headless --path . res://tools/jibe_pose_bench.tscn --              mesures
 ##   xvfb-run godot --path . res://tools/jibe_pose_bench.tscn -- img=/dossier   + images (POV, côté, dessus)
-## Options : jibe=lent|planant|racing (défaut : les trois), bord=1|-1, libre (corps détaché),
+## Options : foil, jibe=lent|planant|racing (défaut : les trois), bord=1|-1, libre (corps détaché),
 ##   pas=0.1 (écart entre images, en secondes), film (30 images par seconde), detail (une ligne par pas),
 ##   vues=pov,avant,arriere,dessus (défaut), ext et int (de côté)
 ## Mesures par image : regard = angle entre la tête et la route suivie (0 = il regarde où il va),
@@ -45,6 +45,9 @@ func _ready() -> void:
 		elif a.begins_with("pas="):
 			_step = float(a.substr(4))
 	_build()
+	if "foil" in OS.get_cmdline_user_args():
+		Settings.board_model = "foil"
+		w.apply_gear()
 	if _img != "":
 		_decor()
 	for i in 5:

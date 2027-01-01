@@ -915,10 +915,11 @@ func _rx(mi: MeshInstance3D) -> Transform3D:
 ## Pose de vol en windfoil (remi 1er janv. 2027) : appliquée par-dessus la pose de navigation, quel
 ## que soit son calcul (assis au harnais ou « corps détaché »). Le bassin revient au-dessus des pieds
 ## et vers le pied avant, le corps se redresse, le buste ne part plus vers l'arrière.
-const FOIL_OUT := 0.55         # part de l'écart au vent du bassin gardée en vol
+const FOIL_OUT := 0.4          # part de l'écart au vent du bassin gardée en vol
 const FOIL_FWD := 0.08         # m : bassin avancé vers le pied avant
+const FOIL_FWD_MIN := 0.03     # m : et jamais derrière le milieu des pieds (remi 1er janv. : « le cul est trop vers l'arrière »)
 const FOIL_LEG := 0.93         # jambes au moins aussi tendues (part de leur longueur)
-const FOIL_TORSO_OUT := 0.6    # part de l'inclinaison au vent du buste gardée
+const FOIL_TORSO_OUT := 0.4    # part de l'inclinaison au vent du buste gardée
 const FOIL_TORSO_FWD := 8.0    # deg : buste penché au plus vers le nez de la planche
 const FOIL_TORSO_AFT := 10.0   # deg : et au plus vers l'arrière (en aileron : 17 à 30)
 const FOIL_SH_FWD := 0.04      # m : épaules en avant du milieu des deux mains
@@ -2370,7 +2371,7 @@ func _drive() -> void:
 		var f_m := (ank[0] + ank[1]) * 0.5
 		var f_v := pelvis - f_m
 		var f_o := f_v.dot(f_wd) * FOIL_OUT
-		var f_a := f_v.dot(f_ax) + FOIL_FWD
+		var f_a := maxf(f_v.dot(f_ax) + FOIL_FWD, FOIL_FWD_MIN)
 		var f_len := maxf(f_v.length(), legs * FOIL_LEG)
 		var f_p := f_m + f_wd * f_o + f_ax * f_a + Vector3.UP * sqrt(maxf(f_len * f_len - f_o * f_o - f_a * f_a, pow(0.4 * legs, 2.0)))
 		var f_tw := atan2(tup.dot(f_wd), maxf(tup.y, 0.05)) * FOIL_TORSO_OUT

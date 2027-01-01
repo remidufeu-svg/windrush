@@ -103,7 +103,7 @@ var foil_fly := 0.0            # 0 sur la coque, 1 en vol
 ## Part de la quête et de l'inclinaison au vent de la pose aileron gardée en vol (1 = inchangé) :
 const FOIL_RAKE_K := 0.4
 const FOIL_RAKE_ADD := 0.0     # rad, ajouté à la quête en vol (négatif = mât vers l'avant)
-const FOIL_TILT_K := 0.8
+const FOIL_TILT_K := 0.3        # voile presque droite : couchée au vent, le wishbone repousse le bassin au vent et en arrière
 const FOIL_POSE_RATE := 1.4    # 1/s : passage pose aileron <-> pose de vol (décollage, retour sur l'eau)
 var _foil_pose := 0.0          # 0 pose aileron, 1 pose de vol, lissé
 var foil_trim := 0.0           # appui pied arrière (Espace) lissé, 0..1 (négatif : stick poussé, on rase l'eau)
