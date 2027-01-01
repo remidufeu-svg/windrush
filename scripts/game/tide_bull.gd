@@ -36,7 +36,6 @@ var passes := 0
 var fins_won := 0
 var inside := true
 var _score_prev := 0
-var _warned := {}
 var _pass_cd := {}
 var _medal := -1
 var _out_msg := 0.0
@@ -56,7 +55,6 @@ func start() -> void:
 	passes = 0
 	fins_won = 0
 	inside = true
-	_warned = {}
 	_pass_cd = {}
 	_medal = -1
 	_out_msg = 0.0
@@ -123,10 +121,6 @@ func update(dt: float, p: Windsurfer) -> void:
 	if done:
 		return
 	left = maxf(left - dt, 0.0)
-	for mark in [60, 30, 10]:
-		if left <= float(mark) and not _warned.has(mark):
-			_warned[mark] = true
-			message.emit("Plus que %d s" % mark, "info")
 	if now_in != inside:
 		inside = now_in
 		message.emit("Zone TIDE BULL" if inside else "Hors zone", "info" if inside else "warn")
