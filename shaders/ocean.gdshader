@@ -290,7 +290,9 @@ vec2 kdir(vec4 a, float kind, vec3 co) {
 // d'un côté que de l'autre (planche et caméra sous l'eau en STORM, 1er janv. 2027)
 int perm289(int x) { return (34 * x + 1) * x % 289; }
 float h2(float i, float j) {
-	int a = (int(i) % 289 + 289) % 289, b = (int(j) % 289 + 289) % 289;
+	// jamais de % sur un entier négatif : Godot le calcule en non signé, le résultat est faux (moitié de la mer
+	// décalée de la physique, 1er janv. 2027). Le décalage est un multiple de 289.
+	int a = (int(i) + 289000000) % 289, b = (int(j) + 289000000) % 289;
 	return float(perm289(perm289(a) + b)) / 288.0;
 }
 float vn(float x, float y) {
