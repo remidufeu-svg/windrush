@@ -1378,8 +1378,6 @@ func _gesture_tick(i: int, d: float, dt: float, full: bool) -> bool:
 			w_k["derriere"] = 2.2      # quelqu'un le suit
 	if in_h:
 		w_k["visage"] = 0.5 if race_on else 1.1
-		if not alone and not race_on and mode != "race":
-			w_k["signe"] = 1.2
 		w_k["harnais"] = 0.5 if race_on else 1.0
 		if r.watch_sd == r._back_sd() and not race_on:
 			w_k["montre"] = 1.2

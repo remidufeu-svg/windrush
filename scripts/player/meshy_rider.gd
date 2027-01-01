@@ -1509,9 +1509,6 @@ func _gaze(s: float, nose: Vector3, head_p: Vector3, chest_f: Vector3) -> Vector
 		elif _ge == "visage":
 			yaw_t = lerpf(yaw_t, s * 0.25, _ge_head)
 			pitch_t = lerpf(pitch_t, -0.34, _ge_head)
-		elif _ge == "signe":
-			yaw_t = lerpf(yaw_t, -s * 0.55, _ge_head)
-			pitch_t = lerpf(pitch_t, 0.0, _ge_head)
 		elif _ge_look != Vector3.INF:
 			var gd := _ge_look - head_p
 			var gy := atan2(-gd.x, -gd.z)
@@ -1921,7 +1918,7 @@ func _drive() -> void:
 				_style_lean -= deg_to_rad(3.0) * _ge_body
 			"etire":
 				_style_lean -= deg_to_rad(4.0) * _ge_body
-			"visage", "signe":
+			"visage":
 				_style_lean -= deg_to_rad(3.0) * _ge_body
 			"derriere", "montre":
 				_style_lean -= deg_to_rad(5.0) * _ge_body     # il se redresse un peu
@@ -2901,7 +2898,7 @@ func _drive() -> void:
 	if absf(_air_twist) > 0.01:
 		r_chest = Basis(Vector3.UP, 0.7 * _air_twist) * r_chest
 	if _ge_body > 0.0:
-		r_chest = Basis(Vector3.UP, s * {"derriere": 0.5, "montre": -0.1, "harnais": 0.06, "eau": 0.42, "etire": 0.10 * sin(_ge_t * 2.4), "signe": -0.12}.get(_ge, 0.0) * _ge_body) * r_chest
+		r_chest = Basis(Vector3.UP, s * {"derriere": 0.5, "montre": -0.1, "harnais": 0.06, "eau": 0.42, "etire": 0.10 * sin(_ge_t * 2.4)}.get(_ge, 0.0) * _ge_body) * r_chest
 	if _nl_w > 0.0:
 		r_chest = Basis(Vector3.UP, 0.18 * _nl_w * _nl_turn) * r_chest      # les épaules accompagnent un peu la tête
 	if absf(_air_ctr.x) > 0.002 or absf(_air_ctr.y) > 0.002:
@@ -3889,7 +3886,7 @@ func _palm(sd: String) -> Vector3:
 ## Regarder derrière, regarder sa montre, régler son harnais, effleurer l'eau. Une seule main lâche le
 ## wishbone, toujours l'arrière ; l'avant et le harnais tiennent la voile. La tête part la première, la main
 ## suit en arc autour du corps, le buste accompagne. Joueur : jamais lancé, tout reste à zéro.
-const GEST_DUR := {"derriere": 2.9, "montre": 3.1, "harnais": 3.7, "eau": 6.1, "voile": 3.0, "etire": 3.6, "visage": 3.0, "signe": 3.2}
+const GEST_DUR := {"derriere": 2.9, "montre": 3.1, "harnais": 3.7, "eau": 6.1, "voile": 3.0, "etire": 3.6, "visage": 3.0}
 const GEST_HOLD := ["derriere", "voile", "etire"]     # gestes où les deux mains restent au wishbone
 const GE_LEAN := 25.0          # ° : buste couché en plus, main dans l'eau
 const GE_WATER_UP := 0.035     # m : poignet au-dessus de l'eau, doigts dedans
@@ -4049,10 +4046,6 @@ func _ge_step(on_board: bool) -> void:
 			_ge_hand = _ge_env(0.0, 0.95, 1.9, 2.9)
 			_ge_head = _ge_env(0.25, 0.95, 1.8, 2.6)
 			_ge_body = _ge_env(0.0, 0.9, 1.9, 3.0)
-		"signe":
-			_ge_head = _ge_env(0.0, 0.6, 2.2, 3.0)
-			_ge_hand = _ge_env(0.1, 1.0, 2.1, 3.1)
-			_ge_body = _ge_env(0.0, 0.9, 2.1, 3.2)
 	var c := smoothstep(0.0, 1.0, _ge_cut)
 	_ge_hand *= c
 	_ge_head *= c
@@ -4088,11 +4081,6 @@ func _ge_target(sh: Vector3, mid: Vector3, chest: Basis, s: float) -> Array:
 			var wipe := smoothstep(0.9, 1.35, t) - 0.8 * smoothstep(1.4, 1.9, t)
 			var w := hx.origin + hb * Vector3(sx * lerpf(0.165, 0.085, wipe), VIS_UP - 0.03 * wipe, VIS_OUT + 0.012 * wipe)
 			return [w, (hb * Vector3(-sx * 0.97, 0.16, 0.06)).normalized(), (hb * Vector3(sx * 0.10, 0.10, 0.98)).normalized(), out * 0.8 - up * 0.55, (sh + w) * 0.5 + fw * 0.26 + out * 0.06]
-		"signe":
-			# main levée à hauteur de tête, deux petits balancements
-			var wv := 0.045 * sin((t - 1.0) * 9.0) * smoothstep(0.9, 1.2, t) * (1.0 - smoothstep(1.9, 2.2, t))
-			var w := sh + up * 0.33 + out * (0.17 + wv) + fw * 0.20
-			return [w, (up * 0.95 + out * (0.15 + wv * 4.0)).normalized(), (fw * 0.9 + out * 0.3).normalized(), out * 0.9 - up * 0.3, (sh + w) * 0.5 + fw * 0.28 + out * 0.1]
 		_:
 			var n := ge_plane.normal if ge_plane.normal != Vector3.ZERO else Vector3.UP
 			var w := sh + Vector3(s * 0.16, 0.0, 0.2)
@@ -4122,7 +4110,7 @@ func _ge_elbow(u: Vector3, e0: Vector3, goal: Vector3, f: float) -> Vector3:
 
 ## Doigts de la main libre : elle s'ouvre en lâchant le tube, puis prend la forme du geste (1 = poing).
 func _ge_curl() -> float:
-	return lerpf(0.45, {"montre": 0.75, "harnais": 0.8, "eau": 0.12, "visage": 0.14, "signe": 0.08}.get(_ge, 0.6), smoothstep(0.2, 0.9, _ge_hand))
+	return lerpf(0.45, {"montre": 0.75, "harnais": 0.8, "eau": 0.12, "visage": 0.14}.get(_ge, 0.6), smoothstep(0.2, 0.9, _ge_hand))
 
 ## Petite montre de sport, au poignet demandé (adversaires).
 func set_watch(sd: String) -> void:
