@@ -191,10 +191,13 @@ varying float v_roll;    // STORM : épaisseur du rouleau d'écume (m)
 varying float v_bw;      // > 0 : un bateau remue l'eau près d'ici (évite le calcul au pixel partout ailleurs)
 varying vec2 v_world;   // position monde (x, z) de l'eau, houle comprise : les sillages y sont dessinés
 
+// les cartes du relief ont leur premier et leur dernier point sur les bords du rectangle (Terrain.height_fast) : sans
+// ce recalage, la carte est lue jusqu'à un demi-texel (3,4 m) à côté et les vagues de bord se décalent de la physique
+vec2 grid_uv(vec2 uv, vec2 n) { return (uv * (n - 1.0) + 0.5) / n; }
 float water_depth(vec2 p) {
 	vec2 uv = (p - depth_rect.xy) / depth_rect.zw;
-	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 40.0;
-	return -texture(depth_tex, uv).r;
+	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 30.0;   // comme Terrain.height_fast
+	return -texture(depth_tex, grid_uv(uv, vec2(textureSize(depth_tex, 0)))).r;
 }
 
 // côte vue par les vagues de bord : x = distance à la côte lissée, y = cap de la normale
@@ -202,7 +205,7 @@ float water_depth(vec2 p) {
 vec3 coast_at(vec2 p) {
 	vec2 uv = (p - depth_rect.xy) / depth_rect.zw;
 	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(-1000.0, 1.5707963, 0.0);
-	vec4 t = texture(depth_tex, uv);
+	vec4 t = texture(depth_tex, grid_uv(uv, vec2(textureSize(depth_tex, 0))));
 	return vec3(t.g, t.a, t.b);
 }
 
@@ -211,7 +214,7 @@ vec2 lagoon_at(vec2 p) {
 	if (lagoon_on < 0.5) return vec2(0.0);
 	vec2 uv = (p - depth_rect.xy) / depth_rect.zw;
 	if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec2(0.0, 0.55);
-	return texture(lagoon_tex, uv).rg;
+	return texture(lagoon_tex, grid_uv(uv, vec2(textureSize(lagoon_tex, 0)))).rg;
 }
 // part de chaque famille gardée dans le lagon : petit clapot, ni houle ni vagues de bord
 // (identique à WaveField)

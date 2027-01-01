@@ -515,6 +515,12 @@ func sample(x: float, z: float, t: float) -> Vector4:
 	# 2e passe : somme au point déplacé, avec les amplitudes de la 1re
 	var px := p.x - dx * bk
 	var pz := p.y - dz * bk
+	# houle géante, très cambrée : une seule correction laissait la planche à 40 cm et
+	# plus de l'eau dessinée
+	if giga > 0.0:
+		var q2 := _refine(p.x, p.y, px, pz, t, n, bk, co.x, km2 > 0.0)
+		px = q2.x
+		pz = q2.y
 	var cox := co.x
 	if km2 > 0.0:
 		cox = _coast(px, pz).x
@@ -586,6 +592,31 @@ func _rage_solve(x: float, z: float, qx: float, qz: float, t: float, big: int, b
 			var cc := cos(TAU / a.z * (a.x * qx + a.y * qz - b.w * t) + b.y) * b.x * _cA[c] * bk
 			dx += a.x * cc
 			dz += a.y * cc
+		qx = x - dx
+		qz = z - dz
+	return Vector2(qx, qz)
+
+## Point du maillage qui arrive en (x, z), toutes vagues comprises, amplitudes déjà calculées (_cA).
+const REFINE_IT := 4
+func _refine(x: float, z: float, qx: float, qz: float, t: float, n: int, bk: float, cox: float, shore: bool) -> Vector2:
+	for it in REFINE_IT:
+		var dx := 0.0
+		var dz := 0.0
+		if shore:
+			cox = _coast(qx, qz).x
+		for c in n:
+			var a := a_list[_cI[c]]
+			var b := b_list[_cI[c]]
+			var kx := a.x
+			var kz := a.y
+			var ph := a.x * qx + a.y * qz
+			if b.z > 1.5:
+				ph = a.y * cox + a.x * qx + _cS[c]
+				kx = _cKx[c]
+				kz = _cKz[c]
+			var cc := cos(TAU / a.z * (ph - b.w * t) + b.y) * b.x * _cA[c] * bk
+			dx += kx * cc
+			dz += kz * cc
 		qx = x - dx
 		qz = z - dz
 	return Vector2(qx, qz)
