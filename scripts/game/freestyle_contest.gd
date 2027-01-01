@@ -102,7 +102,7 @@ func start() -> void:
 	_last_move = ""
 	_chain_t = 0.0
 	var key := UITheme.key_label(ACTION)
-	message.emit("FREESTYLE  ·  3 min  ·  figure : %s + direction" % (key if key != "" else "G"), "info")
+	message.emit("FREESTYLE  ·  %s + direction" % (key if key != "" else "G"), "info")
 
 ## Démarre seulement les figures (sans chrono), pour la manche VAGUE ET FREESTYLE.
 func start_embedded() -> void:
@@ -262,9 +262,9 @@ func _run_move(dt: float, p: Windsurfer) -> void:
 		if mt < 0.2:
 			if _fail_cd <= 0.0:
 				_fail_cd = 1.0
-				message.emit("Pas assez d'élan : bordez et tenez la direction", "warn")
+				message.emit("Pas assez d'élan", "warn")
 		elif sd > 0.5:
-			p._fall("normal", "Rotation calée : la planche s'arrête de travers")
+			p._fall("normal", "Rotation calée")
 		else:
 			p.vf *= 0.6
 			p.vh *= 0.6
@@ -274,7 +274,7 @@ func _run_move(dt: float, p: Windsurfer) -> void:
 	if contact and mt >= DONE_K:
 		if mt > 1.2 and absf(wrapf(_th, -PI, PI)) > 0.9:
 			move = ""
-			p._fall("normal", "Trop tourné : planche de travers")
+			p._fall("normal", "Trop tourné")
 			return
 		_land(p, m)
 
