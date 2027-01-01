@@ -1,5 +1,5 @@
-# Textures de mer (16 déc.) : normal maps de vagues (spectre de Phillips, FFT, périodiques) et
-# écume à bulles (Worley 3 échelles). Lancer depuis la racine du projet : python3 tools/gen_ocean_tex.py
+# Textures de mer (16 déc.) : normal maps de vagues (spectre de Phillips, FFT, périodiques).
+# L'écume est faite par tools/ecume_tex.py. Lancer depuis la racine du projet : python3 tools/gen_ocean_tex.py
 import numpy as np
 from PIL import Image
 rng = np.random.default_rng(7)
@@ -66,41 +66,3 @@ hb2 = phillips_height(N, 6.0, 2.0, wind_dir=(1.0, -0.2), kmin=2*np.pi/0.5, kmax=
 ib, r2 = normal_map(mixh([(hb, 1.0), (hb2, 0.5)], 6.0), 6.0, 0.36, choppy=0.6)
 Image.fromarray(ib).save("assets/textures/ocean/wave_n_b.png")
 print("normals rms", r, r2)
-
-# écume à bulles : cellules de Worley à 3 échelles (parois claires, centres un peu plus sombres),
-# trouées par un fbm (nappes), périodique
-def worley(N, cells, seed):
-    r = np.random.default_rng(seed)
-    pts = r.random((cells, cells, 2))
-    ys, xs = np.mgrid[0:N, 0:N] / N * cells
-    f1 = np.full((N, N), 9.0); f2 = np.full((N, N), 9.0)
-    ci = np.floor(xs).astype(int); cj = np.floor(ys).astype(int)
-    for dj in (-1, 0, 1):
-        for di in (-1, 0, 1):
-            ii = (ci + di) % cells; jj = (cj + dj) % cells
-            px = pts[jj, ii, 0] + ci + di; py = pts[jj, ii, 1] + cj + dj
-            d = np.sqrt((xs - px)**2 + (ys - py)**2)
-            m = d < f1
-            f2 = np.where(m, f1, np.minimum(f2, d)); f1 = np.where(m, d, f1)
-    return f1, f2
-def fbm(N, base, oct, seed):
-    r = np.random.default_rng(seed); out = np.zeros((N, N)); amp = 1.0; f = base
-    for o in range(oct):
-        k = np.fft.fftfreq(N) * N
-        kx, ky = np.meshgrid(k, k); kk = np.sqrt(kx**2 + ky**2) + 1e-9
-        P = np.exp(-((kk - f) / (f * 0.5))**2)
-        xi = r.standard_normal((N, N)) + 1j * r.standard_normal((N, N))
-        out += amp * np.fft.ifft2(xi * P).real
-        amp *= 0.5; f *= 2
-    return (out - out.min()) / (out.max() - out.min())
-foam = np.zeros((N, N))
-for cells, w, sd in ((14, 0.45, 3), (28, 0.35, 4), (56, 0.2, 5)):
-    f1, f2 = worley(N, cells, sd)
-    wall = np.clip((f2 - f1) * cells * 0.9, 0, 1)      # 1 au centre de la bulle, 0 sur la paroi
-    bub = 1.0 - 0.55 * wall**1.5                          # parois brillantes, centre un peu sombre
-    foam += w * bub
-patch = fbm(N, 3, 4, 9)
-foam = foam * (0.78 + 0.32 * patch)
-foam = (foam - foam.min()) / (foam.max() - foam.min())
-Image.fromarray((foam * 255).astype(np.uint8), "L").save("assets/textures/ocean/foam_bubbles.png")
-print("foam mean", foam.mean())
