@@ -58,6 +58,8 @@ const SESSION_CAP := 750
 # Les gerbes suivent « effets photoréalistes » (Settings.fx), pas la clé « spray » : celle-ci coupe les
 # gerbes de la planche, elle est éteinte par défaut et rendait les dauphins sans aucune éclaboussure.
 const MAX_DOLPHINS := 4
+const NEAR_A := 2.0             # m : gerbe invisible plus près de l'objectif, et plus dessinée
+const NEAR_B := 4.5             # m : gerbe entière au-delà
 const POOL := 10                # groupes de particules : 2 par réception (couronne, colonne), 1 par sortie
 enum { K_EXIT, K_CROWN, K_COLUMN }
 
@@ -114,6 +116,7 @@ var _pending := false
 var _pending_manual := false
 var _nodes: Array = []           # dauphins construits, cachés hors événement
 var _pool: Array = []
+var _mats: Array[ShaderMaterial] = []   # nappes, gouttes, brume
 var _pi := 0
 var _arm := 0.0
 var _cool := 0.0
@@ -399,8 +402,28 @@ func _spawn_node(d: Dol) -> void:
 	d.ap.seek(_rng.randf() * 2.24, true)
 	_apply(d, 0.0)
 
-func _make_group() -> Array:
+## Matières des embruns du joueur, avec un fondu plus loin devant l'objectif : on traverse ces gerbes à pleine vitesse.
+## Avant, les nappes à moins de 2 m couvraient tout l'écran, presque invisibles mais payées en entier : l'image
+## mettait deux fois plus de temps à chaque saut groupé (1er janv., remi : « freeze quand ya des dauphins »).
+func _sync_mats() -> void:
 	SprayFxScript._ensure_materials()
+	var src := [SprayFxScript._mat_sheet, SprayFxScript._mat_drop, SprayFxScript._mat_mist]
+	if _mats.is_empty():
+		for s: ShaderMaterial in src:
+			var m := s.duplicate() as ShaderMaterial
+			m.set_shader_parameter("near_a", NEAR_A)
+			m.set_shader_parameter("near_b", NEAR_B)
+			m.set_shader_parameter("near_cut", NEAR_A)
+			_mats.append(m)
+	# couleurs de la mer et du ciel, tenues à jour par le joueur sur ses matières
+	for i in src.size():
+		for k in ["body_col", "foam_c", "sky_k"]:
+			var v = src[i].get_shader_parameter(k)
+			if v != null:
+				_mats[i].set_shader_parameter(k, v)
+
+func _make_group() -> Array:
+	_sync_mats()
 	var g: Array = []
 	# nappes, gouttes, brume
 	for k in 3:
@@ -417,7 +440,7 @@ func _make_group() -> Array:
 		p.visibility_aabb = AABB(Vector3(-16, -4, -16), Vector3(32, 24, 32))
 		var q := QuadMesh.new()
 		q.size = Vector2.ONE * [0.8, 0.12, 1.0][k]
-		q.material = [SprayFxScript._mat_sheet, SprayFxScript._mat_drop, SprayFxScript._mat_mist][k]
+		q.material = _mats[k]
 		p.draw_pass_1 = q
 		var pm := ParticleProcessMaterial.new()
 		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
@@ -692,6 +715,7 @@ func _splash(p: Vector3, fwd: Vector2, force: float, exit: bool) -> void:
 func _burst(p: Vector3, fwd: Vector2, force: float, kind: int) -> void:
 	while _pool.size() < POOL:
 		_pool.append(_make_group())
+	_sync_mats()
 	var g: Array = _pool[_pi]
 	_pi = (_pi + 1) % POOL
 	var b := Basis.looking_at(Vector3(fwd.x, 0.0, fwd.y), Vector3.UP)
