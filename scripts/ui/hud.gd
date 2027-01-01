@@ -54,6 +54,8 @@ var _shade := {}                # dévent lu sur main.crowd.shadow_hud() (course
 var _shade_a := 0.0             # fondu de l'indicateur de dévent
 var _shade_poll := 0.0
 var _shade_on := false
+var _wind_kts := -1.0           # vent du moment adouci (nœuds) et entier affiché
+var _wind_int := 0
 var _wind_bottom := 0.0         # bas du bloc vent, pour placer l'alerte de risée
 var _score_shown := 0.0
 var _gain := 0                  # points gagnés récemment, cumulés
@@ -371,6 +373,12 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if _fins_loss_t < FINS_LOSS_LIFE:
 		_fins_loss_t += delta
+		queue_redraw()
+	# vent affiché : adouci sur 0,4 s, et l'entier ne change qu'au-delà de 0,65 nd (pas de clignotement)
+	var wk := _f("true_wind_kts", float(UITheme.sget("wind_kts", 18.0)))
+	_wind_kts = wk if _wind_kts < 0.0 else lerpf(_wind_kts, wk, 1.0 - exp(-delta / 0.4))
+	if absf(_wind_kts - float(_wind_int)) > 0.65:
+		_wind_int = roundi(_wind_kts)
 		queue_redraw()
 	_shade_process(delta)
 	_energy_process(delta)
@@ -873,10 +881,22 @@ func _icon_stamina(c: Vector2, v: float) -> void:
 func _wind_from() -> float:
 	return _f("wind_from_deg", float(UITheme.sget("wind_from_deg", 250.0)))
 
-## Boussole réduite à l'utile (remi 1er janv.) : la planche au centre (étrave en haut = le cap), une
-## flèche bleue pour le vent, et sur le cercle les deux zones rapides. Quand le repère du cap,
-## en haut, est dans une zone rapide, elle passe en blanc plein.
-const FAST_K := 0.92   # zone rapide : au moins 92 % de la meilleure vitesse de la polaire
+## Boussole : la planche au centre (étrave en haut = le cap), une flèche bleue pour le vent et, autour
+## de la planche, le « boudin » (remi 1er janv.) : la vitesse possible à chaque allure, d'après la
+## polaire du matériel et du vent du moment. Son bord est blanc aux allures rapides (FAST_K) ; le
+## point corail est la vitesse actuelle : au bord du boudin, on va aussi vite que possible.
+const FAST_K := 0.92   # allure rapide : au moins 92 % de la meilleure vitesse de la polaire
+const POLAR_R := 0.86  # rayon de la meilleure vitesse, en part du cadran
+
+## Polaire (19 valeurs, tous les 10°) lue à l'angle a, lissée pour un contour rond.
+static func _polar_at(polar: PackedFloat32Array, a: float) -> float:
+	var k := clampf(a / 10.0, 0.0, 18.0)
+	var i := mini(int(k), 17)
+	# la zone face au vent (sous 30°) n'est pas mesurée ; au-delà de 180°, l'autre bord est symétrique
+	var v0 := polar[maxi(i - 1, 3)]
+	var v3 := polar[i + 2] if i < 17 else polar[17]
+	return maxf(cubic_interpolate(polar[i], polar[i + 1], v0, v3, k - i), 0.0)
+
 func _draw_wind(vp: Vector2) -> void:
 	var m := _p(MARGIN)
 	var R := _p(96)
@@ -886,31 +906,17 @@ func _draw_wind(vp: Vector2) -> void:
 	var gust := _f("gust", 1.0)
 	draw_circle(c, R + _p(10), DIAL_BG, true, -1.0, true)
 	draw_arc(c, R, 0.0, TAU, 64, Color(1, 1, 1, 0.13), _p(7), true)
-	# zones rapides : allures (angle au vent) où la polaire dépasse FAST_K du maximum
 	var polar = _d.get("polar", PackedFloat32Array())
 	if polar is PackedFloat32Array and polar.size() == 19:
-		var pmax := 0.0
-		for v in polar:
-			pmax = maxf(pmax, v)
-		if pmax > 0.5:
-			var lo := -1.0
-			var hi := -1.0
-			for a in range(30, 181, 2):
-				var k := float(a) / 10.0
-				var i := mini(int(k), 17)
-				if lerpf(polar[i], polar[i + 1], k - i) >= FAST_K * pmax:
-					lo = float(a) if lo < 0.0 else lo
-					hi = float(a)
-			var twa := absf(wrapf(wfrom - heading, -180.0, 180.0))
-			var inside := twa >= lo and twa <= hi
-			for sd: float in [-1.0, 1.0]:
-				var b0 := deg_to_rad(wfrom - heading + sd * lo) - PI * 0.5
-				var b1 := deg_to_rad(wfrom - heading + sd * hi) - PI * 0.5
-				draw_arc(c, R, b0, b1, 32, Color(SHADE, 0.6), _p(17), true)
-				draw_arc(c, R, b0, b1, 32, Color(WHITE, 1.0 if inside else 0.75), _p(12), true)
-	# cap : repère fixe en haut du cercle, et la planche au centre
-	var top := c + Vector2(0, -R + _p(9))
-	draw_colored_polygon(PackedVector2Array([top, top + Vector2(_p(8), _p(14)), top + Vector2(-_p(8), _p(14))]), WHITE)
+		_draw_polar(c, R * POLAR_R, polar, wfrom - heading)
+	# cap : repère fixe, à cheval sur le bord du cadran (le boudin reste dégagé)
+	var top := c + Vector2(0, -R + _p(4))
+	var cap := PackedVector2Array([top, top + Vector2(-_p(9), -_p(16)), top + Vector2(_p(9), -_p(16))])
+	var capl := cap.duplicate()
+	capl.append(cap[0])
+	capl.append(cap[1])
+	draw_polyline(capl, Color(SHADE, 0.8), _p(4), true)
+	draw_colored_polygon(cap, WHITE)
 	var bw := _p(8)
 	var bl := _p(24)
 	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -bl), c + Vector2(bw, -bl * 0.2), c + Vector2(bw * 0.7, bl),
@@ -930,7 +936,44 @@ func _draw_wind(vp: Vector2) -> void:
 	outl.append(shape[1])
 	draw_polyline(outl, Color(SHADE, 0.8), _p(5), true)
 	draw_colored_polygon(shape, UITheme.TURQ.lerp(WHITE, clampf((gust - 1.0) * 2.0, 0.0, 0.6)))
+	# vent du moment, rafales et abris compris (remi 1er janv. : discret), sous le cadran
+	_t(Vector2(c.x, vp.y - _p(8)), "%d nds" % _wind_int, 15, WHITE_DIM, 0, 2)
 	_wind_bottom = c.y - R - _p(56)
+
+## Le boudin : deux lobes, un par bord, de 30 à 180° du vent (rel = direction du vent, repère planche).
+func _draw_polar(c: Vector2, rmax: float, polar: PackedFloat32Array, rel: float) -> void:
+	var pmax := 0.0
+	for v in polar:
+		pmax = maxf(pmax, v)
+	if pmax < 0.5:
+		return
+	var edge := PackedVector2Array()
+	var cols := PackedColorArray()
+	for j in range(-50, 51):
+		# j de -50 à 50 : de 30° sur un bord à 30° sur l'autre, en passant par le vent arrière
+		var twa := 180.0 - absf(j) * 3.0
+		# moyenne sur 12° : contour rond même là où la planche part au planing d'un coup
+		var v := (_polar_at(polar, maxf(twa - 6.0, 30.0)) + _polar_at(polar, twa) * 2.0 + _polar_at(polar, 180.0 - absf(180.0 - twa - 6.0))) * 0.25
+		v = minf(v, pmax)
+		var a := deg_to_rad(rel + 180.0 + j * 3.0)
+		edge.append(c + Vector2(sin(a), -cos(a)) * maxf(rmax * v / pmax, _p(2)))
+		cols.append(UITheme.TURQ.lerp(WHITE, smoothstep(FAST_K - 0.04, FAST_K, v / pmax)))
+	# remplissage en éventail : un triangle par pas, sans risque de polygone invalide
+	var f := Color(UITheme.TURQ, 0.34)
+	var fill := PackedColorArray([f, f, f])
+	for j in edge.size() - 1:
+		draw_primitive(PackedVector2Array([c, edge[j], edge[j + 1]]), fill, PackedVector2Array())
+	var dark := edge.duplicate()
+	dark.insert(0, c)
+	dark.append(c)
+	cols.insert(0, UITheme.TURQ)
+	cols.append(UITheme.TURQ)
+	draw_polyline(dark, Color(SHADE, 0.6), _p(9), true)
+	draw_polyline_colors(dark, cols, _p(5), true)
+	# vitesse actuelle, dans l'axe de l'étrave
+	var sp := c + Vector2(0, -rmax * clampf(_f("speed_kts") / pmax, 0.0, 1.0))
+	draw_circle(sp, _p(8), Color(SHADE, 0.8), true, -1.0, true)
+	draw_circle(sp, _p(6), UITheme.CORAL, true, -1.0, true)
 
 ## Pavillon X (rappel individuel) : blanc à croix bleue, qui claque, avec « DÉPART VOLÉ ».
 ## Bref (FALSE_START_S) : la consigne et la distance sont portées par le repère de la ligne.
@@ -1076,71 +1119,114 @@ func _tw(text: String, sz: float) -> float:
 
 # --- Haut gauche : score et régate ----------------------------------------------
 
+## Haut de l'écran (refait le 1er janv. 2027, remi : « moche ») : une seule rangée. Chrono à gauche, FINS
+## à droite, dans la même plaque penchée, à la même hauteur et au même corps ; fond des cadrans du bas.
+const TOP_H := 46.0    # hauteur d'une plaque
+const TOP_SZ := 30.0   # corps du chiffre principal
+const TOP_SUB := 14.0  # ligne courte sous la plaque
+const TOP_SK := 11.0   # penché de la plaque
+
+## Ligne de base des chiffres de la rangée.
+func _top_base() -> float:
+	return _p(MARGIN) + _p(TOP_H) * 0.5 + _fs(TOP_SZ) * 0.35
+
+## Largeur d'un texte à chiffres, stable quand ils défilent.
+func _top_w(text: String, sz: float) -> float:
+	var z := ""
+	for ch in text:
+		z += "0" if ch >= "0" and ch <= "9" else ch
+	return _tw(z, sz)
+
+func _top_box(x: float, w: float, a: float) -> void:
+	var y := _p(MARGIN)
+	var h := _p(TOP_H)
+	var sk := _p(TOP_SK)
+	draw_colored_polygon(PackedVector2Array([Vector2(x + sk, y), Vector2(x + w, y), Vector2(x + w - sk, y + h), Vector2(x, y + h)]), Color(DIAL_BG, DIAL_BG.a * a))
+
+## Plaque de gauche : items = [[texte, corps, couleur], ...] sur la même ligne. Renvoie le bord droit.
+func _top_plate(x: float, items: Array) -> float:
+	var gap := _p(14)
+	var w := _p(36) - gap
+	for it in items:
+		w += _top_w(it[0], it[1]) + gap
+	_top_box(x, w, 1.0)
+	var tx := x + _p(18)
+	for it in items:
+		_t(Vector2(tx, _top_base()), it[0], it[1], it[2], -1, 1)
+		tx += _top_w(it[0], it[1]) + gap
+	return x + w
+
+## Ligne courte sous la rangée. Renvoie le y de la suivante.
+func _top_sub(x: float, y: float, text: String, col: Color = WHITE_DIM) -> float:
+	if text == "":
+		return y
+	_t(Vector2(x + _p(4), y + _p(20)), text, TOP_SUB, col, -1, 2)
+	return y + _p(24)
+
 func _draw_top_left(_vp: Vector2, lean := false) -> void:
 	var m := _p(MARGIN)
-	var y := m
+	var x := m
 	if view_tag != "":
-		_draw_split_tag(Vector2(m, m))
-		y += _p(42)
-	# tout le bloc un peu plus gros, ancré dans le coin
-	var zk := 1.25
-	draw_set_transform(Vector2(m, m) * (1.0 - zk), 0.0, Vector2(zk, zk))
+		x = _top_plate(m, [[view_tag, 22.0, WHITE]]) + _p(2)
+	var y := m + _p(TOP_H)
 	var race = _d.get("race", {})
 	var racing: bool = race is Dictionary and not race.is_empty() and bool(race.get("active", false))
-	if racing:
-		y = _draw_race(Vector2(m, y), race) + _p(14)
 	var storm = _d.get("storm", {})
 	var storming: bool = storm is Dictionary and not storm.is_empty()
-	if storming:
-		y = _draw_storm(Vector2(m, y), storm) + _p(14)
 	# disciplines (vitesse, vague, freestyle) : bloc de manche, voir scripts/game/disciplines.gd
 	var disc = _d.get("disc", {})
 	var in_disc: bool = disc is Dictionary and not disc.is_empty()
-	if in_disc:
-		y = _draw_disc(Vector2(m, y), disc) + _p(14)
+	var row := true   # place libre dans la rangée du haut
+	if racing:
+		y = _draw_race(x, y, race)
+		row = false
+	elif storming:
+		y = _draw_storm(x, y, storm)
+		row = false
+	elif in_disc:
+		y = _draw_disc(x, y, disc)
+		row = false
 	var sc := _f("score")
 	var combo := int(_f("combo", 1.0))
 	if (in_disc and bool(disc.get("hide_score", false))) or racing or lean:
 		pass
 	elif storming or in_disc or sc > 0.0 or combo > 1:
-		_t(Vector2(m, y + _p(12)), "score", 11, WHITE_DIM, -1, 2)
-		var w := _t(Vector2(m, y + _p(40)), _thousands(roundi(_score_shown)), 28, WHITE, -1, 3)
-		var cx := m + w + _p(12)
+		# score : dans la rangée s'il est seul, sinon juste dessous
+		var txt := _thousands(roundi(_score_shown))
+		var by: float
+		var cx: float
+		if row:
+			cx = _top_plate(x, [[txt, TOP_SZ, WHITE], ["pts", TOP_SUB, WHITE_DIM]]) + _p(10)
+			by = _top_base()
+		else:
+			by = y + _p(32)
+			cx = x + _p(4)
+			cx += _t(Vector2(cx, by), txt, 24, WHITE, -1, 1) + _p(6)
+			cx += _t(Vector2(cx, by), "pts", TOP_SUB, WHITE_DIM, -1, 2) + _p(14)
+			y += _p(40)
 		if combo > 1:
 			var ct := clampf(_f("combo_t"), 0.0, 1.0)
 			var ccol := WHITE
 			if ct < 0.25:
 				ccol.a = 0.6 + 0.4 * absf(sin(_time * 10.0))
-			var cw := _t(Vector2(cx, y + _p(38)), "×%d" % combo, 22, ccol, -1, 1)
-			var by := y + _p(45)
-			_ln(Vector2(cx, by), Vector2(cx + cw, by), WHITE_FAINT, 1.0)
+			var cw := _t(Vector2(cx, by), "×%d" % combo, 24, ccol, -1, 1)
+			var ly := by + _p(8)
+			_ln(Vector2(cx, ly), Vector2(cx + cw, ly), WHITE_FAINT, 1.0)
 			if ct > 0.0:
-				draw_line(Vector2(cx, by), Vector2(cx + cw * ct, by), ccol, maxf(1.0, _p(2)), true)
-			cx += cw + _p(10)
+				draw_line(Vector2(cx, ly), Vector2(cx + cw * ct, ly), ccol, maxf(1.0, _p(2)), true)
+			cx += cw + _p(12)
 		if _gain_t < 1.6 and _gain > 0:
 			var ga := clampf((1.6 - _gain_t) / 0.5, 0.0, 1.0)
-			_t(Vector2(cx, y + _p(38) - _p(10) * _gain_t), "+" + _thousands(_gain), 14, Color(WHITE, ga), -1, 1)
-		y += _p(54)
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-## Écran partagé : « J1 » / « J2 » dans une case penchée, comme les touches ; ses commandes à côté au
-## lancement seulement (elles restent dans le menu pause).
-func _draw_split_tag(pos: Vector2) -> void:
-	var w := _p(58)
-	var h := _p(34)
-	var sk := _p(7)
-	_key_box(PackedVector2Array([pos + Vector2(sk * 2.0, 0), pos + Vector2(w + sk * 2.0, 0), pos + Vector2(w, h), pos + Vector2(0, h)]), 1.0)
-	_t(pos + Vector2(w * 0.5 + sk, h * 0.5 + _p(8)), view_tag, 20, WHITE, 0, 1)
-	var a := clampf((TUTO_SHOW - _hint_t) / 0.8, 0.0, 1.0)
-	if a > 0.01 and view_inp != null:
-		_t(pos + Vector2(w + sk * 2.0 + _p(12), h * 0.5 + _p(6)), str(view_inp.label()), 14, Color(WHITE_DIM, WHITE_DIM.a * a), -1, 2)
+			_t(Vector2(cx, by - _p(10) * _gain_t), "+" + _thousands(_gain), 18, Color(WHITE, ga), -1, 1)
+	# écran partagé : ses commandes, au lancement seulement (elles restent dans le menu pause)
+	if view_tag != "" and view_inp != null:
+		var a := clampf((TUTO_SHOW - _hint_t) / 0.8, 0.0, 1.0)
+		if a > 0.01:
+			_top_sub(m, y, str(view_inp.label()), Color(WHITE_DIM, WHITE_DIM.a * a))
 
 ## STORM CHALLENGE : temps restant de la manche et record, texte blanc simple.
-func _draw_storm(pos: Vector2, st: Dictionary) -> float:
-	var x := pos.x
-	var y := pos.y + _p(12)
+func _draw_storm(x: float, y: float, st: Dictionary) -> float:
 	var done := bool(st.get("done", false))
-	_t(Vector2(x, y), "storm challenge  ·  fin de manche" if done else "storm challenge", 10, WHITE_DIM, -1, 2)
 	var left := float(st.get("left_s", 0.0))
 	var col := WHITE
 	if not done and left < 10.0:
@@ -1149,28 +1235,26 @@ func _draw_storm(pos: Vector2, st: Dictionary) -> float:
 	var txt := "%d:%02d" % [int(left) / 60, int(left) % 60]
 	if done:
 		txt = _thousands(int(st.get("last", 0))) + " pts"
-	_t(Vector2(x, y + _p(30)), txt, 30, col, -1, 1)
-	_t(Vector2(x, y + _p(50)), "record  " + _thousands(int(st.get("best", 0))) + ("   ·   R : rejouer" if done else ""), 11, WHITE_DIM, -1, 2)
-	return y + _p(50)
+	_top_plate(x, [[txt, TOP_SZ, col]])
+	return _top_sub(x, y, "record  " + _thousands(int(st.get("best", 0))) + ("   ·   R : rejouer" if done else ""))
 
-## Disciplines : titre, grand chiffre (chrono, note, vitesse), barre d'avancement, lignes d'infos.
-func _draw_disc(pos: Vector2, st: Dictionary) -> float:
-	var x := pos.x
-	var y := pos.y + _p(12)
+## Disciplines : grand chiffre (chrono, note, vitesse), ligne d'infos, barre d'avancement.
+func _draw_disc(x: float, y: float, st: Dictionary) -> float:
+	var warn := bool(st.get("warn", false))
 	var col := WHITE
-	if bool(st.get("warn", false)):
+	if warn:
 		col = WHITE.lerp(UITheme.CORAL, 0.5 + 0.5 * absf(sin(_time * 6.0)))
-	_t(Vector2(x, y + _p(30)), str(st.get("big", "")), 30, col, -1, 1)
-	y += _p(30)
-	if st.has("sub"):
-		_t(Vector2(x, y + _p(20)), str(st.sub), 13, WHITE_DIM if not bool(st.get("warn", false)) else col, -1, 2)
-		y += _p(22)
+	var big := str(st.get("big", ""))
+	if big != "":
+		_top_plate(x, [[big, TOP_SZ, col]])
+	y = _top_sub(x, y, str(st.get("sub", "")), col if warn else WHITE_DIM)
 	if st.has("bar"):
 		var bw := _p(220)
-		var by := y + _p(8)
-		_ln(Vector2(x, by), Vector2(x + bw, by), WHITE_FAINT, 1.0)
-		draw_line(Vector2(x, by), Vector2(x + bw * clampf(float(st.bar), 0.0, 1.0), by), WHITE, maxf(1.0, _p(3)), true)
-		y += _p(8)
+		var by := y + _p(9)
+		var bx := x + _p(4)
+		_ln(Vector2(bx, by), Vector2(bx + bw, by), WHITE_FAINT, 1.0)
+		draw_line(Vector2(bx, by), Vector2(bx + bw * clampf(float(st.bar), 0.0, 1.0), by), WHITE, maxf(1.0, _p(3)), true)
+		y += _p(12)
 	return y
 
 func _thousands(n: int) -> String:
@@ -1183,24 +1267,22 @@ func _thousands(n: int) -> String:
 			out += " "
 	return ("-" if n < 0 else "") + out
 
-func _draw_race(pos: Vector2, race: Dictionary) -> float:
-	# Bloc épuré : chrono en gros, classement à côté, une seule ligne d'état courte.
+func _draw_race(x: float, y: float, race: Dictionary) -> float:
+	# Chrono et classement dans la plaque, une seule ligne d'état courte dessous.
 	# La prochaine bouée (côté, distance) est déjà affichée sur la bouée elle-même.
-	var x := pos.x
-	var y := pos.y + _p(40)
 	var phase := str(race.get("phase", ""))
 	var big: String
-	var bc := WHITE
 	if phase == "prep":
 		var cd := maxf(0.0, float(race.get("countdown_s", 0.0)))
 		big = UITheme.fmt_time(cd, 1 if cd < 10.0 else 0)
 	else:
 		big = UITheme.fmt_time(float(race.get("elapsed_s", 0.0)))
-	var bw := _t(Vector2(x, y), big, 38, bc, -1, 1)
+	var items := [[big, TOP_SZ, WHITE]]
 	var field := int(race.get("field", 0))
 	if field > 1 and phase != "prep":
 		var rk := int(race.get("rank", 0))
-		_t(Vector2(x + bw + _p(18), y), ("1er" if rk == 1 else "%de" % rk) + " / %d" % field, 22, WHITE_DIM, -1, 1)
+		items.append([("1er" if rk == 1 else "%de" % rk) + " / %d" % field, 22.0, WHITE_DIM])
+	_top_plate(x, items)
 	var st := ""
 	var scol := WHITE_DIM
 	var legs := int(race.get("legs", 0))
@@ -1217,10 +1299,7 @@ func _draw_race(pos: Vector2, race: Dictionary) -> float:
 	var heat := str(race.get("heat", ""))   # tournoi : « manche 2 / 5 »
 	if heat != "":
 		st = heat if st == "" else heat + "  ·  " + st
-	if st != "":
-		y += _p(22)
-		_t(Vector2(x, y), st, 12, scol, -1, 2)
-	return y
+	return _top_sub(x, y, st, scol)
 
 # --- Bas droite : mini-carte ----------------------------------------------------
 
@@ -1541,7 +1620,7 @@ func _draw_fps(vp: Vector2) -> void:
 	elif _fps_smooth < 50.0:
 		col = WHITE_DIM
 	var x := vp.x - _p(MARGIN)
-	var y := _p(MARGIN) + _p(24)
+	var y := _top_base()
 	var lw := _t(Vector2(x, y), "fps", 11, WHITE_DIM, 1, 2)
 	_t(Vector2(x - lw - _p(6), y), str(roundi(_fps_smooth)), 16, col, 1, 1)
 
@@ -1559,23 +1638,29 @@ func _draw_fins(vp: Vector2) -> void:
 	var fa := _fins_alpha()
 	if fa <= 0.0:
 		return
-	var x := vp.x - _p(MARGIN)
-	var y := _p(MARGIN) + _p(24)
+	var right := vp.x - _p(MARGIN)
+	var x := right - _p(18)
+	var y := _top_base()
 	# éclat de la pièce et du total au moment où le « +X » s'y fond
 	var g := clampf(1.0 - absf(_fins_gain_t - FINS_MERGE) / 0.35, 0.0, 1.0) if _fins_gain > 0 else 0.0
 	# perte : secousse amortie et teinte corail du total
 	var lt := _fins_loss_t
 	var hurt := clampf(1.0 - lt / 0.9, 0.0, 1.0)
 	var shake := _p(5.0) * sin(lt * 48.0) * pow(clampf(1.0 - lt / 0.45, 0.0, 1.0), 2.0)
-	var lw := _t(Vector2(x, y), "fins", 11, Color(WHITE_DIM, WHITE_DIM.a * fa), 1, 2)
 	var num_col := WHITE.lerp(FINS_BLUE, 0.6 * g).lerp(UITheme.CORAL, 0.85 * hurt)
 	num_col.a = fa
-	var nw := _t(Vector2(x - lw - _p(6) + shake, y), _thousands(roundi(maxf(_fins_shown, 0.0))), 24, num_col, 1, 1)
-	var r := _p(13.0) * (1.0 + 0.18 * g)
-	var c := Vector2(x - lw - nw - _p(12) - r, y - _p(11))   # remontée de 3 px (remi 12 déc.)
+	# la pièce suffit à dire FINS : pas de mot. Largeur stable pendant que le total défile.
+	var bal := _thousands(roundi(maxf(_fins_shown, 0.0)))
+	var nw := _top_w(bal, TOP_SZ)
+	var r0 := _p(14.0)
+	var pw := _p(36) + nw + _p(12) + r0 * 2.0
+	_top_box(right - pw, pw, fa)
+	_t(Vector2(x + shake, y), bal, TOP_SZ, num_col, 1, 1)
+	var r := r0 * (1.0 + 0.18 * g)
+	var c := Vector2(x - nw - _p(12) - r0, _p(MARGIN) + _p(TOP_H) * 0.5)
 	fin_coin(self, c + Vector2(shake, 0.0), r, g, fa)
 	if lt < FINS_LOSS_LIFE:
-		_draw_fins_loss(c, Vector2(x - lw - _p(6), y), r)
+		_draw_fins_loss(c, Vector2(x, y + _p(16)), r)
 	if _fins_gain > 0 and _fins_gain_t < FINS_MERGE:
 		# « +X » bleu : entre avec un petit rebond sous le solde, attend, puis monte et rétrécit
 		# jusqu'au chiffre du total où il disparaît
@@ -1583,8 +1668,8 @@ func _draw_fins(vp: Vector2) -> void:
 		var k_in := clampf(gt / 0.16, 0.0, 1.0)
 		var fly := clampf((gt - FINS_FLY) / (FINS_MERGE - FINS_FLY), 0.0, 1.0)
 		var fe := fly * fly
-		var gy := lerpf(y + _p(30), y - _p(4), fe)
-		var gx := lerpf(x - lw - _p(6), x - lw - _p(6) - nw * 0.35, fe)
+		var gy := lerpf(y + _p(46), y - _p(4), fe)
+		var gx := lerpf(x, x - nw * 0.35, fe)
 		var sc := (0.6 + 0.4 * k_in + 0.25 * sin(k_in * PI)) * lerpf(1.0, 0.6, fe)
 		var a := k_in * (1.0 - smoothstep(0.55, 1.0, fly))
 		draw_set_transform(Vector2(gx, gy), 0.0, Vector2(sc, sc))
@@ -1671,8 +1756,6 @@ func _draw_start_count(vp: Vector2) -> void:
 		draw_set_transform(c, 0.0, Vector2(pop, pop))
 		_t(Vector2.ZERO, str(n), sz, Color(WHITE, a), 0, 0, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		var y := c.y + _p(20)
-		_draw_start_bar(Vector2(c.x, y), cd)
 	elif ph == "racing" and int(race.get("leg", 0)) == 0:
 		var e := float(race.get("elapsed_s", 0.0))
 		if e < 2.0:
@@ -1683,25 +1766,7 @@ func _draw_start_count(vp: Vector2) -> void:
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-## Barre du départ, même style que les jauges d'énergie et de toilage : un segment penché par
-## seconde. Celui de la seconde en cours se vide, les autres sont pleins ou éteints.
-## top : milieu du bord haut ; cd : secondes restantes.
-const START_N := 20
-func _draw_start_bar(top: Vector2, cd: float) -> void:
-	var gap := _p(3.5)
-	var sw := _p(8.5)
-	var sh := _p(9)
-	var sk := _p(3)
-	var x0 := top.x - (sw * START_N + gap * (START_N - 1)) * 0.5
-	for i in START_N:
-		var x := x0 + (sw + gap) * i
-		# éteint : sombre, et qui déborde un peu en bas pour cerner le blanc sur un ciel clair
-		_start_seg(Vector2(x + _p(0.5), top.y + _p(1.5)), sw, sh, sk, Color(SHADE, 0.5))
-		var f := clampf(cd - i, 0.0, 1.0)
-		# segment presque vide : polygone trop fin, la triangulation de Godot échoue
-		if sw * f >= 0.75:
-			_start_seg(Vector2(x, top.y), sw * f, sh, sk, WHITE)
-
+## Segment penché des jauges.
 func _start_seg(p: Vector2, w: float, h: float, sk: float, col: Color) -> void:
 	draw_colored_polygon(PackedVector2Array([p + Vector2(sk, 0), p + Vector2(w + sk, 0), p + Vector2(w - sk, h), p + Vector2(-sk, h)]), col)
 
@@ -1899,31 +1964,38 @@ func _draw_mark_pointer() -> void:
 				dtxt = "%d M" % ceili(over)
 			_draw_mark_tag(cam, vp, race.next_xz, dtxt, 0, true)
 
+const MARK_SZ := 22.5   # corps de la distance
+
 ## Distance du repère, précédée du picto de la ligne (deux bouées reliées) pour le départ.
 ## pos : milieu, ligne de base. Renvoie la demi-largeur.
 func _mark_label(pos: Vector2, label: String, line: bool, draw := true) -> float:
-	var lw := UITheme.font_game(0).get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(26)).x
-	var iw := _p(34) if line else 0.0
+	var lw := UITheme.font_game(0).get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(MARK_SZ)).x
+	var iw := _p(30) if line else 0.0
 	var gap := _p(14) if line else 0.0
 	var half := (lw + iw + gap) * 0.5
 	if not draw:
 		return half
-	_t(Vector2(pos.x + half, pos.y), label, 26, WHITE, 1, 0)
+	_t(Vector2(pos.x + half, pos.y), label, MARK_SZ, Color(WHITE, _mark_alpha()), 1, 0)
 	if line:
 		var a := Vector2(pos.x - half + _p(4), pos.y - _p(6))
 		var b := a + Vector2(iw - _p(8), 0)
 		for pass_i in 2:
-			var col := Color(SHADE, 0.8) if pass_i == 0 else WHITE
+			var col := Color(SHADE, 0.8 * _mark_alpha()) if pass_i == 0 else Color(WHITE, _mark_alpha())
 			var g := _p(3) if pass_i == 0 else 0.0
 			draw_line(a, b, col, _p(3) + g, true)
 			for q: Vector2 in [a, b]:
-				draw_colored_polygon(PackedVector2Array([q + Vector2(0, -_p(15) - g), q + Vector2(_p(6) + g, _p(5) + g * 0.5), q + Vector2(-_p(6) - g, _p(5) + g * 0.5)]), col)
+				draw_colored_polygon(PackedVector2Array([q + Vector2(0, -_p(13) - g), q + Vector2(_p(5) + g, _p(4) + g * 0.5), q + Vector2(-_p(5) - g, _p(4) + g * 0.5)]), col)
 	return half
 
 ## Taille de la pointe : grande à l'arrivée d'une nouvelle bouée, puis stable.
 func _mark_scale() -> float:
 	var k := clampf(_mark_age / MARK_POP_S, 0.0, 1.0)
 	return 1.0 + 0.8 * (1.0 - ease(k, 0.3))
+
+## Opacité du repère : plein à l'arrivée d'une nouvelle bouée, puis un peu en retrait (remi 1er janv. :
+## « un poil trop visible »).
+func _mark_alpha() -> float:
+	return lerpf(1.0, 0.82, clampf((_mark_age - MARK_POP_S) / 0.6, 0.0, 1.0))
 
 ## Point écran d'un point du monde ; hors champ ou derrière : null.
 func _onscreen(cam: Camera3D, vp: Vector2, wp: Vector3, pad: float) -> Variant:
@@ -1951,10 +2023,10 @@ func _draw_edge_arrow(cam: Camera3D, vp: Vector2, wp: Vector3, label: String, li
 	var at := c + dir * k
 	# jamais dans les coins : chrono et FINS en haut, vitesse et vent en bas
 	at.y = clampf(at.y, _p(190), maxf(_p(190), vp.y - _p(270)))
-	var r := _p(27) * _mark_scale()
+	var r := _p(24) * _mark_scale()
 	# petit va-et-vient vers le bord : le mouvement attire l'oeil sans clignoter
 	var tip := at + dir * (r * 0.85 + _p(7) * sin(_time * 5.0))
-	UITheme.mark_pointer(self, tip, dir, r)
+	UITheme.mark_pointer(self, tip, dir, r, _mark_alpha())
 	# distance sous la flèche (au-dessus si elle est en bas), gardée dans l'écran
 	label = tr(label).to_upper()
 	var half := _mark_label(Vector2.ZERO, label, line, false)
@@ -1970,13 +2042,13 @@ func _draw_mark_tag(cam: Camera3D, vp: Vector2, xz: Vector2, label: String, side
 		return
 	var p: Vector2 = sp
 	var dist := cam.global_position.distance_to(wp)
-	var r := _p(lerpf(25.0, 20.0, clampf(dist / 350.0, 0.0, 1.0))) * _mark_scale()
+	var r := _p(lerpf(21.5, 17.5, clampf(dist / 350.0, 0.0, 1.0))) * _mark_scale()
 	p.y -= _p(6) * (0.5 + 0.5 * sin(_time * 4.0))
-	UITheme.mark_pointer(self, p, Vector2.DOWN, r)
+	UITheme.mark_pointer(self, p, Vector2.DOWN, r, _mark_alpha())
 	var top := p.y - r * 1.7
 	if side != 0:
 		var a := _round_alpha()
-		_draw_round_arrow(Vector2(p.x, top + r * 0.5), r, side, a)
+		_draw_round_arrow(Vector2(p.x, top + r * 0.5), r, side, a * _mark_alpha())
 		top -= r * 1.0 * a
 	_mark_label(Vector2(p.x, top - _p(10)), label, line)
 
@@ -1985,15 +2057,15 @@ func _draw_gate(cam: Camera3D, vp: Vector2, ga: Vector2, gb: Vector2, label: Str
 	var mid := (ga + gb) * 0.5
 	var pa = _onscreen(cam, vp, Vector3(ga.x, 3.0, ga.y), _p(40))
 	var pb = _onscreen(cam, vp, Vector3(gb.x, 3.0, gb.y), _p(40))
-	var r := _p(20)
+	var r := _p(17.5)
 	if pa == null or pb == null or absf((pa as Vector2).x - (pb as Vector2).x) < r * 6.0:
 		_draw_mark_tag(cam, vp, mid, label, 0)
 		return
 	r *= _mark_scale()
 	var bob := Vector2(0, -_p(6) * (0.5 + 0.5 * sin(_time * 4.0)))
-	UITheme.mark_pointer(self, (pa as Vector2) + bob, Vector2.DOWN, r)
-	UITheme.mark_pointer(self, (pb as Vector2) + bob, Vector2.DOWN, r)
-	_t(((pa as Vector2) + (pb as Vector2)) * 0.5, label, 26, WHITE, 0, 0)
+	UITheme.mark_pointer(self, (pa as Vector2) + bob, Vector2.DOWN, r, _mark_alpha())
+	UITheme.mark_pointer(self, (pb as Vector2) + bob, Vector2.DOWN, r, _mark_alpha())
+	_t(((pa as Vector2) + (pb as Vector2)) * 0.5, label, MARK_SZ, Color(WHITE, _mark_alpha()), 0, 0)
 
 ## Flèche courbe : à chaque nouvelle bouée puis en approche, masquée pendant le passage de la bouée.
 func _round_alpha() -> float:
