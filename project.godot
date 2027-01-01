@@ -54,6 +54,30 @@ cloud_shadow_k={
 "type": "float",
 "value": 0.0
 }
+relief_map={
+"type": "sampler2D",
+"value": ""
+}
+relief_rect={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 1)
+}
+relief_sun={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
+relief_amb={
+"type": "vec3",
+"value": Vector3(0.3, 0.3, 0.3)
+}
+relief_dir={
+"type": "vec3",
+"value": Vector3(0, 1, 0)
+}
+relief_force={
+"type": "float",
+"value": 0.0
+}
 
 [threading]
 
