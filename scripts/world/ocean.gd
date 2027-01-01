@@ -330,7 +330,6 @@ func apply_settings() -> void:
 	mat.set_shader_parameter("micro_on", 1.0 if Settings.get_q("ocean_micro") else 0.0)
 	mat.set_shader_parameter("refr_on", 1.0 if Settings.get_q("ocean_refraction") else 0.0)
 	mat.set_shader_parameter("gust_on", 1.0 if Settings.get_q("gust_patches") else 0.0)
-	mat.set_shader_parameter("shore_on", 1.0 if Settings.get_q("shore_waves") else 0.0)
 	mat.set_shader_parameter("ssr_on", 1.0 if Settings.qv("ocean_ssr", false) else 0.0)
 	mat.set_shader_parameter("ssr_dist", 300.0)
 	if Terrain.is_porz() and Settings.get_q("ocean_refraction"):
@@ -353,6 +352,10 @@ func tick(cam_pos: Vector3, t: float, sun_dir: Vector3) -> void:
 		_rings.pop_front()
 		_write_rings()
 	mat.set_shader_parameter("time_s", t)
+	# lus en direct par WaveField : envoyés à chaque image, sinon la mer affichée quitte la mer physique (STORM force
+	# les vagues de bord, la météo change les rafales)
+	mat.set_shader_parameter("shore_on", 1.0 if waves.shore_on else 0.0)
+	mat.set_shader_parameter("gust_amount", Settings.gust_pct / 100.0)
 	mat.set_shader_parameter("cam_center", cam_pos)
 	mat.set_shader_parameter("gust_offset", wind.offset())
 	# rafales visibles : même état que Wind.patch01 (vent et poussée en jeu)
