@@ -2130,7 +2130,7 @@ void fragment() {
 			foam = max(foam, 0.97 * smoothstep(0.0, 0.4, smoothstep(0.02, 0.3, vs_bo) * 2.0 - (1.0 - det) * 0.95));
 			foam = max(foam, vs_cr * 0.9 * (1.0 - vs_lv));
 			// sommet du bouillon : jamais d'eau nue entre la lèvre et la mousse
-			foam = max(foam, 0.95 * smoothstep(VS_LAND - 1.0, VS_LAND + 3.0, vs_l.y) * (1.0 - smoothstep(26.0, 40.0, vs_l.y)) * smoothstep(-3.5, -1.5, vs_l.x) * smoothstep(3.0, 1.5, vs_l.x));
+			foam = max(foam, 0.95 * smoothstep(VS_LAND - 1.0, VS_LAND + 3.0, vs_l.y) * (1.0 - smoothstep(26.0, 40.0, vs_l.y)) * smoothstep(-9.0, -5.0, vs_l.x) * smoothstep(3.0, 1.5, vs_l.x));
 			// lèvre : vitreuse à la racine, blanche au bout et de plus en plus en tombant
 			float u = 1.0 - abs(v_lp.x * 2.0 - 1.0);
 			float lx = vs_l.w + 2.6 * tsm(vec2(vs_l.w * 0.07, vs_l.z * 0.31), 0.07, 1.0);      // filets inégaux : ni peigne ni rideau

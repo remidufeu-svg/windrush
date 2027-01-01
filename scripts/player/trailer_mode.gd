@@ -174,6 +174,7 @@ func close() -> void:
 	_save()
 	_end_shot()
 	surf.off()
+	_filets(true)
 	Settings.set_value("wind_from_deg", _saved.vent)
 	active = false
 	randomize()
@@ -389,6 +390,7 @@ func _sea(lieu: Dictionary, lum: Dictionary, ciel: Dictionary) -> void:
 	main.waves.shore_on = bool(mer.get("shore", false))
 	main.waves.chop = float(mer.get("chop", lum.get("chop", 1.0)))
 	main.waves.surf = float(mer.get("surf", 1.0))
+	_filets(not sf)
 	main.weather.storm = 0.0
 	main.weather._custom = {"kts": float(lum.kts), "gust": 6.0, "swell": 0.25 + 0.1 * float(lum.swell) if sf else maxf(float(mer.get("swell", 0.0)), float(lum.swell))}
 	var tg: Dictionary = main.weather._target()
@@ -1345,6 +1347,11 @@ func camera_tick(dt: float) -> void:
 	if camera.streaks != null:
 		camera.streaks.emitting = false
 	_lens(p.distance_to(tgt), fov)
+
+## Filets de vent : cachés devant la vague de surf, ils font des rayures blanches sur la face lisse.
+func _filets(on: bool) -> void:
+	for t in [main.weather.trails, main.weather.trails_low]:
+		t.visible = on
 
 func C_now() -> Dictionary:
 	return _queue[_qi] if _qi < _queue.size() else C

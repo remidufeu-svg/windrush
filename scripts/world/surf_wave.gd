@@ -123,7 +123,8 @@ func tick(t: float) -> void:
 	_smat.set_shader_parameter("wind_to", Settings.wind_to_dir() * Settings.wind_ms())
 	var l = _ocean.mat.get_shader_parameter("rf_lit")
 	if l is Color:
-		_smat.set_shader_parameter("lit", Vector3(l.r, l.g, l.b).clamp(Vector3.ONE * 0.05, Vector3.ONE) * 0.95)
+		# la lumière traverse les gouttes : plus clair qu'un objet blanc éclairé, sinon gris devant le ciel
+		_smat.set_shader_parameter("lit", (Vector3(l.r, l.g, l.b) * 1.2).clamp(Vector3.ONE * 0.05, Vector3.ONE * 1.4))
 
 ## Embruns des deux premières vagues : fumée de la crête, gouttes de l'impact, nuage du bouillon, gouttes de la lèvre.
 func _spray(parent: Node) -> void:

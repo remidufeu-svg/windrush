@@ -4,7 +4,7 @@ shader_type spatial;
 // INSTANCE_CUSTOM : trois tirages au hasard, puis le genre : 0 fumée arrachée à la crête par le vent de terre,
 // 1 gouttes projetées où la lèvre s'écrase, 2 nuage au-dessus du bouillon, 3 gouttes de la crête.
 // 4 gouttes et 5 brume des virages du rider : départ, vitesse et instant sont dans la transformation (trailer_surf.gd).
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, skip_vertex_transform, fog_disabled;
 uniform float time_s = 0.0;
 #include "res://shaders/surf_wave.gdshaderinc"
 uniform vec2 wind_to = vec2(0.0);      // vent, m/s
@@ -90,8 +90,10 @@ void vertex() {
 	vec2 c = mat2(vec2(cos(ro), sin(ro)), vec2(-sin(ro), cos(ro))) * VERTEX.xy;
 	vec3 wp = pos + (side * c.x + uu * c.y * (1.0 + v_r.z * 0.7)) * size * 2.0;
 	if (v_a < 0.004) wp = vec3(0.0, -500.0, 0.0);
-	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp, 1.0);
-	VERTEX = wp;
+	// la transformation porte des vitesses, pas une vraie place : tout ce que Godot en déduit est remplacé ici
+	VERTEX = (VIEW_MATRIX * vec4(wp, 1.0)).xyz;
+	NORMAL = vec3(0.0, 0.0, 1.0);
+	POSITION = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
 }
 void fragment() {
 	vec2 c = UV * 2.0 - 1.0;
