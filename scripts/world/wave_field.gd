@@ -75,6 +75,9 @@ static func zone_def() -> Vector4:
 		return Vector4(0.0, -1420.0, 230.0, 380.0)
 	return Vector4(0.0, 0.0, 0.0, 1.0)
 
+## Vague de surf du mode trailer (surf_wave.gd), absente en jeu.
+var vague: RefCounted = null
+
 var wind: Wind    # risées (mêmes plaques que gust_tex du shader) : elles creusent le clapot
 var sea_dir := Vector2(1.0, 0.0)   # sens de la mer du vent (uniforme sea_dir du shader)
 
@@ -416,7 +419,7 @@ func _disp(p: Vector2, t: float) -> Vector2:
 ## plus : écart de l'ordre du mm). Avant, deux passes complètes : ~150 us par appel.
 func sample(x: float, z: float, t: float) -> Vector4:
 	if rage > 0.0:
-		return _finish(x, z, _sample_rage(x, z, t))
+		return _finish(x, z, _sample_rage(x, z, t), t)
 	var p := Vector2(x, z)
 	var dep := _depth(p.x, p.y)
 	var co := _coast(p.x, p.y)
@@ -445,6 +448,7 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		km0 *= 1.0 - PORT_SWELL * pk
 		km1 *= 1.0 - PORT_CHOP * pk
 		km2 *= 1.0 - PORT_SWELL * pk
+	var vk: float = vague.calm(p.x, p.y, t) if vague != null else 1.0
 	var deep := 1.0 if giga > 0.0 else smoothstep(8.0, 30.0, dep)
 	var sdx := cos(co.y)
 	var sdz := sin(co.y)
@@ -484,6 +488,7 @@ func sample(x: float, z: float, t: float) -> Vector4:
 				var g := 0.3 + 1.35 * smoothstep(0.15, 0.85, _vn((along - cgt) / (a.z * 5.0) + sd, perp / (a.z * 3.0) + sd * 0.61))
 				var side := clampf((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0)
 				A = sat_amp(A * km1 * g * gz_zone * (1.0 + gz_side * side) * gz_gust, TAU / a.z)
+		A *= vk
 		amp_sum += A
 		_cA[n] = A
 		_cI[n] = i
@@ -558,10 +563,10 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		gx += _szd0.x * zg0 + _szd1.x * zg1
 		gzz += _szd0.y * zg0 + _szd1.y * zg1
 		crest += sz_p.x * zA0 * zk0b * sin(zth0) + sz_p.z * zA1 * zk1b * sin(zth1)
-	return _finish(x, z, Vector4(h, gx, gzz, crest) * bk)
+	return _finish(x, z, Vector4(h, gx, gzz, crest) * bk, t)
 
 ## Ce qui s'ajoute aux vagues : sillages des bateaux, tremplins.
-func _finish(x: float, z: float, zres: Vector4) -> Vector4:
+func _finish(x: float, z: float, zres: Vector4, t: float) -> Vector4:
 	if BoatWake._live != 0:   # vagues des ferries et des zodiacs (rampes)
 		var bb := BoatWake.bump(x, z)
 		zres.x += bb.x
@@ -569,6 +574,8 @@ func _finish(x: float, z: float, zres: Vector4) -> Vector4:
 		zres.z += bb.z
 	if _br_ramp:   # tremplin de l'épave (Bretagne)
 		zres = Terrain.PG_BRETAGNE.ramp(x, z, zres)
+	if vague != null:
+		zres = vague.add(x, z, t, zres)
 	if TideDeck.deck != null:   # rampes du parcours TIDE BULL
 		return TideDeck.lift(x, z, zres)
 	return zres

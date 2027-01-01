@@ -78,6 +78,12 @@ const ACTIONS := [
 	{"id": "w_flaka", "nom": "Flaka", "v": 10.0, "pre": 3.4, "post": 2.8, "wing": "flaka", "sp": WING},
 	{"id": "w_pieds", "nom": "Changement de pieds", "v": 9.5, "pre": 3.4, "post": 2.8, "wing": "feet", "sp": WING, "toe": true},
 	{"id": "w_plat360", "nom": "360° à plat", "v": 2.6, "pre": 3.4, "post": 2.8, "wing": "flat360", "sp": WING, "coque": true},
+	# surf = virages en haut de la vague [instant, m devant la crête, m après la cassure], voir trailer_surf.gd
+	{"id": "surf_virages", "nom": "Surf : bottom turn et roller", "v": 11.0, "pre": 5.2, "post": 3.6, "sp": ["windsurf"], "surf": [[-6.6, 0.8, -3.0], [-3.1, 0.5, -1.5], [0.4, 0.45, -0.5], [3.9, 0.5, -1.0], [7.4, 1.0, -3.0]]},
+	{"id": "surf_cutback", "nom": "Surf : grand cutback vers la mousse", "v": 11.0, "pre": 4.4, "post": 3.2, "sp": ["windsurf"], "surf": [[-5.6, 0.6, -2.0], [-1.9, 1.4, -11.0], [2.2, 0.45, 0.0], [5.8, 0.8, -3.0]]},
+	{"id": "surf_aerien", "nom": "Surf : aérien sur la lèvre", "v": 11.0, "pre": 4.4, "post": 3.4, "h": 2.6, "fig": "tweak", "sp": ["windsurf"], "surf": [[-3.9, 0.6, -2.0], [0.35, -0.2, -1.0], [4.4, 0.6, -2.0], [8.0, 1.0, -3.0]]},
+	{"id": "surf_creux", "nom": "Surf : calé sous la lèvre", "v": 11.0, "pre": 4.5, "post": 4.5, "sp": ["windsurf"], "surf": [], "surf_x": [[-8.0, 6.0], [-5.2, 2.0], [-3.4, 4.9], [-1.0, 3.9], [1.5, 4.5], [3.6, 3.8], [5.6, 7.0], [8.5, 2.0]],
+		"surf_q": [[-8.0, -11.0], [-3.4, 1.0], [-1.0, 5.0], [1.5, 6.5], [3.6, 5.0], [5.6, -2.0], [8.5, -7.0]]},
 	{"id": "peloton", "nom": "Peloton de course", "v": 14.0, "pre": 4.0, "post": 4.0,
 		"autres": [{"f": -6.0, "w": 4.5}, {"f": -9.0, "w": -3.0}, {"f": -14.5, "w": 3.0}, {"f": -18.0, "w": -4.5}, {"f": -23.0, "w": 5.5}]},
 	{"id": "coude_a_coude", "nom": "Coude à coude", "v": 14.5, "pre": 3.5, "post": 3.5, "autres": [{"f": -1.6, "w": 4.2, "dv": 0.35}]},
@@ -162,6 +168,17 @@ const CAMERAS := [
 		["deb", 0.0, {"xy": true, "f": 2.7, "w": -1.3, "y": 0.85, "m": 1.0, "fov": 72.0, "lh": 1.25, "ox": 0.1}], ["fin", 0.0, {"f": 2.5}]]},
 	{"id": "gros_plan", "nom": "Gros plan sur le rider", "cadre": -50.0, "cles": [
 		["deb", 0.0, {"az": -58.0, "d": 7.0, "y": 1.5, "m": 0.9, "fov": 21.0, "lh": 1.35}], ["fin", 0.0, {"az": -42.0, "d": 6.0}]]},
+	{"id": "surf_eau", "nom": "Surf : photographe dans l'eau", "cadre": -16.0, "cles": [
+		["deb", 0.0, {"az": 22.0, "d": 15.0, "y": 0.9, "m": 0.25, "fov": 46.0, "lh": 1.6, "ox": -0.1}], ["ap", 0.0, {"az": 10.0, "d": 11.0}],
+		["fin", 0.0, {"az": -4.0, "d": 12.0}]]},
+	{"id": "surf_epaule", "nom": "Surf : depuis l'épaule, face au creux", "cadre": -44.0, "cles": [
+		["deb", 0.0, {"az": -28.0, "d": 17.0, "y": 2.4, "m": 0.3, "fov": 40.0, "lh": 1.4, "ox": 0.12}], ["fin", 0.0, {"az": -18.0, "d": 12.0, "y": 1.6}]]},
+	{"id": "surf_drone", "nom": "Surf : drone devant la vague", "cadre": 50.0, "cles": [
+		["deb", 0.0, {"az": 62.0, "d": 27.0, "y": 11.0, "m": 0.1, "fov": 42.0, "lh": 0.5}], ["fin", 0.0, {"az": 30.0, "d": 17.0, "y": 5.5}]]},
+	{"id": "surf_plage", "nom": "Surf : téléobjectif depuis la plage", "cadre": 45.0, "cles": [
+		["deb", 0.0, {"az": 48.0, "d": 95.0, "y": 5.0, "m": 0.1, "fov": 9.5, "lh": 1.5, "ox": -0.1}], ["fin", 0.0, {"az": 40.0, "d": 80.0, "fov": 10.0}]]},
+	{"id": "surf_derriere", "nom": "Surf : poursuite dans la pente", "cadre": 165.0, "cles": [
+		["deb", 0.0, {"az": 150.0, "d": 9.0, "y": 2.2, "m": 0.5, "fov": 62.0, "lh": 1.3}], ["fin", 0.0, {"az": 135.0, "d": 8.0}]]},
 	{"id": "jeu_poursuite", "nom": "Vue du jeu", "cadre": 180.0, "jeu": 1, "cles": []},
 	{"id": "jeu_pov", "nom": "Vue du rider (POV)", "cadre": 180.0, "jeu": 3, "cles": []},
 ]
@@ -224,6 +241,11 @@ const PLANS := [
 	{"nom": "Temps figé au sommet", "act": "table_top", "cam": "bullet", "ryt": "gel", "lieu": "phare_damier", "lum": "soleil"},
 	{"nom": "Décollage sur la déferlante", "act": "saut_vague", "cam": "ras_fixe", "ryt": "ralenti", "lieu": "vagues", "lum": "soleil"},
 	{"nom": "Réception dans l'écume", "act": "grand_saut", "cam": "reception", "ryt": "impact", "lieu": "fort", "lum": "contre"},
+	{"nom": "Surf, bottom turn et roller", "act": "surf_virages", "cam": "surf_eau", "ryt": "normal", "lieu": "phare_pierre", "lum": "soleil"},
+	{"nom": "Surf, grand cutback", "act": "surf_cutback", "cam": "surf_drone", "ryt": "normal", "lieu": "fort", "lum": "soleil"},
+	{"nom": "Surf, aérien sur la lèvre", "act": "surf_aerien", "cam": "surf_epaule", "ryt": "ralenti", "lieu": "phare_carre", "lum": "soleil"},
+	{"nom": "Surf, calé sous la lèvre", "act": "surf_creux", "cam": "surf_eau", "ryt": "tout", "lieu": "phare_pierre", "lum": "contre"},
+	{"nom": "Surf, vu de la plage", "act": "surf_virages", "cam": "surf_plage", "ryt": "normal", "lieu": "phare_damier", "lum": "doree"},
 	{"nom": "Backflip en contre-jour", "act": "backflip", "cam": "lateral", "ryt": "rampe", "lieu": "phare_pierre", "lum": "contre"},
 	{"nom": "Par-dessus un planchiste", "act": "dessus_rider", "cam": "franchir", "ryt": "ralenti", "lieu": "phare_rouge", "lum": "soleil"},
 	{"nom": "Par-dessus le peloton", "act": "dessus_peloton", "cam": "surplomb", "ryt": "ralenti", "lieu": "eoliennes", "lum": "soleil"},
