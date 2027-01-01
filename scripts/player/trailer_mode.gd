@@ -62,6 +62,7 @@ class Track:
 		var k := int(_k(t))
 		return (a[k + 1] - a[k]) * HZ
 
+const Style := preload("res://scripts/player/trailer_style.gd")
 const WingMode := preload("res://scripts/player/wing_mode.gd")
 
 var main: Node
@@ -69,7 +70,8 @@ var camera: CameraRig
 var active := false
 
 var C := {"act": "grand_saut", "cam": "tour360", "ryt": "rampe", "lieu": "phare_rouge", "lum": "soleil", "sport": "windsurf",
-		"kd": 1.0, "ky": 1.0, "kf": 1.0, "kh": 1.0, "ks": 1.0, "cote": false, "raccord": false, "recul": 0.0, "tremble": true, "fond": true}
+		"kd": 1.0, "ky": 1.0, "kf": 1.0, "kh": 1.0, "ks": 1.0, "cote": false, "raccord": false, "recul": 0.0, "tremble": true, "fond": true,
+		"looks": {}, "autres": 0}      # looks : sport -> style porté (trailer_style.gd), absent = matériel du joueur
 var X := {"res": "2160", "fps": 60, "fmt": "16:9", "fin": true, "qmax": true, "son": false}
 var liste: Array = []          # plans choisis par le joueur, dans l'ordre
 
@@ -104,6 +106,10 @@ var _man := {}                 # figure sur l'eau du plan : durée, virage, pert
 var _fs: FreestyleContest      # pose des figures freestyle
 var _suite: Array = []         # « toutes les figures » en lecture : plans, l'un après l'autre
 var _si := 0
+var styles := {}               # styles gardés par le joueur : nom -> style
+var _prets := {}               # styles tout faits
+var _look_h := ""              # style posé sur le rider
+var _groupe := "rider"
 # --- prise
 var _queue: Array = []
 var _qi := 0
@@ -145,6 +151,9 @@ func open() -> void:
 			"auto": Settings.meteo_auto}
 	active = true
 	_equipped = ""
+	_look_h = ""
+	_prets = Style.ready_made()
+	Style.begin()
 	_s = UITheme.ui_scale(self)
 	visible = true
 	set_process(true)
@@ -198,6 +207,7 @@ func close() -> void:
 	main.crowd.stop()
 	for i in main.crowd.riders.size():
 		main.crowd._tier[i] = -1      # portées de dessin et matériel refaits par la session
+	Style.end(main.player)
 	GameMenu.sport = _saved.sport
 	main._shot_mode = true
 	main.start_free(_saved.level)
@@ -219,7 +229,7 @@ func _sail_depth(on: bool) -> void:
 func _save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({"plan": C, "export": X, "liste": liste}, "\t"))
+		f.store_string(JSON.stringify({"plan": C, "export": X, "liste": liste, "styles": styles}, "\t"))
 
 func _load() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
@@ -235,6 +245,13 @@ func _load() -> void:
 	X.fps = int(X.fps)
 	if d.get("liste") is Array:
 		liste = d.liste.filter(func(e): return e is Dictionary)
+	if d.get("styles") is Dictionary:
+		styles = d.styles
+	if not C.looks is Dictionary:
+		C.looks = {}
+	for o: Dictionary in [C.looks, styles]:
+		for k in o.keys():
+			o[k] = Style.tidy(o[k])
 
 # --- Préparer un plan ------------------------------------------------------------------------------
 
@@ -297,11 +314,13 @@ func _sport(c: Dictionary) -> void:
 	main.crowd.build(MAX_AUTRES)
 	Settings.meteo_auto = false
 	_equipped = sp + "|"
+	_look_h = "?"
 
 func _prepare(c: Dictionary) -> void:
 	_loading = true
 	_end_shot()
 	_sport(c)
+	_habille(c)
 	var act: Dictionary = Shots.by(Shots.ACTIONS, c.act)
 	_cam = Shots.by(Shots.CAMERAS, c.cam)
 	var ryt: Dictionary = Shots.by(Shots.RYTHMES, c.ryt)
@@ -321,6 +340,15 @@ func _prepare(c: Dictionary) -> void:
 	_cam_keys(c)
 	_place_boat(act)
 	_loading = false
+
+## Style du plan sur le rider, seulement s'il a changé (refaire la voile et la planche prend une fraction de seconde).
+func _habille(c: Dictionary) -> void:
+	var look: Dictionary = c.get("looks", {}).get(str(c.get("sport", "windsurf")), {})
+	var h := JSON.stringify(look)
+	if h == _look_h:
+		return
+	_look_h = h
+	Style.wear(main.player, look)
 
 func _end_shot() -> void:
 	for a: Dictionary in actors:
@@ -553,11 +581,11 @@ func _cast(act: Dictionary, p: Vector2, d: Vector2, c: Dictionary) -> void:
 		main.player.wing_ctl.toe = true
 	var top := tr.pos(ev.ap)
 	var autres: Array = act.get("autres", [])
-	var key := "%s|%s|%d" % [c.get("sport", "windsurf"), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", autres.size()]
+	var key := "%s|%s|%d" % [c.get("sport", "windsurf"), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", autres.size() * 1000 + int(c.get("autres", 0))]
 	if key != _equipped:
 		_equipped = key
 		for i in mini(autres.size(), MAX_AUTRES):
-			_gear(i, str(c.get("sport", "windsurf")), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump")
+			_gear(i, str(c.get("sport", "windsurf")), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", int(c.get("autres", 0)))
 	for i in mini(autres.size(), MAX_AUTRES):
 		var o: Dictionary = autres[i]
 		var dd := -d if bool(o.get("rev", false)) else d
@@ -573,10 +601,12 @@ func _cast(act: Dictionary, p: Vector2, d: Vector2, c: Dictionary) -> void:
 		var k0 := (float(ev.ap) - ta * 0.5) if at_top else 0.0
 		_actor(i, _track(q, dd, t_ref, v, oo), h, k0 + float(o.get("dt", 0.0)), str(o.get("fig", "droit")), false)
 
-func _gear(n: int, sport: String, style: String) -> void:
+func _gear(n: int, sport: String, style: String, tirage := 0) -> void:
 	var w: Windsurfer = main.crowd.riders[n]
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 31 + n * 7
+	rng.seed = 31 + n * 7 + tirage * 101
+	if tirage > 0:
+		w.rider.set_look(Style.RiderLook.ai_look(rng.seed))
 	if sport == "wingfoil":
 		w.set_wing(true)
 		w.wing_ctl.call("ai_palette", rng)
@@ -1588,7 +1618,7 @@ func _build() -> void:
 	tabs.add_theme_constant_override("h_separation", roundi(6 * s))
 	tabs.add_theme_constant_override("v_separation", roundi(6 * s))
 	var grp := ButtonGroup.new()
-	for td in [["plans", "PLANS"], ["act", "ACTION"], ["cam", "CAMÉRA"], ["ryt", "RALENTIS"], ["decor", "DÉCOR"], ["export", "EXPORT"]]:
+	for td in [["plans", "PLANS"], ["act", "ACTION"], ["cam", "CAMÉRA"], ["ryt", "RALENTIS"], ["decor", "DÉCOR"], ["style", "STYLE"], ["export", "EXPORT"]]:
 		var id: String = td[0]
 		_toggle(tabs, td[1], tab == id, grp, func() -> void:
 			tab = id
@@ -1609,7 +1639,7 @@ func _build() -> void:
 	foot.add_theme_constant_override("v_separation", roundi(6 * s))
 	_button(foot, "FILMER CE PLAN", func() -> void: film([C]), true)
 	_button(foot, "AJOUTER À MA LISTE", func() -> void:
-		liste.append(C.duplicate())
+		liste.append(C.duplicate(true))
 		_msg("Plan ajouté : %d dans ta liste" % liste.size())
 		_fill())
 	_button(foot, "FILMER MA LISTE", func() -> void: film(liste))
@@ -1708,6 +1738,8 @@ func _seg(d: Dictionary, key: String, opts: Array, replay := false) -> void:
 				play())
 
 func _fill() -> void:
+	if _body == null:
+		return      # fermé entre-temps
 	for c in _body.get_children():
 		_body.remove_child(c)
 		c.queue_free()
@@ -1755,6 +1787,8 @@ func _fill() -> void:
 			_switch("Raccord : même mer et même vent pour toutes les lumières", C, "raccord")
 			_button(_body, "CE PLAN SOUS CINQ TEMPS, DANS MA LISTE", _five)
 			_pick(Shots.LUMIERES, "lum", 2)
+		"style":
+			_fill_style()
 		"export":
 			_head("TAILLE")
 			_seg(X, "res", [["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"]])
@@ -1771,13 +1805,163 @@ func _fill() -> void:
 func _five() -> void:
 	var nm := label(C)
 	for k in Shots.CINQ:
-		var c := C.duplicate()
+		var c := C.duplicate(true)
 		c.lum = k
 		c.raccord = true
 		c["nom"] = "%s, %s" % [tr(nm), tr(str(Shots.by(Shots.LUMIERES, k).nom)).to_lower()]
 		liste.append(c)
 	tab = "plans"
 	_fill()
+
+# --- Onglet STYLE ----------------------------------------------------------------------------------
+
+func _look() -> Dictionary:
+	return C.looks.get(C.sport, {})
+
+## Change le style porté, sans relancer le plan.
+func _porte(look: Dictionary) -> void:
+	C.looks[C.sport] = look
+	if not phase in ["film", "fin", "son"]:
+		_habille(C)
+	_fill.call_deferred()
+
+func _fill_style() -> void:
+	_seg(C, "sport", [["windsurf", "WINDSURF"], ["windfoil", "WINDFOIL"], ["wingfoil", "WINGFOIL"]], true)
+	_head("STYLES")
+	var g := _grid(2)
+	var grp := ButtonGroup.new()
+	var now := str(_look().get("nom", ""))
+	_toggle(g, "MON MATÉRIEL", _look().is_empty(), grp, func() -> void: _porte({}))
+	for src: Dictionary in [_prets, styles]:
+		for id in src:
+			var l: Dictionary = src[id]
+			if str(l.get("sport", "")) == str(C.sport):
+				_toggle(g, str(l.nom), now == str(l.nom), grp, func() -> void: _porte(l.duplicate(true)))
+	_button(_body, "STYLE AU HASARD, RÉALISTE", func() -> void: _porte(Style.au_hasard(C.sport, int(Time.get_ticks_usec()) % 100000)))
+	var h := _grid(2)
+	_button(h, "GARDER CE STYLE", func() -> void:
+		var l := _look().duplicate(true)
+		var i := 1
+		while styles.has("%s %d" % [tr("MON STYLE"), i]):
+			i += 1
+		l["nom"] = "%s %d" % [tr("MON STYLE"), i]
+		l["sport"] = C.sport
+		if not _look().has("nom"):       # parti du matériel du joueur : on garde tout ce qu'il porte
+			Style.complete(l, main.player)
+		styles[l.nom] = l
+		_porte(l.duplicate(true))
+		_save())
+	var suppr := _button(h, "SUPPRIMER CE STYLE", func() -> void:
+		styles.erase(now)
+		_porte({})
+		_save())
+	suppr.disabled = not styles.has(now)
+	_button(_body, "CHANGER LES AUTRES PLANCHISTES", func() -> void:
+		C.autres = int(C.get("autres", 0)) + 1
+		play())
+	_head("TOUT RÉGLER")
+	var ids := Style.groupes(C.sport)
+	if not ids.any(func(e: Array) -> bool: return e[0] == _groupe):
+		_groupe = "rider"
+	var t := _grid(3)
+	var tg := ButtonGroup.new()
+	for e in ids:
+		_toggle(t, e[1], _groupe == e[0], tg, func() -> void:
+			_groupe = e[0]
+			_fill.call_deferred())
+	for f: Dictionary in Style.champs(_groupe, C.sport, main.player):
+		_champ(f)
+
+func _regle(f: Dictionary, v: Variant) -> void:
+	var l := _look().duplicate(true)
+	Style.regle(l, f, v)
+	C.looks[C.sport] = l
+	_habille(C)
+	if str(f.s) == "" and f.type == "choix":
+		_fill.call_deferred()       # autre modèle : autres réglages
+
+## Une ligne de réglage : pastilles et couleur libre, choix, ou nombre.
+func _champ(f: Dictionary) -> void:
+	_text(_body, str(f.t))
+	var v: Variant = Style.valeur(f, main.player)
+	if f.type == "choix":
+		var opts: Array = f.opts
+		if opts.size() <= 5:
+			var g := _grid(mini(opts.size(), 3))
+			var grp := ButtonGroup.new()
+			for o in opts:
+				_toggle(g, str(o[0]), str(o[1]) == str(v), grp, func() -> void: _regle(f, o[1]))
+			return
+		var ob := OptionButton.new()
+		ob.focus_mode = Control.FOCUS_NONE
+		for o in opts:
+			ob.add_item(str(o[0]))
+			if str(o[1]) == str(v):
+				ob.select(ob.item_count - 1)
+		ob.item_selected.connect(func(i: int) -> void: _regle(f, opts[i][1]))
+		_body.add_child(ob)
+		return
+	if f.type == "num":
+		var l := _text(_body, "")
+		l.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		var txt := func(x: float) -> String: return ("%d%s" if float(f.pas) >= 1.0 else "%.1f%s") % [x, f.u]
+		l.text = txt.call(float(v))
+		var sl := HSlider.new()
+		sl.min_value = f.de
+		sl.max_value = f.a
+		sl.step = f.pas
+		sl.value = float(v)
+		sl.focus_mode = Control.FOCUS_NONE
+		sl.value_changed.connect(func(x: float) -> void: l.text = txt.call(x))
+		sl.drag_ended.connect(func(ch: bool) -> void:
+			if ch:
+				_regle(f, int(sl.value) if float(f.pas) >= 1.0 else float(sl.value)))
+		_body.add_child(sl)
+		return
+	var box := HFlowContainer.new()
+	box.add_theme_constant_override("h_separation", roundi(5 * _s))
+	box.add_theme_constant_override("v_separation", roundi(5 * _s))
+	_body.add_child(box)
+	var cote := Vector2.ONE * roundf(26 * _s)
+	var tous: Array = []
+	var cur := str(v).trim_prefix("#").to_lower()
+	var pick := ColorPickerButton.new()
+	var choisi := func(x: Variant) -> void:
+		_regle(f, x)
+		var c := (x as Color).to_html(false) if x is Color else str(x).trim_prefix("#").to_lower()
+		for b: Button in tous:
+			_pastille(b, str(b.get_meta("v")) == c)
+	for p in f.pal:
+		var b := Button.new()
+		b.set_meta("v", str(p).trim_prefix("#").to_lower())
+		b.custom_minimum_size = cote
+		b.focus_mode = Control.FOCUS_NONE
+		_pastille(b, b.get_meta("v") == cur)
+		b.pressed.connect(func() -> void: choisi.call(p))
+		box.add_child(b)
+		tous.append(b)
+	if f.get("carbone", false):
+		var b := Button.new()
+		b.text = "CARBONE"
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(func() -> void: choisi.call("carbon"))
+		box.add_child(b)
+	pick.custom_minimum_size = Vector2(cote.x * 2.0, cote.y)
+	pick.edit_alpha = false
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.tooltip_text = "Autre couleur"
+	pick.color = Color.html(cur) if Color.html_is_valid(cur) else Color.DIM_GRAY
+	pick.popup_closed.connect(func() -> void: choisi.call(pick.color))
+	box.add_child(pick)
+
+func _pastille(b: Button, on: bool) -> void:
+	for st in ["normal", "hover", "pressed"]:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color.html(str(b.get_meta("v")))
+		sb.set_corner_radius_all(roundi(5 * _s))
+		sb.set_border_width_all(roundi((3 if on else 1) * _s))
+		sb.border_color = Color.WHITE if on else Color(1, 1, 1, 0.25 if st == "normal" else 0.7)
+		b.add_theme_stylebox_override(st, sb)
 
 func _msg(s: String) -> void:
 	if main.hud != null and _root != null:

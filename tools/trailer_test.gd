@@ -4,6 +4,7 @@ extends Node
 ##   options : figures=windsurf|windfoil|wingfoil (toutes les figures), actions (toutes les actions), cameras (toutes les caméras), pas=2 (une image vidéo sur 2)
 ##   image : xvfb-run godot --path . --resolution 640x360 res://tools/trailer_test.tscn -- film=/dossier plans=0 [taille=960x540] [fps=30] [de=0] [a=99]
 ##   ui film=/dossier : la page par les vraies touches (F8, onglets, H, Échap), une image par onglet
+##   styles (un plan par style tout fait), hasard=sport, reglages (onglet STYLE : chaque valeur posée, relue, et rendue au joueur)
 ##   raccord : le premier plan choisi sous cinq temps ; export=1080 [son] : vraie prise, relue par trailer_export.py
 ##   instants=0.2,0.5,0.8 : seulement ces images de chaque plan (part de sa durée), pour juger le cadre
 ## Mesures par plan : hauteur et durée du vol, état à la réception, saccade de caméra (degrés par image au carré), rider hors cadre,
@@ -47,6 +48,16 @@ func _ready() -> void:
 			_plans = S.ACTIONS.map(func(e): return {"nom": e.id, "act": e.id, "cam": "lateral", "ryt": "ralenti", "lieu": "phare_rouge", "lum": "soleil"})
 		elif a.begins_with("figures="):
 			_plans = S.suite(a.substr(8))       # « toutes les figures » d'un sport
+		elif a == "styles" or a.begins_with("hasard="):
+			# un plan par style tout fait, ou trois styles au hasard d'un sport
+			var St := preload("res://scripts/player/trailer_style.gd")
+			var l := St.ready_made()
+			if a != "styles":
+				l = {}
+				for g in 3:
+					l["h%d" % g] = St.au_hasard(a.substr(7), 11 + g)
+			_plans = l.values().map(func(k): return {"nom": k.nom, "act": "croisiere", "cam": "lateral", "ryt": "normal", "lieu": "phare_rouge",
+				"lum": "soleil", "sport": k.sport, "looks": {k.sport: k}, "kd": 0.75})
 		elif a == "cameras":
 			_plans = S.CAMERAS.map(func(e): return {"nom": e.id, "act": "grand_saut", "cam": e.id, "ryt": e.get("ryt", "ralenti"), "lieu": "phare_rouge", "lum": "soleil"})
 	for a in OS.get_cmdline_user_args():
@@ -97,6 +108,10 @@ func _process(_d: float) -> void:
 		await _ui()
 		get_tree().quit()
 		return
+	if OS.get_cmdline_user_args().has("reglages"):
+		_styles()
+		get_tree().quit()
+		return
 	if _export != "":
 		await _export_run()
 		get_tree().quit()
@@ -113,6 +128,49 @@ func _process(_d: float) -> void:
 			main._process(1.0 / 30.0)
 	get_tree().quit()
 
+## Onglet STYLE : chaque réglage de chaque sport est vraiment changé et relu ; rien ne doit rester chez le joueur après.
+func _styles() -> void:
+	const St := preload("res://scripts/player/trailer_style.gd")
+	var w: Windsurfer = main.player
+	tr.close()
+	var avant := [St.Custom._file().encode_to_text(), FileAccess.get_file_as_string(St.Custom.PATH), Settings.board_model, Settings.sail_model, Settings.boom_model, Settings.sail_m2,
+		w._gs("board_model"), w._gs("sail_model"), w.area, St.SailDesignS.player(), St.RiderLook.player_look(), w.rig.design]
+	tr.open()
+	for sp in ["windsurf", "windfoil", "wingfoil"]:
+		tr.C.sport = sp
+		tr.C.looks = {}
+		tr.play()
+		for base in [{}, St.au_hasard(sp, 5)]:
+			tr._porte(base.duplicate(true))
+			var n := 0
+			for g in St.groupes(sp):
+				for f: Dictionary in St.champs(g[0], sp, w):
+					var vals: Array = f.pal.slice(0, 2) + [Color(0.2, 0.4, 0.6)] if f.type == "col" else (f.opts.map(func(o): return o[1]) if f.type == "choix" else [f.de, f.a])
+					if f.get("carbone", false):
+						vals.append("carbon")
+					if str(f.s) == "" and f.type == "choix":
+						vals.append(St.valeur(f, w))      # autre modèle = autres lignes : on revient au premier
+					if f.k == "country":
+						vals = vals.slice(0, 2)
+					for v in vals:
+						tr._regle(f, v)
+						var lu = St.valeur(f, w)
+						var veut: String = (v as Color).to_html(false) if v is Color else str(v).trim_prefix("#")
+						n += 1
+						if (absf(float(lu) - float(v)) > 0.06) if f.type == "num" else str(lu).trim_prefix("#").to_lower() != veut.to_lower():
+							print("ECART %s %s : voulu %s, lu %s" % [sp, f.k, veut, lu])
+				tr._groupe = g[0]
+				tr.tab = "style"
+				tr._fill()
+			print("REGLAGES %s %s : %d valeurs posees et relues" % [sp, "style" if base.has("nom") else "mon materiel", n])
+	tr.close()
+	var apres := [St.Custom._file().encode_to_text(), FileAccess.get_file_as_string(St.Custom.PATH), Settings.board_model, Settings.sail_model, Settings.boom_model, Settings.sail_m2,
+		w._gs("board_model"), w._gs("sail_model"), w.area, St.SailDesignS.player(), St.RiderLook.player_look(), w.rig.design]
+	for i in avant.size():
+		if avant[i] != apres[i]:
+			print("PAS RENDU %d : %s | %s" % [i, str(avant[i]).left(300), str(apres[i]).left(300)])
+	print("JOUEUR RENDU ", avant == apres)
+
 func _cfg(i: int) -> Dictionary:
 	var c: Dictionary = tr.C.duplicate()
 	c.sport = "windsurf"
@@ -121,6 +179,7 @@ func _cfg(i: int) -> Dictionary:
 	c.cote = false
 	c.raccord = false
 	c.recul = 0.0
+	c.looks = {}
 	c.merge(_plans[i], true)
 	tr.C = c
 	return c
@@ -285,7 +344,7 @@ func _ui() -> void:
 	print("F8 ", tr.active, " phase=", tr.phase)
 	if not tr.active:
 		return
-	for nm in ["PLANS", "ACTION", "CAMÉRA", "RALENTIS", "DÉCOR", "EXPORT"]:
+	for nm in ["PLANS", "ACTION", "CAMÉRA", "RALENTIS", "DÉCOR", "STYLE", "EXPORT"]:
 		var b: Button = null
 		for o in tr.find_children("*", "Button", true, false):
 			if o.text == nm and o.is_visible_in_tree():
