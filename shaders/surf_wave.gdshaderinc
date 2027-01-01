@@ -75,7 +75,7 @@ vec2 vs_lip(float v, float q, float A, float n, float a) {
 	float ta = go * tf * u;                            // âge de l'eau de ce point
 	float vx = 3.1 * sqrt(A / 4.0);
 	vec2 o = vec2(vx * ta, A + 0.55 * ta - 4.905 * ta * ta);
-	float th = (0.10 + 0.50 * (1.0 - u)) * smoothstep(0.0, 0.35, go) * step(0.5, v) * smoothstep(0.0, 0.25, 1.0 - u + 0.02);
+	float th = (0.08 + 0.34 * (1.0 - u)) * smoothstep(0.0, 1.0, go) * step(0.5, v) * smoothstep(0.0, 0.25, 1.0 - u + 0.02);
 	o += th * normalize(vec2(4.905 * ta * 0.8 + 0.2, vx));
 	// le dessus rejoint le dos de la crête
 	o.x -= smoothstep(0.5, 1.0, v) * (1.0 - u) * 0.9;

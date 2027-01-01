@@ -167,6 +167,9 @@ func _spray(parent: Node) -> void:
 		m.set_instance_shader_parameter("vs_n", -float(n))
 		_meshes.append(m)
 
+func embruns() -> ShaderMaterial:
+	return _smat
+
 func hide() -> void:
 	for m in _meshes:
 		m.queue_free()

@@ -64,6 +64,7 @@ class Track:
 
 const Style := preload("res://scripts/player/trailer_style.gd")
 const WingMode := preload("res://scripts/player/wing_mode.gd")
+const Surf := preload("res://scripts/player/trailer_surf.gd")
 
 var main: Node
 var camera: CameraRig
@@ -98,6 +99,7 @@ var _sun_sg := 1.0
 var _noise := FastNoiseLite.new()
 var _attr: CameraAttributesPractical
 var _boat: Node3D
+var surf := Surf.new(self)        # vague de surf des plans « surf » (trailer_surf.gd)
 var _boat_nm := ""
 var _equipped := ""
 var _saved := {}
@@ -148,7 +150,7 @@ func open() -> void:
 	_saved = {"sport": GameMenu.sport, "mode": camera.mode, "fov": camera.fov, "far": camera.far, "near": camera.near,
 			"att": camera.attributes, "mouse": Input.mouse_mode, "chop": main.waves.chop, "surf": main.waves.surf, "shore": main.waves.shore_on,
 			"nuages": main.sky.nuages_fixes, "tod": main.sky.get_time_of_day(), "hour": main.hour, "level": main.weather.level,
-			"auto": Settings.meteo_auto}
+			"auto": Settings.meteo_auto, "vent": Settings.wind_from_deg}
 	active = true
 	_equipped = ""
 	_look_h = ""
@@ -171,6 +173,8 @@ func close() -> void:
 		stop_film()
 	_save()
 	_end_shot()
+	surf.off()
+	Settings.set_value("wind_from_deg", _saved.vent)
 	active = false
 	randomize()
 	phase = ""
@@ -326,13 +330,21 @@ func _prepare(c: Dictionary) -> void:
 	var ryt: Dictionary = Shots.by(Shots.RYTHMES, c.ryt)
 	var lieu: Dictionary = Shots.by(Shots.LIEUX, c.lieu)
 	var lum: Dictionary = Shots.by(Shots.LUMIERES, c.lum)
+	_events(act, c)
+	if act.has("surf"):
+		_base = 60.0
+		surf.on(act, lieu, c, float(_cam.cadre) * (-1.0 if bool(c.get("cote", false)) else 1.0), _base)
+	else:
+		surf.off()
 	# raccord : la même mer et le même vent pour toutes les lumières, donc exactement le même rider et la même caméra
 	_sea(lieu, Shots.by(Shots.LUMIERES, Shots.RACCORD) if bool(c.get("raccord", false)) else lum, lum)
-	_events(act, c)
-	var site := _site(act, lieu, c)
-	var p: Vector2 = site[0]
-	var d: Vector2 = site[1]
-	_base = _wave_time(p, d, act)
+	var p := Vector2.ZERO
+	var d := surf.cap() if surf.w != null else Vector2.ZERO
+	if surf.w == null:
+		var site := _site(act, lieu, c)
+		p = site[0]
+		d = site[1]
+		_base = _wave_time(p, d, act)
 	_cast(act, p, d, c)
 	_light(lum, d, c)
 	_ref_table()
@@ -344,6 +356,9 @@ func _prepare(c: Dictionary) -> void:
 ## Style du plan sur le rider, seulement s'il a changé (refaire la voile et la planche prend une fraction de seconde).
 func _habille(c: Dictionary) -> void:
 	var look: Dictionary = c.get("looks", {}).get(str(c.get("sport", "windsurf")), {})
+	if c.get("sport", "windsurf") == "windsurf" and Shots.by(Shots.ACTIONS, c.act).has("surf") and not look.has("board"):
+		look = look.duplicate()
+		look.merge({"board": "wave", "sail": "wave", "m2": 4.7})       # planche et voile de vagues, sauf style complet
 	var h := JSON.stringify(look)
 	if h == _look_h:
 		return
@@ -354,6 +369,7 @@ func _end_shot() -> void:
 	for a: Dictionary in actors:
 		var w: Windsurfer = a.w
 		w.scripted = null
+		w.vague_k = 0.0
 		w.jump_charge = 0.0
 		if a.n < 0:
 			w.inp = null
@@ -365,12 +381,16 @@ func _end_shot() -> void:
 
 func _sea(lieu: Dictionary, lum: Dictionary, ciel: Dictionary) -> void:
 	var mer: Dictionary = lieu.get("mer", {})
-	Settings.set_value("wind_from_deg", 300.0)
+	var sf := surf.w != null
+	if sf:
+		# clapot et houle réduits : on ne doit voir que la vague
+		mer = {"chop": 0.45 * float(lum.get("chop", 1.0)), "surf": 0.0}
+	Settings.set_value("wind_from_deg", surf.vent_de() if sf else 300.0)
 	main.waves.shore_on = bool(mer.get("shore", false))
 	main.waves.chop = float(mer.get("chop", lum.get("chop", 1.0)))
 	main.waves.surf = float(mer.get("surf", 1.0))
 	main.weather.storm = 0.0
-	main.weather._custom = {"kts": float(lum.kts), "gust": 6.0, "swell": maxf(float(mer.get("swell", 0.0)), float(lum.swell))}
+	main.weather._custom = {"kts": float(lum.kts), "gust": 6.0, "swell": 0.25 + 0.1 * float(lum.swell) if sf else maxf(float(mer.get("swell", 0.0)), float(lum.swell))}
 	var tg: Dictionary = main.weather._target()
 	for k in main.weather.cur:
 		main.weather.cur[k] = tg[k]
@@ -521,6 +541,9 @@ func _track(p: Vector2, d: Vector2, tr: float, v: float, o: Dictionary) -> Track
 	tk.a.resize(n)
 	tk.v.resize(n)
 	tk.c.resize(n)
+	if o.has("surf"):
+		surf.tracer(tk, o, _base)
+		return tk
 	var man: Dictionary = _man if (o.has("eau") or o.has("wing") or o.has("vire")) else {}
 	var tw0 := acos(clampf(d.normalized().dot(-Settings.wind_to_dir().normalized()), -1.0, 1.0))
 	# sens de rotation qui abat
@@ -642,6 +665,7 @@ func _actor(n: int, tr: Track, h: float, tk: float, fig: String, jibe: bool) -> 
 	w.lod = 0
 	w.vis_every = 1
 	w.scripted = self
+	w.vague_k = 1.0 if surf.w != null else 0.0
 	var a := {"w": w, "n": n, "tr": tr, "pad": pad, "tk": INF, "ld": INF, "h": h, "fig": fig, "jibe": jibe, "jd": false,
 			"down": false, "foil": w.foil or w.is_wing(), "wing": w.is_wing(), "side": w.side, "p0": 0.0, "ys": w.pos.y}
 	if h > 0.0:
@@ -772,10 +796,14 @@ func _ref_table() -> void:
 		var q := (a.tr as Track).pos(tt)
 		w.append(main.waves.sample(q.x, q.y, _base + tt).x)
 	_rw = _blur(w, 16)
+	if surf.w != null:
+		surf.reperes(a.tr, _r0, n)
+		surf.gerbes(a.tr, a.tk, a.ld)
+		_rw.fill(0.3)             # la caméra garde sa hauteur : c'est le rider qui monte et descend
 	var y := PackedFloat32Array()
 	for i in n:
 		var tt := _r0 + i / 30.0
-		y.append(_air_y(a, tt) if tt > a.tk and tt < a.ld else _rw[i] + (0.62 if a.foil and not a.get("coque", false) else 0.0))
+		y.append(_air_y(a, tt) if tt > a.tk and tt < a.ld else (w[i] if surf.w != null else _rw[i]) + (0.62 if a.foil and not a.get("coque", false) else 0.0))
 	_ry = _blur(y, 8)
 
 static func _blur(v: PackedFloat32Array, k: int) -> PackedFloat32Array:
@@ -1118,6 +1146,8 @@ func _drive(a: Dictionary) -> void:
 	w.yaw_rate = -tr.rate(t)
 	w.vf = v
 	w.vh = Vector3(d.x, 0.0, d.y) * v
+	if surf.w != null:
+		w.vague_v = surf.allure(t)
 	var was := tr.pos(t - _dt)
 	w.pos.x = was.x
 	w.pos.z = was.y
@@ -1234,6 +1264,13 @@ func settle(w: Windsurfer) -> void:
 	w.yaw = _yaw(tr.dir(t))
 	if w.state == Windsurfer.S.AIR and t >= float(a.tk) and t < float(a.ld):
 		_fly(a)
+	elif surf.w != null:
+		if w.state == Windsurfer.S.AIR:
+			w.state = Windsurfer.S.SAILING
+		w._last_ws = main.waves.sample(q.x, q.y, main.time_s)
+		w.water_h = w._last_ws.x
+		w.pos.y = maxf(lerpf(w.pos.y, w.water_h + 0.02, 1.0 - exp(-14.0 * _dt)), w.water_h - 0.02)
+		w.vy = 0.0
 	elif w.state == Windsurfer.S.AIR:
 		w.vy = minf(w.vy, 1.6)      # un clapot le décolle à peine : pas de saut qui ne soit pas au programme
 
@@ -1249,12 +1286,17 @@ func camera_tick(dt: float) -> void:
 	var tr: Track = actors[0].tr
 	var s := _scr
 	var hero := tr.pos(t)
+	var suivi := hero
+	if surf.w != null:
+		surf.w.tick(main.time_s)
+		suivi = surf.place(t)
+		hero = suivi.lerp(hero, 0.7)
 	var hy := _tab(_ry, t)
 	var hw := _tab(_rw, t)
 	# repère : suit le rider (k = 1) ou reste au point du plan (k = 0)
 	var k := _ch("k", s)
 	var tb: float = ev[_keys.b]
-	var o := tr.pos(tb).lerp(hero, k)
+	var o := tr.pos(tb).lerp(suivi, k)
 	var d := Vector2.from_angle(lerpf(tr.cam(tb), _ang_s(tr), k))
 	var r := _windward_of(tr, d) * float(_keys.sg)
 	var off: Vector2
@@ -1316,7 +1358,7 @@ func _ang_s(tr: Track) -> float:
 
 ## Côté au vent du cap de départ : il ne change pas de signe pendant un jibe.
 func _windward_of(tr: Track, d: Vector2) -> Vector2:
-	var d0 := tr.dir(tr.t0)
+	var d0 := Vector2.from_angle(tr.cam(tr.t0))
 	return d.orthogonal() * signf(d0.orthogonal().dot(_windward(d0)))
 
 func _lens(dist: float, fov: float) -> void:

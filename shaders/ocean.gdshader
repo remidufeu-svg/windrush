@@ -1563,25 +1563,25 @@ void fragment() {
 		grad += rr * 0.16 * (vec2(texture(smooth_tex, rp).r, texture(smooth_tex, rp + 0.5).r) - 0.5) * 2.0;
 	}
 #ifdef VAGUE_SURF
-	vec4 vl = vs_loc(v_world);
-	float vsA = vs_amp(vl.y, vl.z, vl.w);
-	float vs_y = vs_shape(vl.x, vl.y, vsA);
-	float vs_st = vs_steep(vl.y) * smoothstep(0.3, 2.0, vsA);
+	vec4 vs_l = vs_loc(v_world);
+	float vsA = vs_amp(vs_l.y, vs_l.z, vs_l.w);
+	float vs_y = vs_shape(vs_l.x, vs_l.y, vsA);
+	float vs_st = vs_steep(vs_l.y) * smoothstep(0.3, 2.0, vsA);
 	float vs_lv = v_lp.z;                                   // 1 : on est sur la lèvre
-	float vs_fc = smoothstep(-0.5, 0.4, vl.x) * (1.0 - smoothstep(5.0, 10.0, vl.x)) * vs_st;   // 1 : sur la face
+	float vs_fc = smoothstep(-0.5, 0.4, vs_l.x) * (1.0 - smoothstep(5.0, 10.0, vs_l.x)) * vs_st;   // 1 : sur la face
 	float vs_bo = 0.0;
 	float vs_blum = 1.0;
 	{
 		float e = clamp(fwp / float(textureSize(smooth_tex, 0).x), 0.06, 2.0);
 		float h0 = vs_h(v_world);
 		grad += vec2(vs_h(v_world + vec2(e, 0.0)) - h0, vs_h(v_world + vec2(0.0, e)) - h0) / e;
-		vs_bo = vs_boil(vl.x, vl.y, vl.w, vl.z, fwp);
+		vs_bo = vs_boil(vs_l.x, vs_l.y, vs_l.w, vs_l.z, fwp);
 		if (vs_bo > 0.01) {
 			float be = max(e, 0.15);
-			float ba = vs_boil(vl.x, vl.y, vl.w + be, vl.z, fwp);
-			float bx = vs_boil(vl.x + be, vl.y, vl.w, vl.z, fwp);
+			float ba = vs_boil(vs_l.x, vs_l.y, vs_l.w + be, vs_l.z, fwp);
+			float bx = vs_boil(vs_l.x + be, vs_l.y, vs_l.w, vs_l.z, fwp);
 			grad += (vs_s * (ba - vs_bo) + vs_d * (bx - vs_bo)) / be;
-			vec2 gq = vec2(vl.w, vl.x + vs_bo * 1.4 - time_s * 2.2);
+			vec2 gq = vec2(vs_l.w, vs_l.x + vs_bo * 1.4 - time_s * 2.2);
 			float ge = clamp(e * 1.5, 0.1, 1.5);
 			float g0 = rg_grain(gq, fwp);
 			float gk = (1.0 - smoothstep(0.25, 1.6, e)) * smoothstep(0.02, 0.3, vs_bo);
@@ -1591,7 +1591,7 @@ void fragment() {
 		}
 		// l'eau aspirée vers le haut de la face : stries verticales
 		float se = max(e, 0.05);
-		vec2 sq = vec2(vl.w * 0.55, vl.x * 0.07 + time_s * 0.16);
+		vec2 sq = vec2(vs_l.w * 0.55, vs_l.x * 0.07 + time_s * 0.16);
 		float s0 = tsm(sq, 0.55, fwp) + 0.5 * tsm(sq * 2.3 + 0.3, 1.26, fwp);
 		float s1 = tsm(sq + vec2(se * 0.55, 0.0), 0.55, fwp) + 0.5 * tsm((sq + vec2(se * 0.55, 0.0)) * 2.3 + 0.3, 1.26, fwp);
 		grad += vs_s * (s1 - s0) / se * 0.16 * vs_fc * (1.0 - smoothstep(40.0, 140.0, v_dist));
@@ -1602,8 +1602,8 @@ void fragment() {
 	if (vs_lv > 0.0) {
 		vec3 ln = normalize(v_ln);
 		float se = 0.06;
-		vec2 sq = vec2(vl.w * 0.8, v_lp.x * 0.9);
-		ln += vec3(vs_s.x, 0.0, vs_s.y) * (tsm(sq, 0.8, fwp) - tsm(sq + vec2(se * 0.8, 0.0), 0.8, fwp)) / se * 0.25;
+		vec2 sq = vec2((vs_l.w + 2.6 * tsm(vec2(vs_l.w * 0.07, vs_l.z * 0.31), 0.07, 1.0)) * 0.8, v_lp.x * 0.9);
+		ln += vec3(vs_s.x, 0.0, vs_s.y) * (tsm(sq, 0.8, fwp) - tsm(sq + vec2(se * 0.8, 0.0), 0.8, fwp)) / se * 0.14;
 		n = normalize(mix(n, ln, vs_lv));
 	}
 #endif
@@ -1971,19 +1971,19 @@ void fragment() {
 #ifdef VAGUE_SURF
 		float vs_cr = 0.0;
 		{
-			float w1 = tsm(vec2(vl.w * 0.06 + vl.z * 0.37, vl.x * 0.03), 0.06, fwp);
-			float w2 = tsm(vec2(vl.w * 0.31, vl.x * 0.045 + time_s * 0.06), 0.31, fwp);
-			float q = vl.y;
+			float w1 = tsm(vec2(vs_l.w * 0.06 + vs_l.z * 0.37, vs_l.x * 0.03), 0.06, fwp);
+			float w2 = tsm(vec2(vs_l.w * 0.31, vs_l.x * 0.045 + time_s * 0.06), 0.31, fwp);
+			float q = vs_l.y;
 			// nappe laissée derrière la vague cassée, qui s'ouvre en dentelle
-			float age = max(-vl.x, 0.0) / 30.0;
-			float back = smoothstep(VS_LAND - 2.0, VS_LAND + 8.0, q) * smoothstep(3.0, -2.0, vl.x) * exp(-age * 1.6) * (1.0 - smoothstep(110.0, 190.0, q));
+			float age = max(-vs_l.x, 0.0) / 30.0;
+			float back = smoothstep(VS_LAND - 2.0, VS_LAND + 8.0, q) * smoothstep(3.0, -2.0, vs_l.x) * exp(-age * 1.6) * (1.0 - smoothstep(110.0, 190.0, q));
 			// mousse de la vague d'avant, aspirée en filets sur la face
 			float fil = vs_fc * smoothstep(0.50, 0.70, w2) * smoothstep(-16.0, 2.0, q) * 0.55;
 			// pied de la lèvre et du bouillon : l'eau battue s'étale devant
-			float pied = smoothstep(VS_LAND - 3.0, VS_LAND + 3.0, q) * smoothstep(9.0 + 4.0 * w1, 4.5, vl.x) * step(0.0, vl.x);
+			float pied = smoothstep(VS_LAND - 3.0, VS_LAND + 3.0, q) * smoothstep(9.0 + 4.0 * w1, 4.5, vs_l.x) * step(0.0, vs_l.x);
 			foam_cov = max(foam_cov, max(back * (0.55 + 0.7 * (w1 - 0.3)), max(fil, pied * 0.85)) * smoothstep(0.1, 0.6, vsA) * (1.0 - vs_lv));
 			// crête qui fume
-			vs_cr = smoothstep(-14.0, -2.0, q) * exp(-pow((vl.x + 0.25) / 0.45, 2.0)) * smoothstep(0.42, 0.66, w2 * 0.5 + w1 * 0.3 + 0.25 * smoothstep(-8.0, 2.0, q));
+			vs_cr = smoothstep(-14.0, -2.0, q) * exp(-pow((vs_l.x + 0.25) / 0.45, 2.0)) * smoothstep(0.42, 0.66, w2 * 0.5 + w1 * 0.3 + 0.25 * smoothstep(-8.0, 2.0, q));
 		}
 #endif
 		foam_cov = clamp(foam_cov + streak * 0.85 * (1.0 - foam_cov), 0.0, 1.0);
@@ -2123,12 +2123,15 @@ void fragment() {
 		{
 			float fi = texture(foam_tex, fp * 0.19).r * 0.6 + texture(foam_tex, fp * 0.53 + 0.3).r * 0.4;
 			float det = lace * 0.45 + fi * 0.6;
-			foam = max(foam, 0.97 * smoothstep(0.0, 0.4, smoothstep(0.03, 0.4, vs_bo) * 1.5 - (1.0 - det) * 0.95));
+			foam = max(foam, 0.97 * smoothstep(0.0, 0.4, smoothstep(0.02, 0.3, vs_bo) * 2.0 - (1.0 - det) * 0.95));
 			foam = max(foam, vs_cr * 0.9 * (1.0 - vs_lv));
 			// lèvre : vitreuse à la racine, blanche au bout et de plus en plus en tombant
 			float u = 1.0 - abs(v_lp.x * 2.0 - 1.0);
-			float ls = tsm(vec2(vl.w * 0.9, v_lp.x * 0.35), 0.9, fwp) * 0.6 + tsm(vec2(vl.w * 2.7, v_lp.x * 0.8 + 0.4), 2.7, fwp) * 0.4;
+			float lx = vs_l.w + 2.6 * tsm(vec2(vs_l.w * 0.07, vs_l.z * 0.31), 0.07, 1.0);      // filets inégaux : ni peigne ni rideau
+			float ls = tsm(vec2(lx * 0.55, v_lp.x * 0.30), 0.55, fwp) * 0.45 + tsm(vec2(lx * 1.9, v_lp.x * 0.8 + 0.4), 1.9, fwp) * 0.35
+				+ tsm(vec2(lx * 5.3, v_lp.x * 2.3 + 0.7), 5.3, fwp) * 0.2;
 			float lw = smoothstep(0.55, 1.0, u + (ls - 0.5) * 0.9 + 0.35 * smoothstep(2.0, VS_LAND, v_lp.y));
+			lw = max(lw, smoothstep(VS_LAND - 3.0, VS_LAND + 2.0, v_lp.y));      // elle finit blanche, dans le bouillon
 			foam = mix(foam, lw * 0.96, vs_lv);
 		}
 #endif
@@ -2323,8 +2326,8 @@ void fragment() {
 #ifdef VAGUE_SURF
 	fcol *= mix(1.0, vs_blum, smoothstep(0.02, 0.3, vs_bo) * (1.0 - vs_lv));
 	// sous la lèvre : creux à l'ombre
-	float vs_cave = smoothstep(0.5, VS_LAND * 0.7, vl.y) * (1.0 - smoothstep(VS_LAND + 1.0, VS_LAND + 7.0, vl.y)) * smoothstep(-0.2, 0.3, vl.x) * (1.0 - smoothstep(2.5, 5.0, vl.x));
-	vs_cave = mix(vs_cave, 0.45 * step(v_lp.x, 0.5), vs_lv);
+	float vs_cave = smoothstep(0.5, VS_LAND * 0.7, vs_l.y) * (1.0 - smoothstep(VS_LAND + 1.0, VS_LAND + 7.0, vs_l.y)) * smoothstep(-0.2, 0.3, vs_l.x) * (1.0 - smoothstep(2.5, 5.0, vs_l.x));
+	vs_cave = mix(vs_cave, 0.45 * step(v_lp.x, 0.5) * smoothstep(1.5, 6.0, vs_l.y), vs_lv);
 	water *= 1.0 - 0.5 * vs_cave;
 	emit *= 1.0 - 0.35 * vs_cave;
 #endif

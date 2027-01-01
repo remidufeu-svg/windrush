@@ -1053,6 +1053,9 @@ func _wing_gear() -> void:
 
 ## Mode trailer : rider mené par trailer_mode.gd (settle), sans chute, points, FINS ni obstacle. null en jeu.
 var scripted: Object = null
+var vague_k := 0.0               # 1 : il surfe la grande vague du mode trailer, la planche épouse la face
+var vague_v := 0.0               # sa vitesse par rapport à l'eau de la vague, m/s
+var _vg_lean := 0.0              # planche, corps et voile couchés ensemble dans le virage
 
 func tick(dt: float) -> void:
 	if wing_ctl != null:
@@ -1655,7 +1658,7 @@ func _step(dt: float) -> void:
 			# (seuils relevés : seule une vraie rampe lance la planche, plus de petits sauts sur le clapot)
 			# planche de slalom : le nez vole, elle quitte l'eau sur moins ; freeride : collée à l'eau
 			var ramp := vy > 2.3 / _b_lift and vy - surf_vy > 1.7 / _b_lift and vh.length() > 6.0 and pos.y > ride + RIDE_UP + 0.05 / _b_lift
-			if state == S.SAILING and (ramp or (pos.y > ride + 0.6 and vy > 2.8)):
+			if state == S.SAILING and vague_k < 0.5 and (ramp or (pos.y > ride + 0.6 and vy > 2.8)):
 				_take_off()
 		# la carène reste à la surface : au plus 10 cm sous l'eau (avant 40 cm), plus l'enfoncement
 		if pos.y < ride_d - 0.1:
@@ -4167,7 +4170,10 @@ func _update_visuals(dt: float) -> void:
 		_tw = move_toward(_tw, 0.0, dt * 4.5)
 	_skid = lerp_angle(_skid, 0.0, 1.0 - exp(-lerpf(2.6, 1.3, _land_soft) * dt))
 	_stumble = move_toward(_stumble, 0.0, dt * 0.9)
-	rotation = Vector3(0, yaw + (air_spin if state == S.AIR else _skid), 0)
+	if vague_k > 0.0 or _vg_lean != 0.0:
+		var vgl := clampf(0.85 * atan(maxf(vague_v, 9.0) * yaw_rate / G), -0.95, 0.95) * vague_k * (0.0 if state == S.AIR else 1.0)
+		_vg_lean = lerpf(_vg_lean, vgl, 1.0 - exp(-6.0 * dt)) if absf(_vg_lean) + absf(vgl) > 0.001 else 0.0
+	rotation = Vector3(0, yaw + (air_spin if state == S.AIR else _skid), _vg_lean)
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
 	var bounce_y := 0.0
@@ -4186,9 +4192,9 @@ func _update_visuals(dt: float) -> void:
 			ht = main.waves.sample(tail_p.x, tail_p.z, main.time_s).x
 		var sp := atan((hn - ht) / 2.05)
 		# pente lissée : le tangage suit la houle, pas chaque ride de clapot
-		_sp_s = lerpf(_sp_s, sp, 1.0 - exp(-4.0 * dt))
+		_sp_s = lerpf(_sp_s, sp, 1.0 - exp(-(4.0 + 10.0 * vague_k) * dt))
 		# remi : sur les vagues la planche se cabrait : pente prise en compte bornée
-		sp = clampf(_sp_s, -0.35, 0.35)
+		sp = clampf(_sp_s, -0.35 - 0.65 * vague_k, 0.35 + 0.65 * vague_k)
 		# pied de mât reculé = nez qui se lève, avancé = planche collée
 		sp += planing * (0.02 + 0.035 * (1.0 - mf) + 0.012 * (bh - 0.5))
 		# slalom : le nez se lève avec la vitesse (la planche vole sur l'arrière et l'aileron)
@@ -4215,6 +4221,8 @@ func _update_visuals(dt: float) -> void:
 		c_max = minf(c_max, maxf(0.98, (0.6 + _jb_lean * 0.22) * jh))
 		var carve: float = yaw_rate * ck * clampf(vf / 8.0, 0.0, 1.0)
 		carve = c_max * tanh(carve / c_max)
+		if vague_k > 0.0:
+			carve = -0.25 * _vg_lean        # le reste de la gîte vient de l'ensemble, couché d'un bloc
 		if state == S.FALL or state == S.WATER:
 			carve = 0.0
 		# ressort sous-amorti : la planche rebondit sur le clapot
@@ -4225,6 +4233,7 @@ func _update_visuals(dt: float) -> void:
 		if state != S.SAILING and state != S.JIBE:
 			zeta = 0.9
 		zeta = lerpf(zeta, 1.0, _land_soft)
+		w0 = lerpf(w0, 10.0, vague_k)
 		if _cr_free and state == S.FALL:
 			w0 = 5.0   # planche à l'envers ou sur la tranche : elle se retourne et se couche sans claquer
 		var nose_rise := (hn - _prev_nose) / maxf(dt, 0.001)
@@ -4288,7 +4297,7 @@ func _update_visuals(dt: float) -> void:
 			_bob = amp * (sin(ts * 2.2 * fq + 0.3) * 0.6 + sin(ts * 3.3 * fq + 2.1) * 0.3 + sin(ts * 1.3 + 1.0) * 0.25)
 		else:
 			_bob = lerpf(_bob, 0.0, 1.0 - exp(-6.0 * dt))
-		roll = lerp_angle(roll, sr + carve, 1.0 - exp(-3.2 * dt))
+		roll = lerp_angle(roll, sr + carve, 1.0 - exp(-(3.2 + 5.0 * vague_k) * dt))
 	else:
 		pitch_v = 0.0
 		chatter = lerpf(chatter, 0.0, 1.0 - exp(-6.0 * dt))
