@@ -282,6 +282,40 @@ vec3 high_layers(vec3 col, vec3 d, vec3 cam, vec3 ld, vec3 lcol) {
 	return col;
 }
 
+// STORM (storm_k, 0 partout ailleurs) : la nappe volumétrique de tempête est pleine et lisse vue de dessous.
+// On lui sculpte un plafond en pleine résolution : ventres sombres et creux clairs éclairés de côté, puis des
+// lambeaux bas et déchirés qui filent dessous. Huit lectures 2D, aucune marche.
+uniform float storm_k = 0.0;
+float st_n(vec2 w, float s, float foot) {
+	return textureLod(cloud_noise, w * s, max(log2(foot * s * 512.0), 0.0)).r;
+}
+vec3 storm_ceiling(vec3 col, vec3 d, vec3 cam, vec3 ld) {
+	if (storm_k <= 0.001 || d.y <= 0.01) return col;
+	vec2 wd = normalize(wind_dir + vec2(1e-4));
+	vec2 ls = normalize(ld.xz + vec2(1e-4)) * 0.11;
+	float hz = smoothstep(0.015, 0.16, d.y) * storm_k;
+	// plafond à 600 m : gros ventres de 1 km, bourgeons de 300 m, grain de 100 m
+	float foot = 0.0011 * 0.6 / (d.y * d.y);
+	vec2 w = cam.xz + d.xz * (0.6 / d.y) - wd * TIME * 0.012 + cloud_seed;
+	vec2 wp = vec2(st_n(w, 0.11, foot), st_n(w.yx + 3.7, 0.13, foot)) - 0.5;
+	w += wp * 0.45;
+	float a = st_n(w, 0.21, foot);
+	float b = st_n(w + 5.3, 0.57, foot);
+	float c = st_n(w.yx + 1.9, 1.63, foot);
+	float h0 = a * 0.50 + b * 0.30 + c * 0.20;
+	float h1 = st_n(w + ls, 0.21, foot) * 0.55 + st_n(w + 5.3 + ls, 0.57, foot) * 0.30 + c * 0.20;
+	float lum = mix(0.36, 1.32, smoothstep(0.30, 0.70, h0)) + clamp((h1 - h0) * 3.2, -0.3, 0.45);
+	col *= mix(1.0, lum, hz);
+	// lambeaux à 260 m, deux fois plus rapides à l'oeil
+	float foot2 = 0.0011 * 0.26 / (d.y * d.y);
+	vec2 v = cam.xz + d.xz * (0.26 / d.y) - wd * TIME * 0.019 + cloud_seed.yx;
+	v += wp * 0.15;
+	float s = st_n(v, 0.38, foot2) * 0.58 + st_n(v + 2.1, 1.21, foot2) * 0.27 + st_n(v.yx, 3.7, foot2) * 0.15;
+	float k = smoothstep(0.53, 0.68, s);
+	vec3 scud = cloud_shade * mix(0.95, 0.5, k);
+	return mix(col, scud, k * 0.72 * hz);
+}
+
 vec3 sky_base(vec3 d, vec3 ld, vec3 lcol, bool cubemap) {
 	float y = d.y;
 	float sd = max(dot(d, ld), 0.0);
@@ -351,6 +385,7 @@ void sky() {
 			vec3 Lr = avg * o2 * smoothstep(0.0, 0.03, o);
 			col = col * (1.0 - o2) + Lr;
 		}
+		if (!AT_CUBEMAP_PASS && clouds_on > 0.5) col = storm_ceiling(col, d, POSITION * 0.001, ld);
 		// voile de brume au ras de l'horizon (plus épais sous la pluie)
 		col = mix(col, horizon, (1.0 - smoothstep(0.0, 0.07 + rain * 0.1, max(d.y, 0.0))) * (0.6 + rain * 0.25) * step(0.0, d.y));
 		COLOR = col;
