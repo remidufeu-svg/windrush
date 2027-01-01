@@ -1246,7 +1246,7 @@ func _step(dt: float) -> void:
 	elif force_ratio > 0.35 and sailing:
 		stamina = maxf(stamina - 0.05 * force_ratio * dt, 0.0)
 		if stamina <= 0.0 and _plane_msg_cd < 0.0:
-			notify.emit("Bras tétanisés : harnais", "warn")
+			notify.emit("Harnais !", "warn")
 			_plane_msg_cd = 4.0
 	else:
 		stamina = minf(stamina + 0.1 * dt, 1.0)
@@ -2059,7 +2059,7 @@ func _water_update(dt: float) -> void:
 		if not rdy:
 			pass
 		elif ws_pull < 80.0:
-			notify.emit("Pas assez de vent : attendez une risée", "warn")
+			notify.emit("Attendez une risée", "warn")
 		_hint_cd = 3.5
 	if rdy and ws_pull >= 80.0 and _in_held("border"):
 		state = S.WATERSTART
@@ -3887,7 +3887,7 @@ func _coast_watch(dt: float) -> void:
 	_coast_t = 0.0
 	if ai == null and main.has_method("fall_fade"):
 		_coast_busy = true
-		notify.emit("Coincé contre la côte : retour au large", "warn")
+		notify.emit("Retour au large", "warn")
 		main.fall_fade(recover)
 	else:
 		recover()
@@ -5120,17 +5120,17 @@ func _prompt() -> Dictionary:
 			# remi 12 déc. : une seule touche au waterstart. La voile se dégage et la planche
 			# se place toute seule (Espace / flèches aident toujours, sans être affichés)
 			if rig_clear < 1.0 or err > deg_to_rad(35.0):
-				return {"id": "ws_clear", "action": "", "text": "La voile se dégage", "fill": rig_clear * clampf(1.0 - (err - 0.6) / 1.2, 0.0, 1.0), "urgent": false}
+				return {"id": "ws_clear", "action": "", "text": "Patientez", "fill": rig_clear * clampf(1.0 - (err - 0.6) / 1.2, 0.0, 1.0), "urgent": false}
 			if ws_pull < 80.0:
 				return {"id": "ws_wait", "action": "", "text": "Attendez une risée", "fill": clampf(ws_pull / 80.0, 0.0, 1.0), "urgent": false}
-			return {"id": "ws_go", "action": "border", "text": "Maintenez : waterstart", "fill": 0.0, "urgent": true}
+			return {"id": "ws_go", "action": "border", "text": "Maintenez", "fill": 0.0, "urgent": true}
 		S.WATERSTART:
-			return {"id": "ws_go", "action": "border", "text": "Maintenez : waterstart", "fill": _ws_k(), "urgent": false}
+			return {"id": "ws_go", "action": "border", "text": "Maintenez", "fill": _ws_k(), "urgent": false}
 		S.JIBE:
 			if _jb_kind == JK_RACE and not jibe_flipped:
 				# racing jibe : doser la carre (abattre), puis flipper la voile au bon moment (E)
 				var in_zone := _flip_quality(jibe_phi) >= 0.8
-				var txt := "FLIPPEZ !" if in_zone else ("Dosez la carre" if jibe_phi < JB_FLIP_C else "Flippez, vite !")
+				var txt := "FLIPPEZ !" if in_zone else ("Dosez la carre" if jibe_phi < JB_FLIP_C else "Flippez !")
 				return {"id": "jibe_race", "action": "manoeuvre", "text": txt, "fill": 0.0, "urgent": in_zone, "jibe_race": jibe_race_gauge()}
 			var jt := "Jibe lent" if _jb_kind == JK_SLOW else "Jibe"
 			return {"id": "jibe_carve", "action": "", "text": jt, "fill": jibe_progress(), "urgent": false}
@@ -5150,11 +5150,11 @@ func _prompt() -> Dictionary:
 			if absf(se) > 0.35:
 				var l_a := "deborder" if classic else "gauche"
 				var r_a := "border" if classic else "droite"
-				return {"id": "air_spin", "action": r_a if se > 0.0 else l_a, "text": "Redressez la planche", "fill": clampf(1.0 - absf(se) / 0.9, 0.0, 1.0), "urgent": absf(se) > 0.65}
+				return {"id": "air_spin", "action": r_a if se > 0.0 else l_a, "text": "Redressez", "fill": clampf(1.0 - absf(se) / 0.9, 0.0, 1.0), "urgent": absf(se) > 0.65}
 			return {}
 		S.SAILING:
 			if spinout_t > 0.0:
-				return {"id": "spinout", "action": "deborder", "text": "Spin-out : choquez", "fill": clampf(spinout_t / 1.4, 0.0, 1.0), "urgent": true}
+				return {"id": "spinout", "action": "deborder", "text": "Choquez !", "fill": clampf(spinout_t / 1.4, 0.0, 1.0), "urgent": true}
 			if under_t > 0.15:
 				return {"id": "under", "action": "border", "text": "Bordez !", "fill": clampf(under_t / 0.6, 0.0, 1.0), "urgent": true}
 			if foil:
@@ -5166,7 +5166,7 @@ func _prompt() -> Dictionary:
 			var jg := jibe_gauge()
 			if not jg.is_empty() and bool(jg.open):
 				var lee := _by_lee()
-				return {"id": "jibe_win", "action": "manoeuvre", "text": "Jibez !" if lee else "Fenêtre de jibe",
+				return {"id": "jibe_win", "action": "manoeuvre", "text": "Jibez !" if lee else "Jibez",
 					"fill": 0.0, "urgent": lee, "jibe_win": jg}
 			if not no_plane and not hooked and lean > 0.35 and (stamina < 0.6 or force_ratio > 0.7):
 				return {"id": "hook", "action": "harnais", "text": "Harnais", "fill": 1.0 - stamina, "urgent": stamina < 0.25}
@@ -5312,7 +5312,7 @@ func _foil_forces(dt: float) -> void:
 			haptics.foil_vent()
 		if ai == null and _foil_msg_cd <= 0.0:
 			_foil_msg_cd = 4.0
-			notify.emit("Ventilation : foil trop haut", "warn")
+			notify.emit("Foil trop haut", "warn")
 
 ## Vertical en foil : flottaison de la carène (avec succion) tant qu'elle touche l'eau,
 ## portance seule en vol, touchdown quand la coque retombe.
@@ -5385,7 +5385,7 @@ func _foil_prompt() -> Dictionary:
 	var hk := clampf(hgt / foil_mast, 0.0, 1.0)
 	if jump_charge > 0.0:
 		var sw := jump_charge >= JUMP_SWEET
-		return {"id": "jump", "action": "saut", "text": "LÂCHEZ !" if sw else "Lâchez = saut", "fill": jump_charge, "urgent": sw, "sweet": JUMP_SWEET}
+		return {"id": "jump", "action": "saut", "text": "LÂCHEZ !" if sw else "Appel...", "fill": jump_charge, "urgent": sw, "sweet": JUMP_SWEET}
 	if foil_depth < 0.15:
 		return {"id": "foil_hi", "action": "saut", "text": "Trop haut !", "fill": hk, "urgent": true}
 	if vf < _foil_v_to() * 0.75:
