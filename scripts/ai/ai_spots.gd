@@ -97,8 +97,6 @@ func enter(k: int) -> void:
 	crowd.spot_marks(m[0], m[1], s.id != "wave")
 	for i in mini(present(s, Settings.wind_kts, crowd.count_wanted()), crowd.riders.size()):
 		_queue.append(i)
-	if s.nom != "" and crowd.main.hud != null and not _queue.is_empty():
-		crowd.main.hud.notify(s.nom, "info")
 
 ## Sport du rider i sur le spot courant : "wave", "foil", "wing", "speed", "jump" ou "free".
 func _sport(i: int) -> String:

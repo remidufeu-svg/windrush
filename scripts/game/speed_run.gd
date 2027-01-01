@@ -65,7 +65,7 @@ func start() -> void:
 	t_run = 0.0
 	runs = 0
 	_prev_u = -1e9
-	message.emit("VITESSE  ·  500 m au largue  ·  porte orange à fond", "info")
+	message.emit("VITESSE  ·  500 m", "info")
 
 func stop() -> void:
 	visible = false
@@ -132,7 +132,6 @@ func update(dt: float, player: Windsurfer) -> void:
 					# fraction d'image déjà parcourue après la porte
 					t_run = -u / maxf(spd, 0.5)
 					peak = spd
-					message.emit("Chrono lancé", "good")
 					if main.sfx != null:
 						main.sfx.play("beep")
 				else:
@@ -161,7 +160,6 @@ func update(dt: float, player: Windsurfer) -> void:
 			# on remonte au-dessus de la porte : nouveau run possible
 			if u < -40.0:
 				phase = "approach"
-				message.emit("Nouveau run", "info")
 	_prev_u = u
 
 func _abort(msg: String) -> void:

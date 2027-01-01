@@ -397,7 +397,7 @@ func _complete(c: Dictionary, list: Array) -> void:
 	add_stat("daily_done", 1)
 	_give(int(c.fins))
 	_xp(150, "défi")
-	_notify("DÉFI RÉUSSI : %s · +%d FINS" % [str(c.text), int(c.fins)], "trick")
+	_notify("DÉFI RÉUSSI · +%d FINS" % int(c.fins), "trick")
 	var all := true
 	for o in list:
 		all = all and bool(o.done)
@@ -411,16 +411,13 @@ func _complete(c: Dictionary, list: Array) -> void:
 ## XP du rider (niveau, boutique). Les montées de niveau sont annoncées par _on_level_up.
 func _xp(n: int, why: String) -> void:
 	RiderLevel.add(n, why)
-	if why != "figure" and main != null and main.hud != null and n >= 100:
-		_notify("+%d XP" % n, "good")
 
 ## Première fois : 300 XP une seule fois.
-func _first(key: String, label: String) -> void:
+func _first(key: String, _label: String) -> void:
 	if stat(key) > 0.0:
 		return
 	add_stat(key, 1)
 	_xp(300, "première fois")
-	_notify("Première fois : %s" % label, "good")
 
 func _on_level_up(level: int, fins: int) -> void:
 	if main != null and main.hud != null:
