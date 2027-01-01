@@ -40,6 +40,9 @@ const FOOT_U1 := 0.93
 ## Creux de la bordure vers le pont, en m pour la voile de référence (0 = ligne droite d'avant).
 const FOOT_SAG := 0.38
 const FOOT_SAG_FOIL := 0.10
+## Part du creux gardée (0..1) : la planche la réduit quand le mât se couche, pour que la bordure
+## ne traverse pas le pont (racing jibe, sauts).
+var foot_sag_k := 1.0
 const ROWS := 29
 const BATTENS := [0.1, 0.26, 0.42, 0.57, 0.71, 0.85]
 const SHORT_FROM := 4          # lattes du haut (index >= 4) : ne vont pas jusqu'au mât
@@ -643,6 +646,13 @@ func harness_points(side: float) -> Array:
 	_harness[0] = _to_global_turn(boom_point(_line_s(0), sg))
 	_harness[1] = _to_global_turn(boom_point(_line_s(1), sg))
 	return _harness
+
+
+## Point de la bordure (u : 0 amure .. 1 point d'écoute) dans le monde, pour les bancs de mesure.
+func foot_world(u: float) -> Vector3:
+	var tack := _luff_point(0.0, _belly)
+	var clew := _clew_point()
+	return _to_global_turn(_wave_foot(int(round(u * (WAVE_FOOT.size() - 1))), tack, clew) if _wave else _foot(u, tack, clew))
 
 
 func _to_global_turn(p: Vector3) -> Vector3:
@@ -1803,7 +1813,7 @@ func _foot(u: float, tack: Vector3, clew: Vector3) -> Vector3:
 		# en ligne droite de l'amure à l'encoche : elle reste basse le long du pont puis remonte (voiles
 		# de slalom actuelles, bordure qui ferme l'espace avec la planche).
 		var t := u / FOOT_U2
-		var sag := FOOT_SAG_FOIL if _foil else FOOT_SAG
+		var sag := (FOOT_SAG_FOIL if _foil else FOOT_SAG) * foot_sag_k
 		return tack.lerp(p2, t) + Vector3(0.0, -sag * _k * pow(sin(PI * pow(t, 0.62)), 1.15), 0.0)
 	if u <= FOOT_U1:
 		return p2.lerp(p1, (u - FOOT_U2) / (FOOT_U1 - FOOT_U2))

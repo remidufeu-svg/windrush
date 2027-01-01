@@ -466,6 +466,9 @@ const JB_FLIP_RAKE := 0.2      # mât incliné vers l'arrière pendant le passag
 var _jb_lay := 0.0             # racing : voile couchée dans la courbe (0..1), lissé
 # 1er janv. 2027, remi (vidéo de Nico Prien à Bonaire) : en racing jibe la voile est « bien collée à
 # l'eau », mât presque à plat, rider accroupi au-dessus du wishbone. Dosé par F4 > NATUREL (nat_lay).
+const FOOT_DECK_GAP := 0.03    # m : espace gardé entre la bordure et le pont
+const FOOT_DECK_DOWN := 8.0    # 1/s : la bordure remonte vite
+const FOOT_DECK_UP := 2.0      # 1/s : et redescend en douceur
 const NAT_LAY_TILT := 0.50     # rad : inclinaison en plus vers l'intérieur, à nat_lay = 1
 const NAT_LAY_RAKE := 0.26     # rad : mât couché en plus vers l'arrière, à nat_lay = 1
 const NAT_LAY_HOLD := 0.25     # la voile reste couchée sans appui sur la carre (part en plus)
@@ -4549,6 +4552,16 @@ func _update_visuals(dt: float) -> void:
 		_rig_fall(dt)
 	PerfLog.e("v_assiette")
 	PerfLog.b()
+	# bordure de la voile : elle longe le pont, mais ne le traverse pas quand le mât se couche (racing
+	# jibe, sauts). Le creux de la bordure diminue tant qu'un point est à moins de 3 cm du pont.
+	if lod == 0 and rig != null and not rig._wave:
+		var fg_min := INF
+		for fi in 18:
+			var fp: Vector3 = to_local(rig.foot_world(fi / 20.0))
+			if absf(fp.x) < Gear.half_width_t(Gear.station_t(fp.z)):
+				fg_min = minf(fg_min, fp.y - Gear.deck_y(fp.x, fp.z))
+		var fk_t := 1.0 if fg_min == INF else clampf(rig.foot_sag_k + (fg_min - FOOT_DECK_GAP) / 0.3, 0.0, 1.0)
+		rig.foot_sag_k = move_toward(rig.foot_sag_k, fk_t, (FOOT_DECK_DOWN if fk_t < rig.foot_sag_k else FOOT_DECK_UP) * dt)
 	if state == S.JIBE or state == S.SAILING or state == S.TACK:
 		# en navigation et en manœuvre, la voile frôle ou claque sur l'eau mais ne la traverse
 		# jamais : le gréement se redresse tant qu'un bout de toile est sous la surface

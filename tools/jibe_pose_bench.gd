@@ -19,6 +19,8 @@ var _ext: Camera3D
 var _sea: MeshInstance3D
 var _film := false
 var _detail := false
+var _foot_min := INF
+var _foot_at := 0.0
 var _side0 := 1.0
 var _room_what := ""
 var _vues := ["pov", "avant", "arriere", "dessus"]
@@ -176,6 +178,14 @@ func _jibe(kd: String, side: float) -> void:
 		var gaps := _hand_gaps()
 		var room := _body_room()
 		var mast_top: Vector3 = inv * w.rig.to_global(Vector3(0.0, 4.0, w.rig.mast_z(4.0)))
+		# bordure de la voile au-dessus du pont (négatif = elle le traverse)
+		for fi in 18:
+			var fp: Vector3 = w.to_local(w.rig.foot_world(fi / 20.0))
+			if absf(fp.x) < Gear.half_width_t(Gear.station_t(fp.z)):
+				var fg := fp.y - Gear.deck_y(fp.x, fp.z)
+				if fg < _foot_min:
+					_foot_min = fg
+					_foot_at = t
 		if active and not prev.is_empty():
 			worst["bassin m/s"] = maxf(worst["bassin m/s"], hips.origin.distance_to(prev["p"]) * 60.0)
 			worst["corps deg/s"] = maxf(worst["corps deg/s"], rad_to_deg(hf.angle_to(prev["h"])) * 60.0)
@@ -227,6 +237,7 @@ func _jibe(kd: String, side: float) -> void:
 	for q: String in worst:
 		o += ", %s %.1f" % [q, worst[q]]
 	o += " (tremblement à %.2f s)" % trem_t
+	o += ", bordure / pont mini %.0f cm à %.2f s" % [_foot_min * 100.0, _foot_at]
 	o += ", corps / gréement mini %.0f cm (%s), à moins de 25 cm pendant %.2f s" % [near * 100.0, near_what, glued]
 	print(o)
 
