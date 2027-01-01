@@ -798,7 +798,6 @@ func start_free(level: int = -1) -> void:
 	crowd.start_free()
 	camera.reset()
 	split.on_mode_started()
-	hud.notify("Balade libre  ·  " + weather.label(), "info")
 
 ## WINGFOIL (remi 14 déc.) : balade libre en wing à main sur la map en cours, matériel choisi
 ## selon le vent (wing SHOTSAIL, BABOU SKYWING) ; les autres planchistes restent en windsurf.
@@ -821,7 +820,6 @@ func start_wing(level: int = -1) -> void:
 	crowd.start_free()
 	camera.reset()
 	split.on_mode_started()
-	hud.notify("Wingfoil  ·  %s m²  ·  %s" % [str(player.area), weather.label()], "info")
 
 ## Départ du tutoriel : le point d'eau le plus loin de toute terre, avec de la place devant (au travers).
 const TUTO_RUN := 900.0        # m d'eau libre devant le départ
@@ -930,7 +928,6 @@ func start_nazare() -> void:
 	_set_nazare(true)
 	player.respawn(free_spawn())
 	camera.reset()
-	hud.notify("Houle de tempête : une série toutes les 2 min", "info")
 
 func _set_nazare(on: bool) -> void:
 	nazare = on
@@ -1006,7 +1003,6 @@ func start_race() -> void:
 	_enter_game()
 	if not race_sky.is_empty():
 		sky.set_moment(int(race_sky.moment))
-		hud.notify(RaceSky.label(race_sky), "info")
 	if race.storm:   # après _enter_game, qui remet la mer du joueur à la place de celle des menus
 		_storm_race = true
 		_storm_env(true)
@@ -2717,7 +2713,6 @@ func _process(delta: float) -> void:
 			if mode == "race":
 				race.update(dt, player.pos)
 				if race.phase == "finished":
-					crowd.race_finished_note()
 					if victory != null and not split.active:
 						victory.on_finished()
 			elif storm:
