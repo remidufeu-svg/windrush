@@ -16,7 +16,6 @@ var done := false
 var left := HEAT_S
 var best := 0
 var last := 0
-var _warned := {}
 var terrain: Terrain
 var _banners: Node3D
 
@@ -33,9 +32,8 @@ func start() -> void:
 	active = true
 	done = false
 	left = HEAT_S
-	_warned = {}
 	# plus de banderoles sur la plage (remi, 10 déc.)
-	message.emit("STORM CHALLENGE  ·  3 min de figures", "info")
+	message.emit("STORM CHALLENGE", "info")
 
 func stop() -> void:
 	active = false
@@ -100,10 +98,6 @@ func update(dt: float, score: int) -> void:
 	if not active or done:
 		return
 	left = maxf(left - dt, 0.0)
-	for mark in [60, 30, 10]:
-		if left <= float(mark) and not _warned.has(mark):
-			_warned[mark] = true
-			message.emit("Plus que %d s" % mark, "info")
 	if left <= 0.0:
 		_finish(score)
 

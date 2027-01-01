@@ -75,7 +75,7 @@ func _draw_gauge(vp: Vector2, g: Dictionary) -> void:
 		draw_line(Vector2(px, y - _p(8)), Vector2(px, y + h + _p(8)), Color(1, 1, 1, 1.0 if ok else 0.45), maxf(1.0, _p(2)))
 	var key := UITheme.key_label(FreestyleContest.ACTION)
 	UITheme.text(self, UITheme.font_caps(2), Vector2(vp.x * 0.5, y + h + _p(24)),
-		("rappuyez " + (key if key != "" else "G") + " dans la zone blanche").to_upper(), int(_p(13)), Color(1, 1, 1, 0.7), 0)
+		(tr("rappuyez") + " " + (key if key != "" else "G")).to_upper(), int(_p(13)), Color(1, 1, 1, 0.7), 0)
 
 ## TIDE BULL : hors de la zone, chevron qui montre où elle est et la distance jusqu'à son bord.
 func _draw_zone(vp: Vector2) -> void:
@@ -91,8 +91,7 @@ func _draw_zone(vp: Vector2) -> void:
 	var right := Vector2(cos(p.yaw), -sin(p.yaw))
 	var rel := atan2(to.dot(right), to.dot(fwd))
 	var c := Vector2(vp.x * 0.5, _p(118))
-	UITheme.arrow(self, c, Vector2(sin(rel), -cos(rel)), _p(34), _p(14), Color(1, 1, 1, 0.9))
-	UITheme.text(self, UITheme.font_caps(2), c + Vector2(0, _p(40)), ("zone tide bull  ·  %d m" % int(edge)).to_upper(), int(_p(13)), Color(1, 1, 1, 0.8), 0)
+	_target(c, Vector2(sin(rel), -cos(rel)), edge)
 
 ## Repère de porte : chevron qui indique de combien tourner, distance dessous.
 func _draw_target(vp: Vector2) -> void:
@@ -110,8 +109,13 @@ func _draw_target(vp: Vector2) -> void:
 	var rel := atan2(to.dot(right), to.dot(fwd))   # > 0 : à droite à l'écran
 	var c := Vector2(vp.x * 0.5, _p(118))
 	var d := Vector2(sin(rel), -cos(rel))
-	UITheme.arrow(self, c, d, _p(34), _p(14), Color(1, 1, 1, 0.9))
-	UITheme.text(self, UITheme.font_caps(2), c + Vector2(0, _p(40)), ("porte de départ  ·  %d m" % int(dist)).to_upper(), int(_p(13)), Color(1, 1, 1, 0.8), 0)
+	_target(c, d, dist)
+
+## Même repère que les bouées de course : pointe jaune et distance, rien d'autre.
+func _target(c: Vector2, d: Vector2, dist: float) -> void:
+	var r := _p(25)
+	UITheme.mark_pointer(self, c + d * r * 0.85, d, r)
+	_txt(c + Vector2(0, _p(62)), "%d m" % int(dist), 26, Color.WHITE, 0)
 
 ## Classement Vitesse : colonne en haut à droite, sous les FPS et le solde FINS (même marge
 ## que le HUD). Rang, nom, meilleure moyenne de la session. Texte du HUD (Barlow Condensed gras
@@ -139,10 +143,8 @@ func _draw_speed_board(vp: Vector2) -> void:
 	if r.size() < 2:
 		return
 	var right := vp.x - _p(MARGIN)
-	# sous les FPS (option) et le solde FINS, dessinés par hud.gd au même bord
+	# sous la ligne des FPS, que le solde FINS remplace le temps d'un gain (hud.gd)
 	var y := _p(MARGIN) + _p(24) + _p(44)
-	if bool(UITheme.qget("show_fps", true)):
-		y += _p(34)
 	var w := _p(230)
 	var left := right - w
 	_txt(Vector2(right, y), "CLASSEMENT  ·  MOY. 500 M", 11, Color(1, 1, 1, 0.6), 1, 2)

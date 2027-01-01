@@ -113,14 +113,12 @@ var _prev_lat := 0.0
 var _have_prev := false
 var _last_pp := Vector2.ZERO
 var _speed := 0.0
-var _warned_line := false
 # Suivi d'empannage.
 var _in_zone := false
 var _sweep := 0.0
 @warning_ignore("unused_private_class_variable")
 var _prev_ang := 0.0
 var _downwind_seen := false
-var _wrong_warned := false
 var _entry_speed := 0.0
 var _min_speed := 0.0
 var _min_dist := 0.0
@@ -158,24 +156,16 @@ func start(fmt: String = "") -> void:
 	_speed = 0.0
 	_reset_gybe()
 	_trk = new_tracker()
-	_warned_line = false
 	_hit.reset()
 	_show_buoys(true)
 	_update_buoys(0.0, true)
 	sound.emit("horn")
-	var how := "jibez à chaque bouée"
-	if format == "fig8":
-		how = "%d tours en huit" % FIG8_LAPS
-	elif format == "classic":
-		how = "au vent, porte, au vent, arrivée"
-	elif format == "foil":
-		how = "jibez en vol à chaque bouée"
 	var title := format_name()
 	if spot_name != "":
 		title += "  ·  " + spot_name
 	if heat != "":
 		title = heat.to_upper() + "  ·  " + title
-	message.emit("%s  ·  départ dans %d s  ·  %s" % [title, int(PREP_S), how], "info")
+	message.emit(title, "info")
 
 
 func stop() -> void:
@@ -220,15 +210,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 				if before > th and countdown <= th:
 					sound.emit("beep")
 					main.player._vib(0.35, 0.15, 0.07)   # le compte à rebours se sent aussi dans la manette
-			if before > 30.0 and countdown <= 30.0:
-				message.emit("30 s", "info")
-			if before > 15.0 and countdown <= 15.0:
-				message.emit("15 s : vers la ligne", "info")
-			if before > 10.0 and countdown <= 10.0:
-				message.emit("10 s : lancez-vous", "warn")
-			if countdown <= 5.0 and side > 0.0 and not _warned_line:
-				_warned_line = true
-				message.emit("Au-delà de la ligne !", "warn")
+			# pas de message : le compte à rebours et le repère de la ligne sont déjà à l'écran
 			if countdown <= 0.0:
 				elapsed = -countdown
 				countdown = 0.0
@@ -241,8 +223,7 @@ func update(dt: float, player_pos: Vector3) -> void:
 					message.emit("DÉPART VOLÉ", "bad")
 					sound.emit("horn")
 				else:
-					phase = "racing"
-					message.emit("Partez !", "good")
+					phase = "racing"   # « PARTEZ ! » en grand : hud.gd
 		"ocs":
 			elapsed += dt
 			_ocs_t += dt
@@ -250,14 +231,13 @@ func update(dt: float, player_pos: Vector3) -> void:
 				sound.emit("beep")
 			if side < 0.0:
 				phase = "racing"
-				message.emit("Départ réparé : partez", "info")
+				message.emit("Partez !", "good")
 		"racing":
 			elapsed += dt
 			if leg == 0:
 				if _crossed(side, lat):
 					leg = 1
 					splits.append(elapsed)
-					message.emit("Cap sur la bouée 1", "good")
 			elif leg < n_legs:
 				_track_mark(pp)
 			elif _crossed(side, lat):
@@ -823,7 +803,6 @@ func _reset_gybe() -> void:
 	_in_zone = false
 	_sweep = 0.0
 	_downwind_seen = false
-	_wrong_warned = false
 	_min_speed = 999.0
 	_min_dist = 999.0
 
@@ -925,10 +904,6 @@ func _track_mark(pp: Vector2) -> void:
 			_min_dist = dist
 		_min_speed = minf(_min_speed, _speed)
 		_min_dist = minf(_min_dist, dist)
-	if bool(_trk.get("wrong", false)) and not _wrong_warned:
-		_wrong_warned = true
-		var sd := mark_side(k)
-		message.emit("Mauvais côté : bouée à %s" % ("droite" if sd > 0 else "gauche"), "warn")
 	if done:
 		_mark_done(k)
 
@@ -937,18 +912,18 @@ func _mark_done(k: int) -> void:
 	splits.append(elapsed)
 	var lt: float = splits[-1] - splits[-2]
 	leg_times.append(lt)
-	var txt := "Bouée %d : %s · bord %s" % [k + 1, _fmt(elapsed), _fmt(lt)]
+	# seule info utile à la bouée : l'écart au record du bord
+	var txt := ""
 	var kind := "good"
 	if k < leg_best.size() and (leg_best[k] <= 0.0 or lt < leg_best[k]):
 		if leg_best[k] > 0.0:
-			txt += " (record perso, %s s)" % _fmt_delta(lt - leg_best[k])
-		else:
-			txt += " (record perso)"
+			txt = "%s s" % _fmt_delta(lt - leg_best[k])
 		leg_best[k] = lt
 		_save_best()
 	elif k < leg_best.size():
-		txt += " (%s s)" % _fmt_delta(lt - leg_best[k])
-	message.emit(txt, kind)
+		txt = "%s s" % _fmt_delta(lt - leg_best[k])
+	if txt != "":
+		message.emit(txt, kind)
 	sound.emit("beep")
 	# Empannage propre : vitesse gardée, pas d'arrêt, serré à la bouée.
 	var keep := _speed / maxf(_entry_speed, 0.1)
@@ -959,20 +934,11 @@ func _mark_done(k: int) -> void:
 		if _min_dist < 20.0:
 			bonus += 50
 		points += bonus
-		message.emit("+%d jibe propre" % bonus, "trick")
 	leg += 1
 	_reset_gybe()
 	_trk = new_tracker()
 	if leg == headings.size():
-		message.emit("Cap sur l'arrivée", "info")
-	else:
-		match _kind(leg - 1):
-			"round":
-				message.emit("Cap sur la bouée au vent", "info")
-			"gate":
-				message.emit("Cap sur la porte", "info")
-			_:
-				message.emit("Cap sur la bouée %d" % leg, "info")
+		message.emit("Dernier bord", "info")
 
 
 func _finish() -> void:
@@ -984,16 +950,9 @@ func _finish() -> void:
 	if k < leg_best.size() and (leg_best[k] <= 0.0 or leg_times[k] < leg_best[k]):
 		leg_best[k] = leg_times[k]
 	sound.emit("horn")
-	var txt := "Arrivée  ·  %s" % _fmt(elapsed)
-	if points > 0:
-		txt += "  ·  %d pts" % points
+	# temps, place et record : sur l'écran d'arrivée, pas en message
 	if best_s <= 0.0 or elapsed < best_s:
-		var had := best_s > 0.0
 		best_s = elapsed
-		message.emit(txt, "good")
-		message.emit("Nouveau record !" if had else "Premier temps", "trick")
-	else:
-		message.emit(txt + " (record : %s)" % _fmt(best_s), "good")
 	_save_best()
 
 

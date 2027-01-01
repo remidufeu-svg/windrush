@@ -254,10 +254,6 @@ func _end(score: float, better: bool) -> void:
 		_g_score = score
 		_g_key = _key
 		_save(_key)
-		if main.hud != null and _kind == "race":
-			main.hud.notify("Fantôme enregistré", "info")
-		elif main.hud != null:
-			main.hud.notify("Fantôme enregistré", "info")
 	_rec = PackedFloat32Array()
 
 func _sample(t: float, force: bool = false) -> void:

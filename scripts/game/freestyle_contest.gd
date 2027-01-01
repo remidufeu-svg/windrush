@@ -51,7 +51,6 @@ var done := false
 var left := HEAT_S
 var best := 0
 var last := 0
-var _warned := {}
 var counts := {}
 # figure en cours
 var move := ""
@@ -96,13 +95,12 @@ func start() -> void:
 	active = true
 	done = false
 	left = HEAT_S
-	_warned = {}
 	counts = {}
 	move = ""
 	_last_move = ""
 	_chain_t = 0.0
 	var key := UITheme.key_label(ACTION)
-	message.emit("FREESTYLE  ·  3 min  ·  figure : %s + direction" % (key if key != "" else "G"), "info")
+	message.emit("FREESTYLE  ·  %s + direction" % (key if key != "" else "G"), "info")
 
 ## Démarre seulement les figures (sans chrono), pour la manche VAGUE ET FREESTYLE.
 func start_embedded() -> void:
@@ -141,10 +139,6 @@ func update(dt: float, p: Windsurfer) -> void:
 	_fail_cd -= dt
 	if not done and not embedded:
 		left = maxf(left - dt, 0.0)
-		for mark in [60, 30, 10]:
-			if left <= float(mark) and not _warned.has(mark):
-				_warned[mark] = true
-				message.emit("Plus que %d s" % mark, "info")
 		if left <= 0.0:
 			_finish(p)
 	if _chain_t > 0.0:
@@ -262,9 +256,9 @@ func _run_move(dt: float, p: Windsurfer) -> void:
 		if mt < 0.2:
 			if _fail_cd <= 0.0:
 				_fail_cd = 1.0
-				message.emit("Pas assez d'élan : bordez et tenez la direction", "warn")
+				message.emit("Pas assez d'élan", "warn")
 		elif sd > 0.5:
-			p._fall("normal", "Rotation calée : la planche s'arrête de travers")
+			p._fall("normal", "Rotation calée")
 		else:
 			p.vf *= 0.6
 			p.vh *= 0.6
@@ -274,7 +268,7 @@ func _run_move(dt: float, p: Windsurfer) -> void:
 	if contact and mt >= DONE_K:
 		if mt > 1.2 and absf(wrapf(_th, -PI, PI)) > 0.9:
 			move = ""
-			p._fall("normal", "Trop tourné : planche de travers")
+			p._fall("normal", "Trop tourné")
 			return
 		_land(p, m)
 

@@ -105,6 +105,7 @@ const CUSTOM_BLUE := true
 const ALL_BLUE := true
 const SetupBg := preload("res://scripts/ui/setup_bg.gd")
 const BackArrow := preload("res://scripts/ui/back_arrow.gd")
+const RacePage := preload("res://scripts/ui/race_page.gd")
 ## Pages qui prennent ce fond (CUSTOM attend l'image de remi).
 const SETUP_BG_PAGES := [Page.SETTINGS, Page.RACES, Page.FREE, Page.RECORDS, Page.TUTO, Page.WEIGHT, Page.SPORT, Page.NET]
 var _setup_bg: Control
@@ -276,7 +277,7 @@ func _build(step: Callable = Callable()) -> void:
 	_sport_box = SoloPage.new()
 	if step.is_valid():
 		await step.call(0.94, "Sports et courses")
-	_races_box = _make_races()
+	_races_box = RacePage.new()
 	if step.is_valid():
 		await step.call(0.95, "Sports et courses")
 	_free_box = _make_free()
@@ -334,6 +335,7 @@ func _build(step: Callable = Callable()) -> void:
 	_records_box.build(_s)
 	_net_box.build(self, _s)
 	_sport_box.call("build", self, _s)
+	_races_box.call("build", self, _s)
 	# la page CUSTOM (aperçus 3D, ~0,5 s au conteneur, ~2 s sur le PC) se construit à la 1re ouverture
 	# (_ensure_custom), sous la transition de page, et non au chargement
 	_shop_box.call("build", _s)
@@ -459,136 +461,6 @@ const RACES := [
 	["storm", "STORM DOWNWIND", "storm", "Le même slalom sous le vent en pleine tempête : grosse houle, rafales et petite voile."],
 ]
 
-## Choix du format de course : mêmes vignettes, schéma du parcours dessiné sur l'aperçu.
-## remi 13 déc. : page refaite, plus soignée. Vignettes moins hautes, réglages de la course
-## rangés dans une grille 2 x 2 de la largeur des vignettes (joueurs, type, adversaires, map),
-## chaque réglage = une rangée de cases parallélogrammes de même largeur.
-func _make_races() -> Control:
-	var root := Control.new()
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var v := VBoxContainer.new()
-	v.set_anchors_preset(Control.PRESET_FULL_RECT)
-	v.offset_left = _p(BackArrow.MARGIN)
-	v.offset_right = -_p(BackArrow.MARGIN)
-	v.offset_top = _p(48)
-	v.offset_bottom = -_p(48)
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", roundi(_p(8)))
-	root.add_child(v)
-	_race_head = _page_head(root, "")
-	# le format se choisit sur la page SOLO ; ici on règle la course (type, adversaires, niveau)
-	_race_step2 = VBoxContainer.new()
-	_race_step2.add_theme_constant_override("separation", roundi(_p(8)))
-	v.add_child(_race_step2)
-	var vp := get_viewport_rect().size if is_inside_tree() else Vector2(1920, 1080)
-	var gap := _p(18)
-	var width := minf(vp.x - _p(2.0 * BackArrow.MARGIN), _p(1500))
-	var w2 := VBoxContainer.new()
-	w2.add_theme_constant_override("separation", roundi(_p(8)))
-	w2.custom_minimum_size = Vector2(width, 0)
-	w2.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_race_step2.add_child(w2)
-	# réglages de la course (remi 13 déc.) : tuiles dessinées plutôt que des boutons identiques.
-	# TOURNOI : pas de fantôme ni de course sans adversaire (_race_refresh cache ces tuiles).
-	# Rangée 1 : joueurs (silhouettes, écran coupé), type (drapeau / fantôme), nombre d'IA
-	# (petites voiles). Rangée 2 : niveau (jauge en escalier), map (vignettes de la map).
-	var sp = preload("res://scripts/game/split_screen.gd")
-	var gp = preload("res://scripts/game/progress.gd")
-	gp._ensure()
-	var r1 := HBoxContainer.new()
-	r1.add_theme_constant_override("separation", roundi(gap * 1.6))
-	r1.custom_minimum_size = Vector2(width, 0)
-	r1.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	w2.add_child(r1)
-	var th1 := _p(100)
-	# etapes_b : joueurs choisis dans TYPE DE PARTIE (SOLO / MULTI LOCAL)
-	var ty := _tile_group(r1, "Type de course", "type", [[false, "Normale", "Contre les IA"], [true, "Fantôme", "Votre meilleur temps"]],
-		bool(gp.ghost_on), func(x) -> void: gp.set_ghost_on(bool(x)), 2.0, th1)
-	_tile_group(r1, "Nombre d'adversaires", "count", [[5, "5", ""], [7, "7", ""], [9, "9", ""]],
-		int(UITheme.qget("ai_n", 5)), func(x) -> void: UITheme.sset("ai_n", int(x)), 2.6, th1)
-	w2.add_child(_spacer(10))
-	var r2 := HBoxContainer.new()
-	r2.add_theme_constant_override("separation", roundi(gap * 1.6))
-	r2.custom_minimum_size = Vector2(width, 0)
-	r2.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	w2.add_child(r2)
-	var lv_opts: Array = []
-	for o in OPPONENTS:
-		lv_opts.append([o[0], o[1], ""])
-	var lv := _tile_group(r2, "Niveau des adversaires", "level", lv_opts,
-		int(UITheme.qget("ai_race", 2)), func(x) -> void: UITheme.sset("ai_race", int(x)), 4.0, _p(100))
-	# remi 16 déc. : une seule map jouable (Port Gwen) -> plus de Shuffle ; Hookoka et Dakala
-	# restent affichées, grisées avec un cadenas (futures extensions)
-	if not Terrain.is_playable(race_map):
-		race_map = Terrain.DEFAULT_MAP
-	# remi 17 déc. : une seule map jouable -> plus de choix de map, Port Gwen par défaut
-	var n_play := 0
-	for m in MAPS:
-		if Terrain.is_playable(str(m[0])):
-			n_play += 1
-	if n_play > 1:
-		var map_opts: Array = []
-		map_opts.append(["shuffle", "Shuffle", "Map au hasard"])
-		for m in MAPS:
-			map_opts.append([str(m[0]), str(m[1]), "Prochaine extension" if Terrain.is_locked(str(m[0])) else ""])
-		var mg := _tile_group(r2, "Map", "map", map_opts, race_map, func(x) -> void: race_map = str(x), 6.0, _p(100))
-		for t in mg:
-			var id := str((t as _OptTile).val)
-			if Terrain.is_locked(id):
-				(t as _OptTile).locked = true
-				(t as _OptTile).disabled = true
-				(t as _OptTile).focus_mode = Control.FOCUS_NONE
-				(t as _OptTile).mouse_default_cursor_shape = Control.CURSOR_ARROW
-			var paths: Array = []
-			for m in MAPS:
-				if id == "shuffle" or id == str(m[0]):
-					paths.append(str(m[3]))
-			for pth in paths:
-				if ResourceLoader.exists(pth):
-					(t as _OptTile).texs.append(load(pth))
-	# météo et heure : tirées à chaque lancement, sauf si on les choisit ici (remi 26 déc.)
-	_race_sky_box = VBoxContainer.new()
-	_race_sky_box.add_theme_constant_override("separation", roundi(_p(8)))
-	w2.add_child(_race_sky_box)
-	var th2 := _p(92)
-	var met: Array = [[-1, "Au hasard", ""]]
-	for i in [3, 4, 5, 6]:
-		met.append([i, str(Weather.LEVELS[i].name), ""])
-	for g in [["Météo", "wind", met, race_meteo, func(x) -> void: race_meteo = int(x)],
-			["Heure", "hour", [[-1, "Au hasard", ""], [1, "Lever", ""], [2, "Matin", ""], [3, "Midi", ""], [0, "Après-midi", ""], [4, "Coucher", ""], [5, "Heure bleue", ""]],
-				race_moment, func(x) -> void: race_moment = int(x)]]:
-		_race_sky_box.add_child(_spacer(10))
-		var row := HBoxContainer.new()
-		row.custom_minimum_size = Vector2(width, 0)
-		_race_sky_box.add_child(row)
-		_tile_group(row, g[0], g[1], g[2], g[3], g[4], 1.0, th2)
-	_race_solo_only = [ty[0].get_parent().get_parent(), lv[0]]
-	_race_go = _next_button(root, func() -> void:
-		_start_race_format(race_fmt if tour_n == 0 else ("downwind" if sport == "windsurf" else "foil")))
-	BackArrow.attach(root, _s, func() -> void: _show(Page.SPORT))
-	return root
-
-var _race_head: Label
-var _race_step2: VBoxContainer
-var _race_go: Button
-var _race_sky_box: VBoxContainer      # météo et heure de la course
-var _race_solo_only: Array = []      # réglages sans effet en tournoi
-
-## Titre des réglages de course : le format choisi sur la page SOLO.
-func _race_refresh() -> void:
-	for r in RACES:
-		if str(r[0]) == race_fmt:
-			_race_head.text = str(r[1]).to_upper()
-	if tour_n > 0:
-		_race_head.text = "TOURNOI  ·  %d MANCHES" % tour_n
-	for c: Control in _race_solo_only:
-		c.visible = tour_n == 0
-	# SPEED et STORM DOWNWIND ont leur propre temps
-	_race_sky_box.visible = tour_n > 0 or sport != "windsurf" or not race_fmt in ["speed", "storm"]
-	ScreenTransition.stagger(_race_step2.get_children())
-	_race_go.grab_focus.call_deferred()
-
 ## Thème blanc des Réglages (cases, curseurs), pour les options posées sur les pages du menu.
 func _opt_theme() -> Theme:
 	var th := UITheme.make(_s)
@@ -622,40 +494,6 @@ func _seg_row(parent: Container, title: String, opts: Array, cur, pick: Callable
 	box.add_child(sh)
 	parent.add_child(box)
 	return box
-
-## Un groupe de tuiles dessinées (page des courses) : titre en petites capitales + rangée de
-## _OptTile à bascule. opts = [[valeur, libellé, sous-titre], ...]. Renvoie les tuiles.
-func _tile_group(row: HBoxContainer, title: String, kind: String, opts: Array, cur, pick: Callable, ratio: float, h: float) -> Array:
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", roundi(_p(6)))
-	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.size_flags_stretch_ratio = ratio
-	box.add_child(_label(title.to_upper(), "CapsLabel"))
-	var sh := HBoxContainer.new()
-	sh.add_theme_constant_override("separation", roundi(_p(8)))
-	box.add_child(sh)
-	var grp := ButtonGroup.new()
-	var out: Array = []
-	for o in opts:
-		var t := _OptTile.new()
-		t.kind = kind
-		t.val = o[0]
-		t.label = str(o[1])
-		t.sub = str(o[2]) if o.size() > 2 else ""
-		t.sc = _s
-		t.toggle_mode = true
-		t.button_group = grp
-		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		t.custom_minimum_size = Vector2(0, h)
-		t.set_pressed_no_signal(cur == o[0])
-		var val = o[0]
-		t.pressed.connect(func() -> void: pick.call(val))
-		sh.add_child(t)
-		out.append(t)
-	row.add_child(box)
-	return out
-
-const OPPONENTS := [[0, "Aucun"], [1, "Facile"], [2, "Moyen"], [3, "Difficile"]]
 
 ## Nombre de joueurs (FREE) : 1, ou 2 en écran partagé coupé verticalement
 ## (scripts/game/split_screen.gd, choix gardé pour la session dans SplitScreen.want).
@@ -1942,7 +1780,7 @@ func _show_now(p: int) -> void:
 	if p == Page.MAIN:
 		sport = "windsurf"
 	if p == Page.RACES:
-		_race_refresh()
+		_races_box.call("open")
 	if p == Page.SPORT:
 		_sport_box.call("open")
 	var box: Control = {Page.MAIN: _main_box, Page.PAUSE: _pause_box, Page.SETTINGS: _settings_box, Page.TUTO: _tuto_box, Page.WEIGHT: _weight_box}.get(p, null)
@@ -2270,188 +2108,3 @@ func _draw() -> void:
 			PackedColorArray([q0, q1, q1, q0]))
 	elif _page != Page.NONE and not BLUR_ON:   # avec le flou, pas de voile en plus
 		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.01, 0.025, 0.05, 0.6))
-
-
-## Tuile de réglage de la page des courses : parallélogramme penché, avec un
-## petit dessin selon le réglage (silhouettes de planchistes, écran coupé, fantôme, jauge de
-## niveau, rangée de voiles, vignette de la map). Sélection : plus claire + liseré blanc en bas.
-class _OptTile extends Button:
-	var kind := ""
-	var val = null
-	var locked := false   # map verrouillée : grisée, cadenas, pas cliquable
-	var label := ""
-	var sub := ""
-	var sc := 1.0
-	var texs: Array = []
-	var _hot := 0.0
-
-	func _ready() -> void:
-		flat = true
-		text = ""
-		focus_mode = Control.FOCUS_ALL
-		for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
-			add_theme_stylebox_override(st, StyleBoxEmpty.new())
-		mouse_entered.connect(queue_redraw)
-		mouse_exited.connect(queue_redraw)
-		toggled.connect(func(_on: bool) -> void: queue_redraw())
-
-	func _process(dt: float) -> void:
-		var target := 1.0 if ((is_hovered() or has_focus()) and not locked) else 0.0
-		var n := move_toward(_hot, target, dt * 6.0)
-		if n != _hot:
-			_hot = n
-			queue_redraw()
-
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var k := h * UITheme.BUTTON_SKEW * 0.5
-		var on := button_pressed
-		var pts := PackedVector2Array([Vector2(k, 0), Vector2(w, 0), Vector2(w - k, h), Vector2(0, h)])
-		var white := Color(1, 1, 1, 1.0 if on else 0.9)
-		if kind == "map" and not texs.is_empty():
-			_draw_map(pts, w, h, k, on)
-		else:
-			var a0 := 0.34 if on else 0.1 + 0.1 * _hot
-			var a1 := 0.12 if on else 0.02 + 0.04 * _hot
-			draw_polygon(pts, PackedColorArray([Color(1, 1, 1, a0), Color(1, 1, 1, a1), Color(1, 1, 1, a1), Color(1, 1, 1, a0)]))
-		var icon_c := Vector2(w * 0.5, h * 0.33)
-		var ink := Color(1, 1, 1, 0.95 if on else 0.72 + 0.2 * _hot)
-		var ss := h * 0.4
-		match kind:
-			"players":
-				if val:
-					# deux planchistes, l'écran coupé en deux par un trait
-					_sail(icon_c + Vector2(-0.42, 0) * ss, ss, ink)
-					_sail(icon_c + Vector2(0.42, 0) * ss, ss, ink)
-					draw_line(icon_c + Vector2(0, -0.6) * ss, icon_c + Vector2(0, 0.6) * ss, Color(ink, 0.5), 1.5 * sc)
-				else:
-					_sail(icon_c, ss, ink)
-			"type":
-				if val:
-					# fantôme : silhouette translucide décalée derrière le planchiste
-					_sail(icon_c + Vector2(-0.4, 0) * ss, ss, Color(ink, 0.28))
-					_sail(icon_c + Vector2(0.2, 0) * ss, ss, ink)
-				else:
-					_sail(icon_c + Vector2(-0.25, 0) * ss, ss, ink)
-					_flag(icon_c + Vector2(0.45, -0.55) * ss, 0.3 * ss, ink)
-			"count":
-				# gros chiffre + jauge de 9 cases (les cases pleines = nombre d'IA)
-				var n := int(val)
-				var x0 := k * 0.7 + 16.0 * sc
-				UITheme.text(self, UITheme.font_title(), Vector2(x0, h * 0.5), str(n), int(h * 0.42), white)
-				_gauge(Vector2(x0, h * 0.62), w - x0 - k - 16.0 * sc, 7.0 * sc, 9, n, ink)
-			"level":
-				UITheme.text(self, UITheme.font_title(), Vector2(w * 0.5, h * 0.5), label.to_upper(), int(19 * sc), white, 0)
-				var gw := minf(w * 0.62, 120.0 * sc)
-				_gauge(Vector2(w * 0.5 - gw * 0.5, h * 0.64), gw, 7.0 * sc, 3, int(val), ink)
-			"wind":
-				var num := "?" if int(val) < 0 else str(roundi(float(Weather.LEVELS[int(val)].kts)))
-				var f := UITheme.font_title()
-				var nw := f.get_string_size(num, HORIZONTAL_ALIGNMENT_LEFT, -1, int(h * 0.44)).x
-				var uw := 0.0 if int(val) < 0 else 34.0 * sc
-				var x := (w - nw - uw) * 0.5
-				UITheme.text(self, f, Vector2(x, h * 0.52), num, int(h * 0.44), white)
-				if int(val) >= 0:
-					UITheme.text(self, UITheme.font_caps(1), Vector2(x + nw + 5.0 * sc, h * 0.52), "NDS", int(13 * sc), Color(1, 1, 1, 0.7))
-			"hour":
-				if int(val) < 0:
-					UITheme.text(self, UITheme.font_title(), Vector2(w * 0.5, h * 0.52), "?", int(h * 0.44), white, 0)
-				else:
-					_sun(Vector2(w * 0.5, h * 0.47), h * 0.12, float(SkyEnv.MOMENTS[int(val)].el), int(val) in [1, 2], ink)
-		# libellé (et sous-titre) en bas
-		if kind == "map":
-			UITheme.text(self, UITheme.font_title(), Vector2(k * 0.35 + 14.0 * sc, h - 14.0 * sc - (16.0 * sc if sub != "" else 0.0)), label.to_upper(), int(20 * sc), white)
-			if sub != "":
-				UITheme.text(self, UITheme.font(), Vector2(k * 0.2 + 14.0 * sc, h - 12.0 * sc), sub, int(13 * sc), Color(1, 1, 1, 0.75))
-		elif kind == "count":
-			UITheme.text(self, UITheme.font_caps(2), Vector2(k * 0.3 + 16.0 * sc, h * 0.86), "PLANCHISTES IA", int(12 * sc), Color(1, 1, 1, 0.7))
-		elif kind != "level":
-			UITheme.text(self, UITheme.font_title(), Vector2(w * 0.5, h * 0.74), label.to_upper(), int(17 * sc), white, 0)
-			if sub != "":
-				UITheme.text(self, UITheme.font(), Vector2(w * 0.5, h * 0.9), sub, int(13 * sc), Color(1, 1, 1, 0.7), 0)
-		if on:
-			var ub := 4.0 * sc
-			draw_colored_polygon(PackedVector2Array([Vector2(k * 0.1, h - ub), Vector2(w - k * 0.9, h - ub), Vector2(w - k, h), Vector2(0, h)]), Color.WHITE)
-
-	## Vignette(s) de la map dans le parallélogramme ; Shuffle = les maps en bandes + « ? ».
-	func _draw_map(pts: PackedVector2Array, w: float, h: float, k: float, on: bool) -> void:
-		var n := texs.size()
-		for i in n:
-			var x0 := w * float(i) / float(n)
-			var x1 := w * float(i + 1) / float(n)
-			# bande i du parallélogramme
-			var poly := PackedVector2Array([
-				Vector2(maxf(x0, 0.0) + k * (1.0 - 0.0) * (1.0 if i == 0 else 1.0), 0), Vector2(x1 + (k if i < n - 1 else 0.0), 0),
-				Vector2(x1 - (0.0 if i < n - 1 else k), h), Vector2(x0, h)])
-			if i > 0:
-				poly[0] = Vector2(x0 + k, 0)
-			var tex: Texture2D = texs[i]
-			var ts := tex.get_size()
-			var bw := x1 - x0 + k
-			var span_u := clampf((bw / h) / (ts.x / ts.y), 0.05, 1.0)
-			var uvs := PackedVector2Array()
-			for p in poly:
-				var u := 0.5 + ((p.x - x0) / maxf(bw, 1.0) - 0.5) * span_u
-				var vv := 0.5 + (p.y / h - 0.5) * minf(1.0, (ts.x / ts.y) / maxf(bw / h, 0.01))
-				uvs.append(Vector2(u, vv))
-			var dim := 1.0 if on else 0.62 + 0.25 * _hot
-			if locked:
-				dim = 0.32
-			draw_colored_polygon(poly, Color(dim, dim, dim), uvs, tex)
-		# ombre en bas pour lire le nom
-		var c0 := Color(0, 0, 0, 0.0)
-		var c1 := Color(0, 0, 0, 0.7)
-		var y0 := h * 0.35
-		draw_polygon(PackedVector2Array([Vector2(k * 0.65, y0), Vector2(w - k * 0.35, y0), Vector2(w - k, h), Vector2(0, h)]),
-			PackedColorArray([c0, c0, c1, c1]))
-		if on:
-			draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color(1, 1, 1, 0.9), 2.0)
-		if locked:
-			ModeCard.draw_lock(self, Vector2(w * 0.5, h * 0.36), h * 0.26, Color(1, 1, 1, 0.85))
-
-	## Soleil à sa hauteur (el, degrés) au-dessus de la ligne d'horizon y ; matin à gauche, soir à droite.
-	func _sun(c: Vector2, r: float, el: float, morning: bool, col: Color) -> void:
-		var hw := r * 4.2
-		var up := clampf(el / 58.0, 0.0, 1.0)
-		var p := c + Vector2((-1.0 if morning else 1.0) * (1.0 - up) * r * 2.4, -up * r * 2.0)
-		if el >= 10.0:
-			draw_circle(p, r, col, true, -1.0, true)
-		elif el > 0.0:   # à moitié couché
-			var half := PackedVector2Array()
-			for i in 17:
-				half.append(p + Vector2.from_angle(PI + PI * float(i) / 16.0) * r)
-			draw_colored_polygon(half, col)
-		else:            # sous l'horizon : son contour seul
-			draw_arc(p, r, PI, TAU, 16, Color(col, col.a * 0.6), 1.5 * sc, true)
-		draw_line(c + Vector2(-hw, 0), c + Vector2(hw, 0), Color(col, col.a * 0.7), 2.0 * sc, true)
-
-	## Planchiste vu de côté : planche, mât, voile triangulaire. s = hauteur.
-	func _sail(c: Vector2, s: float, col: Color) -> void:
-		var top := c + Vector2(-0.06, -0.55) * s
-		var foot := c + Vector2(0.0, 0.42) * s
-		var clew := c + Vector2(0.36, 0.3) * s
-		draw_colored_polygon(PackedVector2Array([top, clew, foot]), col)
-		draw_line(c + Vector2(-0.34, 0.52) * s, c + Vector2(0.42, 0.52) * s, col, maxf(1.5, 0.07 * s))
-
-	## Jauge horizontale en cases parallélogrammes : n cases, les « filled » premières pleines.
-	func _gauge(p: Vector2, wid: float, hh: float, n: int, filled: int, col: Color) -> void:
-		var gap := 3.0 * sc
-		var cw := (wid - gap * float(n - 1)) / float(n)
-		var sk := hh * 0.5
-		for i in n:
-			var x := p.x + float(i) * (cw + gap)
-			var poly := PackedVector2Array([Vector2(x + sk, p.y), Vector2(x + cw + sk, p.y), Vector2(x + cw, p.y + hh), Vector2(x, p.y + hh)])
-			draw_colored_polygon(poly, col if i < filled else Color(1, 1, 1, 0.16))
-
-	## Petit drapeau à damier (course normale).
-	func _flag(c: Vector2, s: float, col: Color) -> void:
-		draw_line(c + Vector2(0, 0), c + Vector2(0, s * 2.2), col, maxf(1.2, 0.1 * s))
-		var q := s * 0.5
-		for i in 3:
-			for j in 2:
-				var r := Rect2(c + Vector2(float(i) * q, float(j) * q), Vector2(q, q))
-				if (i + j) % 2 == 0:
-					draw_rect(r, col)
-				else:
-					draw_rect(r, col, false, 1.0)
