@@ -568,6 +568,10 @@ const CARVE_POSE := {"arm_ext": 0.88, "leg_ext": 0.84, "hip_out": 0.05, "hip_bac
 	"torso_lean": 4.0, "seat_torso": 0.0, "seat_aft": 0.0, "seat_reach": 1.0, "body_line": 0.3}
 const CARVE_ARM_MAX := 0.96     # bras le plus tendu dans la courbe avant que le corps suive la voile
 const CARVE_LEG_MAX := 0.92     # jambe la plus tendue dans la courbe (1 = droite) : genou vers 135°
+const PLANE_ARM := 0.975          # planing : extension visée du bras le plus plié (1 = tendu)
+const PLANE_ARM_MAX := 0.32      # m : recul maxi
+const PLANE_ARM_RATE := 8.0      # 1/s : douceur
+var _arm_push := Vector3.ZERO
 const LAY_LEG := 0.14           # racing, voile couchée : jambes encore plus fléchies (part de leur longueur)
 
 
@@ -1723,7 +1727,10 @@ func _drive() -> void:
 	elif _sm_dt > 0.0:
 		_air_w = move_toward(_air_w, _air_t, (AIR_RATE if _air_t > _air_w else AIR_RATE_OUT) * _sm_dt)
 	var air_k := smoothstep(0.0, 1.0, _air_w)
-	_tw_base = 1.0 if on_board and _tune_base else 0.0
+	# F4 > NATUREL, « planing bas » (1er janv. 2027) : la pose du jeu à la place des retouches du
+	# joueur (corps et points), sans les effacer ; remis à 0, ses réglages reviennent tels quels
+	var nat_pose := _tune_w == 0 and float(Tuning.body_g_of().get("nat_pose", 0.0)) > 0.5
+	_tw_base = 1.0 if on_board and _tune_base and not nat_pose else 0.0
 	# étapes de manœuvre : poids cibles selon la phase, lissés
 	PerfLog.b()
 	var mw_t := Tuning.step_weights(_kf, _kf_k)
@@ -1751,6 +1758,18 @@ func _drive() -> void:
 		_plk = move_toward(_plk, plk_t, _sm_dt * PLK_RATE * (0.5 + absf(plk_t - _plk)))
 	_tk = smoothstep(0.0, 1.0, _plk)
 	_bp = Tuning.body_blend(_tk, _tune_w)
+	if nat_pose:
+		var mine := _bp
+		_bp = Tuning.BODY_G_DEFAULTS.duplicate()
+		var bl: Dictionary = Tuning.BODY_DEFAULTS["lent"]
+		var bpl: Dictionary = Tuning.BODY_DEFAULTS["planing"]
+		for bk in bl:
+			_bp[bk] = lerpf(float(bl[bk]), float(bpl.get(bk, bl[bk])), clampf(_tk, 0.0, 1.0))
+		# mains, tête, waterstart et curseurs NATUREL : ceux du joueur
+		for mk in mine:
+			var ms := String(mk)
+			if ms.begins_with("hg_") or ms.begins_with("nat_") or ms.begins_with("head_") or ms.begins_with("ws_"):
+				_bp[mk] = mine[mk]
 	var st_t := _stand_t if on_board and _tune_w == 0 else 0.0
 	if _sm_dt > 0.0 and _sm_init:
 		_st_w = move_toward(_st_w, st_t, STAND_RATE * _sm_dt)
@@ -2853,6 +2872,54 @@ func _drive() -> void:
 			reach_now = true
 
 	_reach_on = reach_now
+
+	# 1er janv. 2027, remi : « toujours en windsurf les bras sont tendus au planing ». Un bras restait plié
+	# (0,83 ; 0,72 par moments avec ses retouches F4 en corps détaché). Le bassin s'écarte du wishbone,
+	# au vent et un peu vers le bas, jusqu'à ce que le bras le plus plié soit tendu ; posé après la boucle
+	# de portée (avant elle, le bassin n'est pas encore ramené vers les prises).
+	var push_t := Vector3.ZERO
+	if on_board and _tune_w == 0 and _man == "" and _tk > 0.01 and arms_on and air_k <= 0.0 and _foil_t <= 0.0:
+		# bras tendu : de l'épaule au poignet réel de la prise (image d'avant), sinon au centre du tube
+		var want_a: Array[float] = [arm * PLANE_ARM, arm * PLANE_ARM]
+		var gr_a: Array[Vector3] = [grip[0], grip[1]]
+		for ka in 2:
+			if _wg_prev[ka] != Vector3.ZERO:
+				gr_a[ka] += _wg_prev[ka]
+			else:
+				want_a[ka] += SLIDE_PALM * 0.7
+		var sh_a: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+		var ok_a := true
+		for ka in 2:
+			var bna: String = (("Right" if s > 0.0 else "Left") if ka == 0 else ("Left" if s > 0.0 else "Right")) + "Arm"
+			if not _idx.has(bna):
+				ok_a = false
+				continue
+			sh_a[ka] = _fk_origin(_idx[bna], pelvis, r_hips, rot)
+		if ok_a:
+			# le bras le plus plié se tend ; l'autre garde sa longueur : le bassin tourne autour de sa
+			# prise au lieu de reculer tout droit. Déplacer le bassin déplace les épaules d'autant.
+			var mv_a := Vector3.ZERO
+			for _pa in 8:
+				var l0 := (sh_a[0] + mv_a - gr_a[0]).length() - want_a[0]
+				var l1 := (sh_a[1] + mv_a - gr_a[1]).length() - want_a[1]
+				var kb := 0 if l0 < l1 else 1
+				var db: Vector3 = sh_a[kb] + mv_a - gr_a[kb]
+				var lack_a := want_a[kb] - db.length()
+				if lack_a <= 0.002 or db.length() < 0.05:
+					break
+				mv_a += db / db.length() * lack_a
+				var do: Vector3 = sh_a[1 - kb] + mv_a - gr_a[1 - kb]
+				if do.length() > want_a[1 - kb]:
+					mv_a -= do / do.length() * (do.length() - want_a[1 - kb])
+			push_t = mv_a.limit_length(PLANE_ARM_MAX) * _tk
+	_arm_push = _arm_push.lerp(push_t, 1.0 - exp(-PLANE_ARM_RATE * maxf(_sm_dt, 0.0))) if _sm_dt > 0.0 else push_t
+	pelvis += _arm_push
+	if _arm_push != Vector3.ZERO:
+		for i in 2:
+			var jt5 := pelvis + r_hips * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+			var jl5 := jt5.length()
+			if jl5 > legs * 0.995:
+				pelvis -= jt5 / jl5 * (jl5 - legs * 0.995)
 
 	# jibe : jamais collé au gréement (remi 26 déc.). Dernier garde-fou, après tout le reste : si la
 	# tête ou le buste sont à moins de la distance voulue du mât ou d'un bras du wishbone, le corps
