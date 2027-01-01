@@ -356,17 +356,14 @@ func _deep_k(a: Vector4, b: Vector4, dep: float) -> float:
 		return 1.0
 	return smoothstep(8.0, 30.0, dep)
 
-## Hachage sans sinus (identique au shader) : 0..1.
+## Hachage en entiers (identique au shader) : 0..1. Jamais de hachage à virgule ici : le processeur calcule en
+## double et la carte en simple précision, le résultat basculait de 0,999 à 0,0005 dans 1 case sur 150.
 func _h2(i: float, j: float) -> float:
-	var p3 := Vector3(fposmod(i, 289.0), fposmod(j, 289.0), fposmod(i, 289.0)) * 0.1031
-	p3 = Vector3(p3.x - floorf(p3.x), p3.y - floorf(p3.y), p3.z - floorf(p3.z))
-	var d := p3.dot(Vector3(p3.y, p3.z, p3.x) + Vector3(33.33, 33.33, 33.33))
-	p3 += Vector3(d, d, d)
-	var r := (p3.x + p3.y) * p3.z
-	return r - floorf(r)
+	var a := posmod(int(i), 289)
+	a = (34 * a + 1) * a % 289 + posmod(int(j), 289)
+	return float((34 * a + 1) * a % 289) / 288.0
 
-## Bruit de valeur lissé (identique au shader). Perfs : les 4 hachages de _h2 sont écrits
-## en ligne, en flottants (mêmes calculs, sans Vector3 ni appels de fonction).
+## Bruit de valeur lissé (identique au shader). Perfs : les 4 hachages de _h2 sont écrits en ligne.
 func _vn(x: float, y: float) -> float:
 	var i := floorf(x)
 	var j := floorf(y)
@@ -374,28 +371,21 @@ func _vn(x: float, y: float) -> float:
 	var fy := y - j
 	fx = fx * fx * (3.0 - 2.0 * fx)
 	fy = fy * fy * (3.0 - 2.0 * fy)
-	var i0 := fposmod(i, 289.0) * 0.1031
-	var i1 := fposmod(i + 1.0, 289.0) * 0.1031
-	var j0 := fposmod(j, 289.0) * 0.1031
-	var j1 := fposmod(j + 1.0, 289.0) * 0.1031
-	i0 -= floorf(i0)
-	i1 -= floorf(i1)
-	j0 -= floorf(j0)
-	j1 -= floorf(j1)
-	# _h2(a, b) : p = (a, b, a) ; d = a*(b+33.33) + b*(a+33.33) + a*(a+33.33)
-	var d := i0 * (j0 + 33.33) + j0 * (i0 + 33.33) + i0 * (i0 + 33.33)
-	var r := (i0 + d + j0 + d) * (i0 + d)
-	var h00 := r - floorf(r)
-	d = i1 * (j0 + 33.33) + j0 * (i1 + 33.33) + i1 * (i1 + 33.33)
-	r = (i1 + d + j0 + d) * (i1 + d)
-	var h10 := r - floorf(r)
-	d = i0 * (j1 + 33.33) + j1 * (i0 + 33.33) + i0 * (i0 + 33.33)
-	r = (i0 + d + j1 + d) * (i0 + d)
-	var h01 := r - floorf(r)
-	d = i1 * (j1 + 33.33) + j1 * (i1 + 33.33) + i1 * (i1 + 33.33)
-	r = (i1 + d + j1 + d) * (i1 + d)
-	var h11 := r - floorf(r)
-	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fy)
+	var a0 := posmod(int(i), 289)
+	var a1 := posmod(int(i) + 1, 289)
+	var b0 := posmod(int(j), 289)
+	var b1 := posmod(int(j) + 1, 289)
+	a0 = (34 * a0 + 1) * a0 % 289
+	a1 = (34 * a1 + 1) * a1 % 289
+	var c := a0 + b0
+	var h00 := float((34 * c + 1) * c % 289)
+	c = a1 + b0
+	var h10 := float((34 * c + 1) * c % 289)
+	c = a0 + b1
+	var h01 := float((34 * c + 1) * c % 289)
+	c = a1 + b1
+	var h11 := float((34 * c + 1) * c % 289)
+	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fy) / 288.0
 
 ## Vagues de bord : chaque crête a sa vie. Vector2(enveloppe d'amplitude, avance en m).
 ## L'enveloppe voyage avec la vague : une crête est plus ou moins épaisse le long de sa
