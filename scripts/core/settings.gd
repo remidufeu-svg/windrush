@@ -161,6 +161,8 @@ var q := {
 	"render_scale": 0.8,
 	"render_auto": true,        # résolution dynamique : baisse l'échelle de rendu quand le GPU sature
 	"cloud_shadows": true,      # ombres des nuages sur la mer
+	"relief_light": true,       # ombres longues du relief, des arbres et des maisons (carte calculée une fois par position du soleil)
+	"local_tone": true,         # exposition locale : ombres débouchées et ciel retenu zone par zone (post.gdshader)
 	"gfx_preset": 2,            # préréglage graphique : 0 bas, 1 moyen, 2 haut, 3 élevé, -1 personnalisé
 	"vsync": true,
 	"fullscreen": true,
@@ -205,7 +207,7 @@ const CUT_KEEP := ["hud_mode", "show_fps", "fullscreen", "render_scale", "fxaa",
 const FX_OFF := {
 	"auto_exposure": false, "glow": false, "grading": false, "vignette": false, "grain": false,
 	"chromatic": false, "speed_lines": false, "sun_rays": false, "ocean_sss": false, "ocean_micro": false,
-	"ocean_caustics": false, "gust_patches": false, "cloud_shadows": false, "clouds_hq": false,
+	"ocean_caustics": false, "gust_patches": false, "cloud_shadows": false, "relief_light": false, "local_tone": false, "clouds_hq": false,
 	"rig_reflect": false, "embruns": false, "droplets": false, "spray": false, "ssao": false,
 	"volumetric_fog": false, "ocean_ssr": false,
 }
@@ -303,7 +305,7 @@ const GFX_PRESETS := [
 		"render_scale": 0.6, "render_auto": true, "ocean_detail": 0, "shadows": false, "ssao": false,
 		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": false, "ocean_caustics": false,
 		"ocean_sss": false, "ocean_micro": false, "rig_reflect": false, "breakers_3d": false,
-		"clouds": true, "clouds_hq": false, "cloud_shadows": false, "sun_rays": false, "glow": false, "auto_exposure": false,
+		"clouds": true, "clouds_hq": false, "cloud_shadows": false, "relief_light": false, "local_tone": false, "sun_rays": false, "glow": false, "auto_exposure": false,
 		"rocks_detail": false, "fxaa": true, "grain": false, "chromatic": false,
 		"droplets": false, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": false, "shore_blocks": false,
 		"veg_mass": true, "veg_oyat": false, "veg_debris": false, "rocks_coast": true,
@@ -312,7 +314,7 @@ const GFX_PRESETS := [
 		"render_scale": 0.7, "render_auto": true, "ocean_detail": 1, "shadows": true, "ssao": false,
 		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": true, "ocean_caustics": false,
 		"ocean_sss": true, "ocean_micro": true, "rig_reflect": false, "breakers_3d": true,
-		"clouds": true, "clouds_hq": false, "cloud_shadows": true, "sun_rays": false, "glow": true, "auto_exposure": true,
+		"clouds": true, "clouds_hq": false, "cloud_shadows": true, "relief_light": true, "local_tone": true, "sun_rays": false, "glow": true, "auto_exposure": true,
 		"rocks_detail": false, "fxaa": true, "grain": true, "chromatic": true,
 		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
 		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,
@@ -321,7 +323,7 @@ const GFX_PRESETS := [
 		"render_scale": 0.8, "render_auto": true, "ocean_detail": 1, "shadows": true, "ssao": false,
 		"volumetric_fog": false, "ocean_ssr": false, "ocean_refraction": true, "ocean_caustics": true,
 		"ocean_sss": true, "ocean_micro": true, "rig_reflect": true, "breakers_3d": true,
-		"clouds": true, "clouds_hq": false, "cloud_shadows": true, "sun_rays": true, "glow": true, "auto_exposure": true,
+		"clouds": true, "clouds_hq": false, "cloud_shadows": true, "relief_light": true, "local_tone": true, "sun_rays": true, "glow": true, "auto_exposure": true,
 		"rocks_detail": false, "fxaa": true, "grain": true, "chromatic": true,
 		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
 		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,
@@ -330,7 +332,7 @@ const GFX_PRESETS := [
 		"render_scale": 1.0, "render_auto": true, "ocean_detail": 2, "shadows": true, "ssao": true,
 		"volumetric_fog": false, "ocean_ssr": true, "ocean_refraction": true, "ocean_caustics": true,
 		"ocean_sss": true, "ocean_micro": true, "rig_reflect": true, "breakers_3d": true,
-		"clouds": true, "clouds_hq": true, "cloud_shadows": true, "sun_rays": true, "glow": true, "auto_exposure": true,
+		"clouds": true, "clouds_hq": true, "cloud_shadows": true, "relief_light": true, "local_tone": true, "sun_rays": true, "glow": true, "auto_exposure": true,
 		"rocks_detail": true, "fxaa": true, "grain": true, "chromatic": true,
 		"droplets": true, "gust_patches": true, "fog": true, "veg_trees": true, "veg_bush": true, "shore_blocks": true,
 		"veg_mass": true, "veg_oyat": true, "veg_debris": true, "rocks_coast": true,

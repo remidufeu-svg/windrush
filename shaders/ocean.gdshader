@@ -292,7 +292,9 @@ vec2 kdir(vec4 a, float kind, vec3 co) {
 // d'un côté que de l'autre (planche et caméra sous l'eau en STORM, 1er janv. 2027)
 int perm289(int x) { return (34 * x + 1) * x % 289; }
 float h2(float i, float j) {
-	int a = (int(i) % 289 + 289) % 289, b = (int(j) % 289 + 289) % 289;
+	// jamais de % sur un entier négatif : Godot le calcule en non signé, le résultat est faux (moitié de la mer
+	// décalée de la physique, 1er janv. 2027). Le décalage est un multiple de 289.
+	int a = (int(i) + 289000000) % 289, b = (int(j) + 289000000) % 289;
 	return float(perm289(perm289(a) + b)) / 288.0;
 }
 float vn(float x, float y) {
@@ -2269,6 +2271,7 @@ void fragment() {
 	// Pointes des vaguelettes : les facettes inclinées vers le soleil accrochent une lumière
 	// chaude (traînée du soleil morcelée), plus large et plus douce que le reflet spéculaire
 	// très net (qui scintillait au pixel près au premier plan).
+	float rel = relief_ombre(vec3(p.x, v_height, p.y)) * sun_k;   // ombre des falaises, des îles et des arbres
 	if (sun_k > 0.01) {
 		vec3 sdn = normalize(sun_dir);
 		vec3 rr = reflect(-view_w, n);
@@ -2295,7 +2298,7 @@ void fragment() {
 		// 22 déc. (flashs face au soleil) : somme plafonnée (reste sous le seuil du glow HDR, 1,35),
 		// sinon chaque éclat isolé déclenchait un bloom qui clignotait
 		float sun_sum = min(lobe * mix(0.35, 1.0, tip) + sp_k * smoothstep(8.0, 30.0, v_dist), 2.2);
-		emit += sun_col * sun_sum * far_k * sun_k * (1.0 - foam) * 0.5 * (1.0 - 0.7 * storm) * (1.0 - rage);
+		emit += sun_col * sun_sum * far_k * sun_k * (1.0 - foam) * 0.5 * (1.0 - 0.7 * storm) * (1.0 - rage) * (1.0 - 0.95 * rel);
 	}
 	// ombre des nuages : carte rendue par cloud_shadow.gd (même champ que le ciel), lue par
 	// cloud_shadow.gdshaderinc ; cl_cover > 0 = ombres actives (réglage cloud_shadows)
@@ -2350,7 +2353,7 @@ void fragment() {
 	AO = mix(1.0, mix(0.45, 1.0, smoothstep(-5.5, 2.5, v_height)), rage);
 	// ombre portée : l'eau, l'écume et la lumière qui traverse les vagues s'assombrissent,
 	// le reflet du soleil disparaît ; celui du ciel baisse aussi, sinon il noie l'ombre vue de côté (remi, 26 déc.)
-	float rshad = max(sea_shadow(v_world, v_height), boat_shadow(p) * 0.6);
+	float rshad = max(sea_shadow(v_world, v_height), max(boat_shadow(p) * 0.6, rel * 0.45));
 	ALBEDO *= 1.0 - 0.62 * rshad;
 	emit *= 1.0 - 0.5 * rshad;
 	// ligne de course : bande de tirets arrondis avec halo doux (rouge/bleu), ou damier à l'arrivée
@@ -2478,7 +2481,7 @@ void fragment() {
 	base_r += 0.06 * smoothstep(0.4, 5.0, length(fwidth(base_xz)));
 	ROUGHNESS = mix(base_r, 0.8, foam);
 	// là où un objet se reflète, il masque le ciel
-	SPECULAR = mix(0.5, 0.25, foam) * (1.0 - 0.3 * wd_k) * (1.0 - 0.8 * ssr_hit) * (1.0 - 0.5 * rshad) * (1.0 - 0.85 * rig_hit);
+	SPECULAR = mix(0.5, 0.25, foam) * (1.0 - 0.3 * wd_k) * (1.0 - 0.8 * ssr_hit) * (1.0 - 0.5 * max(rshad, rel * 0.7)) * (1.0 - 0.85 * rig_hit);
 	// ligne de course : peinture mate, le reflet du ciel ne la noie plus à incidence rasante
 	SPECULAR *= 1.0 - 0.9 * rl_mask;
 	// rafale : la surface hachée renvoie moins le ciel clair de l'horizon -> plaque sombre

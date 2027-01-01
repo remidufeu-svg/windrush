@@ -235,7 +235,7 @@ void fragment() {
 		col = vec3(0.012, 0.012, 0.014);
 		rough = 0.4;
 	}
-	ALBEDO = tune_col(col * cloud_light(wp.xz));
+	ALBEDO = tune_col(col * cloud_light(wp.xz) * relief_objet(wp, max(dot(wn, relief_dir), 0.0), wn.y));
 	NORMAL = normalize((VIEW_MATRIX * vec4(nrm, 0.0)).xyz);
 	if (!FRONT_FACING) { NORMAL = -NORMAL; }
 	ROUGHNESS = clamp(rough + tune_rough, 0.02, 1.0);

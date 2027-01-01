@@ -6,6 +6,7 @@ extends Control
 ## Pas de class_name : const CustomPage = preload("res://scripts/ui/custom_page.gd").
 
 signal back
+signal shop               # pièce du rider pas encore achetée
 
 const StudioLight := preload("res://scripts/ui/studio_light.gd")
 const PadUi := preload("res://scripts/ui/pad_ui.gd")
@@ -228,6 +229,7 @@ func build(s: float) -> void:
 	# bascule BASIQUE / AVANCÉ en haut, pour tous
 	col.add_child(modes)
 	col.move_child(modes, 0)
+	_modes = modes
 
 	_set_sub(_sub)
 	_sync()
@@ -237,6 +239,7 @@ func build(s: float) -> void:
 
 
 var _col: VBoxContainer
+var _modes: Control      # bascule BASIQUE / AVANCÉ
 
 ## Construit un onglet et son aperçu 3D la première fois qu'on le montre : la page s'ouvre sur un seul aperçu
 ## au lieu de sept.
@@ -245,6 +248,7 @@ func _need_tab(i: int) -> void:
 		1:
 			if _rider == null:
 				_rider = _make_tab(RIDER_PATH)
+				_rider.connect("shop", func() -> void: shop.emit())
 				_rider_prev = _make_preview(_rider, 0.46)
 		2:
 			if _foil == null:
@@ -525,6 +529,9 @@ func _set_tab(i: int) -> void:
 		_wing.visible = i == 4
 	if _wing_prev != null:
 		_wing_prev.visible = i == 4
+	# le rider a ses propres onglets, plus larges, et montre tout
+	_modes.visible = i != 1
+	_col.offset_right = _col.offset_left + _p(760 if i == 1 else 660)
 	queue_redraw()
 
 

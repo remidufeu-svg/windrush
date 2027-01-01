@@ -107,9 +107,13 @@ static func add_studio(vp: SubViewport) -> void:
 
 ## Sol : une flaque de lumière et l'ombre portée du matériel, le reste laisse voir le fond de la page.
 func _build_floor() -> void:
+	_pool = add_floor(_vp, 6.5)
+
+
+static func add_floor(vp: SubViewport, side: float) -> ShaderMaterial:
 	var pool := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(6.5, 6.5)
+	pm.size = Vector2(side, side)
 	pool.mesh = pm
 	var sh := Shader.new()
 	sh.code = """shader_type spatial;
@@ -124,9 +128,8 @@ void fragment() {
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	pool.material_override = m
-	_pool = m
 	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_vp.add_child(pool)
+	vp.add_child(pool)
 	var catcher := MeshInstance3D.new()
 	catcher.mesh = pm
 	var cm := StandardMaterial3D.new()
@@ -136,7 +139,8 @@ void fragment() {
 	catcher.material_override = cm
 	catcher.position.y = 0.004
 	catcher.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_vp.add_child(catcher)
+	vp.add_child(catcher)
+	return m
 
 
 ## Relit les réglages : la planche n'est refaite que si elle change, la voile suit tout le reste.

@@ -200,7 +200,7 @@ void fragment() {
 	vec3 t = normalize(wt - n * dot(wt, n));
 	vec3 bt = cross(n, t);
 	vec3 nn = normalize(n + t * tb.x + bt * tb.y);
-	ALBEDO = clamp(col, 0.0, 0.92) * sc * cloud_light(wp.xz);
+	ALBEDO = clamp(col, 0.0, 0.92) * sc * cloud_light(wp.xz) * relief_objet(wp, max(dot(wn, relief_dir), 0.0), wn.y);
 	NORMAL = normalize((VIEW_MATRIX * vec4(nn, 0.0)).xyz);
 	ROUGHNESS = rough;
 	SPECULAR = spec;

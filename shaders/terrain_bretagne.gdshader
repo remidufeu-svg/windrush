@@ -192,7 +192,7 @@ void fragment() {
 	vec2 snd = vec2(0.0);
 	float scav = 1.0;
 	float srv = 0.0;
-	if (use_sand && near > 0.0) {
+	if (use_sand && near > 0.0 && sp.a > 0.0) {
 		vec3 st = texture(tex_sand, uv * 0.28).rgb;
 		sand = mix(sand, pz_grade(st, sand_col), near);
 		// relief : grain moyen + grain fin de très près (deux échelles de la même photo)
@@ -212,7 +212,7 @@ void fragment() {
 	snd += rdir * cos(rph) * ripple_k * dry_s * rfade * (0.5 + 0.8 * pz_vn(wp.xz * 0.13));
 	float wet = 1.0 - smoothstep(0.1, 1.1, h + (n2 - 0.5) * 0.5);
 	vec3 wetc = wet_col * (0.9 + 0.2 * n2);
-	if (use_wet && near > 0.0) wetc = mix(wetc, pz_grade(texture(tex_wet, uv * 0.3).rgb, wet_col), near);
+	if (use_wet && near > 0.0 && wet > 0.0 && sp.a > 0.0) wetc = mix(wetc, pz_grade(texture(tex_wet, uv * 0.3).rgb, wet_col), near);
 	sand = mix(sand, wetc, wet) * mix(sab_t, vec3(1.0), wet * 0.35);
 	scav = mix(scav, 1.0, wet * 0.6);
 	snd *= mix(1.0, 0.45, wet);   // sable mouillé : plus lisse, reflets moins grésillants
@@ -220,7 +220,7 @@ void fragment() {
 	// --- galets : gris, gros grain
 	vec3 gal = gal_col * (0.85 + 0.3 * n2);
 	vec2 gnd = vec2(0.0);
-	if (use_gal && near > 0.0) {
+	if (use_gal && near > 0.0 && sp.g > 0.0) {
 		gal = mix(gal, pz_grade(texture(tex_gal, uv * 0.35).rgb, gal_col), near);
 		gnd = (texture(nrm_gal, uv * 0.35).xy * 2.0 - 1.0) * gal_nk * near;
 	}
@@ -477,14 +477,15 @@ void fragment() {
 		float c = caustic(wp.xz * 0.9, time_s) * exp(-depth * 0.2) * uw;
 		col += vec3(0.8, 0.95, 0.9) * c * 0.4 * max(sun_dir.y, 0.0);
 	}
-	ALBEDO = col * cloud_light(wp.xz);   // ombre des nuages
+	vec4 rl = relief_sol4(wp, nrm, cdist);
+	ALBEDO = col * cloud_light(wp.xz) * rl.rgb;   // ombres des nuages, du relief et des arbres
 	NORMAL = normalize((VIEW_MATRIX * vec4(nrm, 0.0)).xyz);
 	float srough = clamp(mix(0.92 + srv, 0.35, wet * (sp.a + sp.g) / sum), 0.3, 1.0);
 	ROUGHNESS = mix(srough, grough, gk);
 	ROUGHNESS = mix(ROUGHNESS, 0.95, wrk_k * 0.8);
 	ROUGHNESS = mix(ROUGHNESS, 0.95, sb);
 	ROUGHNESS = mix(mix(ROUGHNESS, 0.42, rim_k), 0.03, pool_k);
-	SPECULAR = mix(0.35 * occl, 0.55, pool_k);
+	SPECULAR = mix(0.35 * occl * rl.w, 0.55, pool_k);
 	AO = mix(occl * mix(cavs, gcav, gk), 1.0, pool_k);
 	AO_LIGHT_AFFECT = 0.35;
 	ALBEDO = tune_col(ALBEDO);

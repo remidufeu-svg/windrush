@@ -103,7 +103,7 @@ var foil_fly := 0.0            # 0 sur la coque, 1 en vol
 ## Part de la quête et de l'inclinaison au vent de la pose aileron gardée en vol (1 = inchangé) :
 const FOIL_RAKE_K := 0.4
 const FOIL_RAKE_ADD := 0.0     # rad, ajouté à la quête en vol (négatif = mât vers l'avant)
-const FOIL_TILT_K := 0.8
+const FOIL_TILT_K := 0.6        # voile un peu moins couchée au vent qu'en aileron : le corps pend en face, bras tendus
 const FOIL_POSE_RATE := 1.4    # 1/s : passage pose aileron <-> pose de vol (décollage, retour sur l'eau)
 var _foil_pose := 0.0          # 0 pose aileron, 1 pose de vol, lissé
 var foil_trim := 0.0           # appui pied arrière (Espace) lissé, 0..1 (négatif : stick poussé, on rase l'eau)
@@ -4972,6 +4972,7 @@ func _pose_rider(vis_side: float) -> void:
 	# jibe et waterstart : la main avant garde la prise sur laquelle ces animations ont été réglées
 	var old_grip := state == S.JIBE or flip_anim > 0.0 and state != S.TACK or state == S.WATER or state == S.WATERSTART
 	rig.man_hands = move_toward(rig.man_hands, 1.0 if old_grip else 0.0, _pdt() * 4.0)
+	rig.foil_hands = smoothstep(0.0, 1.0, _foil_pose)
 	var hands := rig.hand_targets(s)
 	var hand_air := Vector2.ZERO   # part « en l'air » de la main avant (x) et arrière (y), virement
 	# remi 19 déc. : pendant le flip les bras partaient en l'air (mains à 1,6 m, bras tendus à fond) :

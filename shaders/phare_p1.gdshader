@@ -243,7 +243,7 @@ void fragment() {
 	vec3 t = abs(n.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : normalize(cross(up, n));
 	vec3 b = cross(n, t);
 	vec3 nn = normalize(n + (t * bump.x + b * bump.y) * near);
-	ALBEDO = col * cloud_light(wp.xz);
+	ALBEDO = col * cloud_light(wp.xz) * relief_objet(wp, max(dot(wn, relief_dir), 0.0), wn.y);
 	NORMAL = normalize((VIEW_MATRIX * vec4(nn, 0.0)).xyz);
 	ROUGHNESS = clamp(rough, 0.04, 1.0);
 	METALLIC = metal;

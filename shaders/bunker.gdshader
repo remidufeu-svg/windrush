@@ -120,7 +120,7 @@ void fragment() {
 		rough = mix(rough, 0.5, al);
 	}
 	col *= mix(0.30, 1.0, ao);
-	ALBEDO = tune_col(max(col, vec3(0.0)) * cloud_light(wp.xz));
+	ALBEDO = tune_col(max(col, vec3(0.0)) * cloud_light(wp.xz) * relief_objet(wp, max(dot(wn, relief_dir), 0.0), wn.y));
 	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(mat3(MODEL_MATRIX) * nrm), 0.0)).xyz);
 	ROUGHNESS = clamp(rough + tune_rough, 0.05, 1.0);
 	SPECULAR = 0.3 * tune_spec;

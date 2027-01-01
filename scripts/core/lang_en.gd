@@ -8,6 +8,10 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# CUSTOM > RIDER
+	"VISAGE": "FACE",
+	"CORPS": "BODY",
+	"FILET": "MESH",
 	# réglage d'une course
 	"Vent au hasard": "Random wind",
 	"Heure au hasard": "Random time",
@@ -2361,6 +2365,8 @@ const D := {
 	"Décor": "Scenery",
 	"Résolution dynamique": "Dynamic resolution",
 	"Ombres des nuages": "Cloud shadows",
+	"Ombres longues du relief": "Long terrain shadows",
+	"Exposition locale": "Local exposure",
 	"Luminosité": "Brightness",
 	"Effets photoréalistes": "Photorealistic effects",
 	"Réinitialiser l'image": "Reset image",
