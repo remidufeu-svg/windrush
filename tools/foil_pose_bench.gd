@@ -4,6 +4,7 @@ extends "res://tools/jump_pose_bench.gd"
 ##   xvfb-run godot --path . res://tools/foil_pose_bench.tscn -- foil img=/dossier   + images (au vent, arrière, avant)
 ## Options : foil, wing, libre, vent=22, bord=1|-1, twa=95 (allure), nom= (préfixe des images),
 ##   saut=petit|grab|backflip|spin (wing : un saut après le bord),
+##   taille=4.5 (wing : surface imposée, sinon celle que le jeu choisit pour ce vent),
 ##   reglages=/chemin.json (réglages F4 à essayer, rien n'est enregistré), gite=0.4 (wing : part de la gîte au vent)
 ## Mesures (repère de la planche) : mat = quête vers l'arrière et inclinaison au vent (deg),
 ##   buste = penché au vent et vers l'arrière (deg), bassin = au vent / derrière / au-dessus du milieu
@@ -13,6 +14,7 @@ extends "res://tools/jump_pose_bench.gd"
 var _twa := 95.0
 var _name := ""
 var _jump := ""
+var _m2 := 0.0
 
 func _ready() -> void:
 	_kts = 22.0
@@ -26,11 +28,19 @@ func _ready() -> void:
 			Tuning.load_text(FileAccess.get_file_as_string(a.substr(9)))
 		elif a.begins_with("gite="):
 			Settings.q["wing_heel"] = float(a.substr(5))
+		elif a.begins_with("taille="):
+			_m2 = float(a.substr(7))
 		elif a.begins_with("saut="):
 			_jump = a.substr(5)
 		elif a.begins_with("nom="):
 			_name = a.substr(4)
 	super()
+	if _wing and w != null and w.wing_ctl != null:
+		# taille que le jeu choisirait pour ce vent (taille= pour l'imposer)
+		var a2 := _m2 if _m2 > 0.0 else float(w.wing_ctl.gear_for(_kts, 75.0)["m2"])
+		w.wing_ctl.set_size(a2)
+		w.wing_ctl.on_gear()
+		print("  wing %.1f m2" % a2)
 
 func _ext_arm(sd: String) -> float:
 	var r := w.rider as MeshyRider
