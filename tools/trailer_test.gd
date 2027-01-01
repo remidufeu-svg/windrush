@@ -386,6 +386,12 @@ func _ui() -> void:
 	await _key(KEY_H)
 	print("H, panneau visible : ", tr._root.visible)
 	await _key(KEY_H)
+	var ech := get_viewport().scaling_3d_scale
+	for on in [true, false]:
+		tr.X.net = on
+		for i in 5:
+			await get_tree().process_frame
+		print("aperçu net %s : echelle %.2f (avant %.2f), tenue %s" % [on, get_viewport().scaling_3d_scale, ech, main.perf.hold])
 	tr._five()
 	print("cinq temps, liste : ", tr.liste.size())
 	tr.liste.clear()
