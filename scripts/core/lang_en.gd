@@ -1497,6 +1497,7 @@ const D := {
 	"Lignes de vitesse": "Speed lines",
 	"Gerbes de la planche": "Board spray",
 	"Sillage": "Wake",
+	"Irrégularité de la trace d'eau": "Wake roughness",
 	"Tremblement de caméra": "Camera shake",
 	"Première personne confortable (horizon stable, anti-nausée)": "Comfortable first person (steady horizon, anti motion sickness)",
 	"Planchiste": "Windsurfer",

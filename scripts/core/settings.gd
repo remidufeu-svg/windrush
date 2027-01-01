@@ -144,6 +144,7 @@ var q := {
 	"motion_blur": false,       # 22 déc. : flou de mouvement de vitesse (filé radial des bords), éteint par défaut ; nouvelle clé donc éteint aussi chez ceux qui ont déjà un fichier de réglages
 	"spray": false,             # gerbes en particules de la planche (coupées : l'écume est dans la mer)
 	"wake": true,
+	"wake_chaos": 1.0,          # trace d'eau derrière les planches : 0 = régulière, 1 = normale, 2 = très cassée (ocean.gdshader)
 	"camera_shake": true,
 	"pov_comfort": true,       # 1er janv. : première personne confortable (horizon stable, anti-nausée), voir CameraRig
 	"rider": true,

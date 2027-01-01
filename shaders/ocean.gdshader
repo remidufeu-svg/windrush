@@ -43,6 +43,8 @@ uniform vec4 wake_pts[24];  // sillage : x, z (monde), âge (s), force ; le plus
 uniform float wake_s[24];   // distance parcourue à chaque point (m) : le motif d'écume y est accroché
 uniform int wake_n = 0;
 uniform float wake_r0 = 0.0;   // rayon du disque de départ du sillage (80 % de la largeur de la planche / 2)
+// Réglages > Game > Irrégularité de la trace d'eau : 0 = deux cordons réguliers, 1 = normal, 2 = très cassée
+uniform float wake_chaos = 1.0;
 // traînées des autres planchistes (rider_trails.gd) : 12 x 20 points (x, z monde, âge s, force), distance
 // parcourue, boîte (cx, cz, rayon, nb points)
 const int AI_PTS = 20;
@@ -624,6 +626,17 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float n2 = texture(smooth_tex, p * 0.7 + 0.17).r * 0.6 + texture(smooth_tex, p * 2.1 + 0.53).r * 0.4;
 	float n3 = texture(smooth_tex, vec2(along * 0.035 + 0.6, 0.21)).r;
 	float ad = best;
+	// 1er janv. (remi : trace trop régulière ; photos aériennes de kite et de windsurf) : la planche tape le
+	// clapot, donc l'eau part par paquets, jamais pareil des deux côtés. kc = dosage (wake_chaos).
+	// pk : paquets (2 à 4 m, puis 1 m) ; lus en 2D (distance, côté signé) : chaque bord a les siens, sans couture
+	// dans l'axe. Toutes les fréquences le long de la trace bouclent sur WRAP (1000 m, rider_trails.gd).
+	float kc = wake_chaos * (1.0 - fk);
+	float kn = kc * smoothstep(0.5, 2.8, dh);   // la poupe reste nette : la trace ne se casse qu'après elle
+	// sous le vent / au vent, fondu dans l'axe (lee saute d'un coup : il ferait un trait droit au milieu)
+	float leek = mix(0.55, 1.0, smoothstep(-0.25, 0.25, sd * (dot(side_v, wind_dir) > 0.0 ? 1.0 : -1.0)));
+	float pk = smoothstep(0.28, 0.72, texture(smooth_tex, vec2(along * 0.094 + 0.31, sd * 0.11 + 0.77)).r);
+	// l'axe serpente un peu
+	ad += abs(sd + (n3 - 0.5) * 0.55 * kn * min(bage, 1.5)) - abs(sd);
 	// écartement lent et irrégulier (pas un V tiré à la règle)
 	// étroit sous la planche, puis le V s'ouvre franchement en vieillissant, avec des bords qui ondulent
 	// comme derrière un bateau : le V s'ouvre lentement et régulièrement (linéaire avec l'âge),
@@ -637,6 +650,7 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float off = 0.07 * near + (0.14 + 0.24 * bstr) * bage + (n3 - 0.5) * 0.4 * (1.0 + 1.2 * plan) * min(bage, 2.0) * smoothstep(0.5, 2.5, dh);
 	// 14 déc. (remi) : le sillage part d'un DISQUE (80 % de la largeur de la planche), pas d'un point
 	off += r0 * 0.7;
+	off *= 1.0 + kn * ((pk - 0.5) * 0.55 + (leek - 0.775) * 0.5);   // sous le vent la trace s'ouvre plus
 	off = mix(off, 0.02 + 0.03 * bage, fk);   // foil : trace fine qui ne s'ouvre presque pas
 	float wdt = 0.06 + 0.05 * near + bage * 0.17;
 	float x = (ad - off) / wdt;
@@ -647,7 +661,7 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float boil = (n2 - 0.5) * exp(-pow(ad / max(off * 0.7, 0.05), 2.0)) * exp(-bage / 1.6);
 	// relief seulement derrière la poupe (tête au tiers avant + ~1,6 m) : avant, bourrelets et
 	// creux montaient sous la planche elle-même et noyaient les rails à pleine vitesse
-	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) - 0.06 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage) * smoothstep(0.7, 2.0, dh);
+	float h = bstr * (0.13 * ridge * hfade * (0.75 + 0.25 * lee) * mix(1.0, 0.25 + 1.5 * pk, min(kn, 1.3) * 0.75) - 0.06 * trough + 0.05 * boil) * smoothstep(0.0, 0.09, bage) * smoothstep(0.7, 2.0, dh);
 	// rides en V (19 déc.) : petites crêtes régulières qui s'étalent de part et d'autre de la trace
 	// et s'éteignent vite, comme derrière une coque ; plus nettes avec la vitesse
 	float rwave = sin((ad - off) * 17.0 - bage * 9.0);
@@ -661,10 +675,13 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	float fil = texture(smooth_tex, vec2(along * 0.06, sd * 0.55 + sign(sd) * 0.23)).r;
 	float big = texture(smooth_tex, p * 0.21 + 0.37).r;
 	float wob = ((n2 - 0.5) * 0.5 + (big - 0.5) * 0.7) * min(0.25 + bage, 1.6) * (1.0 - 0.9 * fk);
+	// griffes : langues d'eau projetées vers l'extérieur et couchées vers l'arrière, surtout sous le vent
+	float gr = texture(smooth_tex, vec2(along * 0.31 + 0.13, sd * 0.09 + 0.4) + vec2(ad * 0.34, 0.0)).r;
+	float claw = smoothstep(0.42, 0.72, gr * 0.7 + pk * 0.3) * kn;
 	float wf = mix((0.04 + 0.05 * near + bage * 0.16) * (1.0 + 0.3 * plan), 0.03 + 0.025 * bage, fk);
 	// deux cordons, plus fournis sous le vent ; ils s'étalent plus vers l'intérieur que vers l'extérieur
 	float xb = (ad + wob * 0.55 - off) / wf;
-	xb *= xb < 0.0 ? 0.62 : 1.0;
+	xb *= xb < 0.0 ? 0.62 : 1.0 / (1.0 + 1.6 * claw * leek);
 	float band = exp(-xb * xb) * mix(0.75, 1.0, lee) * exp(-bage * dk * 0.5);
 	// eau brassée entre les deux cordons : blanche et pleine à la poupe, vite dissoute
 	float wc = off + wf * 0.7 + 0.02;
@@ -673,7 +690,17 @@ vec2 wake_shape(vec2 p, float best, float bage, float bstr, float along, vec2 bq
 	// voile de mousse résiduelle, large et clairsemé
 	float xr = ad / (off + wf * 2.2);
 	float resid = exp(-xr * xr * xr * xr) * exp(-bage * dk * 0.3) * 0.3 * (1.0 - fk);
-	float dens = max(max(band * 1.05, churn * 1.1), resid);
+	// paquets : là où la planche a tapé, l'eau est bien blanche ; entre deux, le cordon s'ouvre
+	float cut = min(kn, 1.4) * 0.7;
+	band *= mix(1.0, 0.12 + 1.35 * pk, cut) * mix(1.0, leek * 1.15, cut * 0.6);
+	churn *= mix(1.0, 0.45 + 0.9 * (1.0 - gr), cut);
+	// bord extérieur effiloché : filets fins couchés vers l'arrière et paquets de gouttes détachés
+	float fine = texture(smooth_tex, vec2(along * 0.72 + 0.27, sd * 0.16) + vec2(ad * 0.95, 0.0)).r;
+	float outer = smoothstep(-0.1, 1.1, xb) * cut;
+	band *= mix(1.0, smoothstep(0.34, 0.66, fine) * 1.25, min(outer, 1.0));
+	float drops = smoothstep(0.6, 0.78, fine * 0.55 + n2 * 0.45) * smoothstep(0.35, 0.8, pk) * leek
+		* exp(-pow((ad - off - wf * 1.3) / (0.25 + 0.3 * bage), 2.0)) * exp(-bage * 1.1);
+	float dens = max(max(max(band * 1.05, churn * 1.1), resid), drops * cut);
 	// densité modulée : filets et grandes taches, de plus en plus marqués avec l'âge
 	float brk = mix(0.3, 0.85, smoothstep(0.0, 0.8, bage));
 	dens *= 1.0 + brk * ((fil - 0.5) * 2.0 + (big - 0.5) * 1.6 + (n2 - 0.5) * 0.7);

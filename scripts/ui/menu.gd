@@ -1237,6 +1237,7 @@ func _tab_jeu(c: VBoxContainer) -> void:
 	_check(c, "Pluie, embruns et gouttes", "weather_fx")
 	_check(c, "Gouttelettes", "droplets")
 	_check(c, "Sillage", "wake")
+	_slider(c, "Irrégularité de la trace d'eau", "wake_chaos", 0.0, 2.0, 0.1, _pct)
 	_check(c, "Gerbes de la planche", "spray")
 	_sec(c, "Planchiste")
 	# 61 = tout à droite = illimitée (gardée à 0)
