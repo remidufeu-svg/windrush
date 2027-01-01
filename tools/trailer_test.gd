@@ -4,6 +4,7 @@ extends Node
 ##   options : figures=windsurf|windfoil|wingfoil (toutes les figures), actions (toutes les actions), cameras (toutes les caméras), pas=2 (une image vidéo sur 2)
 ##   image : xvfb-run godot --path . --resolution 640x360 res://tools/trailer_test.tscn -- film=/dossier plans=0 [taille=960x540] [fps=30] [de=0] [a=99]
 ##   ui film=/dossier : la page par les vraies touches (F8, onglets, H, Échap), une image par onglet
+##   ui film_entier film=/dossier : la page Trailer par les vrais clics (timeline, durée, place d'un rider, lecture, aperçu, rendu et assemblage de 3 scènes)
 ##   styles (un plan par style tout fait), hasard=sport, reglages (onglet STYLE : chaque valeur posée, relue, et rendue au joueur)
 ##   avec export : lisse=8 (passes), images=45 (début du plan seulement), rendu (vraie image 3D au lieu du code-barres ; export=360 possible), nofond (lointain net)
 ##   raccord : le premier plan choisi sous cinq temps ; export=1080 [son] : vraie prise, relue par trailer_export.py
@@ -125,7 +126,10 @@ func _process(_d: float) -> void:
 					c["nom"] = id
 					_plans.append(c)
 	if OS.get_cmdline_user_args().has("ui"):
-		await _ui()
+		if OS.get_cmdline_user_args().has("film_entier"):
+			await _montage()
+		else:
+			await _ui()
 		get_tree().quit()
 		return
 	if OS.get_cmdline_user_args().has("reglages"):
@@ -503,3 +507,147 @@ func _play(k: int, h: float) -> void:
 	main._process(tr._dt)
 	Engine.time_scale = clampf(tr._dt / (1.0 / 30.0), 0.001, 4.0)
 	main.hud.visible = false
+
+func _clic(p: Vector2, b := MOUSE_BUTTON_LEFT, vers := Vector2.INF) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = b
+	e.position = p
+	e.global_position = p
+	e.pressed = true
+	Input.parse_input_event(e)
+	await get_tree().process_frame
+	if vers != Vector2.INF:
+		for i in 6:
+			var m := InputEventMouseMotion.new()
+			m.position = p.lerp(vers, (i + 1) / 6.0)
+			m.global_position = m.position
+			m.relative = (vers - p) / 6.0
+			m.button_mask = MOUSE_BUTTON_MASK_LEFT if b == MOUSE_BUTTON_LEFT else MOUSE_BUTTON_MASK_RIGHT
+			Input.parse_input_event(m)
+			await get_tree().process_frame
+		p = vers
+	var f := e.duplicate()
+	f.pressed = false
+	f.position = p
+	f.global_position = p
+	Input.parse_input_event(f)
+	await _images(3)
+
+func _images(n: int) -> void:
+	for i in n:
+		get_viewport().disable_3d = true
+		await get_tree().process_frame
+
+func _bouton(nm: String) -> void:
+	for o in tr.find_children("*", "Button", true, false):
+		if o.text == nm and o.is_visible_in_tree():
+			await _clic(o.get_global_rect().get_center())
+			return
+	print("bouton introuvable ", nm)
+
+func _photo(nm: String) -> void:
+	await _images(2)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(_film + "/" + nm + ".png")
+
+func _montage() -> void:
+	DirAccess.make_dir_recursive_absolute(_film)
+	RenderingServer.render_loop_enabled = true
+	get_window().mode = Window.MODE_WINDOWED
+	get_window().size = Vector2i(1600, 1000)
+	main.set_process(true)
+	main.camera.set_process(true)
+	await _images(40)
+	await _key(KEY_F8)
+	await _images(6)
+	var M: Control = tr.montage
+	M.sans_3d = true
+	var t0 := Time.get_ticks_msec()
+	while M._fil != null:
+		await _images(1)
+	print("PAGE on=%s scenes=%d onglet=%s son pret en %d ms, %.3f s" % [M.on, M.film.scenes.size(), tr.tab, Time.get_ticks_msec() - t0, M._bande.stream.get_length()])
+	M._bande.stream.save_to_wav(_film + "/bande.wav")
+	await _photo("film")
+	var P: Control = M._piste
+	var ou := func(i: int, u: float, y: float) -> Vector2: return P.global_position + Vector2((M.temps_avant(i) + u * float(M.scene(i).temps) - P.x0) * P.ppt(), y * P.size.y)
+	await _clic(ou.call(6, 0.5, 0.45))
+	print("CLIC sur la scene 6 -> ", M.sel, " ", tr.C.nom)
+	await _bouton("SCÈNE")
+	await _photo("scene")
+	var tot: float = M.temps_avant(M.film.scenes.size())
+	var d0 := [M.scene(6).temps, M.scene(7).temps]
+	await _clic(ou.call(6, 1.0, 0.45), MOUSE_BUTTON_LEFT, ou.call(6, 1.0, 0.45) - Vector2(P.ppt(), 0))
+	print("BORD %s -> %s, total %.1f -> %.1f" % [d0, [M.scene(6).temps, M.scene(7).temps], tot, M.temps_avant(M.film.scenes.size())])
+	await _key(KEY_LEFT)
+	print("FLECHE -> ", M.sel)
+	await _bouton("CAMÉRA")
+	await _photo("camera")
+	var c: Vector2 = M.cadre().get_center()
+	var k0: float = tr.C.kaz
+	await _clic(c, MOUSE_BUTTON_RIGHT, c + Vector2(100, 0))
+	print("TOURNE kaz %.0f -> %.0f, garde dans la scene : %s" % [k0, tr.C.kaz, M.modifiee(M.scene())])
+	M.souris = "perso"
+	var p0: Vector2 = tr._place[0]
+	await _clic(c, MOUSE_BUTTON_LEFT, c + Vector2(60, 20))
+	print("RIDER deplace de %.1f m, pos=%s" % [p0.distance_to(tr._place[0]), tr.C.pos])
+	await _images(25)
+	print("ENREGISTRE ", M.scene().plan.get("pos"), " ", FileAccess.file_exists(M.PATH))
+	M.annule()
+	M.annule()
+	await _images(3)
+	await _key(KEY_P)
+	print("PAUSE ", tr._pause)
+	M.va_a(0.5)
+	await _images(3)
+	print("ARRET SUR %.2f s, pause=%s, rider=%s" % [tr._scr, tr._pause, main.player.state_name()])
+	await _bouton("DÉCOR")
+	await _photo("decor")
+	# lecture en direct de trois petites scènes
+	t0 = Time.get_ticks_msec()
+	M.lire(26, 29)
+	var vu := {}
+	while M.joue and Time.get_ticks_msec() - t0 < 60000:
+		vu[M._ji] = true
+		await _images(1)
+	print("LU EN DIRECT ", vu.keys(), " ", Time.get_ticks_msec() - t0, " ms, fin sur la scene ", M.sel, " phase ", tr.phase)
+	# aperçu de ces trois scènes, puis lecture sans pause
+	M.prepare_apercu()
+	M._capt = [27, 28]
+	t0 = Time.get_ticks_msec()
+	while M.capte and Time.get_ticks_msec() - t0 < 60000:
+		await _images(1)
+	M.stoppe(false)
+	for i in [26, 27, 28]:
+		await _photo("lecture"); print("APERCU %d : %s" % [i, DirAccess.get_files_at(M.dossier(i))])
+	t0 = Time.get_ticks_msec()
+	M.lire(27, 29)
+	while M.joue and Time.get_ticks_msec() - t0 < 60000:
+		await get_tree().process_frame
+	print("LU DEPUIS L'APERCU en %d ms (attendu %d)" % [Time.get_ticks_msec() - t0, roundi(1000.0 * (M.debut(29) - M.debut(27)))])
+	# échap pendant une lecture : la page reste ouverte
+	M.lire(26)
+	await _images(5)
+	await _key(KEY_ESCAPE)
+	print("ECHAP lecture=%s page=%s ouvert=%s" % [M.joue, M.on, tr.active])
+	# rendu et assemblage : trois scènes
+	tr.X.res = "1080"
+	tr.X.lisse = 1
+	M.film.scenes = [M.scene(1), M.scene(26), M.scene(27)]
+	M.choisit(0, false)
+	M.rendre(M.a_rendre())
+	t0 = Time.get_ticks_msec()
+	while M.rend and Time.get_ticks_msec() - t0 < 200000:
+		await _images(1)
+	print("RENDU en %d ms, %d scenes, son remis=%s" % [Time.get_ticks_msec() - t0, M._rendu.size(), tr.X.son])
+	for id in M._rendu:
+		var o: String = M._rendu[id].out
+		OS.execute("ffmpeg", ["-nostdin", "-y", "-loglevel", "error", "-i", o.get_basename() + ".avi", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", o])
+		print("  ", id, " ", o, " ", FileAccess.file_exists(o), " son ", FileAccess.file_exists(M._rendu[id].wav))
+	print("RESTE A RENDRE ", M.a_rendre(), ", images ", range(3).map(M.images))
+	await M.assemble()
+	await get_tree().create_timer(4.0, true, false, true).timeout
+	M.scene(1).plan["kd"] = 1.5
+	print("APRES UNE RETOUCHE, a refaire : ", M.a_rendre())
+	await _key(KEY_ESCAPE)
+	await _images(20)
+	print("FERME actif=%s mode=%s musique coupee=%s projection=%d" % [tr.active, main.mode, AudioServer.is_bus_mute(AudioServer.get_bus_index("Musique")), main.camera.projection])

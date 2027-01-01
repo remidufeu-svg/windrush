@@ -74,6 +74,7 @@ var _bords: Bords
 var _prise: Control
 var _etat: Label
 var _vign := {}
+var sans_3d := false        # banc : la page sans dessiner la 3D
 var souris := "cadre"       # ce que la souris déplace : "cadre" ou "perso"
 var _drag := {}
 
@@ -435,7 +436,7 @@ func _suivante() -> void:
 	_son.stop()
 	_gele_cache()
 	cache_on = false
-	get_viewport().disable_3d = false
+	get_viewport().disable_3d = sans_3d
 	_sons_jeu(true)
 	tr_.C = complet(_ji)
 	tr_._prepare(tr_.C)
@@ -516,7 +517,7 @@ func stoppe(rejoue := true) -> bool:
 	_bande.stop()
 	_son.stop()
 	_vue_c.visible = false
-	get_viewport().disable_3d = false
+	get_viewport().disable_3d = sans_3d
 	_sons_jeu(true)
 	_page(true)
 	if rejoue:
@@ -1120,8 +1121,8 @@ func page_scene() -> void:
 		tr_._fill.call_deferred())
 	tr_._body.add_child(nm)
 	var g: GridContainer = tr_._grid(3)
-	tr_._button(g, "AVANT", func() -> void: deplace(sel, sel - 1))
-	tr_._button(g, "APRÈS", func() -> void: deplace(sel, sel + 1))
+	tr_._button(g, "PLUS TÔT", func() -> void: deplace(sel, sel - 1))
+	tr_._button(g, "PLUS TARD", func() -> void: deplace(sel, sel + 1))
 	tr_._button(g, "DUPLIQUER", duplique)
 	tr_._button(g, "SUPPRIMER", supprime)
 	tr_._button(g, "D'ORIGINE", d_origine).disabled = not modifiee(s)
@@ -1228,16 +1229,24 @@ func page_film() -> void:
 # --- Souris dans l'image ------------------------------------------------------------------------------------------------------
 
 ## Point de la mer sous la souris.
-func _sol(m: Vector2) -> Vector3:
+func _rayon(m: Vector2) -> Vector3:
 	var cam: Camera3D = tr_.camera
 	var r := Rect2(Vector2.ZERO, _prise.size)
 	var q := (m - r.get_center()) / (r.size.y * 0.5) * tan(deg_to_rad(cam.fov) * 0.5)
-	var d := cam.global_basis * Vector3(q.x, -q.y, -1.0)
+	return (cam.global_basis * Vector3(q.x, -q.y, -1.0)).normalized()
+
+## Mouvement de la souris (px) ramené sur l'eau, à la distance du rider : de côté il la suit, en profondeur il avance au plus 8 fois plus vite
+## (caméra au ras de l'eau : sans cette borne un pixel vaudrait des centaines de mètres).
+func _sol(v: Vector2, w: Vector3) -> Vector2:
+	var cam: Camera3D = tr_.camera
 	var o := cam.global_position
-	if d.y > -0.001:
-		d.y = -0.001
-	var p := o + d * ((o.y - 0.8) / -d.y)
-	return p if o.distance_to(p) < 800.0 else o + d.normalized() * 800.0
+	var l := maxf(o.distance_to(w), 1.0)
+	var mpp := 2.0 * l * tan(deg_to_rad(cam.fov) * 0.5) / _prise.size.y
+	var x := cam.global_basis.x
+	var z := -cam.global_basis.z
+	var cote := Vector2(x.x, x.z).normalized()
+	var loin := Vector2(z.x, z.z).normalized()
+	return cote * v.x * mpp - loin * v.y * mpp * clampf(l / maxf(absf(o.y - w.y), 0.01), 1.0, 8.0)
 
 func _souris(e: InputEvent) -> void:
 	if joue or capte or tr_._keys.is_empty() and not tr_._cam.has("jeu"):
@@ -1253,14 +1262,15 @@ func _souris(e: InputEvent) -> void:
 			if b.pressed:
 				_drag = {"b": b.button_index, "n": -1, "d": Vector2.ZERO, "rot": 0.0, "bouge": false}
 				if souris == "perso":
-					_drag["p"] = _sol(b.position)
+					var ray := _rayon(b.position)
 					var best := INF
 					for a: Dictionary in tr_.actors:
-						var w: Vector3 = a.w.global_position
-						var dd := Vector2(w.x - _drag.p.x, w.z - _drag.p.z).length()
-						if dd < best:
-							best = dd
+						var w: Vector3 = a.w.global_position + Vector3(0, 1.5, 0)
+						var ang := ray.angle_to(w - tr_.camera.global_position)
+						if ang < best:
+							best = ang
 							_drag.n = int(a.n)
+							_drag["w"] = a.w
 			elif not _drag.is_empty():
 				var d := _drag
 				_drag = {}
@@ -1276,9 +1286,9 @@ func _souris(e: InputEvent) -> void:
 			if _drag.b == MOUSE_BUTTON_RIGHT:
 				_drag.rot += v.x * 0.3
 				return
-			var p := _sol((e as InputEventMouseMotion).position)
-			var dd := Vector2(p.x - _drag.p.x, p.z - _drag.p.z)
-			_drag.p = p
+			if not is_instance_valid(_drag.get("w")):
+				return
+			var dd := _sol(v, _drag.w.global_position)
 			_drag.d += dd
 			if tr_.surf.w == null:
 				for a: Dictionary in tr_.actors:
