@@ -3,7 +3,7 @@ extends "res://tools/jump_pose_bench.gd"
 ##   godot --headless --path . res://tools/foil_pose_bench.tscn -- foil              mesures
 ##   xvfb-run godot --path . res://tools/foil_pose_bench.tscn -- foil img=/dossier   + images (au vent, arrière, avant)
 ## Options : foil, wing, libre, vent=22, bord=1|-1, twa=95 (allure), nom= (préfixe des images),
-##   reglages=/chemin.json (réglages F4 à essayer, rien n'est enregistré)
+##   reglages=/chemin.json (réglages F4 à essayer, rien n'est enregistré), gite=0.4 (wing : part de la gîte au vent)
 ## Mesures (repère de la planche) : mat = quête vers l'arrière et inclinaison au vent (deg),
 ##   buste = penché au vent et vers l'arrière (deg), bassin = au vent / derrière / au-dessus du milieu
 ##   des pieds (cm), bras = extension (1 = tendu), main = écart paume / tube (cm).
@@ -22,6 +22,8 @@ func _ready() -> void:
 		elif a.begins_with("reglages="):
 			Tuning.ensure()
 			Tuning.load_text(FileAccess.get_file_as_string(a.substr(9)))
+		elif a.begins_with("gite="):
+			Settings.q["wing_heel"] = float(a.substr(5))
 		elif a.begins_with("nom="):
 			_name = a.substr(4)
 	super()
