@@ -1115,6 +1115,7 @@ const D := {
 	"VENT ET MER": "WIND AND SEA",
 	"Vague en avance ou en retard": "Wave earlier or later",
 	"À FAIRE :": "TO DO:",
+	"Pas assez de place sur le disque : il faut %d Go, il en reste %d. Libère de la place puis relance.": "Not enough disk space: %d GB needed, %d left. Free some space and try again.",
 	"RAYURES": "STRIPES",
 	# onglet FOIL de CUSTOM (fil foil, 14 déc.)
 	"PONT, COULEUR 1": "DECK, COLOR 1",

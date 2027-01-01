@@ -824,6 +824,11 @@ func rendre(quoi: Array) -> void:
 	if quoi.is_empty():
 		assemble()
 		return
+	var faut := place_utile(quoi)
+	var libre := place_libre()
+	if libre > 0.0 and libre < faut:
+		tr_._msg("Pas assez de place sur le disque : il faut %d Go, il en reste %d. Libère de la place puis relance." % [ceili(faut), floori(libre)])
+		return
 	var l := []
 	for i: int in quoi:
 		var c := complet(i)
@@ -840,6 +845,29 @@ func rendre(quoi: Array) -> void:
 	_prise.visible = false
 	tr_._cadre_off()
 	tr_.film(l)
+
+## Go libres sur le disque des vidéos (0 = inconnu).
+func place_libre() -> float:
+	var rep := OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
+	if rep == "" or not DirAccess.dir_exists_absolute(rep):
+		rep = OS.get_user_data_dir()
+	var d := DirAccess.open(rep)
+	return float(d.get_space_left()) / 1e9 if d != null else 0.0
+
+## Go nécessaires : deux AVI de la plus longue scène (l'un part quand sa copie MP4 est vérifiée), toutes les copies, le film
+## assemblé, et 3 Go pour que Windows respire. Mesuré en 4K : 5,5 Mo par image en AVI, 0,7 Mo en MP4.
+func place_utile(quoi: Array) -> float:
+	var o: Vector2i = tr_._out()
+	var k := float(o.x * o.y) / 8294400.0
+	var maxi_ := 0
+	var tout := 0
+	for i: int in quoi:
+		maxi_ = maxi(maxi_, images(i))
+		tout += images(i)
+	var film_ := 0
+	for i in film.scenes.size():
+		film_ += images(i)
+	return k * (2.0 * maxi_ * 0.0055 + (tout + film_) * 0.0007) + 3.0
 
 func scene_filmee(c: Dictionary, out: String) -> void:
 	_rendu[c._id] = {"h": c._h, "out": out, "wav": out.get_basename() + ".wav"}
