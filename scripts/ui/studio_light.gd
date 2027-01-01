@@ -65,5 +65,7 @@ static func quality(vp: SubViewport) -> void:
 
 static func _fit(vp: SubViewport) -> void:
 	var px := float(vp.size.x) * float(vp.size.y)
-	vp.msaa_3d = Viewport.MSAA_4X if px <= VIEW_PX else Viewport.MSAA_2X
+	# l'écran compte aussi : deux vues moyennes (atelier et fiche) remplissent la carte autant qu'une grande
+	var win := DisplayServer.window_get_size()
+	vp.msaa_3d = Viewport.MSAA_4X if maxf(px, float(win.x) * float(win.y)) <= VIEW_PX else Viewport.MSAA_2X
 	vp.scaling_3d_scale = minf(1.0, sqrt(VIEW_SCALE_PX / maxf(px, 1.0)))
