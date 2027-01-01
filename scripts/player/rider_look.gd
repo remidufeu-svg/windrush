@@ -17,6 +17,9 @@ const ImpactVest := preload("res://scripts/player/impact_vest.gd")
 const RiderCollar := preload("res://scripts/player/rider_collar.gd")
 ## remi 21 déc. : casquette collector WINDRUSH lovers et lunettes PAOLO, en code.
 const RiderAcc := preload("res://scripts/player/rider_acc.gd")
+## remi 1er janv. 2027 : visage vivant (yeux, paupières, expressions) et carrures différentes.
+const RiderFace := preload("res://scripts/player/rider_face.gd")
+const RiderBuild := preload("res://scripts/player/rider_build.gd")
 ## Mode réglage (F4, onglet ÉQUIPEMENT) : casque et gilet affichés même s'ils sont désactivés.
 static var tune_show := false
 ## Pièce en cours de réglage : lunettes et casquette sont montrées à la place du casque.
@@ -51,6 +54,7 @@ const GEAR := ["#f1f1ee", "#101114", "#3c4047", "#1c6fd8", "#27a6c9", "#79b83a",
 		"#f07a1a", "#d42a2a", "#c2266f", "#6a3cc0"]
 
 const DEFAULTS := {
+	"build": "normal", "build_k": 1.0, "f_jaw": 0.0, "f_nose": 0.0, "f_cheek": 0.0,
 	"head": "50", "skin": "", "hair": "", "beard": "",
 	"brand": "neokai", "top": "", "bottom": "",
 	"top_pat": 0, "top_pat_col": "#f1f1ee", "leg_pat": 0, "leg_pat_col": "#1c6fd8",
@@ -130,6 +134,7 @@ static func ai_look(seed_v: int) -> Dictionary:
 	var o := random_look(seed_v)   # tête, peau, cheveux et marque : même tirage qu'avant
 	var r := RandomNumberGenerator.new()
 	r.seed = seed_v + 7919
+	_ai_person(o, seed_v)
 	var acc: String = AI_ACCENTS[r.randi() % AI_ACCENTS.size()]
 	o.top = AI_DARKS[r.randi() % AI_DARKS.size()]
 	o.bottom = AI_DARKS[r.randi() % AI_DARKS.size()] if r.randf() < 0.5 else o.top
@@ -162,6 +167,34 @@ static func ai_look(seed_v: int) -> Dictionary:
 	o.glasses_frame = ["black", "black", "crystal", "tortoise", "white"][r.randi() % 5]
 	o.glasses_lens = ["smoke", "smoke", "green", "blue", "gold", "silver"][r.randi() % 6]
 	return o
+
+
+## Une personne crédible : carnations variées, cheveux et barbe accordés à l'âge et à la peau (le tirage
+## au hasard donnait des cheveux orange une fois sur neuf), carrure et traits propres à chacun.
+static func _ai_person(o: Dictionary, seed_v: int) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_v + 104729   # tirage à part : les tenues ne changent pas
+	o.skin = ["", "#e8b896", "#e8b896", "#d4a07a", "#d4a07a", "#bf875f", "#a87250", "#956244", "#84573a"][r.randi() % 9]
+	var dark := SKINS.find(str(o.skin)) >= 4
+	var pool := ["#141110", "#141110", "#3b2417"]
+	if not dark:
+		pool = ["#141110", "#3b2417", "#3b2417", "#6b4428", "#6b4428", "#a8743f", "#d9b878", "#7a3a1e"]
+	o.hair = pool[r.randi() % pool.size()]
+	o.beard = o.hair
+	if str(o.head) == "50":
+		o.hair = ["#3b2417", "#8d8a86", "#8d8a86", "#e6e2dc"][r.randi() % 4]
+		o.beard = ["#8d8a86", "#e6e2dc"][r.randi() % 2] if o.hair != "#e6e2dc" else "#e6e2dc"
+	elif str(o.head) == "40" and r.randf() < 0.35:
+		o.hair = "#8d8a86"
+		o.beard = "#8d8a86"
+	var x := r.randf()
+	o.build = "sec" if x < 0.32 else ("costaud" if x < 0.62 else ("solide" if x < 0.82 else "normal"))
+	if str(o.head) == "21" and o.build == "solide":
+		o.build = "sec"
+	o.build_k = r.randf_range(0.6, 1.2)
+	o.f_jaw = r.randf_range(-1.0, 1.0)
+	o.f_nose = r.randf_range(-0.8, 1.0)
+	o.f_cheek = r.randf_range(-0.7, 1.0) if o.build != "solide" else r.randf_range(0.5, 1.0)
 
 
 static func _ref(part: String) -> Dictionary:
@@ -233,6 +266,8 @@ static func apply(sc: Node, look: Dictionary, skin_shader: Shader) -> void:
 	RiderCollar.ensure(body_mi, COLLAR_Y, Color.html(str(lk.top) if str(lk.top) != "" else COLLAR_DEFAULT))
 	ImpactVest.ensure(body_mi, lk, VEST_ON and (bool(lk.vest) or tune_show), _t("brand_%s.png" % BRANDS[bi].id))
 	if not sks.is_empty():
+		RiderBuild.apply(body_mi, sks[0] as Skeleton3D, lk)
+		RiderFace.ensure(sc, head_mi, lk)
 		if ImpactHelmet._shared.is_empty() and head_mi != null and head_mi.get_parent() != null:
 			var hs := []
 			for n in head_mi.get_parent().get_children():

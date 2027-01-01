@@ -246,6 +246,8 @@ var _harness_shrink := Transform3D.IDENTITY
 func _apply_gear() -> void:
 	if _harness != null:
 		var t := Tuning.gear_xform("harness", HARNESS_CENTER + HARNESS_SHIFT)
+		var fit := RiderLook.RiderBuild.harness_fit(_look_cur if not _look_cur.is_empty() else RiderLook.player_look())
+		t = t * Transform3D(Basis.from_scale(fit), HARNESS_CENTER - fit * HARNESS_CENTER)   # carrure
 		_harness.transform = _rest[_idx["Hips"]].affine_inverse() * t * _harness_shrink
 		_hook_rest = t * _harness_shrink * HOOK_REST
 	RiderLook.apply_gear_tune(_look_root)
@@ -255,7 +257,7 @@ func _apply_gear() -> void:
 func _on_custom_changed(sec: String) -> void:
 	if sec == RiderLook.SECTION and _look_cur.is_empty() and is_instance_valid(_look_root):
 		RiderLook.apply(_look_root, RiderLook.player_look(), _skin_shader)
-		RiderLook.apply_gear_tune(_look_root)
+		_apply_gear()
 
 
 var _gear_shown := ""
@@ -264,6 +266,7 @@ func set_look(look: Dictionary) -> void:
 	_look_cur = look
 	if _look_root:
 		RiderLook.apply(_look_root, look, _skin_shader)
+		_apply_gear()
 
 
 ## Matériau du perso : mêmes textures Meshy + grain, pores et humidité ajoutés en jeu.

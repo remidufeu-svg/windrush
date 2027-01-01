@@ -92,8 +92,13 @@ static func ensure(body: MeshInstance3D, cy: float, col: Color) -> void:
 		mi.extra_cull_margin = 1.0
 		var m := StandardMaterial3D.new()
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		m.roughness = 0.5
-		m.metallic_specular = 0.35
+		# maille mate (1er janv. 2027) : à 0,5 de rugosité le col brillait comme un tube en plastique
+		m.roughness = 0.8
+		m.metallic_specular = 0.28
+		m.normal_enabled = true
+		m.normal_texture = load("res://assets/textures/gear/knit_n.jpg")
+		m.normal_scale = 0.5
+		m.uv1_scale = Vector3(14.0, 3.0, 1.0)
 		mi.material_override = m
 	# néoprène lisse (glideskin), un ton plus sombre que le tissu de la combi
 	(mi.material_override as StandardMaterial3D).albedo_color = col.darkened(0.45)
