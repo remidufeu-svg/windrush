@@ -228,8 +228,43 @@ func build_wing() -> void:
 	wing = WingRig.build(m2, wing_palette())
 	wr = wing.get_meta("wing_rig")
 	w.hull.add_child(wing)
+	_guard_sample()
 	_init_vis = false
 	_bf_reset()
+
+## Garde de tête : points de la toile, des lattes et du boudin au-dessus du rider (repère wing).
+const GUARD_R := 0.18            # m : rayon de la tête (0,115) + marge
+var _gd_p := PackedVector3Array()
+var _gd_r := PackedFloat32Array()
+var _guard := 0.0
+
+func _guard_sample() -> void:
+	_gd_p.clear()
+	_gd_r.clear()
+	var k: float = wr.k
+	for i in 21:
+		var t := -0.5 + i / 20.0
+		for j in 21:
+			_gd_p.append((wr.canopy_unit(t, j / 20.0) as Vector3) * k)
+			_gd_r.append(0.0)
+		_gd_p.append((wr._le_unit(t) as Vector3) * k)
+		_gd_r.append(float(wr.le_d(t)) * 0.5 * float(wr.kd))
+	for j in 21:
+		_gd_p.append((wr.strut_c(j / 20.0) as Vector3) * k)
+		_gd_r.append(float(wr.strut_d(j / 20.0)) * 0.5 * float(wr.kd))
+
+## De combien pousser la wing (le long de sa normale) pour que la tête, en c (repère wing), reste dessous.
+func _guard_need(c: Vector3) -> float:
+	var need := 0.0
+	for i in _gd_p.size():
+		var q := _gd_p[i]
+		var r := GUARD_R + _gd_r[i]
+		var l2 := (q.x - c.x) * (q.x - c.x) + (q.z - c.z) * (q.z - c.z)
+		if l2 < r * r:
+			var v := q.y - c.y
+			if v > -0.3:
+				need = maxf(need, sqrt(r * r - l2) - v)
+	return need
 
 func set_size(a: float) -> void:
 	if absf(a - m2) < 0.01 and wing != null:
@@ -1301,7 +1336,7 @@ func _body_first(dt: float, hb: Basis, lee: Vector3, beta: float, ff: Vector3, b
 	for i in 2:
 		var sd := 1.0 if i == 0 else -1.0
 		var q := smoothstep(0.0, 1.0, clampf(-_bf_hd * sd, 0.0, 1.0))      # 0 poignée avant, 1 arrière
-		var lp := h0.lerp(h1, q) + Vector3(0.0, -0.14 * sin(PI * q), 0.0)
+		var lp := h0.lerp(h1, q) + Vector3(0.0, -0.2 * sin(PI * q), 0.0)
 		lp.z += sd * -0.055 * (1.0 - absf(_bf_hd))
 		var gp := xf * lp
 		var rest := ch - left * sd * 0.42 + chest * 0.22 - up * 0.1
@@ -1468,6 +1503,14 @@ func _visuals(dt: float) -> void:
 		_fh = _fh.lerp(fh, 1.0 - exp(-14.0 * dt))
 		_bh = _bh.lerp(bh, 1.0 - exp(-10.0 * dt))
 	wpos = _fh - _wb * (wr.call("handle_point", 0) as Vector3)
+	# la tête ne touche jamais la toile (petites ailes, wing choquée à la sortie d'une manœuvre)
+	var gn := 0.0
+	if st == Windsurfer.S.SAILING or st == Windsurfer.S.AIR:
+		var hd: Vector3 = w.hull.global_transform.affine_inverse() * w.rider.head_global()
+		gn = minf(_guard_need(Transform3D(_wb, wpos).affine_inverse() * hd), 0.3)
+	_guard = lerpf(_guard, gn, 1.0 - exp(-(20.0 if gn > _guard else 3.0) * dt))
+	var gv := _wb.y * _guard
+	wpos += gv
 	var wxf := Transform3D(_wb, wpos)
 	# figures, manœuvres, toeside : corps d'abord, wing tenue autour de lui
 	var bw := _body_first(dt, hb, lee_h, beta, ff, bf, deck)
@@ -1512,20 +1555,20 @@ func _visuals(dt: float) -> void:
 			crouch = maxf(crouch, 0.4)
 		if charge > 0.0:
 			crouch = maxf(crouch, 0.3 + 0.5 * charge)
-		var bh_pose := _bh
+		var bh_pose := _bh + gv
 		# réception : les genoux encaissent puis se redéplient
 		crouch = maxf(crouch, _land_k)
 		if st == Windsurfer.S.AIR:
 			# pendu sous la wing : jambes groupées en haut du saut, qui se détendent avant l'eau
 			crouch = lerpf(lerpf(0.75, 0.35, smoothstep(0.0, 1.2, -hv) * (1.0 - smoothstep(0.6, 1.6, h))), 0.95, grab)
 			# grab : la main arrière lâche la wing et attrape le rail au vent
-			bh_pose = _bh.lerp(deck * Vector3(s * 0.2, Gear.deck_y(0.0, 0.62) + 0.06, 0.62), grab)
+			bh_pose = (_bh + gv).lerp(deck * Vector3(s * 0.2, Gear.deck_y(0.0, 0.62) + 0.06, 0.62), grab)
 		# en l'air le rider pend sous la wing et remonte la planche sous lui (genoux au ventre en haut du
 		# saut, jambes qui se rallongent avant l'eau) ; à la réception le bassin descend pour encaisser
 		var tuck_y := maxf(_land_k * 0.34, _tuck)
 		var front := ff
 		var back := bf
-		var fh_pose := _fh
+		var fh_pose := _fh + gv
 		if sw or toe:
 			# switch / toeside : pied arrière devant (toeside : le corps se retourne avec)
 			front = bf
