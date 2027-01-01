@@ -14,6 +14,9 @@ const SailDesign := preload("res://scripts/player/sail_design.gd")
 const RiderLook := preload("res://scripts/player/rider_look.gd")
 const Custom := preload("res://scripts/core/custom.gd")
 
+const Sim := preload("res://scripts/net/net_sim.gd")
+const NameTags := preload("res://scripts/ui/name_tags.gd")
+
 const Trails := preload("res://scripts/world/rider_trails.gd")
 
 const SPACING := 14.0         # m entre deux planchistes au départ
@@ -53,32 +56,60 @@ func setup(p_main: Node) -> void:
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.visible = false
 	layer.add_child(_hud)
+	var tag_layer := CanvasLayer.new()
+	tag_layer.layer = 1            # au-dessus du post-traitement, sous les menus
+	add_child(tag_layer)
+	var tags := NameTags.new()
+	tags.terrain = main.terrain
+	tags.riders = named_riders
+	tag_layer.add_child(tags)
+	tags.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_args()
+
+## Joueurs à nommer à l'écran : [[Windsurfer, pseudo], ...] (vide hors d'une partie réseau).
+func named_riders() -> Array:
+	var out: Array = []
+	if not active:
+		return out
+	for id in _avatars:
+		if is_instance_valid(_avatars[id]):
+			out.append([_avatars[id], str(net.peers.get(id, {}).get("name", "?"))])
+	for i in mini(main.crowd.cast.size(), main.crowd._active):
+		out.append([main.crowd.riders[i], main.crowd.pilots[i].nick])
+	return out
 
 ## Raccourcis pour tester à deux instances : godot ... -- net-host   /   -- net-join=127.0.0.1
 ## (+ net-name=Remi). Le salon s'ouvre tout seul sur l'accueil.
+## Partie simulée, lancée directement : godot ... -- net-sim   /   -- net-sim=race
 func _args() -> void:
 	var host := false
 	var ip := ""
+	var sim := ""
 	for a in OS.get_cmdline_user_args():
 		if a == "net-host":
 			host = true
+		elif a == "net-sim" or a.begins_with("net-sim="):
+			host = true
+			sim = "race" if a.ends_with("=race") else "free"
 		elif a.begins_with("net-join="):
 			ip = a.substr(9)
 		elif a.begins_with("net-name="):
 			net.my_name = a.substr(9)
 			_name_arg = true
 	if host or ip != "":
-		_auto.call_deferred(host, ip)
+		_auto.call_deferred(host, ip, sim)
 
-func _auto(host: bool, ip: String) -> void:
+func _auto(host: bool, ip: String, sim: String) -> void:
 	while not main.built:
 		await main.get_tree().process_frame
 	await main.get_tree().create_timer(1.5).timeout
 	refresh_identity()
 	main.menu._show_now(GameMenu.Page.NET)
 	if host:
-		net.host()
+		net.host(Proto.PORT, false, {"mode": sim} if sim != "" else {})
+		if sim != "":
+			net.set_simulated(true)
+			net.req_start()
 		return
 	# le client peut démarrer avant l'hôte : on réessaie pendant ~40 s
 	for i in 14:
@@ -120,6 +151,10 @@ func map_marks() -> Array:
 		if is_instance_valid(w) and w.visible:
 			var inf: Dictionary = net.peers.get(id, {})
 			out.append({"name": str(inf.get("name", "?")), "x": w.pos.x, "z": w.pos.z, "yaw": w.yaw, "slot": int(inf.get("slot", 0))})
+	# joueurs fictifs présents sur l'eau (une IA hors écran est cachée mais navigue toujours)
+	for i in mini(_bots().size(), main.crowd._active):
+		var b: Windsurfer = main.crowd.riders[i]
+		out.append({"name": main.crowd.pilots[i].nick, "x": b.pos.x, "z": b.pos.z, "yaw": b.yaw, "slot": i + 1})
 	return out
 
 ## Test sur un seul PC : ouvre une 2e fenêtre du jeu qui rejoint ce salon (127.0.0.1).
@@ -129,6 +164,14 @@ func spawn_test_instance() -> void:
 		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
 	args.append_array(["--windowed", "--resolution", "1280x720", "--", "net-join=127.0.0.1", "net-name=Joueur2"])
 	OS.create_process(OS.get_executable_path(), args)
+
+## Fiches des joueurs fictifs, dans l'ordre des IA qui les jouent ; vide dans une vraie partie.
+func _bots() -> Array:
+	var out: Array = []
+	if net != null and net.simulated:
+		while net.peers.has(Sim.id_of(out.size())):
+			out.append(net.peers[Sim.id_of(out.size())])
+	return out
 
 func in_session() -> bool:
 	return net != null and net.is_active() and net.in_game
@@ -146,6 +189,8 @@ func _begin(c: Dictionary, slot: int, count: int) -> void:
 	Settings.set_value("meteo", int(c.level))
 	Settings.set_value("wind_from_deg", float(c.from_deg))
 	var racing := str(c.mode) == "race"
+	var bots := _bots()
+	main.crowd.set_cast(bots)
 	if racing:
 		main.menu.race_format = str(c.format)
 		# lieu de course au hasard, mais le même pour tous : l'heure de départ donnée par le serveur
@@ -155,7 +200,8 @@ func _begin(c: Dictionary, slot: int, count: int) -> void:
 		main.start_race()
 	else:
 		main.start_free(int(c.level))
-	main.crowd.stop()          # pas d'IA : chaque poste aurait les siennes (non synchronisées)
+	if bots.is_empty():
+		main.crowd.stop()          # pas d'IA : chaque poste aurait les siennes (non synchronisées)
 	main.weather._next_drift = 1e9   # même météo partout : pas de dérive aléatoire
 	main.weather.min_level = 0
 	main.time_s = net.server_time()  # mêmes vagues et rafales sur tous les postes
@@ -164,7 +210,8 @@ func _begin(c: Dictionary, slot: int, count: int) -> void:
 	var sp: Dictionary = main.race.get_spawn() if racing else main.free_spawn()
 	var yaw := float(sp.get("yaw", 0.0))
 	var right := Vector3(cos(yaw), 0.0, -sin(yaw))
-	var off := (float(slot) - float(count - 1) * 0.5) * SPACING
+	# (partie simulée : les IA se placent elles-mêmes autour du joueur)
+	var off := (float(slot) - float(count - 1) * 0.5) * SPACING if bots.is_empty() else 0.0
 	sp["pos"] = Vector3(sp["pos"]) + right * off
 	main.player.respawn(sp)
 	main._beach_walk = false
@@ -174,7 +221,6 @@ func _begin(c: Dictionary, slot: int, count: int) -> void:
 	_acc = 0.0
 	_hud.visible = true
 	_hud.queue_redraw()
-	main.hud.notify("Réseau  ·  %s" % ("course" if racing else "balade libre"), "info")
 
 func end() -> void:
 	## Ce poste quitte la partie (menu) : on reste connecté au salon.
@@ -183,6 +229,8 @@ func end() -> void:
 	active = false
 	_clear_avatars()
 	_hud.visible = false
+	main.crowd.stop()
+	main.crowd.set_cast([])
 	net.req_leave_game()
 
 func _on_stop() -> void:
@@ -233,6 +281,8 @@ func frame(dt: float) -> void:
 		if main.mode == "race" and main.race.phase == "finished":
 			fin = float(main.race.elapsed)
 		net.send_state(Proto.capture(main.player, net.server_time(), prog, fin))
+		for i in _bots().size():
+			net.bot_prog[Sim.id_of(i)] = main.crowd.net_progress(i)
 	_sync_avatars()
 	for id in _avatars:
 		_pose(id, _avatars[id], dt)
@@ -289,21 +339,6 @@ func _make_avatar(id: int) -> Windsurfer:
 			w.rig.set_design(d, false)
 		else:
 			w.rig.follow_player = false
-	var tag := Label3D.new()
-	# même style que les titres du jeu (Barlow Condensed Black Italic, blanc)
-	tag.text = str(info.get("name", "?")).to_upper()
-	tag.font = UITheme.font_game()
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.no_depth_test = true
-	tag.fixed_size = true
-	tag.pixel_size = 0.0009
-	tag.font_size = 60
-	tag.outline_size = 9
-	tag.outline_modulate = Color(UITheme.GAME_INK, 0.9)
-	tag.modulate = Color.WHITE
-	tag.position = Vector3(0, 4.6, 0)
-	tag.name = "NameTag"
-	w.add_child(tag)
 	return w
 
 func _gear_for(g: Dictionary) -> Dictionary:
@@ -359,7 +394,10 @@ class _NetHud:
 		var y := 330.0 * sc
 		var fs := int(22.0 * sc)
 		var racing: bool = str(game.cfg.get("mode", "free")) == "race"
-		draw_string(f, Vector2(x, y), tr("COURSE" if racing else "EN LIGNE") + "  ·  " + tr("%d joueur(s)") % net.peers.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.65))
+		if not racing:       # balade libre : les pseudos sont sur l'eau, pas de liste en double
+			_ping(f, Vector2(x, y), sc)
+			return
+		draw_string(f, Vector2(x, y), tr("COURSE") + "  ·  " + tr("%d joueur(s)") % net.peers.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.65))
 		y += 30.0 * sc
 		var list: Array = net.standings.duplicate()
 		if list.is_empty():
@@ -385,8 +423,11 @@ class _NetHud:
 				draw_string(f, Vector2(x + 190.0 * sc, y), right, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.75))
 			y += 26.0 * sc
 			rank += 1
-		if int(net.role) == 2:
-			draw_string(f, Vector2(x, y + 10.0 * sc), "%d ms" % int(net.ping_ms), HORIZONTAL_ALIGNMENT_LEFT, -1, int(16.0 * sc), Color(1, 1, 1, 0.45))
+		_ping(f, Vector2(x, y + 10.0 * sc), sc)
+
+	func _ping(f: Font, at: Vector2, sc: float) -> void:
+		if int(game.net.role) == 2:
+			draw_string(f, at, "%d ms" % int(game.net.ping_ms), HORIZONTAL_ALIGNMENT_LEFT, -1, int(16.0 * sc), Color(1, 1, 1, 0.45))
 
 	static func _fmt(t: float) -> String:
 		var m := int(t / 60.0)
