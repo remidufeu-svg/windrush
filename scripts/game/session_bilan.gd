@@ -5,7 +5,7 @@ extends CanvasLayer
 ## brancher dans les autres scripts, tout ce qui passe par Wallet.add compte.
 ##
 ## Séquence (temps réel, le ralenti du jeu ne la rallonge pas) : même style que l'écran de mort (end_style.gd),
-##   jeu flouté derrière, titre et mode à gauche, pièce FINS et "+N" qui compte avec un tic par palier, pièces
+##   jeu flouté derrière, à gauche la pièce FINS et "+N" qui compte avec un tic par palier, pièces
 ##   qui retombent dans le SOLDE (il monte à chaque pièce), puis barre de niveau qui se remplit (montée de
 ##   niveau : "NIVEAU X !" et ses FINS). Une touche ou un clic termine l'animation, une seconde ferme.
 ## Fin de manche (non bloquant) : on navigue encore, seule la gauche de l'écran est assombrie, et ça se ferme seul.
@@ -39,7 +39,6 @@ signal closed
 var active := false
 var _blocking := true
 var _on_done: Callable = Callable()
-var _title := ""
 var _t := 0.0
 var _end_t := 0.0             # fin de l'animation (le bouton CONTINUER apparaît)
 var _closing := 0.0           # > 0 : fondu de sortie
@@ -133,7 +132,7 @@ func gained() -> int:
 ## Renvoie false sinon (rien affiché,
 ## on_done n'est PAS appelé : l'appelant continue seul). blocking = attend une touche (retour au menu) ;
 ## sinon ferme seule (fin de manche). La session suivante repart de zéro.
-func show_bilan(title: String, blocking: bool, on_done: Callable = Callable()) -> bool:
+func show_bilan(_title: String, blocking: bool, on_done: Callable = Callable()) -> bool:
 	if active:
 		return false
 	var b1 := Wallet.get_balance()
@@ -149,7 +148,6 @@ func show_bilan(title: String, blocking: bool, on_done: Callable = Callable()) -
 		_lvl_fins += RiderLevel.level_fins(lv)
 	_lvl_fins = mini(_lvl_fins, _gain)
 	_build_xp_path(_xp0, xp1)
-	_title = title
 	_blocking = blocking
 	_on_done = on_done
 	_t = 0.0
@@ -450,7 +448,7 @@ func _num(n: int) -> String:
 
 
 func _top() -> float:
-	return _vp().y * 0.5 - 330.0 * _sc()
+	return _vp().y * 0.5 - 464.0 * _sc()   # FINS, niveau et bouton centrés en hauteur
 
 
 func _coin_c() -> Vector2:
@@ -480,7 +478,7 @@ func _layout() -> void:
 			_btn.grab_focus()
 
 
-## Même colonne que l'écran de mort : titre, mode, FINS et solde, niveau, bouton.
+## Même colonne que l'écran de mort, sans titre ni sous-titre (remi 1er janv.) : FINS et solde, niveau, bouton.
 func _draw_ui() -> void:
 	if not active:
 		return
@@ -490,10 +488,6 @@ func _draw_ui() -> void:
 	var ft: Font = UITheme.font_title()
 	var fh: Font = UITheme.font_hud()
 	var a := _ease_out(_t / T_IN)
-	var dx := -40.0 * s * (1.0 - a)
-	EndStyle.text(_ctl, ft, "BILAN DE SESSION" if _blocking else "MANCHE TERMINÉE", Vector2(x + dx - 4.0 * s, y0 + 118.0 * s), (150.0 if _blocking else 96.0) * s, Color(WHITE, a))
-	EndStyle.text(_ctl, fh, _title, Vector2(x, y0 + 190.0 * s), 46.0 * s, Color(WHITE, 0.86 * smoothstep(0.2, 0.55, _t)))
-
 	# pièces en vol, aspirées par le solde (derrière les chiffres)
 	for c: Dictionary in _coins:
 		var rr: float = 9.0 * s * float(c.r) + 3.0 * s
