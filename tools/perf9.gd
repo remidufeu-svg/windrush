@@ -1,5 +1,5 @@
 extends Node
-## Banc de perf WINDRUSH : mode libre, 9 IA, graphismes élevés, fenêtre en grand.
+## Banc de perf WINDCHASERS : mode libre, 9 IA, graphismes élevés, fenêtre en grand.
 ##   godot --path . --windowed --resolution 2560x1600 res://tools/perf9.tscn [-- out=nom.txt]
 ## Écrit perf9_result.txt (res:// en éditeur, sinon user://). Ne touche pas aux réglages enregistrés.
 

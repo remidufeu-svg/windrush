@@ -1309,7 +1309,7 @@ static func _export_bank(lines: Array[String], who: String, tc: Dictionary, tb: 
 static func export_text() -> String:
 	ensure()
 	var lines: Array[String] = []
-	lines.append("WINDRUSH - réglages caméra, voile et personnage")
+	lines.append("WINDCHASERS - réglages caméra, voile et personnage")
 	lines.append("Exporté le " + Time.get_datetime_string_from_system(false, true))
 	lines.append("Les lignes marquées * diffèrent des valeurs du code.")
 	lines.append("")

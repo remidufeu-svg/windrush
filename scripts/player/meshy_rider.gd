@@ -251,6 +251,8 @@ var _harness_shrink := Transform3D.IDENTITY
 func _apply_gear() -> void:
 	if _harness != null:
 		var t := Tuning.gear_xform("harness", HARNESS_CENTER + HARNESS_SHIFT)
+		var fit := RiderLook.RiderBuild.harness_fit(_look_cur if not _look_cur.is_empty() else RiderLook.player_look())
+		t = t * Transform3D(Basis.from_scale(fit), HARNESS_CENTER - fit * HARNESS_CENTER)   # carrure
 		_harness.transform = _rest[_idx["Hips"]].affine_inverse() * t * _harness_shrink
 		_hook_rest = t * _harness_shrink * HOOK_REST
 	RiderLook.apply_gear_tune(_look_root)
@@ -259,8 +261,8 @@ func _apply_gear() -> void:
 ## Apparence (tête, couleurs, casque, gilet) : joueur = Custom, IA = tirée au hasard.
 func _on_custom_changed(sec: String) -> void:
 	if sec == RiderLook.SECTION and _look_cur.is_empty() and is_instance_valid(_look_root):
-		RiderLook.apply(_look_root, RiderLook.player_look(), _skin_shader)
-		RiderLook.apply_gear_tune(_look_root)
+		RiderLook.apply(_look_root, _worn(RiderLook.player_look()), _skin_shader)
+		_apply_gear()
 
 
 var _gear_shown := ""
@@ -268,7 +270,28 @@ var _look_cur := {}
 func set_look(look: Dictionary) -> void:
 	_look_cur = look
 	if _look_root:
-		RiderLook.apply(_look_root, look, _skin_shader)
+		RiderLook.apply(_look_root, _worn(look), _skin_shader)
+		_apply_gear()
+
+
+## Course de foil (remi 1er janv. 2027) : casque pour tout le monde, prêté à ceux qui n'en portent pas.
+var _race_helmet := false
+func set_race_helmet(on: bool) -> void:
+	if on == _race_helmet:
+		return
+	_race_helmet = on
+	var lk := _look_cur if not _look_cur.is_empty() else RiderLook.player_look()
+	if _look_root and not bool(lk.get("helmet", false)):
+		RiderLook.apply(_look_root, _worn(lk), _skin_shader)
+		_apply_gear()
+
+
+func _worn(lk: Dictionary) -> Dictionary:
+	if not _race_helmet or bool(lk.get("helmet", false)):
+		return lk
+	var o := lk.duplicate()
+	o.helmet = true
+	return o
 
 
 ## Matériau du perso : mêmes textures Meshy + grain, pores et humidité ajoutés en jeu.
@@ -1278,7 +1301,7 @@ func tune_refresh() -> void:
 		if shown != _gear_shown:
 			_gear_shown = shown
 			if is_instance_valid(_look_root):
-				RiderLook.apply(_look_root, _look_cur if not _look_cur.is_empty() else RiderLook.player_look(), _skin_shader)
+				RiderLook.apply(_look_root, _worn(_look_cur if not _look_cur.is_empty() else RiderLook.player_look()), _skin_shader)
 		_apply_gear()
 	_sm_dt = 0.0
 	_drive()
@@ -3272,6 +3295,12 @@ func _drive() -> void:
 							wt[k] = gck + ((gw[0] as Vector3) - gck).rotated(tn, roll_o)
 							hdir[k] = (gw[1] as Vector3).rotated(tn, roll_o)
 							hpalm[k] = (gw[2] as Vector3).rotated(tn, roll_o)
+							# poignet dans ses limites : la main pivote autour de la prise (voir _wrist_bend)
+							var wl := _wrist_w(_wrist_bend(fa, hdir[k], hpalm[k]))
+							if not wl.is_equal_approx(Basis.IDENTITY):
+								wt[k] = gck + wl * (wt[k] - gck)
+								hdir[k] = (wl * hdir[k]).normalized()
+								hpalm[k] = (wl * hpalm[k]).normalized()
 							# bras un peu trop court (jusqu'à 3 cm) : il s'étire au lieu de décoller la main
 							give = lerpf(1.0, clampf(sh.distance_to(wt[k]) / (_m_uarm + _m_farm - 0.001), 1.0, 1.0 + (ARM_GIVE_FREE if free_s else ARM_GIVE)), g_snap[k])
 							elbow = _ik(sh, wt[k], _m_uarm * give, _m_farm * give, ep_k)
@@ -3366,6 +3395,16 @@ func _drive() -> void:
 							xf.basis = rh * xf.basis
 							dh = (rh * dh).normalized()
 							pn = (rh * pn).normalized()
+					# poignet dans les limites d'un vrai poignet (remi 1er janv. 2027 : « le poignet est tordu au
+					# jibe, pas réaliste »). La prise idéale (paume à plat sur le tube) pliait le poignet jusqu'à
+					# 125° et le mettait de travers de 80° pendant le passage de la voile : au-delà des limites la
+					# main se réaligne sur l'avant-bras, sans bouger de place. Rien ne change en navigation.
+					if on_board and _idx.has(sd + "ForeArm"):
+						var wq := _wrist_w(_wrist_limit(sd, xf.origin - _g[_idx[sd + "ForeArm"]].origin, _g[_idx[sd + "ForeArm"]].basis, xf.basis, dh, pn))
+						if not wq.is_equal_approx(Basis.IDENTITY):
+							xf.basis = wq * xf.basis
+							dh = (wq * dh).normalized()
+							pn = (wq * pn).normalized()
 					curl[sd] = dh.cross(pn).normalized()
 					fing[sd] = [dh, pn, k]
 				_:
@@ -3552,6 +3591,72 @@ func _fore_twist(sd: String, prev: float) -> float:
 
 
 ## Normale de paume au repos : en A-pose la paume regarde la cuisse.
+const WRIST_BEND_MAX := 62.0    # degrés : pli du poignet, vers la paume ou le dos de la main
+const WRIST_SIDE_MAX := 30.0    # degrés : poignet de travers, vers le pouce ou l'auriculaire
+const WRIST_TWIST_MID := 65.0   # degrés : vrille main / coude en navigation (gauche +, droite -)
+const WRIST_TWIST_MAX := 80.0   # degrés : vrille permise de part et d'autre
+const WRIST_SOFT := 12.0        # degrés : la limite s'installe en douceur sur cette marge
+
+## Rotation à appliquer à la main (repère du perso) pour que le poignet reste dans ses limites.
+## fa : coude -> poignet ; fb : base de l'os de l'avant-bras ; hb : base de la main ; dh : axe de la main
+## (poignet -> base des doigts) ; pn : normale de la paume.
+func _wrist_limit(sd: String, fa: Vector3, fb: Basis, hb: Basis, dh: Vector3, pn: Vector3) -> Basis:
+	if fa.length_squared() < 1e-8 or dh.length_squared() < 1e-8:
+		return Basis.IDENTITY
+	fa = fa.normalized()
+	dh = dh.normalized()
+	var out := _wrist_bend(fa, dh, pn)
+	# vrille autour de l'avant-bras, comparée à la pose de navigation
+	var i_fa: int = _idx[sd + "ForeArm"]
+	var i_h: int = _idx[sd + "Hand"]
+	var f0 := fb.orthonormalized() * _rest[i_fa].basis.orthonormalized().inverse()
+	var h0 := (out * hb).orthonormalized() * _rest[i_h].basis.orthonormalized().inverse()
+	var q := Quaternion((f0.inverse() * h0).orthonormalized())
+	var axl := (f0.inverse() * fa).normalized()
+	var tw := rad_to_deg(wrapf(2.0 * atan2(Vector3(q.x, q.y, q.z).dot(axl), q.w), -PI, PI))
+	var d := wrapf(tw - (WRIST_TWIST_MID if sd == "Left" else -WRIST_TWIST_MID), -180.0, 180.0)
+	if absf(d) > WRIST_TWIST_MAX - WRIST_SOFT:
+		var ex2 := absf(d) - (WRIST_TWIST_MAX - WRIST_SOFT)
+		var to2 := WRIST_TWIST_MAX - WRIST_SOFT + WRIST_SOFT * (1.0 - exp(-ex2 / WRIST_SOFT))
+		out = Basis(fa, deg_to_rad(-(absf(d) - to2) * signf(d))) * out
+	return out
+
+
+## Pas au virement de bord : son mouvement, validé par remi, a été réglé avec le poignet libre (la limite
+## déplaçait le bassin de 2 cm). Fondu avec le poids du tour du mât.
+func _wrist_w(b: Basis) -> Basis:
+	if _tack_w <= 0.0 or _turn_jibe():
+		return b
+	return Basis(Quaternion.IDENTITY.slerp(Quaternion(b.orthonormalized()), 1.0 - _tack_w))
+
+
+## Pli et travers seuls : l'axe de la main (dh) ne s'écarte de l'avant-bras (fa) que dans une ellipse.
+## Appliquée autour de la prise pendant le calcul du bras : la paume reste sur le tube, la main le tient
+## en biais au lieu de casser le poignet.
+func _wrist_bend(fa: Vector3, dh: Vector3, pn: Vector3) -> Basis:
+	if fa.length_squared() < 1e-8 or dh.length_squared() < 1e-8:
+		return Basis.IDENTITY
+	fa = fa.normalized()
+	dh = dh.normalized()
+	var out := Basis.IDENTITY
+	var ang := dh.angle_to(fa)
+	if ang > 0.02:
+		var lat := dh.cross(pn)
+		var b := -fa.dot(pn)
+		var c := fa.dot(lat)
+		var ph := atan2(c, b)
+		var lim := deg_to_rad(1.0 / sqrt(pow(cos(ph) / WRIST_BEND_MAX, 2.0) + pow(sin(ph) / WRIST_SIDE_MAX, 2.0)))
+		var soft := deg_to_rad(WRIST_SOFT)
+		if ang > lim - soft:
+			# au-delà de (lim - soft) l'angle tend vers lim sans jamais le dépasser, sans cassure
+			var ex := ang - (lim - soft)
+			var to := lim - soft + soft * (1.0 - exp(-ex / soft))
+			var ax := dh.cross(fa)
+			if ax.length_squared() > 1e-10:
+				out = Basis(ax.normalized(), ang - to)
+	return out
+
+
 func _palm(sd: String) -> Vector3:
 	var a := _rp(sd + "HandIndex1") - _rp(sd + "HandPinky1")
 	var d := _rp(sd + "HandMiddle1") - _rp(sd + "Hand")
