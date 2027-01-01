@@ -119,9 +119,9 @@ func build(p_menu: Control, s: float) -> Control:
 		add_child(multi_btn)
 	else:
 		multi_btn.queue_free()
-	# logo WINDRUSH en haut à gauche
+	# logo WINDCHASERS en haut à gauche
 	var logo := TextureRect.new()
-	var ltex: Texture2D = load("res://assets/ui/logo_windrush.png")
+	var ltex: Texture2D = load("res://assets/ui/logo_windchasers.png")
 	logo.texture = ltex
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
@@ -419,9 +419,9 @@ func _build_mosaic(s: float) -> void:
 	_fins.offset_bottom = _p(50) + _p(70)
 	add_child(_fins)
 	if not HOME_BLUE:
-		# logo WINDRUSH en haut à gauche
+		# logo WINDCHASERS en haut à gauche
 		var logo := TextureRect.new()
-		var ltex: Texture2D = load("res://assets/ui/logo_windrush.png")
+		var ltex: Texture2D = load("res://assets/ui/logo_windchasers.png")
 		logo.texture = ltex
 		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
@@ -455,68 +455,48 @@ func _build_mosaic(s: float) -> void:
 		_layout_left()
 	_mosaic_refresh()
 
-## Logo WINDRUSH sur deux lignes (WIND / RUSH), grand, à gauche de la mosaïque. Les nœuds sont créés ici, la
-## géométrie est calculée dans _layout_left() (dépend de la largeur réelle : 16:9, 16:10, ...).
+## Logo WINDCHASERS (WIND + le coureur et sa voile / CHASERS / sous-titre), grand, à gauche de la mosaïque. Une seule
+## image, créée ici ; la géométrie est calculée dans _layout_left() (dépend de la largeur réelle : 16:9, 16:10, ...).
 const LOGO_MARGIN := 80.0      # marge gauche commune au logo et aux liens du bas (px de conception)
-const LOGO_H := 190.0          # hauteur d'une ligne du logo en 16:9
+const LOGO_H := 430.0          # hauteur du logo en 16:9
 const LOGO_CLEAR := 70.0       # espace net entre le logo et le bord (penché) de la mosaïque
-const LINKS_GAP := 64.0        # espace entre le logo et les liens
+const LINKS_GAP := 56.0        # espace entre le logo et les liens
 const LINKS_INK := 29.4        # du haut de la rangée de liens au bas visible des lettres (_TextButton)
-var _lg1: TextureRect
-var _lg2: TextureRect
-var _lg_box: Control
+var _lg: TextureRect
 var _links_row: Control
 
 func _build_big_logo(_s2: float) -> void:
-	var t1: Texture2D = load("res://assets/ui/logo_windrush_l1.png")
-	var t2: Texture2D = load("res://assets/ui/logo_windrush_l2.png")
-	if t1 == null or t2 == null:
+	var t: Texture2D = load("res://assets/ui/logo_windchasers_accueil.png")
+	if t == null:
 		return
-	_lg_box = Control.new()
-	_lg_box.anchor_top = 0.5
-	_lg_box.anchor_bottom = 0.5
-	_lg_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_lg_box)
-	var out: Array = []
-	for t in [t1, t2]:
-		var tr_ := TextureRect.new()
-		tr_.texture = t
-		tr_.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr_.stretch_mode = TextureRect.STRETCH_SCALE
-		tr_.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_lg_box.add_child(tr_)
-		out.append(tr_)
-	_lg1 = out[0]
-	_lg2 = out[1]
+	_lg = TextureRect.new()
+	_lg.texture = t
+	_lg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_lg.stretch_mode = TextureRect.STRETCH_SCALE
+	_lg.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_lg.anchor_top = 0.5
+	_lg.anchor_bottom = 0.5
+	_lg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_lg)
 	_layout_left()
 
 
 ## Logo + liens du bas sur une grille commune : même marge gauche, liens juste sous le logo, l'ensemble logo + liens
 ## centré en hauteur avec le bloc tuiles + JOUER, logo jamais sous la mosaïque quelle que soit la largeur d'écran.
 func _layout_left() -> void:
-	if _lg_box == null or _lg1 == null or size.x <= 0.0 or _s <= 0.0:
+	if _lg == null or size.x <= 0.0 or _s <= 0.0:
 		return
-	var t1: Texture2D = _lg1.texture
-	var t2: Texture2D = _lg2.texture
 	var m := _p(LOGO_MARGIN)
 	var leftmost := size.x - _p(MOS_RIGHT + MOS_W) - _p(MOS_H * 0.5 * MOS_SKEW) - _p(LOGO_CLEAR)
 	var aw := maxf(leftmost - m, _p(200.0))
-	var k := minf(_p(LOGO_H) / float(t2.get_height()), aw / float(t2.get_width()))
-	var w1 := float(t1.get_width()) * k
-	var h1 := float(t1.get_height()) * k
-	var w2 := float(t2.get_width()) * k
-	var h2 := float(t2.get_height()) * k
-	var gap := _p(20.0) * (k * float(t2.get_height()) / _p(LOGO_H))
-	var tot := h1 + gap + h2
+	var ts := _lg.texture.get_size()
+	var k := minf(_p(LOGO_H) / ts.y, aw / ts.x)
+	var tot := ts.y * k
 	var top := -(tot + _p(LINKS_GAP + LINKS_INK)) * 0.5
-	_lg_box.offset_left = m
-	_lg_box.offset_right = m + maxf(w1, w2)
-	_lg_box.offset_top = top
-	_lg_box.offset_bottom = top + tot
-	_lg1.position = Vector2.ZERO
-	_lg1.size = Vector2(w1, h1)
-	_lg2.position = Vector2(0.0, h1 + gap)
-	_lg2.size = Vector2(w2, h2)
+	_lg.offset_left = m
+	_lg.offset_right = m + ts.x * k
+	_lg.offset_top = top
+	_lg.offset_bottom = top + tot
 	if _links_row != null:
 		_links_row.anchor_top = 0.5
 		_links_row.anchor_bottom = 0.5

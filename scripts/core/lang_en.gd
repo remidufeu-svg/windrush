@@ -1,5 +1,5 @@
 extends Translation
-## Traduction anglaise de WINDRUSH (langue choisie dans Réglages, clé Settings "lang").
+## Traduction anglaise de WINDCHASERS (langue choisie dans Réglages, clé Settings "lang").
 ## Les clés sont les textes français tels qu'écrits dans les scripts : le code garde ses
 ## textes français, la traduction se fait à l'affichage (Label/Button automatiques, et
 ## tr() dans les fonctions de dessin du HUD, des cartes, du mode photo et de la carte).
@@ -125,7 +125,7 @@ const D := {
 	"Planche de wingfoil en 85, 105 et 125 L. Offerte au départ.": "Wingfoil board in 85, 105 and 125 L. Included at the start.",
 	"Casque d'impact : réduit d'un quart la perte de FINS après une catapulte.": "Impact helmet: cuts the FINS lost after a catapult by a quarter.",
 	"Gilet d'impact : réduit d'un quart la perte de FINS après une catapulte, et flotte.": "Impact vest: cuts the FINS lost after a catapult by a quarter, and floats.",
-	"Casquette trucker collector, écusson brodé WINDRUSH lovers. Purement pour le style.": "Collector trucker cap with an embroidered WINDRUSH lovers patch. Purely for style.",
+	"Casquette trucker collector, écusson brodé WINDCHASERS lovers. Purement pour le style.": "Collector trucker cap with an embroidered WINDCHASERS lovers patch. Purely for style.",
 	"Lunettes de soleil PAOLO : monture acétate, verres miroir. Cinq montures, cinq verres.": "PAOLO sunglasses: acetate frame, mirrored lenses. Five frames, five lenses.",
 	"Ton matériel, à personnaliser": "Your gear, ready to customize",
 	"Debug": "Debug",
@@ -199,7 +199,7 @@ const D := {
 	"Format actuel : %s, 30 images par seconde.": "Current format: %s, 30 frames per second.",
 	"COUPER LE GRAIN (il se compresse très mal)": "TURN OFF GRAIN (it compresses very badly)",
 	"CONVERTIR EN MP4 H.264 à la fin": "CONVERT TO MP4 H.264 at the end",
-	"Conversion MP4 lancée : le fichier .mp4 apparaît à côté de l'AVI dans Vidéos/WINDRUSH": "MP4 conversion started: the .mp4 file appears next to the AVI in Videos/WINDRUSH",
+	"Conversion MP4 lancée : le fichier .mp4 apparaît à côté de l'AVI dans Vidéos/WINDCHASERS": "MP4 conversion started: the .mp4 file appears next to the AVI in Videos/WINDCHASERS",
 	"PRISE LISSE (vidéo fluide, mais le jeu ralentit : décocher pour piloter en direct)": "SMOOTH TAKE (fluid video, but the game slows down: untick to steer live)",
 	"Taille de sortie": "Output size",
 	"1920 DE HAUT": "1920 TALL",
@@ -347,7 +347,7 @@ const D := {
 	"Tempête vivante": "Living storm",
 	"Maître des vents": "Master of the winds",
 	"Mythe": "Myth",
-	"Légende WINDRUSH": "WINDRUSH legend",
+	"Légende WINDCHASERS": "WINDCHASERS legend",
 	"SUCCÈS": "ACHIEVEMENTS",
 	"SUCCÈS DÉBLOQUÉ": "ACHIEVEMENT UNLOCKED",
 	"DÉBLOQUÉ": "UNLOCKED",
@@ -394,7 +394,7 @@ const D := {
 	"MODE PHOTO COMPLET (réglages détaillés)": "FULL PHOTO MODE (detailed settings)",
 	"Échap : quitter.  Ctrl+K : vidéo.  Ctrl+P : photo.  H : masquer le panneau.": "Esc: quit.  Ctrl+K: video.  Ctrl+P: photo.  H: hide the panel.",
 	"ENREGISTRER lance le jeu et filme tout seul. Tu peux piloter pendant la prise. Échap ou ARRÊTER pour finir.": "RECORD starts the game and films by itself. You can sail during the take. Esc or STOP to finish.",
-	"PRENDRE LA PHOTO enregistre l'image du cadre dans Images/WINDRUSH.": "TAKE THE PHOTO saves the framed image in Pictures/WINDRUSH.",
+	"PRENDRE LA PHOTO enregistre l'image du cadre dans Images/WINDCHASERS.": "TAKE THE PHOTO saves the framed image in Pictures/WINDCHASERS.",
 	"Ambiance changée": "Mood changed",
 	"Studio Mode indisponible pour l'instant": "Studio Mode unavailable for now",
 	"AVANCÉ : caméra (orbite, libre) et mode photo complet": "ADVANCED: camera (orbit, free) and full photo mode",
@@ -428,7 +428,7 @@ const D := {
 	"Vitesse de vol : %.1f m/s": "Fly speed: %.1f m/s",
 	"Il faut au moins 2 keypoints pour exporter une piste": "At least 2 keypoints are needed to export a track",
 	"Un enregistrement est déjà en cours (B pour l'arrêter)": "A recording is already running (B to stop it)",
-	"Export terminé : la vidéo est dans Vidéos/WINDRUSH": "Export done: the video is in Videos/WINDRUSH",
+	"Export terminé : la vidéo est dans Vidéos/WINDCHASERS": "Export done: the video is in Videos/WINDCHASERS",
 	"JEU EN MARCHE (cliquer pour pause)": "GAME RUNNING (click to pause)",
 	"JEU EN PAUSE (cliquer pour lancer le jeu)": "GAME PAUSED (click to resume)",
 	"Keypoint %d ajouté à %.1f s (%s)": "Keypoint %d added at %.1f s (%s)",
@@ -874,7 +874,7 @@ const D := {
 	"CARBONE": "CARBON",
 	"DOUBLE": "DOUBLE",
 	"BICOLORE": "TWO-TONE",
-	"CASQUETTE WINDRUSH LOVERS": "WINDRUSH LOVERS CAP",
+	"CASQUETTE WINDCHASERS LOVERS": "WINDCHASERS LOVERS CAP",
 	"COULEUR DE LA CASQUETTE": "CAP COLOUR",
 	"COULEUR DU FILET": "MESH COLOUR",
 	"LUNETTES PAOLO": "PAOLO SUNGLASSES",
@@ -1157,7 +1157,7 @@ const D := {
 	"Le chef du lobby lance la partie quand tout le monde est prêt.": "The lobby host starts the game when everyone is ready.",
 	"lobby plein": "lobby full",
 	"Impossible de créer un lobby (port occupé).": "Could not create a lobby (port in use).",
-	"Serveur WINDRUSH": "WINDRUSH server",
+	"Serveur WINDCHASERS": "WINDCHASERS server",
 	"RÉSEAU LOCAL": "LOCAL NETWORK",
 	"Réseau": "Network",
 	"Jouez à plusieurs sur le même réseau : un joueur crée le salon, les autres le rejoignent. FREE ou course.": "Play together on the same network: one player creates the room, the others join it. FREE or race.",

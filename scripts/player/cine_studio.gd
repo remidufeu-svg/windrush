@@ -867,9 +867,9 @@ func _export_stop() -> void:
 	_refresh_play()
 	_fill()
 	if vid != "":
-		_msg("Vidéo enregistrée : %s (dans Vidéos/WINDRUSH)" % vid.get_file())
+		_msg("Vidéo enregistrée : %s (dans Vidéos/WINDCHASERS)" % vid.get_file())
 	else:
-		_msg("Export terminé : la vidéo est dans Vidéos/WINDRUSH")
+		_msg("Export terminé : la vidéo est dans Vidéos/WINDCHASERS")
 	_mp4_launch(vid)
 
 
@@ -1399,7 +1399,7 @@ func _fill_photo_simple() -> void:
 		_ph_mm = x
 		_photo_apply()
 	_sl("ZOOM", _ph_mm, 14.0, 300.0, 1.0, " mm", cb_zoom, "%.0f", true)
-	_small("PRENDRE LA PHOTO enregistre l'image du cadre dans Images/WINDRUSH.", 0.55)
+	_small("PRENDRE LA PHOTO enregistre l'image du cadre dans Images/WINDCHASERS.", 0.55)
 
 
 func _fill_photo_adv() -> void:
@@ -1782,7 +1782,7 @@ func _mp4_launch(path: String) -> void:
 	var crf := "12" if String(F["fmt"]) == "16:9" else "14"
 	if not RecMp4.launch([path], path.get_basename() + ".mp4", "-preset slow -crf %s -r 30" % crf, "-c:a aac -b:a 192k", false):
 		return
-	_msg("Conversion MP4 lancée : le fichier .mp4 apparaît à côté de l'AVI dans Vidéos/WINDRUSH")
+	_msg("Conversion MP4 lancée : le fichier .mp4 apparaît à côté de l'AVI dans Vidéos/WINDCHASERS")
 
 
 func _fill_frame() -> void:

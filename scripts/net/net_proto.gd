@@ -1,5 +1,5 @@
 extends RefCounted
-## Protocole réseau de WINDRUSH (lot reseau_a, 19 déc.). Pas de class_name : preload.
+## Protocole réseau de WINDCHASERS (lot reseau_a, 19 déc.). Pas de class_name : preload.
 ##
 ## Modèle (prépare le serveur dédié) :
 ##  - UN serveur (peer 1) tient le salon (joueurs, réglages, phase), relaie les états et calcule le

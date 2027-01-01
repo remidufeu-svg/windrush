@@ -87,7 +87,7 @@ func host(p_port: int = Proto.PORT, dedicated := false, p_cfg: Dictionary = {}) 
 	peers.clear()
 	cfg = Proto.sanitize_cfg(p_cfg)
 	if str(cfg.name) == "":
-		cfg["name"] = ("Lobby de " + my_name) if not dedicated else "Serveur WINDRUSH"
+		cfg["name"] = ("Lobby de " + my_name) if not dedicated else "Serveur WINDCHASERS"
 	phase = "lobby"
 	standings = []
 	if not dedicated:

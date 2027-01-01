@@ -15,7 +15,7 @@ const Tuning := preload("res://scripts/core/tuning.gd")  # casque / gilet replac
 const ImpactHelmet := preload("res://scripts/player/impact_helmet.gd")
 const ImpactVest := preload("res://scripts/player/impact_vest.gd")
 const RiderCollar := preload("res://scripts/player/rider_collar.gd")
-## remi 21 déc. : casquette collector WINDRUSH lovers et lunettes PAOLO, en code.
+## remi 21 déc. : casquette collector WINDCHASERS lovers et lunettes PAOLO, en code.
 const RiderAcc := preload("res://scripts/player/rider_acc.gd")
 ## Mode réglage (F4, onglet ÉQUIPEMENT) : casque et gilet affichés même s'ils sont désactivés.
 static var tune_show := false
