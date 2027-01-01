@@ -544,15 +544,16 @@ func _race_tick(dt: float) -> void:
 		if bool(r2.ocs):
 			if side < 0.0:
 				r2.ocs = false
-				notify(1, "Départ réparé : partez", "info")
+				notify(1, "Partez !", "good")
 		elif leg == 0:
 			if _crossed2(side, lat):
 				r2.leg = 1
-				notify(1, "Cap sur la bouée 1", "good")
 		elif leg < n:
 			if race.track_mark(r2.trk, leg - 1, pp):
 				r2.leg = leg + 1
-				notify(1, ("Bouée %d passée" % leg) + ("  ·  arrivée" if leg + 1 == n else ""), "good")
+				notify(1, "Bouée %d" % leg, "good")
+				if leg + 1 == n:
+					notify(1, "Dernier bord", "info")
 		elif _crossed2(side, lat):
 			r2.fin = r2.t
 			notify(1, "Arrivée  ·  " + Race._fmt(float(r2.fin)), "good")
