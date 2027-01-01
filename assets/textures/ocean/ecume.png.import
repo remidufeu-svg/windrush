@@ -2,21 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c084uu2x7ktn4"
-path="res://.godot/imported/foam_bubbles.png-de5cdd7f404a7945b4922ac455d00bdc.ctex"
+uid="uid://ct2fh7c6x07fs"
+path.bptc="res://.godot/imported/ecume.png-e88079a0f9750e71145cdaff761fb781.bptc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 
 [deps]
 
-source_file="res://assets/textures/ocean/foam_bubbles.png"
-dest_files=["res://.godot/imported/foam_bubbles.png-de5cdd7f404a7945b4922ac455d00bdc.ctex"]
+source_file="res://assets/textures/ocean/ecume.png"
+dest_files=["res://.godot/imported/ecume.png-e88079a0f9750e71145cdaff761fb781.bptc.ctex"]
 
 [params]
 
-compress/mode=0
-compress/high_quality=false
+compress/mode=2
+compress/high_quality=true
 compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
@@ -37,4 +38,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

@@ -65,9 +65,7 @@ func setup(p_waves: WaveField, p_terrain: Terrain, p_wind: Wind) -> void:
 	mat.set_shader_parameter("micro_b", _wave_tex("wave_n_b", 2, 0.05))
 	if Terrain.is_bretagne():
 		Terrain.PG_BRETAGNE.BaseSousMarine.ombre_mer(mat)
-	var bub := _wave_tex("foam_bubbles", -1, 0.0)
-	if bub != null:
-		mat.set_shader_parameter("bub_tex", bub)
+	mat.set_shader_parameter("foam_mat", load("res://assets/textures/ocean/ecume.png"))
 	mat.set_shader_parameter("foam_tex", _foam_noise())
 	mat.set_shader_parameter("lace_tex", _lace_noise())
 	mat.set_shader_parameter("smooth_tex", _smooth_noise())
