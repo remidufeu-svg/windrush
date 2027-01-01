@@ -22,6 +22,10 @@
      "kts": 38.0,
      "swell": 3.6,
      "chop": 1.5
+    },
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
     }
    }
   },
@@ -49,6 +53,10 @@
     },
     "ciel": {
      "dark": 0.55
+    },
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
     }
    }
   },
@@ -69,7 +77,11 @@
      "s": -0.22
     },
     "look": "heros",
-    "kd": 0.85
+    "kd": 0.85,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -91,7 +103,11 @@
     "look": "heros",
     "kh": 1.3,
     "kd": 0.75,
-    "kup": 5.5
+    "kup": 5.5,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -119,7 +135,11 @@
      "chop": 0.25
     },
     "kd": 0.62,
-    "sec": 0.5
+    "sec": 0.5,
+    "img": {
+     "con": 1.14,
+     "sat": 1.1
+    }
    }
   },
   {
@@ -281,7 +301,12 @@
      "s": -0.2
     },
     "look": "t02",
-    "autres": 7
+    "autres": 7,
+    "img": {
+     "con": 1.25,
+     "sat": 1.25,
+     "lum": 0.92
+    }
    }
   },
   {
@@ -348,7 +373,9 @@
     "look": "t04",
     "autres": 13,
     "kd": 0.62,
-    "kup": -0.4
+    "kup": -0.3,
+    "cote": true,
+    "kaz": -18.0
    }
   },
   {
@@ -382,7 +409,7 @@
     "cam": "bouee_tele",
     "ryt": "normal",
     "lieu": "plage",
-    "lum": "contre",
+    "lum": "nuages",
     "coupe": {
      "r": "ap",
      "s": 1.7
@@ -431,7 +458,8 @@
     "sport": "windfoil",
     "look": "methodique",
     "autres": 19,
-    "kd": 1.15
+    "kd": 1.15,
+    "kox": 0.3
    }
   },
   {
@@ -491,7 +519,8 @@
      "r": "ap",
      "s": 0.7
     },
-    "look": "t10"
+    "look": "t10",
+    "cote": true
    }
   },
   {
@@ -532,7 +561,8 @@
     },
     "look": "heros",
     "autres": 23,
-    "kd": 0.7
+    "kd": 0.7,
+    "cote": true
    }
   },
   {
@@ -552,7 +582,8 @@
      "s": -0.25
     },
     "look": "t12",
-    "autres": 25
+    "autres": 25,
+    "kf": 1.9
    }
   },
   {
@@ -598,7 +629,8 @@
      "w": 0.0,
      "cap": 0.0
     },
-    "kd": 0.72
+    "kd": 0.72,
+    "cote": true
    }
   },
   {
@@ -623,7 +655,8 @@
      "w": 0.0,
      "cap": 0.0
     },
-    "kd": 0.72
+    "kd": 0.72,
+    "cote": true
    }
   },
   {
@@ -648,7 +681,8 @@
      "w": 0.0,
      "cap": 0.0
     },
-    "kd": 0.72
+    "kd": 0.72,
+    "cote": true
    }
   },
   {
@@ -673,7 +707,8 @@
      "w": 0.0,
      "cap": 0.0
     },
-    "kd": 0.72
+    "kd": 0.72,
+    "cote": true
    }
   },
   {
@@ -753,6 +788,8 @@
     },
     "sport": "wingfoil",
     "look": "t21",
+    "kup": 9.0,
+    "koy": 0.3,
     "autres": 37,
     "mer": {
      "kts": 15.0,
@@ -820,7 +857,11 @@
     "sport": "wingfoil",
     "look": "t23",
     "autres": 33,
-    "kd": 1.1
+    "kd": 1.1,
+    "img": {
+     "lum": 0.86,
+     "con": 1.1
+    }
    }
   },
   {
@@ -969,10 +1010,10 @@
    "nom": "Par-dessus la jetée",
    "acte": "POURSUITES",
    "temps": 2,
-   "but": "La caméra est dessous.",
+   "but": "Il retombe de ce côté, la jetée derrière lui.",
    "plan": {
     "act": "saut_jetee",
-    "cam": "dessous",
+    "cam": "reception",
     "ryt": "ralenti",
     "lieu": "jetee",
     "lum": "soleil",
@@ -980,7 +1021,8 @@
      "r": "ap",
      "s": -0.4
     },
-    "look": "t30"
+    "look": "t30",
+    "kd": 1.7
    }
   },
   {
@@ -1000,6 +1042,7 @@
      "s": 0.0
     },
     "look": "t31",
+    "kf": 1.5,
     "mer": {
      "swell": 4.0
     }
@@ -1045,7 +1088,11 @@
      "r": "deb",
      "s": 0.0
     },
-    "look": "t33"
+    "look": "t33",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1064,7 +1111,11 @@
      "r": "ap",
      "s": 0.0
     },
-    "look": "t34"
+    "look": "t34",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1084,12 +1135,17 @@
      "s": -0.45
     },
     "look": "t35",
+    "kh": 1.3,
+    "kf": 1.6,
     "mer": {
      "kts": 46.0,
      "swell": 6.0,
      "chop": 1.6
     },
-    "kh": 1.3
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1108,7 +1164,11 @@
      "r": "ap",
      "s": -0.8
     },
-    "look": "t36"
+    "look": "t36",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1129,7 +1189,11 @@
     },
     "sport": "wingfoil",
     "look": "t37",
-    "kup": 0.6
+    "kup": 0.6,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1142,21 +1206,26 @@
     "act": "croisiere",
     "cam": "profil",
     "ryt": "normal",
-    "lieu": "vagues",
+    "lieu": "phare_carre",
     "lum": "tempete",
     "coupe": {
      "r": "ap",
      "s": 0.0
     },
     "look": "heros",
+    "kd": 1.7,
+    "cote": true,
     "mer": {
      "kts": 44.0,
      "swell": 5.2,
      "chop": 1.6
     },
-    "kd": 1.9,
     "ciel": {
      "dark": 0.8
+    },
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
     }
    }
   },
@@ -1176,7 +1245,11 @@
      "r": "ap",
      "s": -0.45
     },
-    "look": "t38"
+    "look": "t38",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1197,7 +1270,11 @@
     },
     "look": "t39",
     "autres": 35,
-    "kd": 1.9
+    "kd": 1.9,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1205,24 +1282,23 @@
    "nom": "Front dans les embruns",
    "acte": "STORM",
    "temps": 2,
-   "but": "Frontflip, la caméra dessous.",
+   "but": "Frontflip, la caméra tourne autour.",
    "plan": {
     "act": "frontflip",
-    "cam": "reception",
+    "cam": "demi_tour",
     "ryt": "ralenti",
     "lieu": "large",
-    "lum": "tempete",
+    "lum": "storm",
     "coupe": {
      "r": "ap",
      "s": -0.5
     },
     "look": "t40",
-    "mer": {
-     "kts": 44.0,
-     "swell": 5.2,
-     "chop": 1.6
-    },
-    "kh": 1.2
+    "kh": 1.1,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1241,7 +1317,11 @@
      "r": "tk",
      "s": -0.9375
     },
-    "look": "t41"
+    "look": "t41",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1260,7 +1340,11 @@
      "r": "ap",
      "s": 0.0
     },
-    "look": "t42"
+    "look": "t42",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1279,7 +1363,11 @@
      "r": "ap",
      "s": -0.2
     },
-    "look": "heros"
+    "look": "heros",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1300,7 +1388,11 @@
     },
     "look": "heros",
     "kd": 1.3,
-    "cote": true
+    "cote": true,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1320,7 +1412,11 @@
      "s": 0.0,
      "bout": true
     },
-    "look": "heros"
+    "look": "heros",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1340,7 +1436,11 @@
      "s": -0.05
     },
     "look": "heros",
-    "cote": true
+    "cote": true,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -1361,6 +1461,7 @@
     },
     "look": "heros",
     "kd": 0.85,
+    "kup": -7.2,
     "ciel": {
      "cover": 0.6,
      "dark": 0.15
@@ -1400,7 +1501,7 @@
     "titre": {
      "logo": true,
      "dist": 150.0,
-     "larg": 80.0,
+     "larg": 72.0,
      "haut": 17.0,
      "x": 0.0,
      "de": 0.5,

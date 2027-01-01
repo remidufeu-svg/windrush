@@ -5308,8 +5308,8 @@ func hud_data() -> Dictionary:
 		var hp := rig.harness_points(side)
 		wb = (hp[0] + hp[1]) * 0.5
 	return {
-		"cata": cata,
-		"cata_pre": _cata_pre if state == S.SAILING else 0.0,
+		"cata": cata if scripted == null else 0.0,      # mode trailer : pas d'alerte à l'image
+		"cata_pre": _cata_pre if state == S.SAILING and scripted == null else 0.0,
 		"cata_wb": wb + right * 0.55 + Vector3(0.0, 0.3, 0.0),
 		"cata_w": pos + right * 1.6 + Vector3(0.0, 1.3, 0.0),
 		"cata_c": pos + Vector3(0.0, 1.3, 0.0),
@@ -5359,6 +5359,8 @@ func hud_data() -> Dictionary:
 ## Action à faire maintenant, pour le cercle d'aide au centre bas de l'écran.
 ## {id, action (InputMap), text, fill 0..1 (maintien ou approche du bon moment), urgent}.
 func _prompt() -> Dictionary:
+	if scripted != null:
+		return {}      # mode trailer : personne ne joue, pas de touches à l'image
 	if wing_ctl != null:
 		# wing : aide propre à la remise sur la planche et à l'écoute, sinon la même qu'en windfoil
 		var wp: Dictionary = wing_ctl.call("prompt")
