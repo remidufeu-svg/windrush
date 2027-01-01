@@ -1030,6 +1030,9 @@ func _wing_gear() -> void:
 
 # ---------------------------------------------------------------------------
 
+## Mode trailer : rider mené par trailer_mode.gd (settle), sans chute, points, FINS ni obstacle. null en jeu.
+var scripted: Object = null
+
 func tick(dt: float) -> void:
 	if wing_ctl != null:
 		PerfLog.b()
@@ -1052,6 +1055,8 @@ func tick(dt: float) -> void:
 		PerfLog.e("j_physique")
 	_fall_vib_tick(dt)
 	_tune_freeze_check(dt)
+	if scripted != null:
+		scripted.settle(self)
 	PerfLog.b()
 	_update_visuals(dt)
 	if leash != null:
@@ -2758,6 +2763,8 @@ func _fly_update(dt: float) -> void:
 ## Points avec le multiplicateur de combo ; une figure ou un boost relance le combo.
 ## Une figure ("trick") du joueur rapporte aussi des FINS (fins < 0 : barème de base, 150).
 func _award(pts: int, msg: String, kind: String, chain: bool, fins: int = -1) -> void:
+	if scripted != null:
+		return
 	var gained := pts * combo
 	energy.reward(pts, kind)
 	score += gained
@@ -2851,7 +2858,7 @@ func recover() -> void:
 		_fall_restart()
 
 func _fall(kind: String, msg: String) -> void:
-	if state == S.FALL or state == S.WATER:
+	if scripted != null or state == S.FALL or state == S.WATER:
 		return
 	if dbg_easy and _crash_t <= 0.0:
 		return
@@ -3672,6 +3679,8 @@ func _ground(dt: float) -> void:
 
 ## Rochers, pontons, bateaux et base sous-marine autour de la planche (appelé aussi par le wingfoil).
 func _obstacles(spd: float) -> void:
+	if scripted != null:
+		return
 	var _obs_list: Array = main.props.obstacles_near(pos.x, pos.z)
 	if not main.props.dyn_obstacles.is_empty():
 		_obs_list = _obs_list + main.props.dyn_obstacles   # bateaux mouillés et zodiacs (lot bateaux_collision_a)
@@ -3843,6 +3852,8 @@ func _wind_farm_check() -> void:
 		sound.emit("pump")
 
 func _bounds(dt: float) -> void:
+	if scripted != null:
+		return
 	# zone navigable de la map (Porz Gwenn : le large jusqu'à 3,3 km au nord)
 	var pb := Terrain.play_bounds()
 	var out := pos.z < pb.position.y or pos.x < pb.position.x or pos.x > pb.end.x
@@ -3868,6 +3879,8 @@ const COAST_WAIT_START := 20.0   # s tant qu'on n'a pas quitté le bord depuis l
 const COAST_STOP := 1.2          # m/s
 
 func _coast_watch(dt: float) -> void:
+	if scripted != null:
+		return
 	if _coast_busy or _crash_t >= 0.0 or beach_t > 0.0 or state == S.FALL or state == S.AIR:
 		return
 	_coast_cd -= dt

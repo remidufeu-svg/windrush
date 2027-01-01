@@ -1,0 +1,375 @@
+extends Node
+## Banc du mode trailer (F8), jeu complet :
+##   godot --headless --path . res://tools/trailer_test.tscn -- [plans=0,3,5]       joue les plans prêts, sans image
+##   options : actions (toutes les actions), cameras (toutes les caméras), pas=2 (une image vidéo sur 2)
+##   image : xvfb-run godot --path . --resolution 640x360 res://tools/trailer_test.tscn -- film=/dossier plans=0 [taille=960x540] [fps=30] [de=0] [a=99]
+##   ui film=/dossier : la page par les vraies touches (F8, onglets, H, Échap), une image par onglet
+##   raccord : le premier plan choisi sous cinq temps ; export=1080 [son] : vraie prise, relue par trailer_export.py
+##   instants=0.2,0.5,0.8 : seulement ces images de chaque plan (part de sa durée), pour juger le cadre
+## Mesures par plan : hauteur et durée du vol, état à la réception, saccade de caméra (degrés par image au carré), rider hors cadre,
+##   écart entre le rider dessiné et son tracé, caméra sous l'eau.
+
+var main: Node
+var tr: Control
+var _busy := false
+var _film := ""
+var _plans: Array = []
+var _size := Vector2i(960, 540)
+var _fps := 30
+var _de := 0.0
+var _a := 999.0
+var _pas := 1
+var _export := ""           # export=1080 : vraie prise du mode trailer, 3D coupée, numéro de chaque image en code-barres
+var _inst: Array = []      # instants=0.2,0.5 : images fixes, en part de la durée du plan
+
+func _ready() -> void:
+	process_priority = -100
+	var S := preload("res://scripts/player/trailer_shots.gd")
+	_plans = S.PLANS.duplicate(true)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("film="):
+			_film = a.substr(5)
+		elif a.begins_with("taille="):
+			_size = Vector2i(int(a.substr(7).get_slice("x", 0)), int(a.get_slice("x", 1)))
+		elif a.begins_with("instants="):
+			_inst = Array(a.substr(9).split(",")).map(func(e): return float(e))
+		elif a.begins_with("export="):
+			_export = a.substr(7)
+		elif a.begins_with("fps="):
+			_fps = int(a.substr(4))
+		elif a.begins_with("de="):
+			_de = float(a.substr(3))
+		elif a.begins_with("a="):
+			_a = float(a.substr(2))
+		elif a.begins_with("pas="):
+			_pas = int(a.substr(4))
+		elif a == "actions":
+			_plans = S.ACTIONS.map(func(e): return {"nom": e.id, "act": e.id, "cam": "lateral", "ryt": "ralenti", "lieu": "phare_rouge", "lum": "soleil"})
+		elif a == "cameras":
+			_plans = S.CAMERAS.map(func(e): return {"nom": e.id, "act": "grand_saut", "cam": e.id, "ryt": e.get("ryt", "ralenti"), "lieu": "phare_rouge", "lum": "soleil"})
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("plans="):
+			var l := []
+			for i in a.substr(6).split(","):
+				l.append(_plans[int(i)])
+			_plans = l
+		elif a == "raccord":
+			# le premier plan choisi sous les cinq temps : tout doit être identique sauf le ciel
+			var l := []
+			for k in S.CINQ:
+				var c: Dictionary = _plans[0].duplicate()
+				c.merge({"lum": k, "raccord": true, "nom": k}, true)
+				l.append(c)
+			_plans = l
+		elif a.begins_with("sport="):
+			for p in _plans:
+				p["sport"] = a.substr(6)
+
+	Settings.apply_preset(3 if _film != "" else 0)
+	for k in ["render_auto", "fullscreen", "vsync", "grain", "motion_blur"]:
+		Settings.q[k] = false
+	Settings.q["ai_n"] = 5
+	Terrain.pending_page = "launch:"
+	Terrain._set_id("bretagne")
+	RenderingServer.render_loop_enabled = false
+	get_viewport().disable_3d = true
+	main = load("res://scenes/main.tscn").instantiate()
+	add_child(main)
+
+func _process(_d: float) -> void:
+	if main == null or not main.built or _busy:
+		return
+	_busy = true
+	ScreenTransition._inst._changes.clear()
+	main.set_process(false)
+	main.camera.set_process(false)
+	print("PRET ", Time.get_ticks_msec())
+	main._shot_mode = true
+	main.start_free(4)
+	main._shot_mode = false
+	tr = main.trailer
+	if not OS.get_cmdline_user_args().has("ui"):
+		tr.open()
+	print("OUVERT ", tr.active, " ", Time.get_ticks_msec())
+	if OS.get_cmdline_user_args().has("ui"):
+		await _ui()
+		get_tree().quit()
+		return
+	if _export != "":
+		await _export_run()
+		get_tree().quit()
+		return
+	for i in _plans.size():
+		if _film != "":
+			await _shoot(i)
+		else:
+			_measure(i)
+	if _film == "":
+		tr.close()
+		print("FERME mode=%s rider=%s score=%d" % [main.mode, main.player.state_name(), main.player.score])
+		for i in 30:
+			main._process(1.0 / 30.0)
+	get_tree().quit()
+
+func _cfg(i: int) -> Dictionary:
+	var c: Dictionary = tr.C.duplicate()
+	c.sport = "windsurf"
+	c.cote = false
+	c.raccord = false
+	c.recul = 0.0
+	c.merge(_plans[i], true)
+	tr.C = c
+	return c
+
+func _step(s0: float, s1: float) -> void:
+	tr.phase = "vue"
+	tr._scr = s1
+	tr.t = tr._time_at(s1)
+	var dt: float = tr.t - tr._time_at(s0)
+	tr._dt = dt
+	main.time_s = tr._base + tr.t
+	main.wind.t = main.time_s
+	tr.pre_tick()
+	main.player.tick(dt)
+	tr.tick(dt)
+	tr.camera_tick(dt)
+
+func _measure(i: int) -> void:
+	var t0 := Time.get_ticks_msec()
+	var c := _cfg(i)
+	tr._prepare(c)
+	tr._warm(0.0)
+	var n := int(tr.duration() * 60.0 / _pas)
+	var h := 1.0 * _pas / 60.0
+	var w: Windsurfer = main.player
+	var hmax := 0.0
+	var states := []
+	var out := 0
+	var jerk := 0.0
+	var tj := 0.0
+	var gap := 0.0
+	var pop := 0.0          # les autres riders, hors saut prévu : ne doivent pas décoller
+	var sig := 0.0          # empreinte du rider et de la caméra : deux plans raccord ont la même
+	var wet := 0
+	var pb := Basis.IDENTITY
+	var pw := Vector3.ZERO
+	var cam: Camera3D = main.camera
+	for k in n:
+		_step(maxf((k - 1) * h, 0.0), k * h)
+		var st := w.state_name()
+		if states.is_empty() or states[-1] != st:
+			states.append(st)
+		hmax = maxf(hmax, w.pos.y - w.water_h)
+		if k < 8 and OS.get_cmdline_user_args().has("debut"):
+			print("   debut %.2f s h=%.2f vy=%.2f %s tilt=%.2f" % [k * h, w.pos.y - w.water_h, w.vy, st, w._rig_tilt])
+		var q: Vector2 = tr.actors[0].tr.pos(tr.t)
+		gap = maxf(gap, Vector2(w.global_position.x, w.global_position.z).distance_to(q))
+		sig += cam.global_position.y + cam.global_rotation.y + w.global_rotation.x + w.pos.y
+		for o: Dictionary in tr.actors:
+			if tr.t < o.tk or tr.t > o.ld + 0.3:
+				pop = maxf(pop, o.w.pos.y - o.w.water_h)
+		# place du rider dans une image 16:9 (sans écran, la fenêtre est carrée)
+		var lp: Vector3 = cam.global_transform.affine_inverse() * (w.global_position + Vector3.UP)
+		var ty := tan(deg_to_rad(cam.fov) * 0.5) * -lp.z
+		if lp.z > 0.0 or absf(lp.y) > ty or absf(lp.x) > ty * 16.0 / 9.0:
+			if out == 0:
+				print("  hors cadre a %.1f s : %.2f, %.2f, distance %.0f" % [k * h, lp.x / (ty * 16.0 / 9.0), lp.y / ty, -lp.z])
+			out += 1
+		if cam.global_position.y < tr._sea_y(cam.global_position.x, cam.global_position.z) + 0.1:
+			wet += 1
+		var b := cam.global_basis
+		if k > 0:
+			var e := (pb.inverse() * b).get_euler() / h
+			if k > 1 and (e - pw).length() / h > jerk:
+				jerk = (e - pw).length() / h
+				tj = k * h
+			pw = e
+		pb = b
+	var dep: float = main.terrain.height_fast(w.pos.x, w.pos.z)
+	print("%-2d %-34s %4.1f s  h=%4.1f  %s  hors=%d/%d  saccade=%.0f a %.1f s  ecart=%.2f  hop=%.2f  empreinte=%.5f  noyee=%d  fond=%.0f  riders=%d  (%d ms)" % [i, c.nom, tr.duration(), hmax,
+		">".join(states), out, n, rad_to_deg(jerk), tj, gap, pop, sig, wet, dep, tr.actors.size(), Time.get_ticks_msec() - t0])
+
+func _shoot(i: int) -> void:
+	var c := _cfg(i)
+	DirAccess.make_dir_recursive_absolute(_film)
+	tr._prepare(c)
+	tr._warm(0.0)
+	print("FILM %s %.1f s" % [c.nom, tr.duration()])
+	tr.visible = false
+	for l in main.get_children():
+		if l is CanvasLayer and l.layer != 0:
+			l.visible = false
+	main.hud.visible = false
+	get_window().mode = Window.MODE_WINDOWED
+	get_window().size = _size
+	var vp := get_viewport()
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = 1.0
+	vp.disable_3d = false
+	var h := 1.0 / _fps
+	var n := int(minf(tr.duration(), _a) * _fps)
+	var k0 := int(_de * _fps)
+	RenderingServer.render_loop_enabled = false
+	if not _inst.is_empty():
+		# quelques images fixes par plan : de quoi juger le cadre sans tout dessiner
+		var k := 0
+		for j in _inst.size():
+			var kj := int(_inst[j] * n)
+			while k <= kj:
+				RenderingServer.render_loop_enabled = k >= kj - 1
+				vp.disable_3d = k < kj - 1
+				_play(k, h)
+				if k >= kj - 1:
+					await RenderingServer.frame_post_draw
+				k += 1
+			var im := vp.get_texture().get_image()
+			im.convert(Image.FORMAT_RGB8)
+			im.save_jpg(_film + "/p%02d_%d.jpg" % [i, j], 0.93)
+			print("  image %s %d %d ms" % [c.nom, j, Time.get_ticks_msec()])
+		return
+	for k in range(maxi(k0 - 12, 0)):
+		_play(k, h)
+	RenderingServer.render_loop_enabled = true
+	for k in range(maxi(k0 - 12, 0), n):
+		_play(k, h)
+		if k % _pas != 0:
+			continue
+		await RenderingServer.frame_post_draw
+		if k < k0:
+			continue
+		var img := vp.get_texture().get_image()
+		img.convert(Image.FORMAT_RGB8)
+		img.save_jpg(_film + "/p%02d_%04d.jpg" % [i, k], 0.93)
+		if k % 10 == 0:
+			print("  image %d/%d %d ms" % [k, n, Time.get_ticks_msec()])
+		await get_tree().process_frame
+
+func _key(k: int) -> void:
+	for on in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = k
+		e.physical_keycode = k
+		e.pressed = on
+		Input.parse_input_event(e)
+		await get_tree().process_frame
+
+## La page par les vraies touches et les vrais clics : F8, chaque onglet photographié (3D coupée), H, Échap.
+func _ui() -> void:
+	DirAccess.make_dir_recursive_absolute(_film)
+	RenderingServer.render_loop_enabled = true
+	get_window().mode = Window.MODE_WINDOWED
+	get_window().size = Vector2i(1600, 1000)
+	main.set_process(true)
+	main.camera.set_process(true)
+	for i in 60:
+		get_viewport().disable_3d = true
+		await get_tree().process_frame
+	await _key(KEY_F8)
+	for i in 10:
+		await get_tree().process_frame
+	print("F8 ", tr.active, " phase=", tr.phase)
+	if not tr.active:
+		return
+	for nm in ["PLANS", "ACTION", "CAMÉRA", "RALENTIS", "DÉCOR", "EXPORT"]:
+		var b: Button = null
+		for o in tr.find_children("*", "Button", true, false):
+			if o.text == nm and o.is_visible_in_tree():
+				b = o
+		if b == null:
+			print("onglet introuvable ", nm)
+			continue
+		for on in [true, false]:
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_LEFT
+			e.pressed = on
+			e.position = b.get_global_rect().get_center()
+			e.global_position = e.position
+			Input.parse_input_event(e)
+			await get_tree().process_frame
+		for i in 4:
+			get_viewport().disable_3d = true
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_film + "/ui_%s.png" % tr.tab)
+		print("onglet ", nm, " -> ", tr.tab)
+	await _key(KEY_H)
+	print("H, panneau visible : ", tr._root.visible)
+	await _key(KEY_H)
+	tr._five()
+	print("cinq temps, liste : ", tr.liste.size())
+	tr.liste.clear()
+	await _key(KEY_ESCAPE)
+	for i in 30:
+		await get_tree().process_frame
+	print("FERME actif=%s mode=%s pause=%s rider=%s" % [tr.active, main.mode, main.paused, main.player.state_name()])
+
+## La vraie prise, du bouton FILMER au fichier : tools/trailer_export.py relit les numéros dans la vidéo.
+## La 3D est coupée (sans carte graphique, une image 4K prendrait une minute) : on juge l'enregistreur, pas le rendu.
+func _export_run() -> void:
+	tr.X.res = _export
+	tr.X.fps = _fps if _fps != 30 else 60
+	tr.X.son = OS.get_cmdline_user_args().has("son")
+	var cl := CanvasLayer.new()
+	cl.layer = 120
+	add_child(cl)
+	var bar := Bar.new()
+	bar.tr = tr
+	bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cl.add_child(bar)
+	get_window().mode = Window.MODE_WINDOWED
+	get_window().size = Vector2i(1280, 800)
+	RenderingServer.render_loop_enabled = true
+	main.set_process(true)
+	main.camera.set_process(true)
+	var l := []
+	for i in _plans.size():
+		l.append(_cfg(i).duplicate())
+	var avant := [get_window().content_scale_mode, get_window().content_scale_size, Engine.max_fps, Settings.q.duplicate(true)]
+	tr.film(l)
+	var sc := 9.0
+	var t0 := Time.get_ticks_msec()
+	var i := 0
+	while tr.phase != "" and Time.get_ticks_msec() - t0 < 400000:
+		get_viewport().disable_3d = true
+		if tr.phase == "film":
+			sc = minf(sc, get_viewport().scaling_3d_scale)
+			if i % 37 == 0:
+				OS.delay_msec(300)      # à-coups du PC : la vidéo ne doit pas les voir
+		i += 1
+		await get_tree().process_frame
+		if tr.phase in ["vue"]:
+			break
+	print("EXPORT %s images=%d duree=%.2f s echelle3D_min=%.2f taille=%s (%d ms)" % [tr._made, tr._n, tr.duration(), sc, tr._out(), Time.get_ticks_msec() - t0])
+	var apres := [get_window().content_scale_mode, get_window().content_scale_size, Engine.max_fps, Settings.q.duplicate(true)]
+	print("REGLAGES RENDUS ", avant == apres)
+	for k in 200:
+		await get_tree().process_frame
+
+class Bar extends Control:
+	var tr: Control
+	func _ready() -> void:
+		process_priority = 1000       # après le mode trailer : le numéro de l'image en cours
+	func _process(_d: float) -> void:
+		queue_redraw()
+	func _draw() -> void:
+		var s := size
+		draw_rect(Rect2(Vector2.ZERO, s), Color(0.2, 0.4, 0.6))
+		var k: int = tr._fi
+		var c := s.x / 24.0
+		for i in 16:
+			draw_rect(Rect2(c * (i + 4), c, c, c), Color.WHITE if (k >> i) & 1 else Color.BLACK)
+		# trait vertical d'un pixel sur deux : gris uni si l'image a été agrandie
+		for i in 200:
+			draw_rect(Rect2(400 + i * 2, int(s.y * 0.6), 1, 100), Color.WHITE)
+			draw_rect(Rect2(401 + i * 2, int(s.y * 0.6), 1, 100), Color.BLACK)
+
+func _play(k: int, h: float) -> void:
+	tr.phase = "banc"
+	tr._scr = k * h
+	var old: float = tr.t
+	tr.t = tr._time_at(tr._scr)
+	tr._dt = maxf(tr.t - old, 0.0)
+	tr._last_us = 0
+	main._process(tr._dt)
+	Engine.time_scale = clampf(tr._dt / (1.0 / 30.0), 0.001, 4.0)
+	main.hud.visible = false

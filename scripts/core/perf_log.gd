@@ -363,7 +363,8 @@ func _set_scale(s: float) -> void:
 	_apply_scale(s)
 	# mode photo, Ciné Studio et écran partagé ont leur propre échelle : rien à retenir
 	var m := get_parent()
-	if (SPLIT.live != null and SPLIT.live.active) or (m.get("photo") != null and m.photo.active) or (m.get("studio") != null and m.studio.active):
+	if (SPLIT.live != null and SPLIT.live.active) or (m.get("photo") != null and m.photo.active) or (m.get("studio") != null and m.studio.active) \
+			or (m.get("trailer") != null and m.trailer.active):
 		return
 	_found[_found_key(float(Settings.get_q("render_scale")))] = s
 	_rs_dirty = true

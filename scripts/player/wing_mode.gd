@@ -266,6 +266,8 @@ func tick(dt: float) -> void:
 	for i in n:
 		_step(dt / n)
 	w._fall_vib_tick(dt)
+	if w.scripted != null:
+		w.scripted.settle(w)
 	_visuals(dt)
 
 ## Planche réglée en F4 (onglet PLANCHE), dans le repère du rider : décalage puis rotation autour
@@ -605,6 +607,8 @@ func _side_check() -> void:
 	flag = 1.0
 
 func _crash(kind: String, msg: String) -> void:
+	if w.scripted != null:
+		return
 	fall_start()
 	w._fall(kind, msg)
 
