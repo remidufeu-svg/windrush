@@ -613,6 +613,7 @@ const JIBE_CLEAR_HEAD := 0.32     # m : distance mini de la tête au mât et au 
 const JIBE_CLEAR_BODY := 0.27     # m : distance mini du buste
 var _jb_free := Vector3.BACK      # côté libre du corps pendant le passage (horizontal, repère de la planche)
 var _jb_hang := 0.0               # 0..1 : corps pendu aux prises (passage de la voile, puis fondu)
+const JIBE_FLIP_SPEED := 4.5      # m/s : vitesse maxi du bassin pendant le passage de la voile (planant, racing)
 const JIBE_SPEED := 2.6           # m/s : vitesse maxi du bassin pendant un jibe
 var _jb_soft := 0.0
 
@@ -3102,7 +3103,10 @@ func _drive() -> void:
 		var om := 2.0 / lerpf(JIBE_SMOOTH * 0.3, JIBE_SMOOTH, _jb_soft)
 		var xx := om * _sm_dt
 		var ex := 1.0 / (1.0 + xx + 0.48 * xx * xx + 0.235 * xx * xx * xx)
-		var ch := (_jb_pel - pelvis).limit_length(lerpf(JIBE_SPEED * 3.0, JIBE_SPEED, _jb_soft) * 2.0 / om)
+		# passage de la voile : le corps quitte sa place basse au vent pour se pendre derrière le mât,
+		# 45 cm plus loin. À 2,6 m/s il arrivait 0,2 s après les prises et une main décrochait de 12 à 15 cm.
+		var flip_k := 1.0 + (JIBE_FLIP_SPEED / JIBE_SPEED - 1.0) * sin(PI * clampf(_jb_hang, 0.0, 1.0)) if _man == "jibe" else 1.0
+		var ch := (_jb_pel - pelvis).limit_length(lerpf(JIBE_SPEED * 3.0, JIBE_SPEED * flip_k, _jb_soft) * 2.0 / om)
 		var tmp := (_jb_vel + om * ch) * _sm_dt
 		_jb_vel = (_jb_vel - om * tmp) * ex
 		pelvis = (_jb_pel - ch) + (ch + tmp) * ex
