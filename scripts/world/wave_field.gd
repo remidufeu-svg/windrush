@@ -23,6 +23,9 @@ const SAT_AK := 0.11
 ## soit H ≈ 0,84 d) et célérité d'eau peu profonde (√(g·3 m)). Identiques au shader.
 const SHORE_GAMMA := 0.42
 const SHORE_C := 5.42
+## Lames de la tempête (rage) : longueur d'onde et amplitude moyenne (m) ; les séries montent à 1,5 fois.
+const RAGE_L := [146.0, 95.0, 63.0, 260.0]
+const RAGE_A := [5.6, 2.1, 0.8, 1.4]
 var _cA := PackedFloat32Array([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0])
 var _cS := PackedFloat32Array([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0])
 var _cKx := PackedFloat32Array([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0])
@@ -39,6 +42,9 @@ var surf := 1.0          # échelle des vagues de bord (mode VAGUE : > 1 = gross
 var swell_boost := 1.0   # STORM CHALLENGE : houle et vagues de bord grossies (1 = normal)
 var swell_long := 1.0    # STORM CHALLENGE : houle encore plus longue (multiplie la longueur d'onde)
 var giga := 0.0   # mode Nazaré : 0 = normal, 1 = houle géante en séries
+## STORM (1er janv. 2027) : 0 = mer normale, 1 = tempête. Lames courtes, raides et croisées de 8 à 15 m de
+## creux, au lieu d'une houle de 390 m si longue qu'on ne la voyait pas. Identique au shader (uniforme rage).
+var rage := 0.0
 var swell_zone := 1.0    # zone de houle régulière : échelle de l'amplitude (0 = pas de zone)
 # Zone de houle régulière (22 déc., remi : « une zone sur chaque map avec de la houle régulière »).
 # Deux trains de grande période et de direction fixe, sans groupes ni bruit, qui se superposent
@@ -130,6 +136,15 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 		_add(swell_dir.rotated(0.07), 160.0, 1.5 * giga, 1.2, 1.1, 0)
 		_add(swell_dir.rotated(-0.18), 95.0, 0.55 * giga, 0.8, 2.6, 0)
 		_add(swell_dir.rotated(-0.2), 52.0, 0.4 + 0.25 * sw, 0.55, 2.1, 0)
+	elif rage > 0.0:
+		# tempête : la mer lève entre la houle et le vent. Un train principal raide (creux de 5 m dans les
+		# accalmies, 12 m dans les séries), deux trains croisés qui dressent des pics et cassent les crêtes,
+		# et une houle de fond lente qui porte le tout.
+		var sd := (swell_dir * 0.45 + wind_to.normalized() * 0.55).normalized()
+		_add(sd, RAGE_L[0], RAGE_A[0] * rage, 1.7, 0.0, 0)
+		_add(sd.rotated(0.42), RAGE_L[1], RAGE_A[1] * rage, 1.1, 1.3, 0)
+		_add(sd.rotated(-0.5), RAGE_L[2], RAGE_A[2] * rage, 0.7, 2.1, 0)
+		_add(sd.rotated(-0.1), RAGE_L[3], RAGE_A[3] * rage, 0.5, 0.7, 0)
 	else:
 		_add(swell_dir, 110.0 * lm, 0.34 * sw * (1.0 + (lm - 1.0) * 0.5), 0.3, 0.0, 0)
 		_add(swell_dir.rotated(0.16), 72.0 * lm, 0.22 * sw, 0.38, 1.3, 0)
@@ -186,7 +201,7 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 	for i in ratios.size():
 		var w2: float = wp * ratios[i]
 		qka += q_w * minf(2.2 * (w2 * w2 / G) * amps[i], SAT_AK)
-	var qs := minf(1.0, 0.85 / maxf(qka, 1e-6))
+	var qs := minf(1.0, 0.85 / maxf(qka, 1e-6)) * lerpf(1.0, 0.45, rage)   # les lames de tempête pincent déjà les crêtes
 	for i in ratios.size():
 		var w3: float = wp * ratios[i]
 		var L := TAU * G / (w3 * w3)
@@ -210,7 +225,7 @@ func rebuild(wind_to: Vector2, wind_ms: float, swell_m: float) -> void:
 ## Hors mode saut (déjà régulier partout) et houle géante.
 func _zone_rebuild(swell_dir: Vector2, swell_m: float) -> void:
 	var zd := zone_def()
-	if zd.z <= 0.0 or swell_zone <= 0.0 or giga > 0.0 or swell_style == "jump":
+	if zd.z <= 0.0 or swell_zone <= 0.0 or giga > 0.0 or rage > 0.0 or swell_style == "jump":
 		sz_a = Vector4(0.0, 0.0, 0.0, 1.0)
 		sz_t0.w = 0.0
 		sz_t1.w = 0.0
@@ -293,6 +308,8 @@ func grp(p: Vector2, a: Vector4, b: Vector4, t: float, zn: Vector3) -> float:
 	var perp := a.x * p.y - a.y * p.x
 	var cgt := b.w * 0.5 * t
 	var sd := b.y * 7.0
+	if b.z < 0.5 and rage > 0.0:
+		return rage_grp(along - cgt, perp, a.z, sd)
 	if b.z < 0.5:
 		var n := _vn((along - cgt) / (a.z * 7.0) + sd, perp / (a.z * 5.0) + sd * 0.37)
 		return 0.35 + 1.25 * smoothstep(0.2, 0.85, n)
@@ -332,7 +349,7 @@ func _kdir(a: Vector4, kind: float, co: Vector3) -> Vector2:
 
 ## Houle longue du large (> 150 m) : s'éteint sur les fonds de moins de ~25 m (identique au shader).
 func _deep_k(a: Vector4, b: Vector4, dep: float) -> float:
-	if b.z > 0.5 or giga > 0.0 or a.z < 150.0:
+	if b.z > 0.5 or giga > 0.0 or rage > 0.0 or a.z < 150.0:
 		return 1.0
 	return smoothstep(8.0, 30.0, dep)
 
@@ -408,6 +425,8 @@ func _disp(p: Vector2, t: float) -> Vector2:
 ## reprises pour la somme au point déplacé (décalage de Gerstner < 1 m, bruits de 14 m et
 ## plus : écart de l'ordre du mm). Avant, deux passes complètes : ~150 us par appel.
 func sample(x: float, z: float, t: float) -> Vector4:
+	if rage > 0.0:
+		return _finish(x, z, _sample_rage(x, z, t))
 	var p := Vector2(x, z)
 	var dep := _depth(p.x, p.y)
 	var co := _coast(p.x, p.y)
@@ -543,7 +562,10 @@ func sample(x: float, z: float, t: float) -> Vector4:
 		gx += _szd0.x * zg0 + _szd1.x * zg1
 		gzz += _szd0.y * zg0 + _szd1.y * zg1
 		crest += sz_p.x * zA0 * zk0b * sin(zth0) + sz_p.z * zA1 * zk1b * sin(zth1)
-	var zres := Vector4(h, gx, gzz, crest) * bk
+	return _finish(x, z, Vector4(h, gx, gzz, crest) * bk)
+
+## Ce qui s'ajoute aux vagues : sillages des bateaux, tremplins.
+func _finish(x: float, z: float, zres: Vector4) -> Vector4:
 	if BoatWake._live != 0:   # vagues des ferries et des zodiacs (rampes)
 		var bb := BoatWake.bump(x, z)
 		zres.x += bb.x
@@ -554,6 +576,150 @@ func sample(x: float, z: float, t: float) -> Vector4:
 	if TideDeck.deck != null:   # rampes du parcours TIDE BULL
 		return TideDeck.lift(x, z, zres)
 	return zres
+
+## Séries de la tempête (identique au shader) : plus serrées que la houle normale et sans vraie accalmie.
+func rage_grp(along: float, perp: float, L: float, sd: float) -> float:
+	return 0.6 + 0.9 * smoothstep(0.2, 0.8, _vn(along / (L * 4.5) + sd, perp / (L * 2.6) + sd * 0.37))
+
+## sample() pendant la tempête. Les lames déplacent l'eau de 10 m et plus à l'horizontale : une seule
+## correction de Gerstner laissait la planche à plus d'un mètre de l'eau dessinée. On cherche donc le point
+## du maillage qui arrive en (x, z) avec les lames (RAGE_IT tours, trois fois), puis on y ajoute clapot et
+## vagues de bord. La pente tient compte du pincement des crêtes (jacobien), comme dans le shader.
+const RAGE_IT := 3
+func _rage_solve(x: float, z: float, qx: float, qz: float, t: float, big: int, bk: float) -> Vector2:
+	for it in RAGE_IT:
+		var dx := 0.0
+		var dz := 0.0
+		for c in big:
+			var a := a_list[_cI[c]]
+			var b := b_list[_cI[c]]
+			var cc := cos(TAU / a.z * (a.x * qx + a.y * qz - b.w * t) + b.y) * b.x * _cA[c] * bk
+			dx += a.x * cc
+			dz += a.y * cc
+		qx = x - dx
+		qz = z - dz
+	return Vector2(qx, qz)
+
+func _sample_rage(x: float, z: float, t: float) -> Vector4:
+	var p := Vector2(x, z)
+	var dep := _depth(x, z)
+	var co := _coast(x, z)
+	var pk := port_k(x, z) if _br_ramp else 0.0
+	var lg := _lagoon(x, z)
+	var km0 := clampf(dep / 10.0, 0.18, 1.0) * (1.0 - lg) * (1.0 - PORT_SWELL * pk)
+	var km1 := clampf(dep / 6.0, 0.25, 1.0) * lerpf(1.0, 0.38, lg) * (1.0 - PORT_CHOP * pk)
+	var km2 := shore_depth_k(dep) * co.z * (1.0 - lg) * (1.0 - PORT_SWELL * pk) if shore_on else 0.0
+	var amp_sum := 0.0
+	var n := 0
+	# lames : point du maillage qui vient ici ; leur amplitude (les séries) se lit à ce point, comme dans le shader
+	for i in MAX_WAVES:
+		if a_list[i].w > 0.0 and b_list[i].z < 0.5:
+			_cI[n] = i
+			n += 1
+	var big := n
+	var qx := x
+	var qz := z
+	var bk0 := 1.0
+	for pass_i in 2:
+		amp_sum = 0.0
+		for c in big:
+			var a := a_list[_cI[c]]
+			var b := b_list[_cI[c]]
+			_cA[c] = shore_sat(a.w * km0 * rage_grp(a.x * qx + a.y * qz - b.w * 0.5 * t, a.x * qz - a.y * qx, a.z, b.y * 7.0), dep)
+			amp_sum += _cA[c]
+		bk0 = _bottom_k(amp_sum, dep)
+		var qq := _rage_solve(x, z, qx, qz, t, big, bk0)
+		qx = qq.x
+		qz = qq.y
+	# clapot et vagues de bord, autour de ce point
+	var zn := zone(Vector2(qx, qz), t)
+	var gust_amt := Settings.gust_pct / 100.0 if Settings else 0.25
+	var gz := (0.65 + 0.7 * zn.x) * (1.0 + 0.6 * gust_amt * (2.0 * zn.z - 1.0))
+	var gz_side := 0.7 * (zn.y * 2.0 - 1.0)
+	var q := Vector2(qx, qz)
+	if km2 > 0.0:
+		co = _coast(qx, qz)
+	var sx := 0.0
+	var sz := 0.0
+	for i in MAX_WAVES:
+		var a := a_list[i]
+		var b := b_list[i]
+		if a.w <= 0.0 or b.z < 0.5:
+			continue
+		var A := a.w
+		var k := TAU / a.z
+		var kd := Vector2(a.x, a.y)
+		var ph := 0.0
+		if b.z > 1.5:
+			if km2 <= 0.0:
+				continue
+			var se := _shore_env(a, b, q, co, t)
+			A = shore_sat(A * km2 * se.x, dep)
+			ph = a.y * co.x + a.x * qx + se.y
+			kd = Vector2(cos(co.y), sin(co.y)) * a.y + Vector2(a.x, 0.0)
+			_cS[n] = se.y
+		else:
+			var along := a.x * qx + a.y * qz
+			var perp := a.x * qz - a.y * qx
+			var sd := b.y * 7.0
+			var g := 0.3 + 1.35 * smoothstep(0.15, 0.85, _vn((along - b.w * 0.5 * t) / (a.z * 5.0) + sd, perp / (a.z * 3.0) + sd * 0.61))
+			var side := clampf((sea_dir.x * a.y - sea_dir.y * a.x) / 0.6, -1.0, 1.0)
+			A = sat_amp(A * km1 * g * gz * (1.0 + gz_side * side), k)
+			ph = along
+			_cS[n] = 0.0
+		amp_sum += A
+		_cA[n] = A
+		_cI[n] = i
+		_cKx[n] = kd.x
+		_cKz[n] = kd.y
+		n += 1
+		var cc := cos(k * (ph - b.w * t) + b.y) * b.x * A
+		sx += kd.x * cc
+		sz += kd.y * cc
+	var bk := _bottom_k(amp_sum, dep)
+	# le clapot décale encore ce point : on recale les lames dessus
+	var q2 := _rage_solve(x - sx * bk, z - sz * bk, qx - sx * bk, qz - sz * bk, t, big, bk)
+	qx = q2.x
+	qz = q2.y
+	if km2 > 0.0:
+		co = _coast(qx, qz)
+	var h := 0.0
+	var gx := 0.0
+	var gz2 := 0.0
+	var crest := 0.0
+	var jxx := 1.0
+	var jzz := 1.0
+	var jxz := 0.0
+	for c in n:
+		var a := a_list[_cI[c]]
+		var b := b_list[_cI[c]]
+		var A := _cA[c] * bk
+		var k := TAU / a.z
+		var ph := a.x * qx + a.y * qz
+		var kx := a.x
+		var kz := a.y
+		if c >= big:
+			kx = _cKx[c]
+			kz = _cKz[c]
+			if b.z > 1.5:
+				ph = a.y * co.x + a.x * qx + _cS[c]
+		var th := k * (ph - b.w * t) + b.y
+		var s := sin(th)
+		var cs := A * k * cos(th)
+		h += A * s
+		gx += kx * cs
+		gz2 += kz * cs
+		var pinch := b.x * A * k * s
+		crest += pinch
+		if c < big:
+			jxx -= pinch * kx * kx
+			jzz -= pinch * kz * kz
+			jxz -= pinch * kx * kz
+	var det := maxf(jxx * jzz - jxz * jxz, RAGE_JMIN)
+	return Vector4(h, (gx * jzz - gz2 * jxz) / det, (gz2 * jxx - gx * jxz) / det, crest)
+
+## Pincement le plus fort pris en compte dans la pente (crête au bord de casser), identique au shader.
+const RAGE_JMIN := 0.38
 
 ## Version d'origine en deux passes complètes (gardée pour comparer : tools/wbench).
 func sample_ref(x: float, z: float, t: float) -> Vector4:
@@ -696,7 +862,7 @@ func phase_of(kind: int, x: float, z: float, t: float) -> Vector4:
 	var amp := a.w * kind_mask(b2.z, dp, co.z) * _lag_k(b2.z, _lagoon(x, z)) * _port_damp(b2.z, x, z) * g * _deep_k(a, b2, dp)
 	if kind == 1:
 		amp = sat_amp(amp, k)
-	elif kind == 2:
+	elif kind == 2 or rage > 0.0:
 		amp = shore_sat(amp, dp)
 	return Vector4(sin(th), cos(th), amp, g)
 

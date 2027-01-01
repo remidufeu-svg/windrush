@@ -145,6 +145,7 @@ var q := {
 	"spray": false,             # gerbes en particules de la planche (coupées : l'écume est dans la mer)
 	"wake": true,
 	"camera_shake": true,
+	"pov_comfort": true,       # 1er janv. : première personne confortable (horizon stable, anti-nausée), voir CameraRig
 	"rider": true,
 	"props": true,
 	"rocks_detail": false,      # rochers en granit détaillés (sinon blocs low poly, plus léger)

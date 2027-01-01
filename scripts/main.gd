@@ -38,6 +38,7 @@ var rock_surf: Node3D
 ## Événement dauphins (23 déc.) : voir scripts/world/dolphin_event.gd
 const DolphinEventScript := preload("res://scripts/world/dolphin_event.gd")
 var dolphins: Node3D
+var storm_fx: StormFx   # STORM : embruns des crêtes, éclairs, tonnerre
 ## Ferries qui tournent entre les lieux de la Bretagne (25 déc.) : voir scripts/world/ferry_fleet.gd
 const FerryFleetScript := preload("res://scripts/world/ferry_fleet.gd")
 var ferries: Node3D
@@ -255,9 +256,11 @@ func _events_warmup() -> void:
 		var cam := get_viewport().get_camera_3d().global_transform
 		zodiacs.warm_up(cam, true)
 		dolphins.warm_up(cam, true)
+		storm_fx.warm_up(cam, true)
 		await _step(0.99, "Zodiacs et dauphins")
 	zodiacs.warm_up(Transform3D.IDENTITY, false)
 	dolphins.warm_up(Transform3D.IDENTITY, false)
+	storm_fx.warm_up(Transform3D.IDENTITY, false)
 
 func _home_warmup() -> void:
 	if (HOME_3D and home == null) or not _home_wanted() or _menu_demo:
@@ -382,6 +385,9 @@ func _build() -> void:
 	dolphins = DolphinEventScript.new()
 	add_child(dolphins)
 	dolphins.setup(self)
+	storm_fx = StormFx.new()
+	add_child(storm_fx)
+	storm_fx.setup(self)
 
 	await _step(0.58, "Planche, voile et planchiste")
 	player = Windsurfer.new()
@@ -1057,9 +1063,10 @@ func start_discipline(id: String) -> void:
 	disc.start(id)
 	camera.reset()
 
-## Niveau de météo du Storm : Grand frais par défaut, ou celui choisi dans Réglages.
+## Niveau de météo du Storm : Grand frais par défaut, ou celui choisi dans Réglages s'il souffle plus fort
+## (avant, une brise choisie pour FREE donnait une tempête à 20 nœuds).
 func _storm_level() -> int:
-	return int(Settings.meteo) if Settings.meteo_custom else 6
+	return maxi(int(Settings.meteo), 6) if Settings.meteo_custom else 6
 
 ## STORM DOWNWIND en cours : la tempête sans le défi de figures. Coupée par _set_storm(false), comme le Storm.
 var _storm_race := false
@@ -1085,6 +1092,9 @@ func _storm_env(on: bool) -> void:
 	# remi 20h58 : le Storm était trop gentil -> houle et shorebreak bien plus gros, clapot fort
 	# remi 13 déc. soir : encore plus déchaîné -> la plus grosse houle, bien plus longue, plus de clapot
 	waves.swell_boost = 1.65 if on else 1.0
+	# 1er janv. (remi : on doit ressentir la peur, des vagues énormes) : la houle de 390 m, trop longue pour se
+	# voir, laisse la place à des lames raides et croisées de 8 à 15 m (WaveField.rage)
+	waves.rage = 1.0 if on else 0.0
 	waves.swell_long = 1.35 if on else 1.0
 	waves.surf = 1.6 if on else 1.0
 	waves.chop = 1.4 if on else 1.0
@@ -2762,6 +2772,8 @@ func _process(delta: float) -> void:
 	sea_shadows.tick(delta, camera.global_position)
 	if rock_surf:
 		rock_surf.tick(camera.global_position, time_s, delta)
+	if storm_fx:
+		storm_fx.tick(0.0 if paused else dt, get_viewport().get_camera_3d())
 	if dolphins:
 		dolphins.tick(0.0 if (paused or tuto_hold or _dying or _respawn_t >= 0.0 or photo.active) else dt)
 	if ferries:

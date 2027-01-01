@@ -42,12 +42,13 @@ const FIT_MAX_MS := 1200   # durée maxi de l'ajustement à couvert
 const REC_HIGH := 27.0     # ms
 const REC_LOW := 23.5      # ms
 const REC_EVERY := 0.5     # s
-const LOG_MAX := 400000    # octets : au-delà, on garde le début (LOG_HEAD) et la fin (LOG_TAIL)
-const LOG_HEAD := 60000
-const LOG_TAIL := 200000
+const LOG_MAX := 4000000   # octets (environ 4 h) : au-delà, on garde le début (LOG_HEAD) et la fin (LOG_TAIL)
+const LOG_HEAD := 1000000
+const LOG_TAIL := 2000000
 const SLOW_MS := 45.0      # ms par image (22 images/s) : chute
 const SLOW_LINES := 3      # lignes d'affilée (2 s chacune) avant de noter l'état du PC
 const SLOW_EVERY := 60.0   # s entre deux relevés
+const VRAM_JUMP := 60.0     # Mo : au-delà, la ligne suivante dit ce qui a grossi
 const FOUND_PATH := "user://rendu_auto.cfg"
 
 static var _found := {}          # réglage, préréglage et taille d'image -> échelle trouvée
@@ -82,7 +83,24 @@ static func start_scale(want: float) -> float:
 		if c.load(FOUND_PATH) == OK and c.has_section("echelle"):
 			for k in c.get_section_keys("echelle"):
 				_found[k] = float(c.get_value("echelle", k))
-	return clampf(float(_found.get(_found_key(want), want)), minf(0.33, want), want)
+	var key := _found_key(want)
+	if not _found.has(key):
+		return minf(want, _first_scale(key))
+	return clampf(float(_found[key]), minf(0.33, want), want)
+
+## Réglage encore jamais mesuré (préréglage changé pendant la partie...) : l'échelle trouvée avec un autre réglage sur
+## le même écran, sinon RS_MIN en 4K. Partir du réglage entier (x1,00 en 4K) prenait 700 Mo de mémoire vidéo d'un coup :
+## la carte débordait et restait lente jusqu'à la fermeture du jeu. La résolution remonte ensuite s'il y a de la marge.
+static func _first_scale(key: String) -> float:
+	var scr := key.get_slice("_", 2)
+	var out := INF
+	for k: String in _found:
+		if k.get_slice("_", 2) == scr:
+			out = minf(out, float(_found[k]))
+	if out < INF:
+		return maxf(out, 0.33)
+	var sz := scr.split("x")
+	return RS_MIN if float(sz[0]) * float(sz[1]) > 4.2e6 else 1.0
 
 static func _found_save() -> void:
 	var c := ConfigFile.new()
@@ -193,10 +211,34 @@ const PC_ASK := ["--query-gpu=temperature.gpu,clocks.gr,power.draw,memory.used,m
 var _slow_n := 0
 var _slow_at := -INF
 var _good_n := 0
+var _q_last := {}   # réglages déjà notés
 var _good_done := false
 var _ask := {}      # programme lancé (pid, stdio), vide sinon
 
+## Saut de mémoire vidéo : images, maillages et taille de toutes les vues 3D ou 2D gardées, même arrêtées.
+var _vram_last := 0.0
+func _watch_vram() -> void:
+	var now := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
+	if _vram_last > 0.0 and absf(now - _vram_last) > VRAM_JUMP:
+		var out := "#   memoire video %+.0f Mo | images %.0f | maillages %.0f | mode %s" % [now - _vram_last,
+			Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0,
+			Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0, str(get_parent().get("mode"))]
+		for v: SubViewport in get_tree().root.find_children("*", "SubViewport", true, false):
+			if v.size.x * v.size.y > 200000:
+				out += " | %s %dx%d x%.2f%s" % [_owner_name(v), v.size.x, v.size.y, v.scaling_3d_scale,
+					" arretee" if v.render_target_update_mode == SubViewport.UPDATE_DISABLED else ""]
+		_append([out])
+	_vram_last = now
+
+func _owner_name(v: Node) -> String:
+	var o := v
+	while o.get_parent() != null and o.get_script() == null:
+		o = o.get_parent()
+	var sc := o.get_script() as Script
+	return sc.resource_path.get_file() if sc and sc.resource_path != "" else str(v.get_path()).right(40)
+
 func _watch_pc(img: float) -> void:
+	_watch_q()
 	if not _ask.is_empty() and not OS.is_process_running(_ask.pid):
 		_append(["#   carte : " + (_ask.stdio as FileAccess).get_line().strip_edges().left(300)])
 		_ask = {}
@@ -212,6 +254,16 @@ func _watch_pc(img: float) -> void:
 	elif _good_n >= 10 and not _good_done:
 		_good_done = true
 		_ask_pc("fluide")
+
+## Réglages changés depuis la ligne d'avant, avec l'heure : « ssao false > true ».
+func _watch_q() -> void:
+	var ch := PackedStringArray()
+	for k in Settings.q:
+		if not _q_last.is_empty() and _q_last.get(k) != Settings.q[k]:
+			ch.append("%s %s > %s" % [k, _q_last.get(k), Settings.q[k]])
+	if not ch.is_empty():
+		_append(["# %s réglages changés : %s" % [Time.get_time_string_from_system(), ", ".join(ch)]])
+	_q_last = Settings.q.duplicate(true)
 
 func _ask_pc(why: String) -> void:
 	if OS.get_name() != "Windows" or not _ask.is_empty():
@@ -229,13 +281,13 @@ func _menu_views() -> String:
 		if v.get_parent() is CanvasItem and not (v.get_parent() as CanvasItem).is_visible_in_tree():
 			continue
 		RenderingServer.viewport_set_measure_render_time(v.get_viewport_rid(), true)   # le temps vient à la ligne suivante
-		var o: Node = v
-		while o.get_parent() != null and o.get_script() == null:
-			o = o.get_parent()
-		var sc := o.get_script() as Script
-		out += " | vue %s %dx%d %.1f ms" % [sc.resource_path.get_file() if sc else str(o.name), v.size.x, v.size.y,
+		out += " | vue %s %dx%d %.1f ms" % [_owner_name(v), v.size.x, v.size.y,
 			RenderingServer.viewport_get_measured_render_time_gpu(v.get_viewport_rid())]
 	return out
+
+var _dt_max := 0.0
+var _dt_avg := 0.0
+var _dt_long := 0
 
 func _gpu_ms() -> float:
 	var vp := get_viewport().get_viewport_rid()
@@ -261,6 +313,11 @@ func _process(delta: float) -> void:
 		return
 	_auto_scale(delta, g)
 	_t += delta
+	# régularité des images (remi 1er janv. : « ça saccade même à 55 FPS ») : la plus longue de la période
+	# et le nombre d'images au moins 1,6 fois plus longues que la précédente moyenne
+	_dt_max = maxf(_dt_max, delta)
+	if _dt_avg > 0.0 and delta > 1.6 * _dt_avg:
+		_dt_long += 1
 	_gpu += g
 	_cpu += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
 	_gpu_sp += _split_gpu()
@@ -277,8 +334,9 @@ func _process(delta: float) -> void:
 	var gtxt := "%.1f ms" % (_gpu / _n)
 	if _gpu_sp > 0.0:
 		gtxt = "%.1f ms (ecran partage, 2 vues)" % (_gpu_sp / _n)
-	var line := "fps %d | img %.1f ms | cpu %.1f ms | gpu %s | scripts %s | tris %d | draws %d | rendu %s x%.2f | vram %d Mo%s" % [
-		Engine.get_frames_per_second(), _t * 1000.0 / _n, _cpu / _n, gtxt, " ".join(parts),
+	_dt_avg = _t / _n
+	var line := "fps %d | img %.1f ms | img max %.1f ms | saccades %d | cpu %.1f ms | gpu %s | scripts %s | tris %d | draws %d | rendu %s x%.2f | vram %d Mo%s" % [
+		Engine.get_frames_per_second(), _t * 1000.0 / _n, _dt_max * 1000.0, _dt_long, _cpu / _n, gtxt, " ".join(parts),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
 		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 		str(vp.get_visible_rect().size), vp.scaling_3d_scale,
@@ -287,7 +345,10 @@ func _process(delta: float) -> void:
 		line += _menu_views()
 	_watch_pc(_t * 1000.0 / _n)
 	_append([Time.get_time_string_from_system() + " " + line + " | processeur %d %%" % roundi(100.0 * _probe()) + (" | prise video" if _rec_from > 0.0 else "")])
+	_watch_vram()
 	_t = 0.0
+	_dt_max = 0.0
+	_dt_long = 0
 	_gpu = 0.0
 	_gpu_sp = 0.0
 	_cpu = 0.0
@@ -306,6 +367,9 @@ func _set_scale(s: float) -> void:
 		return
 	_found[_found_key(float(Settings.get_q("render_scale")))] = s
 	_rs_dirty = true
+
+## Prise du Ciné Studio en qualité max : l'échelle posée par le Studio ne bouge plus.
+var hold := false
 
 func rec_begin() -> void:
 	_rec_from = get_viewport().scaling_3d_scale
@@ -360,6 +424,11 @@ func _rs_reset() -> void:
 
 ## Résolution dynamique : moyenne GPU sur 1 s, pas lents et hystérésis (pas de va-et-vient).
 func _auto_scale(delta: float, g: float) -> void:
+	if hold:
+		if get_viewport().scaling_3d_scale < 0.99:
+			_apply_scale(1.0)   # un réglage réappliqué pendant la prise l'a baissée
+		_rs_reset()
+		return
 	var vp := get_viewport()
 	var want: float = float(Settings.get_q("render_scale"))
 	if not Settings.q.get("render_auto", true) or DisplayServer.get_name() == "headless":

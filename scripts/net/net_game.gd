@@ -386,7 +386,7 @@ class _NetHud:
 		var net: Node = game.net
 		if net == null or not game.active:
 			return
-		var f: Font = UITheme.font_title()
+		var f: Font = UITheme.font_game()
 		var sc := clampf(size.y / 1080.0, 0.6, 1.6)
 		var x := 28.0 * sc
 		var y := 330.0 * sc

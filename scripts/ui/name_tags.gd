@@ -1,6 +1,6 @@
 extends Control
 ## Pseudos des joueurs au-dessus de leur gréement (multijoueur réel et partie simulée).
-## Petits et blancs, police des titres, dessinés par-dessus la 3D : nets même quand le réglage
+## Petits et blancs, même style que les autres textes en jeu (UITheme.game_text), dessinés par-dessus la 3D : nets même quand le réglage
 ## automatique baisse la résolution de la 3D, et présents dans les vidéos. Ils rapetissent puis
 ## s'effacent avec la distance, disparaissent quand la caméra frôle le rider ou quand une terre le
 ## cache ; si deux pseudos se chevauchent, seul le plus proche reste.
@@ -39,7 +39,7 @@ func _draw() -> void:
 	var dt := get_process_delta_time()
 	var cp := cam.global_position
 	var sc := size.y / 1080.0
-	var font: Font = UITheme.font_title()
+	var font: Font = UITheme.font_game()
 	var rows: Array = []
 	var seen := {}
 	for e in list:
@@ -80,8 +80,7 @@ func _draw() -> void:
 		var a: float = r.s.a
 		if a < 0.02:
 			continue
-		draw_string_outline(font, p, r.txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(roundi(4.0 * sc), 2), Color(0.0, 0.02, 0.06, 0.55 * a))
-		draw_string(font, p, r.txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, a))
+		UITheme.game_text(self, font, p, r.txt, fs, Color(1, 1, 1, a))
 
 ## Une terre passe au-dessus de la ligne de vue.
 func _hidden_by_land(from: Vector3, to: Vector3) -> bool:

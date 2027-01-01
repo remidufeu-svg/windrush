@@ -1,8 +1,8 @@
 extends RefCounted
 ## Accessoires de tête procéduraux (remi 21 déc.) :
-##  - casquette trucker collector « WINDRUSH lovers » : 6 pans (avant en sergé de coton, arrière
+##  - casquette trucker collector « WINDCHASERS lovers » : 6 pans (avant en sergé de coton, arrière
 ##    en filet), visière courbée surpiquée, bouton, ouverture snapback, écusson brodé
-##    (assets/characters/custom/cap_patch_windrush.png), tissu en shader (cap_fabric.gdshader)
+##    (assets/characters/custom/cap_patch_windchasers.png), tissu en shader (cap_fabric.gdshader)
 ##  - lunettes de soleil PAOLO (marque inventée) : monture acétate (translucide, noire, écaille...),
 ##    verres miroir irisés (glasses_lens.gdshader), branches qui suivent la tête et passent sur
 ##    l'oreille, charnières métal, logo PAOLO sur la branche
@@ -18,7 +18,7 @@ const Tuning := preload("res://scripts/core/tuning.gd")  # casque / gilet replac
 const CAP_SHADER := "res://shaders/cap_fabric.gdshader"
 const FRAME_SHADER := "res://shaders/glasses_frame.gdshader"
 const LENS_SHADER := "res://shaders/glasses_lens.gdshader"
-const PATCH_TEX := "res://assets/characters/custom/cap_patch_windrush.png"
+const PATCH_TEX := "res://assets/characters/custom/cap_patch_windchasers.png"
 const PAOLO_TEX := "res://assets/characters/custom/paolo_logo.png"
 const ATTACH := "RiderAccAt"
 const CAP_NODE := "RiderCap"
@@ -48,7 +48,7 @@ const DEFAULTS := {
 }
 
 const PBR := "res://assets/textures/gear/"
-const LOGO_TEX := "res://assets/characters/custom/logo_rond_wr.png"
+const LOGO_TEX := "res://assets/characters/custom/logo_rond_windchasers.png"
 const CM := 0.01
 
 # --- casquette : cotes du croquis (cm), même repère que le casque (sommet du crâne) -----------

@@ -72,10 +72,15 @@ const TACK_R := 0.40              # virement : distance du bassin à l'axe du m�
 const TACK_LEG := 0.93            # virement : extension des jambes pendant le tour
 const TACK_RATE := 6.0            # 1/s : vitesse maxi du fondu navigation <-> tour du mât
 const SUPPLE := 1.0              # souplesse globale (0 = rigide)
-const SUS_FY := 2.1
-const SUS_ZY := 0.28
-const SUS_FX := 1.3
-const SUS_ZX := 0.35
+# remi 1er janv. (« le personnage tremblote, l'amorti doit être plus ample et plus doux ») : ressorts du
+# bassin plus lents et bien amortis (avant 2,1 Hz amorti 0,28 et 1,3 Hz amorti 0,35 : ils oscillaient)
+const SUS_FY := 1.25
+const SUS_ZY := 0.55
+const SUS_FX := 0.9
+const SUS_ZX := 0.6
+const SUS_GY := 0.36            # course pour 1 m/s² (avant 0,55 ; ressort plus souple : 1,8 fois plus de course)
+const SUS_GX := 0.19            # (avant 0,30 : 1,3 fois plus de course)
+const SUS_ACC := 6.0            # 1/s : lissage de l'accélération ressentie (avant 12)
 const BOOM_MIN_CHEST := 0.2   # distance mini poitrine/épaules - tube du wishbone (m)
 const FEET_MIN_GAP := 0.3      # écart mini pied avant / pied arrière le long de la planche (m)
 const BOOM_MIN_HEAD := 0.18    # distance mini tête - tube
@@ -404,7 +409,22 @@ func _tube_reach(k: int, want: Vector3, sh: Vector3, reach: float, fallback: Vec
 	if (ta[0] as Vector3).distance_to(sh) <= reach:
 		return ta[0]
 	var sl := _tube_slide(k, ta[0], sh, reach, Vector3.ZERO)
-	return sl[0] if not sl.is_empty() else _tube_at(k, sh)[0]
+	return _slide_cap(k, ta[0], sl[0] if not sl.is_empty() else _tube_at(k, sh)[0])
+
+
+## remi 1er janv. 2027 : « les mains se baladent trop sur le wishbone ». Une main ne glisse plus que de
+## SLIDE_MAX autour de sa prise (avant : jusqu'à 35 cm, elle passait sur les attaches du bout de
+## harnais) ; au-delà c'est le corps qui vient vers le wishbone, et la main ne quitte pas sa place.
+## Pas pendant les manœuvres (virement, jibe, waterstart) ni en wing : elles sont réglées avec des mains
+## qui glissent, le virement collait le corps au mât sans cela.
+const SLIDE_MAX := 0.025
+func _slide_cap(k: int, want: Vector3, slid: Vector3) -> Vector3:
+	var d := want.distance_to(slid)
+	var lim := lerpf(SLIDE_MAX, 1.0, smoothstep(0.0, 0.3, maxf(_hand_w, maxf(_tack_w, _tack_out))))
+	if d <= lim:
+		return slid
+	var ta := _tube_at(k, want.lerp(slid, lim / d))
+	return ta[0] if not ta.is_empty() else want.lerp(slid, lim / d)
 
 
 ## Point de l'axe du tube le plus proche de p sous la main k et tangente : [centre, tangente],
@@ -704,7 +724,7 @@ func _tack_step(s: float) -> void:
 	# changement de bord en plein tour : la main avant devient la main arrière (pieds pareil), mais
 	# c'est le même membre ; les valeurs lissées suivent le membre et non le rang
 	if _tack_w > 0.0 and _tack_side != 0.0 and s != _tack_side:
-		for a: Array in [_away, _kp_s, _ep_s, _kn_s, _fa_lp, _ch_lp, _gr_ang, _reach_fix, _off_w, _pn_prev, _wr_prev, _wg_prev]:
+		for a: Array in [_away, _kp_s, _ep_s, _kn_s, _fa_lp, _ch_lp, _gr_ang, _reach_fix, _off_w, _open_w, _pn_prev, _wr_prev, _wg_prev]:
 			a.reverse()
 	_tack_side = s
 
@@ -718,6 +738,7 @@ func update_pose(p: Dictionary) -> void:
 	if _tack_on:
 		_tack = tk   # gardé ensuite : le fondu de sortie s'en sert encore
 	_plane = clampf(float(p.get("plane", 1.0)), 0.0, 1.0)
+	_foil_t = clampf(float(p.get("foil", 0.0)), 0.0, 1.0)
 	_stand_t = clampf(float(p.get("stand", 0.0)), 0.0, 1.0)
 	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_rig_lines = p.get("rig_lines", PackedVector3Array())
@@ -741,6 +762,8 @@ func update_pose(p: Dictionary) -> void:
 	_pel_add = p.get("pelvis_add", Vector3.ZERO)
 	_lean_add = float(p.get("torso_add", 0.0))
 	_bh_free = clampf(float(p.get("back_free", 0.0)), 0.0, 1.0)
+	_hand_air[0] = clampf(float(p.get("front_air", 0.0)), 0.0, 1.0)
+	_hand_air[1] = clampf(float(p.get("back_air", 0.0)), 0.0, 1.0)
 	_air_twist = float(p.get("air_twist", 0.0))
 	_air_ctr = p.get("ctr", Vector2.ZERO)
 	_land_abs = float(p.get("land_abs", 0.0))
@@ -754,6 +777,12 @@ func update_pose(p: Dictionary) -> void:
 	_tune_w = 1 if bool(p.get("tune_wing", false)) else 0
 	var now := Time.get_ticks_usec()
 	_sm_dt = clampf(float(now - _sm_us) / 1e6, 0.0, 0.1) if _sm_us > 0 else 0.0
+	# 1er janv. : le pas du jeu quand il est donné (celui dont la planche vient d'avancer). L'horloge
+	# réelle s'en écarte de quelques ms à chaque image : vitesses et accélérations du bassin faussées,
+	# le corps tremblait alors que la planche bougeait régulièrement.
+	var gdt := float(p.get("dt", 0.0))
+	if gdt > 0.0 and _sm_us > 0:
+		_sm_dt = minf(gdt, 0.1)
 	_sm_us = now
 	_wet_tick(_sm_dt)
 	if _fall_kind == "":
@@ -854,9 +883,35 @@ func _rx(mi: MeshInstance3D) -> Transform3D:
 
 ## Mode réglage : repère des décalages (X vers le vent, Y haut, Z vers le nez), qui suit le
 ## bord du rider. _tw = poids (0 si aucun décalage), _tk = part « planing ».
+## Pose de vol en windfoil (remi 1er janv. 2027) : appliquée par-dessus la pose de navigation, quel
+## que soit son calcul (assis au harnais ou « corps détaché »). Le bassin revient au-dessus des pieds
+## et vers le pied avant, le corps se redresse, le buste ne part plus vers l'arrière.
+const FOIL_OUT := 0.55         # part de l'écart au vent du bassin gardée en vol
+const FOIL_FWD := 0.08         # m : bassin avancé vers le pied avant
+const FOIL_LEG := 0.93         # jambes au moins aussi tendues (part de leur longueur)
+const FOIL_TORSO_OUT := 0.6    # part de l'inclinaison au vent du buste gardée
+const FOIL_TORSO_FWD := 8.0    # deg : buste penché au plus vers le nez de la planche
+const FOIL_TORSO_AFT := 10.0   # deg : et au plus vers l'arrière (en aileron : 17 à 30)
+const FOIL_SH_FWD := 0.04      # m : épaules en avant du milieu des deux mains
+const FOIL_W_RATE := 2.5       # 1/s
+var _foil_t := 0.0             # pose de vol demandée par la planche, 0..1
+var _foil_w := 0.0             # lissée ; coupée pendant les manœuvres et le saut
 var _pel_add := Vector3.ZERO   # wingfoil : décalage du bassin (repère rider)
 var _lean_add := 0.0           # wingfoil : buste penché au vent en plus (rad)
 var _tune_base := true
+## Main qui change de bras au virement (remi 1er janv. 2027) : _hand_air = part « en l'air » donnée par
+## windsurfer.gd (0 = sur le tube), la main n'est alors plus aimantée au tube. _open_w = doigts ouverts
+## (0 = serrés sur le tube, 1 = main ouverte) : ils s'ouvrent dès que la main décolle et ne se referment
+## qu'une fois la paume reposée, comme une pince.
+var _hand_air: Array[float] = [0.0, 0.0]
+var _open_w: Array[float] = [0.0, 0.0]
+const OPEN_RATE := 9.0        # 1/s : ouverture des doigts au lâcher
+const CLOSE_RATE := 5.5       # 1/s : fermeture sur le tube à la reprise
+const OPEN_AT := 0.25         # part en l'air à partir de laquelle les doigts s'ouvrent
+## Main ouverte : flexion de chaque articulation par rapport à la précédente (rad), doigts 1-3 puis pouce 1-3.
+## Doigts presque tendus, pouce écarté : la main arrive au-dessus du tube prête à pincer.
+const THUMB_OUT := 0.0         # rad : pouce écarté des doigts, main ouverte (signe réglé sur les images)
+const OPEN_CURL := [0.22, 0.26, 0.16, -0.18, 0.05, 0.10]
 var _bh_free := 0.0            # main arrière lâchée (wing en drapeau) : elle ne tire ni ne pousse plus le corps
 var _tune_w := 0               # réglages F4 suivis : 0 windsurf, 1 wingfoil (séparés, remi 15 déc.)
 var _tz_w := -1
@@ -956,7 +1011,7 @@ func _suspension(dt: float) -> void:
 	var acc := (vel - _sus_v) / dt
 	_sus_gp = gp
 	_sus_v = vel
-	var kf := 1.0 - exp(-12.0 * dt)
+	var kf := 1.0 - exp(-SUS_ACC * dt)
 	_sus_ay += (clampf(acc.y, -45.0, 45.0) - _sus_ay) * kf
 	var rx := global_transform.basis.x.normalized()
 	_sus_ax += (clampf(acc.dot(rx), -35.0, 35.0) - _sus_ax) * kf
@@ -965,9 +1020,9 @@ func _suspension(dt: float) -> void:
 	var sub := maxi(1, int(ceil(dt / 0.008)))
 	var h := dt / float(sub)
 	for _i in sub:
-		_sus_yv += (-wy * wy * _sus_y - 2.0 * SUS_ZY * wy * _sus_yv - _sus_ay * 0.55) * h
+		_sus_yv += (-wy * wy * _sus_y - 2.0 * SUS_ZY * wy * _sus_yv - _sus_ay * SUS_GY) * h
 		_sus_y += _sus_yv * h
-		_sus_xv += (-wx * wx * _sus_x - 2.0 * SUS_ZX * wx * _sus_xv - _sus_ax * 0.30) * h
+		_sus_xv += (-wx * wx * _sus_x - 2.0 * SUS_ZX * wx * _sus_xv - _sus_ax * SUS_GX) * h
 		_sus_x += _sus_xv * h
 	_sus_y = clampf(_sus_y, -0.14, 0.09)
 	_sus_x = clampf(_sus_x, -0.10, 0.10)
@@ -2041,7 +2096,7 @@ func _drive() -> void:
 		var lf := _life
 		pelvis += Vector3(
 			lf * (0.028 * sin(lt * 1.7) + 0.014 * sin(lt * 3.3 + 1.0)),
-			lf * (0.016 * sin(lt * 2.4 + 0.5) - 0.018 * maxf(sin(lt * 5.6), 0.0)),
+			lf * (0.02 * sin(lt * 1.9 + 0.5) - 0.022 * pow(sin(lt * 1.4), 2.0)),
 			lf * 0.016 * sin(lt * 1.3 + 2.0))
 	if on_board and _fall_kind == "" and SUPPLE > 0.0:
 		_suspension(_sm_dt)
@@ -2237,6 +2292,36 @@ func _drive() -> void:
 					pelvis -= dl_t / ln_t * (ln_t - legs * 0.995)
 	else:
 		_st_ok = false
+
+	# --- windfoil en vol : debout sur la planche, vers l'avant ----------------------------------------
+	var foil_t := _foil_t if (on_board and _man == "" and _tune_w == 0 and _air_t <= 0.0) else 0.0
+	_foil_w = move_toward(_foil_w, foil_t, FOIL_W_RATE * _sm_dt) if _sm_dt > 0.0 else foil_t
+	var foil_k := smoothstep(0.0, 1.0, _foil_w) * (1.0 - _tack_w) * (1.0 - _carve) * (1.0 - air_k) if on_board else 0.0
+	if foil_k > 0.001:
+		var f_ax := _hflat(ank[0] - ank[1], nose)                 # vers le pied avant
+		var f_wd := Vector3(s, 0.0, 0.0) - f_ax * (f_ax.x * s)    # au vent, en travers des pieds
+		f_wd = f_wd.normalized() if f_wd.length_squared() > 1e-6 else Vector3(s, 0.0, 0.0)
+		var f_m := (ank[0] + ank[1]) * 0.5
+		var f_v := pelvis - f_m
+		var f_o := f_v.dot(f_wd) * FOIL_OUT
+		var f_a := f_v.dot(f_ax) + FOIL_FWD
+		var f_len := maxf(f_v.length(), legs * FOIL_LEG)
+		var f_p := f_m + f_wd * f_o + f_ax * f_a + Vector3.UP * sqrt(maxf(f_len * f_len - f_o * f_o - f_a * f_a, pow(0.4 * legs, 2.0)))
+		var f_tw := atan2(tup.dot(f_wd), maxf(tup.y, 0.05)) * FOIL_TORSO_OUT
+		# épaules en face du milieu des deux prises, le long de la planche : les deux bras restent longs
+		# (trop en avant, le bras avant se plie et l'autre tire le buste en arrière)
+		var f_sa := ((grip[0] + grip[1]) * 0.5 - f_m).dot(f_ax) + FOIL_SH_FWD
+		var f_tp := asin(clampf((f_sa - f_a) / TORSO_LEN, -sin(deg_to_rad(FOIL_TORSO_AFT)), sin(deg_to_rad(FOIL_TORSO_FWD))))
+		var f_t := (Vector3.UP + f_wd * tan(f_tw) + f_ax * tan(f_tp)).normalized()
+		pelvis = pelvis.lerp(f_p, foil_k)
+		tup = tup.slerp(f_t, foil_k).normalized()
+		var f_rh := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
+		for _i in 2:
+			for i in 2:
+				var f_dl := pelvis + f_rh * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var f_ln := f_dl.length()
+				if f_ln > legs * 0.99:
+					pelvis -= f_dl / f_ln * (f_ln - legs * 0.99)
 
 	# distance mini buste / tête - wishbone : le haut du corps ne traverse jamais le tube
 	boom_push = 0.0
@@ -3059,6 +3144,7 @@ func _drive() -> void:
 						# collage au tube en fondu : le seuil sec à 12 cm faisait sauter la main de 12 cm
 						# d'une image à l'autre quand la prise passait de part et d'autre du seuil
 						var snap_w := 1.0 - smoothstep(0.25, 0.45, gck.distance_to(ta_k[0]))
+						snap_w *= 1.0 - smoothstep(0.0, 1.0, _hand_air[k])   # main lâchée (virement) : elle quitte le tube
 						var tn_t := (ta_k[1] as Vector3) * (1.0 if (ta_k[1] as Vector3).dot(tn) >= 0.0 else -1.0)
 						gck = gck.lerp(ta_k[0], snap_w)
 						tn = tn.slerp(tn_t.normalized(), snap_w).normalized() if tn_t.length_squared() > 1e-8 else tn
@@ -3087,7 +3173,8 @@ func _drive() -> void:
 							if sl.is_empty() and free_s and g_snap[k] > 0.99:
 								sl = _tube_at(k, sh)   # rien à portée : le point le plus proche, pas la prise voulue (la main sautait)
 							if not sl.is_empty():
-								var sw_g := 1.0 - hand_w
+								sl[0] = _slide_cap(k, gck - off_free, (sl[0] as Vector3) - off_free) + off_free
+								var sw_g := (1.0 - hand_w) * (1.0 - smoothstep(0.0, 1.0, _hand_air[k]))   # main lâchée : elle ne glisse pas, elle est en l'air
 								gck = gck.lerp(sl[0], sw_g)
 								var tn_s := (sl[1] as Vector3) * (1.0 if (sl[1] as Vector3).dot(tn) >= 0.0 else -1.0)
 								tn = tn.slerp(tn_s, sw_g).normalized()
@@ -3144,6 +3231,10 @@ func _drive() -> void:
 						# l'écart, lissé, et la main ne s'ouvre plus jamais (poing fermé si le tube est trop loin).
 						var ex_k := sh.distance_to(wt[k]) - (_m_uarm + _m_farm)
 						var ow_t := smoothstep(0.03, 0.10, ex_k)
+						# main en l'air : ouverte, jamais en poing
+						var op_t := 1.0 if _hand_air[k] > OPEN_AT else 0.0
+						_open_w[k] = move_toward(_open_w[k], op_t, _sm_dt * (OPEN_RATE if op_t > _open_w[k] else CLOSE_RATE)) if _sm_dt > 0.0 else op_t
+						ow_t *= 1.0 - _open_w[k]
 						_off_w[k] = move_toward(_off_w[k], ow_t, _sm_dt * OFF_RATE) if _sm_dt > 0.0 else ow_t
 						hand_off[k] = _off_w[k] > 0.5
 						var lk := 1.0 - exp(-FA_RATE * _sm_dt)
@@ -3221,6 +3312,7 @@ func _drive() -> void:
 					# doigts enroulés autour du tube
 					if curl.has(sd) and part.begins_with("Hand") and (bn.ends_with("1") or bn.ends_with("2") or bn.ends_with("3")):
 						var thumb := bn.contains("Thumb")
+						var b_in := xf.basis
 						if on_board and tube.length_squared() > 1e-4 and _child[i] >= 0 and _off_w[int(fing[sd][2])] < 0.999:
 							# remi 13 déc. : prise de barre. Chaque phalange est posée sur le tube :
 							# doigts par-dessus qui s'enroulent côté opposé, pouce qui passe dessous.
@@ -3257,6 +3349,14 @@ func _drive() -> void:
 							if hand_off[int(fing[sd][2])]:
 								pass             # 22 déc. : plus de main ouverte (remi : « quelle horreur »), le poing reste fermé
 							xf.basis = Basis(curl[sd], ang) * xf.basis
+						# main lâchée (virement) : doigts ouverts, fondus avec la prise
+						var op_w := _open_w[int(fing[sd][2])]
+						if op_w > 0.001 and on_board:
+							var b_op := Basis(curl[sd], OPEN_CURL[(3 if thumb else 0) + bn.right(1).to_int() - 1]) * b_in
+							if thumb and bn.ends_with("1"):
+								b_op = Basis((fing[sd][1] as Vector3).normalized(), THUMB_OUT * (1.0 if sd == "Left" else -1.0)) * b_op
+							var sc_o := xf.basis.get_scale()
+							xf.basis = Basis(Quaternion(xf.basis.orthonormalized()).slerp(Quaternion(b_op.orthonormalized()), smoothstep(0.0, 1.0, op_w))).scaled(sc_o)
 						# retouche F4 doigts / pouce (X = fermer +, ouvrir -), ajoutée après la prise du tube
 						# (remi 19 déc. : les curseurs ne faisaient rien depuis la prise de barre)
 						if _tw > 0.0:

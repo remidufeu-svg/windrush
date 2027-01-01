@@ -52,6 +52,30 @@ var _ride_side := 1.0
 var _sf_roll := 0.0            # 22 déc. sensation de vitesse sans flou : roulis fin de vibration (vues 1 et 4)
 var _sf_k := 0.0               # 0..1 intensité de la sensation de vitesse, lissée
 var _sf_alpha := -1.0
+# Ondulation de la caméra (remi 1er janv. : ample et douce, jamais de vibration)
+const SWAY_HZ := 0.65         # vitesse du bruit de base (avant 5,0) : environ une ondulation par seconde
+const SWAY_FAST_HZ := 1.1     # bruit de la sensation de vitesse (avant 9,0)
+const SWAY_AMP := 1.8         # amplitude du bruit de base en 3e personne (plus lent, donc plus ample)
+const SWAY_POV_POS := 0.2     # part du déplacement gardée en POV
+const JOLT_W := 11.0          # rad/s : ressort du coup de carène (avant 20,5 : choc sec à 3,3 Hz)
+const JOLT_Z := 0.7           # amortissement : un seul rebond
+const JROLL_W := 9.5
+const POV_SAIL_POS := 2.2     # raideur du suivi de la tête en navigation (exp : 9 /s ; avant 5,7 = collé)
+const POV_SAIL_ROT := 0.45    # part de la raideur du regard gardée en navigation (F4 « smooth » x 0,45)
+const POV_FLOOR_RISE := 14.0  # 1/s : le plancher monte en douceur avec la tête (avant : d'un coup)
+# Confort en première personne (remi 1er janv. : ses bêta-testeurs ont la nausée en POV). Réglage
+# « pov_comfort », coché par défaut : l'horizon reste droit et presque fixe (la planche, la voile et
+# les bras bougent dans l'image, pas le monde), le champ de vision respire moins, plus d'ondulation.
+const COMFORT_LEVEL := 0.8    # part du tangage et de la gîte de la planche retirée du regard
+const COMFORT_FOV := 0.4      # part gardée des ouvertures de champ (vitesse, rafale)
+const COMFORT_TUMBLE := 0.25  # part gardée de la vrille de caméra en chute
+const COMFORT_LAND := 0.5     # part gardée de la secousse d'atterrissage
+var _comfort_pit := 0.0       # assiette moyenne de la planche (rad), très lissée
+var _comfort_ok := false
+var _comfort := 0.0           # 0..1, fondu du réglage (et coupé en l'air, en chute)
+func _pov_comfort() -> bool:
+	return mode == 4 and bool(Settings.q.get("pov_comfort", true))
+const POV_FLOOR_HARD := 0.035 # m : écart maxi toléré sous le plancher réel (tête masquée en POV)
 
 func _ready() -> void:
 	near = 0.08
@@ -525,8 +549,12 @@ func follow(dt: float) -> void:
 	var pov_floor := -INF
 	if mode in MODES and player.rider.visible and player.rider.has_method("head_top_global"):
 		var fl_raw: float = player.rider.head_top_global().y + POV_HEAD_MARGIN
-		if _snap or _pov_floor == -INF or fl_raw >= _pov_floor:
+		if _snap or _pov_floor == -INF:
 			_pov_floor = fl_raw
+		elif fl_raw >= _pov_floor:
+			# montée lissée (avant : immédiate, la caméra recopiait chaque sursaut de la tête), sans
+			# jamais rester à plus de 3,5 cm sous le vrai plancher
+			_pov_floor = maxf(lerpf(_pov_floor, fl_raw, 1.0 - exp(-POV_FLOOR_RISE * dt)), fl_raw - POV_FLOOR_HARD)
 		else:
 			_pov_floor = lerpf(_pov_floor, fl_raw, 1.0 - exp(-POV_FLOOR_RELEASE * dt))
 		pov_floor = _pov_floor
@@ -594,7 +622,7 @@ func follow(dt: float) -> void:
 	if falling and not _was_fall and mode == 4 and Settings.get_q("camera_shake"):
 		var sp := clampf(speed / 9.0, 0.4, 1.4)
 		_tumble_t = 0.0
-		_tumble_w = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized() * randf_range(5.0, 9.0) * sp
+		_tumble_w = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized() * randf_range(5.0, 9.0) * sp * (COMFORT_TUMBLE if _pov_comfort() else 1.0)
 		_tumble_a = Vector3.ZERO
 		_tumble_off = Vector3.ZERO
 		_tumble_v = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw)) * speed * 0.55 + Vector3(randf_range(-1.5, 1.5), 3.0 * sp, randf_range(-1.0, 1.0))
@@ -641,16 +669,23 @@ func follow(dt: float) -> void:
 		amp += stk * (0.0012 + 0.0025 * player.planing)
 		# en l'air et en jibe : pas de tremblement parasite (seuls les chocs restent)
 		amp *= (1.0 - 0.85 * _air) * (1.0 - 0.5 * _jibe_k)
-		shake = Vector3(shake_noise.get_noise_2d(_shake_t * 5.0, 0.0), shake_noise.get_noise_2d(0.0, _shake_t * 5.0), 0.0) * amp * float(c["shake"])
+		# remi 1er janv. (« ça vibrote, surtout en première personne ») : plus de vibration rapide. Le bruit
+		# tournait à 8 Hz et plus (image qui saccade même à 55 images/s) ; il ondule maintenant à 1 Hz
+		# environ, plus ample en 3e personne. En POV la caméra ne bouge presque plus de place : les
+		# bras et le wishbone sont à 40 cm de l'oeil, 5 mm d'écart y faisaient sauter l'image de 1°.
+		var pos_k := (0.0 if _pov_comfort() else SWAY_POV_POS) if mode == 4 else 1.0
+		shake = Vector3(shake_noise.get_noise_2d(_shake_t * SWAY_HZ, 0.0), shake_noise.get_noise_2d(0.0, _shake_t * SWAY_HZ), 0.0) * amp * SWAY_AMP * pos_k * float(c["shake"])
 		# vibrations fines de vitesse (22 déc.) : plus rapides que le tremblement de base, proportionnelles à la vitesse
 		_sf_roll = 0.0
 		if sf > 0.001:
 			var kv := float(Settings.q.get("speed_shake", 1.0))
-			var t2 := _shake_t * 9.0
-			var a2 := sf * kv * (0.010 if mode == 1 else 0.006)
+			var t2 := _shake_t * SWAY_FAST_HZ
+			var a2 := sf * kv * (0.016 if mode == 1 else 0.006 * pos_k)
 			shake += Vector3(shake_noise.get_noise_2d(t2, 31.0), shake_noise.get_noise_2d(47.0, t2), 0.0) * a2
-			_sf_roll = shake_noise.get_noise_2d(t2 * 0.7, 83.0) * sf * kv * 0.004
-		_sf_roll += shake_noise.get_noise_2d(_shake_t * 3.0, 12.0) * stk * 0.004
+			_sf_roll = shake_noise.get_noise_2d(t2 * 0.7, 83.0) * sf * kv * 0.006
+		_sf_roll += shake_noise.get_noise_2d(_shake_t * SWAY_HZ * 0.8, 12.0) * stk * 0.005
+		if _pov_comfort():
+			_sf_roll = 0.0
 	_impulse = maxf(_impulse - dt * 2.5, 0.0)
 	# atterrissage : la caméra s'écrase puis remonte, et tremble en position et en angle.
 	# POV : même choc, amplitude réduite (les yeux du rider, sinon illisible).
@@ -661,21 +696,22 @@ func follow(dt: float) -> void:
 		if env < 0.01 or tune_free:
 			_land_k = 0.0
 		elif Settings.get_q("camera_shake"):
-			var a := _land_k * float(c["land_shake"]) * (0.45 if mode == 4 else 1.0)
+			var a := _land_k * float(c["land_shake"]) * (0.45 if mode == 4 else 1.0) * (COMFORT_LAND if _pov_comfort() else 1.0)
 			var t := _land_t
 			shake.y -= 0.42 * a * exp(-7.0 * t) * sin(13.0 * t)
-			shake += Vector3(sin(71.0 * t + _land_ph), 0.8 * sin(83.0 * t + 2.0 * _land_ph), 0.0) * 0.045 * a * env
-			land_rot = Vector3(sin(77.0 * t + _land_ph), 0.5 * sin(63.0 * t + 1.7 * _land_ph), 0.9 * sin(69.0 * t + 0.6 * _land_ph)) \
-					* deg_to_rad(1.9) * a * env
+			# 1er janv. : secousse deux fois moins rapide (5 Hz au lieu de 11), même course
+			shake += Vector3(sin(31.0 * t + _land_ph), 0.8 * sin(37.0 * t + 2.0 * _land_ph), 0.0) * 0.045 * a * env * (SWAY_POV_POS * 2.0 if mode == 4 else 1.0)
+			land_rot = Vector3(sin(33.0 * t + _land_ph), 0.5 * sin(27.0 * t + 1.7 * _land_ph), 0.9 * sin(29.0 * t + 0.6 * _land_ph)) \
+					* deg_to_rad(1.6) * a * env
 			land_rot.x -= deg_to_rad(2.2) * a * exp(-7.0 * t) * sin(13.0 * t)
 	# ressort de la plongée à la réception
 	_dip_v += (-_dip * 90.0 - _dip_v * 11.0) * dt
 	_dip += _dip_v * dt
 	# coups de carène : ressort raide et amorti (choc sec, pas de flottement)
 	_wet_cd -= dt
-	_jolt_v += (-_jolt * 420.0 - _jolt_v * 26.0) * dt
+	_jolt_v += (-_jolt * JOLT_W * JOLT_W - _jolt_v * 2.0 * JOLT_Z * JOLT_W) * dt
 	_jolt += _jolt_v * dt
-	_jroll_v += (-_jroll * 300.0 - _jroll_v * 22.0) * dt
+	_jroll_v += (-_jroll * JROLL_W * JROLL_W - _jroll_v * 2.0 * JOLT_Z * JROLL_W) * dt
 	_jroll += _jroll_v * dt
 	var jk := (0.12 if mode == 4 else 0.55) * float(c["shake"])
 	var gp := _pos + shake + Vector3(0, _dip + _jolt * jk, 0)
@@ -798,7 +834,8 @@ func follow(dt: float) -> void:
 		if float(c["pitch"]) != 0.0:
 			rotate_object_local(Vector3.RIGHT, deg_to_rad(float(c["pitch"])))
 	if mode in [0, 1, 4] and float(c["roll"]) != 0.0:
-		rotate_object_local(Vector3.FORWARD, deg_to_rad(float(c["roll"])))
+		# POV confortable : pas de roulis fixe (celui du jeu, 5° du même côté sur les deux bords, penchait l'horizon)
+		rotate_object_local(Vector3.FORWARD, deg_to_rad(float(c["roll"])) * (0.0 if _pov_comfort() else 1.0))
 	if _sf_roll != 0.0:
 		rotate_object_local(Vector3.FORWARD, _sf_roll)
 	if Settings.get_q("camera_shake"):
@@ -824,11 +861,12 @@ func follow(dt: float) -> void:
 	elif mode == 3:
 		fov_t = 82.0 + player.planing * s01 * 5.0    # caméra sur perche, grand angle modéré
 	elif mode == 4:
-		fov_t = float(c["fov"]) + player.planing * s01 * float(c["fov_speed"])    # POV : large sans déformer
+		fov_t = float(c["fov"]) + player.planing * s01 * float(c["fov_speed"]) * (COMFORT_FOV if _pov_comfort() else 1.0)    # POV : large sans déformer
+	var fov_k := COMFORT_FOV if _pov_comfort() else 1.0
 	if sf > 0.001:
-		fov_t += sf * float(Settings.q.get("speed_fov", 1.0)) * (9.0 if mode == 1 else 7.0) * (1.0 + 0.3 * Settings.storm_fx())   # champ qui s'ouvre avec la vitesse (+30 % à 35 nds)
+		fov_t += fov_k * sf * float(Settings.q.get("speed_fov", 1.0)) * (9.0 if mode == 1 else 7.0) * (1.0 + 0.3 * Settings.storm_fx())   # champ qui s'ouvre avec la vitesse (+30 % à 35 nds)
 	_surge = maxf(_surge - dt * 1.3, 0.0)
-	fov_t += float(c["surge_fov"]) * _surge * _surge
+	fov_t += fov_k * float(c["surge_fov"]) * _surge * _surge
 	fov_t += fov_add
 	if tune_snap_fov:
 		fov = fov_t
@@ -894,7 +932,10 @@ func _pov_point(cp: Dictionary, pov_floor: float, dt: float) -> Vector3:
 		if not _pov_loc_ok or _snap:
 			_pov_loc = loc
 		else:
-			_pov_loc = _pov_loc.lerp(loc, 1.0 - exp(-exp(lerpf(lerpf(5.7, 3.0, _tack_k), POV_JIBE_POS, _pov_jk)) * dt))
+			# navigation : la tête n'est plus recopiée telle quelle (chaque à-coup du corps passait à l'image) ;
+			# en l'air et en chute la caméra reste collée (looping, vrille)
+			var loose := 1.0 - maxf(_air, 1.0 if player.state_name() in ["fall", "air"] else 0.0)
+			_pov_loc = _pov_loc.lerp(loc, 1.0 - exp(-exp(lerpf(lerpf(lerpf(5.7, POV_SAIL_POS, loose), 3.0, _tack_k), POV_JIBE_POS, _pov_jk)) * dt))
 		_pov_loc_ok = true
 		at = player.global_position + hbp * _pov_loc
 	# remi 22 déc. : la caméra reste toujours AU-DESSUS de la tête (jamais au niveau du
@@ -948,14 +989,35 @@ func _pov_look(cp: Dictionary, eye: Vector3, rear_a: float, falling: bool, dt: f
 		var myj := clampf(atan2(-mlj.x, maxf(-mlj.z, POV_JIBE_FAR)) * POV_JIBE_TURN, -POV_JIBE_YAW_MAX, POV_JIBE_YAW_MAX)
 		n_yaw = lerp_angle(n_yaw, myj + orbit.x, _pov_jk)
 		n_pit = lerpf(n_pit, POV_JIBE_PITCH + orbit.y, _pov_jk)
+	# confort : le regard part d'une planche « à plat » (cap seul) ; il reste COMFORT_LEVEL de moins de
+	# tangage et de gîte. Rien de changé en l'air, en chute, ni pendant virement et jibe.
+	var cf_t := 0.0
+	if _pov_comfort() and not falling and player.state_name() != "air":
+		cf_t = (1.0 - _air) * (1.0 - clampf(maxf(_pov_tk, _pov_jk), 0.0, 1.0)) * smoothstep(0.3, 0.7, hb.y.y)
+	_comfort = lerpf(_comfort, cf_t, 1.0 - exp(-4.0 * dt)) if _pov_ok else cf_t
+	if _comfort > 0.001:
+		var fz := Vector3(hb.z.x, 0.0, hb.z.z)
+		if fz.length_squared() > 0.01:
+			# l'assiette moyenne de la planche (nez levé au planing) reste dans le cadrage : seuls ses
+			# mouvements sont retirés
+			var nose_up := asin(clampf(-hb.z.y, -1.0, 1.0))
+			_comfort_pit = lerpf(_comfort_pit, nose_up, 1.0 - exp(-0.5 * dt)) if _comfort_ok else nose_up
+			_comfort_ok = true
+			var flat := Basis.looking_at(-fz.normalized(), Vector3.UP) * Basis(Vector3.RIGHT, _comfort_pit)
+			hb = Basis(Quaternion(hb).slerp(Quaternion(flat), COMFORT_LEVEL * _comfort))
+	else:
+		_comfort_ok = false
 	var want := hb * Basis(Vector3.UP, n_yaw) * Basis(Vector3.RIGHT, n_pit)
 	# horizon redressé (F4, 0 = penché comme la planche) : la tête compense la gîte, comme en vrai.
 	# Rien en saut, en chute ni tête en bas : là le regard reste collé à la planche.
-	var hz := maxf(float(cp.get("horizon", 0.0)), POV_JIBE_LEVEL * _pov_jk) * (1.0 - _air) * smoothstep(0.3, 0.7, want.y.y)
+	var hz := maxf(maxf(float(cp.get("horizon", 0.0)), POV_JIBE_LEVEL * _pov_jk), _comfort) * (1.0 - _air) * smoothstep(0.3, 0.7, want.y.y)
 	if hz > 0.0 and not falling:
 		want = want * Basis(Vector3.BACK, -atan2(want.x.y, want.y.y) * hz)
 	var qa := Quaternion(_pov_q if _pov_ok else want).normalized()
-	_pov_q = Basis(qa.slerp(Quaternion(want.orthonormalized()), 1.0 - exp(-float(cp["smooth"]) * dt)))
+	# navigation : regard plus posé que la planche (elle tangue sur le clapot, la tête compense) ; collé à la
+	# planche en l'air, en chute et pendant virement et jibe (réglés à part)
+	var stiff := lerpf(POV_SAIL_ROT, 1.0, clampf(maxf(maxf(_air, 1.0 if falling or player.state_name() == "air" else 0.0), maxf(_pov_tk, _pov_jk)), 0.0, 1.0))
+	_pov_q = Basis(qa.slerp(Quaternion(want.orthonormalized()), 1.0 - exp(-float(cp["smooth"]) * stiff * dt)))
 	_pov_ok = true
 
 # --- Écoute (remi 26 déc.) : le son de la vue POV dans les trois vues. On entend depuis la tête du

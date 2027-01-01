@@ -91,8 +91,8 @@ const ITEMS := [
 		"desc": "Casque d'impact : réduit d'un quart la perte de FINS après une catapulte.", "custom": ["rider", "helmet"], "set": {}, "stats": [0, 0, 0, 0]},
 	{"id": "acc_vest", "cat": "acc", "name": "GILET IMPACT", "family": "Protection", "level": 8, "price": 2500, "kind": "vest",
 		"desc": "Gilet d'impact : réduit d'un quart la perte de FINS après une catapulte, et flotte.", "custom": ["rider", "vest"], "set": {}, "stats": [0, 0, 0, 0]},
-	{"id": "acc_cap", "cat": "acc", "name": "CASQUETTE WINDRUSH LOVERS", "family": "Collector", "level": 3, "price": 800, "kind": "cap",
-		"desc": "Casquette trucker collector, écusson brodé WINDRUSH lovers. Purement pour le style.", "custom": ["rider", "cap"], "set": {}, "stats": [0, 0, 0, 0]},
+	{"id": "acc_cap", "cat": "acc", "name": "CASQUETTE WINDCHASERS LOVERS", "family": "Collector", "level": 3, "price": 800, "kind": "cap",
+		"desc": "Casquette trucker collector, écusson brodé WINDCHASERS lovers. Purement pour le style.", "custom": ["rider", "cap"], "set": {}, "stats": [0, 0, 0, 0]},
 	{"id": "acc_glasses", "cat": "acc", "name": "LUNETTES PAOLO", "family": "Style", "level": 4, "price": 1200, "kind": "glasses",
 		"desc": "Lunettes de soleil PAOLO : monture acétate, verres miroir. Cinq montures, cinq verres.", "custom": ["rider", "glasses"], "set": {}, "stats": [0, 0, 0, 0]},
 ]
