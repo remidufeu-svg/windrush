@@ -711,6 +711,10 @@ func _tack_step(s: float) -> void:
 	if _tack_w > 0.0 and _tack_side != 0.0 and s != _tack_side:
 		for a: Array in [_away, _kp_s, _ep_s, _kn_s, _fa_lp, _ch_lp, _gr_ang, _reach_fix, _off_w, _pn_prev, _wr_prev, _wg_prev]:
 			a.reverse()
+	elif _wb_w > 0.0 and _wb_side != 0.0 and s != _wb_side:
+		for a: Array in [_away, _kp_s, _ep_s, _kn_s, _fa_lp, _ch_lp, _gr_ang, _reach_fix, _off_w, _pn_prev, _wr_prev, _wg_prev]:
+			a.reverse()
+	_wb_side = s
 	_tack_side = s
 
 
@@ -747,6 +751,8 @@ func update_pose(p: Dictionary) -> void:
 	_pel_add = p.get("pelvis_add", Vector3.ZERO)
 	_lean_add = float(p.get("torso_add", 0.0))
 	_bh_free = clampf(float(p.get("back_free", 0.0)), 0.0, 1.0)
+	_wbd = p.get("wing_body", {})
+	_wb_w = clampf(float(_wbd.get("w", 0.0)), 0.0, 1.0)
 	_air_twist = float(p.get("air_twist", 0.0))
 	_air_ctr = p.get("ctr", Vector2.ZERO)
 	_land_abs = float(p.get("land_abs", 0.0))
@@ -882,6 +888,13 @@ var _foil_w := 0.0             # lissée ; coupée pendant les manœuvres et le 
 var _pel_add := Vector3.ZERO   # wingfoil : décalage du bassin (repère rider)
 var _lean_add := 0.0           # wingfoil : buste penché au vent en plus (rad)
 var _tune_base := true
+var _wbd := {}                 # wingfoil, figures : corps posé d'abord (bassin, buste, pieds), voir wing_mode._body_first
+var _wb_w := 0.0               # sa part (0 = pose de navigation tirée par les mains)
+var _wb_side := 0.0
+const WB_SPEED := 2.6          # m/s : vitesse maxi du bassin en entrant et en sortant de cette pose
+var _wb_soft := 0.0
+var _wb_pel := Vector3.ZERO
+var _wb_sg: Array[float] = [0.0, 0.0]
 var _bh_free := 0.0            # main arrière lâchée (wing en drapeau) : elle ne tire ni ne pousse plus le corps
 var _tune_w := 0               # réglages F4 suivis : 0 windsurf, 1 wingfoil (séparés, remi 15 déc.)
 var _tz_w := -1
@@ -1114,8 +1127,8 @@ func _grip_update(k: int) -> void:
 		# la main ne bouge pas pour un petit écart : elle reste calée sur le tube
 		var er := _gr_tgt[k] - _gr_ang[k]
 		er -= clampf(er, -FOLLOW_DEAD, FOLLOW_DEAD)
-		_gr_ang[k] += er * (1.0 - exp(-minf(r, FOLLOW_RATE) * _sm_dt))
-	_sg_a[k] = move_toward(_sg_a[k], _sg_t[k], 6.0 * _sm_dt)
+		_gr_ang[k] += er * (1.0 - exp(-maxf(minf(r, FOLLOW_RATE), 12.0 * _wb_w) * _sm_dt))
+	_sg_a[k] = move_toward(_sg_a[k], _sg_t[k], lerpf(6.0, 16.0, _wb_w) * _sm_dt)
 	if _away_new[k] != Vector3.ZERO:
 		_away_t[k] += _sm_dt
 		if _away_t[k] > 0.35:
@@ -1146,6 +1159,7 @@ func _grip_wrist(k: int, c: Vector3, tn: Vector3, fa: Vector3, chest: Vector3, m
 	h_p.y = 0.0
 	var pref := up_p.normalized() + h_p * (0.5 / (h_p.length() + 0.1))
 	var f_p := fa - tn * fa.dot(tn)
+	var wb_k := _wb_w if not _wbd.is_empty() else 0.0
 	# pas de normalisation : un avant-bras presque parallèle au tube n'a plus de direction utile,
 	# il ne doit alors plus orienter la paume
 	# sens de prise fixe : dos de la main en haut, doigts vers l'extérieur du rider. Choisi par
@@ -1159,9 +1173,22 @@ func _grip_wrist(k: int, c: Vector3, tn: Vector3, fa: Vector3, chest: Vector3, m
 		_away_new[k] = -h_p.normalized()   # appliqué une fois par image, après 0,35 s (_grip_update)
 	else:
 		_away_new[k] = Vector3.ZERO
+	if _wb_w > 0.5 and not _wbd.is_empty():
+		# bras levés : doigts vers l'avant du rider ; près de l'axe, on garde le sens d'avant
+		_away_new[k] = Vector3.ZERO
+		var af: Vector3 = _wbd["chest"]
+		if absf(over.normalized().dot(af)) > 0.35:
+			_wb_sg[k] = 1.0 if over.dot(af) >= 0.0 else -1.0
+		if _wb_sg[k] != 0.0:
+			_away[k] = over.normalized() * _wb_sg[k]
+	else:
+		_wb_sg[k] = 0.0
 	var sg := 1.0 if over.dot(_away[k]) >= 0.0 else -1.0
 	# la paume part du dessus du tube et suit l'avant-bras d'un angle borné et continu : le
 	# poignet dépend de l'avant-bras et l'inverse, un suivi trop fort fait osciller la main
+	if wb_k > 0.0:
+		# poignée au-dessus de la tête : on s'y suspend, paume côté rider et poignet dessous
+		pref = pref.normalized().lerp(-_away[k] + up_p * 0.1, wb_k)
 	var nn := (pref - tn * pref.dot(tn)).normalized()
 	# remi 26 déc. : poignet aligné avec le bras. La paume tourne autour du tube jusqu'à ce que la main
 	# prolonge l'avant-bras (vu dans la section du tube). Avant-bras presque parallèle au tube : plus de
@@ -1798,7 +1825,9 @@ func _drive() -> void:
 				var tl := _tack_left(_turn_angle())
 				var td := (tl.cross(Vector3.UP) + tl * (0.3 if (i == 0) == (s < 0.0) else -0.3)).normalized()
 				fd = _yaw_lerp(fd, td, _tack_w)
-			if _tuck_d < 0.05:
+			if _wb_w > 0.0:
+				fd = _yaw_lerp(fd, _wbd["dirs"][i], _wb_w)
+			if _tuck_d < 0.05 and _wb_w <= 0.0:
 				var gap := sole.y - (Gear.deck_y(sole.x, sole.z) + Gear.PAD_H + SOLE_GAP)
 				if gap > 0.0:
 					sole.y -= minf(gap, SOLE_SNAP)
@@ -1806,7 +1835,7 @@ func _drive() -> void:
 			fdirs.append(fd)
 			fys.append(Vector3.UP)
 		# pied avant toujours devant le pied arrière (sauf au virement, où ils passent devant le mât)
-		if _man != "tack" and _tack_w <= 0.0:
+		if _man != "tack" and _tack_w <= 0.0 and _wb_w <= 0.0:
 			var gap := ank[1].z - ank[0].z
 			if gap < FEET_MIN_GAP:
 				var fix := (FEET_MIN_GAP - gap) * 0.5
@@ -1864,7 +1893,7 @@ func _drive() -> void:
 		_hand_w = hw_t
 	else:
 		_hand_w = move_toward(_hand_w, hw_t, _sm_dt * HAND_W_RATE)
-	var hand_w := _hand_w
+	var hand_w := _hand_w if _wb_w < 1.0 else 0.0
 	var x_len := float(_bp.get("seat_len", 0.5)) if v2 else float(_bp.get("harness_len", 0.5))
 	var arms_on := not on_board or float(_bp.get("limb_arms", 1.0)) > 0.5
 	var legs_on := not on_board or float(_bp.get("limb_legs", 1.0)) > 0.5
@@ -2091,6 +2120,20 @@ func _drive() -> void:
 		var sw2 := SUPPLE * float(_bp.get("hg_supple", 1.0)) * clampf(0.35 + 0.65 * maxf(_life, 0.3), 0.0, 1.6)
 		var lt3 := float(Time.get_ticks_msec()) * 0.001
 		tup = (tup + Vector3(_sus_x * 1.3 + 0.045 * sin(lt3 * 0.8 + 0.7) * _life, 0.0, _sus_yv * 0.16 + _sus_y * 0.7) * sw2).normalized()
+
+	# wingfoil, figures : le corps est posé d'abord, les bras vont chercher les poignées (jamais l'inverse :
+	# tiré par les mains, il passait à travers la wing). Les jambes gardent les pieds sur la planche.
+	if _wb_w > 0.0 and on_board:
+		pelvis = pelvis.lerp(_wbd["pelvis"], _wb_w)
+		tup = tup.slerp(_wbd["up"], _wb_w).normalized()
+		lft = _yaw_lerp(lft, Vector3.UP.cross(_wbd["face"]), _wb_w)
+		var rh_w := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
+		for _i in 3:
+			for i in 2:
+				var dl_w := pelvis + rh_w * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var ln_w := dl_w.length()
+				if ln_w > legs * 0.985:
+					pelvis -= dl_w / ln_w * (ln_w - legs * 0.985)
 
 	var sway_p := pelvis - _sm_pel      # ce qui fait vivre le corps (houle, souplesse), rendu à la posture debout
 	var sway_t := tup - _sm_tup.normalized() if _sm_tup.length_squared() > 1e-6 else Vector3.ZERO
@@ -2438,7 +2481,7 @@ func _drive() -> void:
 		# le croyait alors hors de portée et ramenait tout le corps vers la voile) ; la boucle des
 		# épaules exactes plus bas garde de toute façon les mains sur le tube
 		if miss2 > 0.0 and _lean_fix == Vector3.ZERO and not free_b and hand_w > 0.0:
-			var mv := (wm2 - sc2).normalized() * miss2 * hand_w
+			var mv := (wm2 - sc2).normalized() * miss2 * hand_w * (1.0 - _wb_w)
 			pelvis += mv
 			_sm_pel += mv
 		if hooked_k > 0.0:
@@ -2653,6 +2696,8 @@ func _drive() -> void:
 		lft_c = tup.cross(-tor.basis.z)
 		if lft_c.length_squared() < 1e-6:
 			lft_c = r_hips.x
+	if _wb_w > 0.0 and on_board:
+		lft_c = _yaw_lerp(lft_c, Vector3.UP.cross(_wbd["chest"]), _wb_w)
 	var tup_c := tup
 	if on_board and air_k > 0.0:
 		# saut : pendu par les deux mains, la ligne des épaules suit la pente du wishbone
@@ -2880,6 +2925,7 @@ func _drive() -> void:
 		var lr := (1.0 - exp(-6.0 * _sm_dt)) if _sm_dt > 0.0 else 0.35
 		var lean_res := Vector3.ZERO
 		var band_sum := 0.0
+		var wb_p0 := pelvis
 		# passes 0-5 : chaque bras ramené dans sa bande [arm_ext ; portée] (le bras plié pousse,
 		# le bras trop tendu tire : la somme fait aussi glisser le corps le long du wishbone) ;
 		# passes 6-8 : seulement « hors de portée » (les mains ne quittent jamais le tube)
@@ -2930,7 +2976,8 @@ func _drive() -> void:
 				continue
 			mv *= hand_w
 			pelvis += mv
-			_sm_pel += mv
+			_sm_pel += mv * (1.0 - _wb_w)
+		pelvis = pelvis.lerp(wb_p0, _wb_w)
 		# ce que les jambes n'ont pas pu suivre : le buste se penche au vent (appris d'une image à
 		# l'autre) ; sinon ce décalage se résorbe doucement
 		lean_res.x = maxf(lean_res.x * s, 0.0) * s
@@ -2944,6 +2991,13 @@ func _drive() -> void:
 		if hooked_k > 0.0:
 			line_error = absf((pelvis + r_hips * hook_rel).distance_to(line_mid) - float(_bp["harness_len"]))
 
+	if on_board and _wb_w > 0.0:
+		_wb_soft = 1.0
+	else:
+		_wb_soft = move_toward(_wb_soft, 0.0, _sm_dt * 1.6) if on_board else 0.0
+	if _tune_w == 1 and on_board and _sm_dt > 0.0 and _wb_pel != Vector3.ZERO:
+		pelvis = _wb_pel.move_toward(pelvis, lerpf(6.0, WB_SPEED, minf(_wb_soft * 2.0, 1.0)) * _sm_dt)
+	_wb_pel = pelvis if on_board else Vector3.ZERO
 	for i in 2:
 		ank[i] += foot_off[i]
 	if on_board and air_k > 0.0:

@@ -229,6 +229,7 @@ func build_wing() -> void:
 	wr = wing.get_meta("wing_rig")
 	w.hull.add_child(wing)
 	_init_vis = false
+	_bf_reset()
 
 func set_size(a: float) -> void:
 	if absf(a - m2) < 0.01 and wing != null:
@@ -272,6 +273,7 @@ func respawn() -> void:
 	w.hooked = false
 	_rs = w.water_h
 	_init_vis = false
+	_bf_reset()
 
 # ---------------------------------------------------------------------------
 
@@ -1089,6 +1091,224 @@ func _land() -> void:
 	hv = maxf(vy * 0.3, -1.5)
 	w.vy = hv
 
+# --- Figures et manœuvres : le corps d'abord ------------------------------------------
+# remi 1er janv. 2027 : « on traverse encore la voile ». Le corps était tiré par les mains, donc dans la
+# toile. Ici on pose les pieds, le bassin et le buste, puis la wing est tenue au bout des bras, le rider
+# toujours du côté des poignées (sous la wing) : elle ne peut plus le traverser.
+const BF_REACH := 0.47            # des épaules aux poignées, bras levés (m)
+const BF_ARM := 0.5             # portée d'une épaule à une poignée tenue
+const BF_TORSO := 0.415          # bassin -> épaules (MeshyRider.TORSO_LEN)
+const BF_LEGS := 0.84            # longueur des jambes du rider
+var _bf := 0.0                   # part de la pose « corps d'abord » (0..1, avant adoucissement)
+var _bf_st := -1.0               # appuis : -1 = face à -x, pied droit devant ; 0 = face à l'étrave ; 1 = face à +x
+var _bf_hd := 1.0                # mains : 1 = droite sur la poignée avant, -1 = gauche
+var _bf_psi := 0.0               # cap de la latte (0 = vers l'arrière), lissé
+var _bf_low := 0.35              # genoux pliés, lissé
+var _bf_toe := 0.0               # toeside : hanches ouvertes vers l'étrave, buste tourné vers la wing
+var _bf_ok := false
+
+func _bf_reset() -> void:
+	_bf = 0.0
+	_bf_ok = false
+
+## La main tient-elle la poignée i (0 avant, 1 arrière) ? Lu par tools/wing_clip_bench.gd.
+func holds(i: int) -> bool:
+	if w.state == Windsurfer.S.AIR:
+		return i == 0 or grab < 0.02
+	if fig == "nohands360":
+		return fig_t < 0.05 or fig_t > 0.97
+	if i == 0:
+		return true
+	if fig != "" and _bf_one() > 0.02:
+		return false
+	return absf(_bf_hd) > 0.98 and flag < 0.5
+
+func _win(a: float, b: float, c: float, d: float) -> float:
+	return smoothstep(a, b, fig_t) * (1.0 - smoothstep(c, d, fig_t))
+
+## La planche passe vent arrière ou vent debout : la wing monte au-dessus de la tête avant de changer de côté.
+func _bf_cross() -> bool:
+	if w.state != Windsurfer.S.SAILING:
+		return false
+	var d := minf(absf(w.twa), PI - absf(w.twa))
+	return d < (0.75 if _bf > 0.0 else 0.55) and (absf(w.yaw_rate) > (0.05 if _bf > 0.0 else 0.2) or signf(w.twa) != w.side)
+
+## Part du temps où la main arrière a lâché (la wing tourne autour de la main avant).
+func _bf_one() -> float:
+	if fig.begins_with("duck"):
+		return _win(0.12, 0.3, 0.72, 0.9)
+	if fig == "wing360" or fig == "handle_pass":
+		return _win(0.04, 0.16, 0.84, 0.96)
+	return smoothstep(0.0, 1.0, grab) if w.state == Windsurfer.S.AIR else 0.0
+
+## Pose du corps et de la wing dans le repère planche. lee : sous le vent, beta : ouverture de la wing.
+func _body_first(dt: float, hb: Basis, lee: Vector3, beta: float, ff: Vector3, bf: Vector3, deck: Transform3D) -> Dictionary:
+	var st := w.state
+	var s := w.side
+	var off_feet := toe or sw
+	if fig != "" and (bool(FIGS[fig].get("toe", false)) or bool(FIGS[fig].get("sw", false))):
+		off_feet = s != _fig_side0      # les pieds ne changent pas, seule la wing passe de l'autre côté
+	var st_t := s if (off_feet and fig != "feet") else -s
+	var hd_t := s
+	if fig == "handle_pass" and fig_t > 0.34 and fig_t < 0.66:
+		hd_t = -s       # la main libre reprend la wing derrière la tête
+	var on := st != Windsurfer.S.FALL and st != Windsurfer.S.WATER
+	if not on or not _bf_ok:
+		_bf = 0.0
+		_bf_st = st_t
+		_bf_hd = hd_t
+		_bf_psi = -s * beta
+		_bf_toe = 1.0 if off_feet else 0.0
+		_bf_ok = true
+	on = on and (fig != "" or off_feet or st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK or _bf_st != st_t or _bf_hd != hd_t
+		or _bf_cross() or (st == Windsurfer.S.AIR and grab > 0.0))
+	_bf = move_toward(_bf, 1.0 if on else 0.0, dt * (3.0 if on else 2.0))
+	if _bf <= 0.0:
+		_bf_psi = -s * beta
+		_bf_low = 0.35
+		return {"w": 0.0}
+	if _bf > 0.5:
+		_bf_st = move_toward(_bf_st, st_t, dt * 2.4)
+		_bf_hd = move_toward(_bf_hd, hd_t, dt * 3.4)
+	_bf_psi = lerpf(_bf_psi, -s * clampf(beta, 0.35, 1.1), 1.0 - exp(-4.5 * dt))
+	var low_t := 0.35
+	var tilt := 0.32                 # wing couchée sous le vent (part d'horizontale)
+	var back := 0.0
+	var psi := _bf_psi
+	var reach := BF_REACH
+	var tail_y := -0.1
+	var hold := Vector3.ZERO         # décalage horizontal de la prise
+	var fwd := 0.1
+	var s0 := _fig_side0
+	if fig.begins_with("duck"):
+		# la wing recule au-dessus du rider qui passe dessous : bord de fuite en premier, par l'étrave
+		psi += -s0 * TAU * smoothstep(0.15, 0.85, fig_t)
+		low_t = lerpf(0.35, 1.0, _win(0.05, 0.35, 0.6, 0.85))
+		tail_y = lerpf(-0.1, -0.06, _win(0.1, 0.4, 0.6, 0.9))
+		tilt = lerpf(0.32, 0.15, _win(0.1, 0.4, 0.6, 0.9))
+	elif fig == "wing360":
+		# la wing fait un tour au-dessus de la tête, inclinée, autour de la main avant
+		psi += -s0 * TAU * smoothstep(0.12, 0.88, fig_t)
+		low_t = 0.55
+		tilt = 0.4
+	elif fig == "handle_pass":
+		# la wing fait le tour de la tête, elle change de main dans le dos
+		var a := s0 * TAU * smoothstep(0.1, 0.9, fig_t)
+		psi += a
+		low_t = 0.5
+		tilt = 0.2
+		var k := _win(0.05, 0.2, 0.8, 0.95)
+		fwd = lerpf(0.1, 0.0, k)
+		hold = (Vector3(-s0, 0.0, 0.0) * 0.16).rotated(Vector3.UP, a) * k
+	elif fig == "back360":
+		back = _win(0.15, 0.35, 0.65, 0.85)
+		low_t = 0.5 + 0.2 * sin(PI * fig_t)
+	elif fig == "flaka":
+		low_t = 0.35 + 0.5 * _win(0.0, 0.1, 0.16, 0.26) + 0.45 * _win(0.25, 0.45, 0.6, 0.78) + 0.55 * _win(0.84, 0.92, 0.94, 1.0)
+	elif fig == "nohands360":
+		low_t = 0.3
+	elif fig != "" and fig != "feet":
+		low_t = 0.35 + 0.35 * sin(PI * fig_t)
+	elif st == Windsurfer.S.JIBE or st == Windsurfer.S.TACK:
+		low_t = 0.5
+	elif off_feet:
+		tilt = 0.45
+	low_t = maxf(low_t, maxf(_land_k, 2.2 * _tuck if st == Windsurfer.S.AIR else 0.0))
+	var gr := smoothstep(0.0, 1.0, grab) if st == Windsurfer.S.AIR else 0.0
+	low_t = lerpf(low_t, 1.5, gr)
+	_bf_low = lerpf(_bf_low, minf(low_t, 1.5), 1.0 - exp(-12.0 * dt))
+	# pieds : ils tournent avec les appuis, l'un après l'autre
+	var up := Vector3.UP.slerp(hb.inverse() * Vector3.UP, 0.4) if st != Windsurfer.S.AIR else Vector3.UP
+	var half := (bf.z - ff.z) * 0.5
+	var inv := deck.affine_inverse()
+	var c0 := (inv * ff + inv * bf) * 0.5
+	var feet: Array[Vector3] = []     # droite, gauche
+	var dirs: Array[Vector3] = []
+	var dir_s := signf(st_t) if _bf_st != st_t else 0.0
+	for i in 2:
+		var sd := 1.0 if i == 0 else -1.0
+		# le pied arrière part le premier
+		var early := 1.0 if sd * dir_s < 0.0 else -1.0
+		var q := clampf(_bf_st + dir_s * early * 0.3 * (1.0 - absf(_bf_st)), -1.0, 1.0)
+		var an := q * PI * 0.5
+		var ps := Vector3(c0.x + sd * 0.15 * cos(an), 0.0, c0.z + sd * half * sin(an))
+		ps.y = Gear.deck_y(ps.x, ps.z) + Gear.PAD_H + 0.05 * cos(an) * absf(dir_s)
+		feet.append(deck * ps)
+		var fv := Vector2(0.78, 0.62).lerp(Vector2(0.97, 0.25), 0.5 + 0.5 * sd * q)
+		dirs.append(Vector3(fv.x * sin(an), 0.0, -lerpf(1.0, fv.y, absf(sin(an)))).normalized())
+	# bassin et buste
+	_bf_toe = move_toward(_bf_toe, 1.0 if off_feet and st_t == _bf_st else 0.0, dt * 2.6)
+	var tk := smoothstep(0.0, 1.0, _bf_toe)
+	var af := _bf_st * lerpf(1.1, 0.6, tk)
+	var face := Vector3(sin(af), 0.0, -cos(af))
+	var ac := _bf_st * lerpf(0.85, -0.35, tk)
+	if absf(_fig_turn) > 0.0 and fig != "":
+		ac -= signf(_fig_turn) * 0.35 * sin(PI * clampf(fig_t, 0.0, 1.0))
+	var chest := Vector3(sin(ac), 0.0, -cos(ac))
+	var mid := (feet[0] + feet[1]) * 0.5
+	mid.y = (deck * Vector3(c0.x, Gear.deck_y(c0.x, c0.z), c0.z)).y
+	var lc := lee * (1.0 - 1.6 * back)
+	var pel := mid + up * (0.22 + BF_LEGS * lerpf(0.97, 0.62, _bf_low)) - face * (0.05 + 0.1 * minf(_bf_low, 1.0)) - lc * 0.08
+	var bup := (up + face * (0.1 + 0.36 * minf(_bf_low, 1.0)) - lc * 0.12).normalized()
+	if gr > 0.0:
+		# grab : accroupi, buste couché vers l'arrière, la main arrière descend jusqu'au rail au vent
+		bup = bup.slerp(Vector3(s * 0.25, 0.42, 0.85).normalized(), gr)
+		pel += Vector3(0.0, 0.0, -0.1) * gr
+	var ch := pel + bup * BF_TORSO
+	# wing : toile du côté opposé au rider, qui reste toujours sous elle
+	var wy := (up + lc * tilt).normalized()
+	if back > 0.0:
+		wy = (up + lee * lerpf(tilt, -0.75, back)).normalized()
+	var wz := Vector3(sin(psi), 0.0, cos(psi))
+	wz = (wz - wy * wz.dot(wy)).normalized()
+	wz = (wz + wy * tail_y).normalized()
+	wy = (wy - wz * wy.dot(wz)).normalized()
+	var wb := Basis(wy.cross(wz), wy, wz).orthonormalized()
+	var h0: Vector3 = wr.call("handle_point", 0)
+	var h1: Vector3 = wr.call("handle_point", 1)
+	var one := maxf(_bf_one(), 1.0 - absf(_bf_hd))
+	one = smoothstep(0.0, 1.0, one)
+	var grip := ((h0 + h1) * 0.5).lerp(h0, one)
+	var free := 0.0
+	var lift := 0.0
+	if fig == "nohands360":
+		free = _win(0.05, 0.18, 0.84, 0.97)
+		lift = 0.25 * free
+	var at := ch + wy * (reach + lift) + chest * fwd + hold + Vector3(0.0, 0.0, -0.1 if off_feet else 0.0)
+	var xf := Transform3D(wb, at - wb * grip)
+	# la wing vient au rider : chaque poignée tenue reste à portée de son épaule
+	var left := up.cross(chest).normalized()
+	for _i in 8:
+		var mv := Vector3.ZERO
+		for i in 2:
+			var sd := 1.0 if i == 0 else -1.0
+			var q := clampf(-_bf_hd * sd, 0.0, 1.0)
+			var wq := (1.0 if q <= 0.0 else smoothstep(0.7, 1.0, q) * (1.0 - _bf_one())) * (1.0 - free)
+			var d := xf * h0.lerp(h1, smoothstep(0.0, 1.0, q)) - (ch - left * sd * 0.18)
+			var v := d.dot(up)
+			var hz := d - up * v
+			var lim := sqrt(maxf(BF_ARM * BF_ARM - v * v, 0.02))
+			if hz.length() > lim:
+				mv -= hz.normalized() * (hz.length() - lim) * wq
+		xf.origin += mv * 0.6
+	# mains : chacune sur sa poignée ; au changement de bord la main arrière rejoint l'avant, puis l'autre recule
+	var hands: Array[Vector3] = []    # droite, gauche
+	for i in 2:
+		var sd := 1.0 if i == 0 else -1.0
+		var q := smoothstep(0.0, 1.0, clampf(-_bf_hd * sd, 0.0, 1.0))      # 0 poignée avant, 1 arrière
+		var lp := h0.lerp(h1, q) + Vector3(0.0, -0.14 * sin(PI * q), 0.0)
+		lp.z += sd * -0.055 * (1.0 - absf(_bf_hd))
+		var gp := xf * lp
+		var rest := ch - left * sd * 0.42 + chest * 0.22 - up * 0.1
+		var rel := maxf(free, _bf_one() * q)
+		if gr > 0.0:
+			rest = deck * Vector3(s * 0.2, Gear.deck_y(0.0, 0.8) + 0.05, 0.8)
+		hands.append(gp.lerp(rest, smoothstep(0.0, 1.0, rel)))
+	var r0 := 0 if s > 0.0 else 1      # main et pied avant = droite quand s > 0
+	return {"w": smoothstep(0.0, 1.0, _bf), "pelvis": pel, "up": bup, "face": face, "chest": chest,
+		"dirs": [dirs[r0], dirs[1 - r0]], "feet": [feet[r0], feet[1 - r0]], "hands": [hands[r0], hands[1 - r0]],
+		"wing": xf, "tan": -wb.z}
+
 # --- Visuels -----------------------------------------------------------------------
 
 func _visuals(dt: float) -> void:
@@ -1110,17 +1330,6 @@ func _visuals(dt: float) -> void:
 		flag_t = smoothstep(0.1, 0.4, tk0) * (1.0 - smoothstep(0.65, 0.95, tk0))
 	else:
 		flag_t = 1.0 - smoothstep(0.08, 0.3, w.sheet)
-	# figures : wing en drapeau dans les tours et les changements de bord (duck : à l'envers)
-	var fk := 0.0
-	if fig != "":
-		fk = smoothstep(0.0, 0.18, fig_t) * (1.0 - smoothstep(0.82, 1.0, fig_t))
-		var tk := str(FIGS[fig].turn)
-		if tk != "" and not fig.begins_with("duck") and fig != "back360":
-			flag_t = maxf(flag_t, fk)
-		elif fig.begins_with("duck") or fig == "back360" or fig == "flaka":
-			flag_t = 0.0
-		if fig == "nohands360":
-			flag_t = fk   # wing lâchée : elle flotte en drapeau au bout du leash
 	flag = move_toward(flag, flag_t, dt * 2.2)
 	# assiette et gîte
 	var pitch_t := 0.0
@@ -1198,23 +1407,15 @@ func _visuals(dt: float) -> void:
 	if ad.length() < 0.5:
 		ad = Vector3(-s, 0, 0)
 	var adl := w.basis.inverse() * ad   # repère de cap
+	var lee_w := w.basis.inverse() * w.true_wind
+	if fig == "flaka":
+		lee_w = lee_w.rotated(Vector3.UP, -spin_v)   # la wing tourne avec le rider mais reste couchée par le vent
+	var lee_h := Vector3(lee_w.x, 0.0, lee_w.z).normalized() if Vector2(lee_w.x, lee_w.z).length() > 0.3 else Vector3(-s, 0.0, 0.0)
 	var zf := (Vector3(adl.x, 0.0, adl.z).normalized() + Vector3(0, -0.35, 0)).normalized()
 	var yf := Vector3.UP + Vector3(s, 0, 0) * 0.35
 	yf = (yf - zf * yf.dot(zf)).normalized()
 	var bfl := Basis(yf.cross(zf), yf, zf).orthonormalized()
 	var bt := Basis(bp.get_rotation_quaternion().slerp(bfl.get_rotation_quaternion(), flag))
-	if fig.begins_with("duck"):
-		# duck : la wing passe par-dessus la tête à l'envers, bord de fuite en premier
-		# (toile au-dessus, poignées dessous : le rider accroupi passe sous l'aile sans la traverser)
-		var dz := Vector3(0.0, 0.12, -1.0).normalized()
-		var dy := Vector3(-s * 0.2, 1.0, 0.0)
-		dy = (dy - dz * dy.dot(dz)).normalized()
-		var bd := Basis(dy.cross(dz), dy, dz).orthonormalized()
-		bt = Basis(bt.get_rotation_quaternion().slerp(bd.get_rotation_quaternion(), fk))
-	elif fig == "back360" or fig == "flaka":
-		# wing à contre : retournée autour de la latte (toile côté vent)
-		var bb := bp * Basis(Vector3.BACK, PI)
-		bt = Basis(bt.get_rotation_quaternion().slerp(bb.get_rotation_quaternion(), fk))
 	# saut : la wing monte à plat au-dessus de la tête, nez vers l'avant, toile vers le bas
 	if st != Windsurfer.S.AIR:
 		air_over = move_toward(air_over, 0.0, dt * 2.4)
@@ -1232,14 +1433,6 @@ func _visuals(dt: float) -> void:
 		oy = (oy - oz * oy.dot(oz)).normalized()
 		var bo := Basis(oy.cross(oz), oy, oz).orthonormalized()
 		bt = Basis(bt.get_rotation_quaternion().slerp(bo.get_rotation_quaternion(), ov))
-	if fig == "wing360":
-		# la wing tourne à plat au-dessus de la tête, comme une pale d'hélicoptère
-		# (remi : à plat et bras tendus, on aurait dit qu'il s'envolait : aile inclinée, tenue bras pliés)
-		var hz := Vector3(0.0, -0.45, 1.0).normalized()
-		var hy := (Vector3.UP - hz * Vector3.UP.dot(hz)).normalized()
-		var bh0 := Basis(hy.cross(hz), hy, hz).orthonormalized()
-		var hph := -s * TAU * smoothstep(0.12, 0.9, fig_t)
-		bt = Basis(bt.get_rotation_quaternion().slerp((Basis(Vector3.UP, hph) * bh0).get_rotation_quaternion(), fk))
 	# réglages F4 : ouverture, inclinaison au vent, nez de la wing
 	bt = Basis(Vector3.UP, s * deg_to_rad(float(tw["w_open"]))) * Basis(Vector3.BACK, -s * deg_to_rad(float(tw["w_tilt"]))) * bt * Basis(Vector3.RIGHT, deg_to_rad(float(tw["w_rake"])))
 	# repère planche
@@ -1257,15 +1450,6 @@ func _visuals(dt: float) -> void:
 	fh = fh.lerp(Vector3(-s * AIR_OVER_H.x, AIR_OVER_H.y - _tuck, AIR_OVER_H.z), ov)
 	fh = fh.lerp(fh_flag, flag) + Vector3(-s * pa, -pa * 0.6, 0.0)
 	fh += Vector3(s * float(tw["w_out"]) + fx, float(tw["w_up"]), -float(tw["w_fwd"]) + fz)
-	if fig.begins_with("duck"):
-		# duck : la wing passe au-dessus du rider accroupi, mains hautes
-		fh = fh.lerp(Vector3(0.0, 1.62, 0.1), fk)
-	elif fig == "wing360":
-		fh = fh.lerp(Vector3(0.0, 1.7, 0.3), fk)
-	elif fig == "back360" or fig == "flaka":
-		# wing à contre : tenue au vent du rider, poignées vers lui, assez haut pour rester hors de l'eau
-		# (remi : le rider traversait la toile)
-		fh = fh.lerp(Vector3(s * 0.55, 1.74, 0.12), fk)
 	var wpos := fh - _wb * (wr.call("handle_point", 0) as Vector3)
 	var bh_w: Vector3 = wpos + _wb * (wr.call("handle_point", 1) as Vector3)
 	var bh_rest := Vector3(s * 0.28, 0.98, 0.72)
@@ -1279,13 +1463,11 @@ func _visuals(dt: float) -> void:
 		_bh = _bh.lerp(bh, 1.0 - exp(-10.0 * dt))
 	wpos = _fh - _wb * (wr.call("handle_point", 0) as Vector3)
 	var wxf := Transform3D(_wb, wpos)
-	if fig == "handle_pass":
-		# la wing passe dans le dos du rider, tenue haute pour ne pas toucher l'eau
-		var ph := TAU * smoothstep(0.08, 0.92, fig_t) * s
-		var pv := Vector3(0.0, 1.5, 0.55)
-		var low := Vector3(0.0, 0.45 * sin(PI * fig_t), 0.0)
-		var rb := Basis(Vector3.UP, ph)
-		wxf = Transform3D(rb, pv - rb * pv + low) * wxf
+	# figures, manœuvres, toeside : corps d'abord, wing tenue autour de lui
+	var bw := _body_first(dt, hb, lee_h, beta, ff, bf, deck)
+	var bk := float(bw["w"])
+	if bk > 0.0:
+		wxf = wxf.interpolate_with(bw["wing"], bk)
 	if wing != null:
 		wing.visible = true
 		if st == Windsurfer.S.FALL and w._cr_on:
@@ -1306,7 +1488,7 @@ func _visuals(dt: float) -> void:
 		w.board.transform = deck
 	if fig == "nohands360":
 		# le rider lâche la wing (leash au poignet) et fait un tour sur lui-même
-		var rph := -s * TAU * smoothstep(0.1, 0.9, fig_t)
+		var rph := -s * TAU * smoothstep(0.2, 0.82, fig_t)
 		var rc := Vector3(0.0, 0.0, 0.6)
 		var rr := Basis(Vector3.UP, rph)
 		w.rider.transform = Transform3D(rr, rc - rr * rc) * w.rider.transform
@@ -1346,32 +1528,11 @@ func _visuals(dt: float) -> void:
 			var kf := sin(PI * fig_t)
 			front = ff.lerp(bf, 0.5 * kf) if not (sw or toe) else bf.lerp(ff, 0.5 * kf)
 			crouch = maxf(crouch, 0.5 * kf)
-		elif fig == "nohands360":
-			var kh := sin(PI * clampf(fig_t, 0.0, 1.0))
-			fh_pose = _fh.lerp(Vector3(-s * 0.35, 1.25, 0.45), kh)
-			bh_pose = bh_pose.lerp(Vector3(s * 0.35, 1.2, 0.7), kh)
-		elif fig == "flaka":
-			crouch = maxf(crouch, 0.6 * sin(PI * fig_t))
-		# figures : genoux fléchis dans la courbe, rider accroupi sous la wing au duck, buste qui
-		# s'ouvre vers la sortie du virage
-		var fsin := sin(PI * clampf(fig_t, 0.0, 1.0)) if fig != "" else 0.0
-		var fig_low := 0.0
-		var fig_tw := 0.0
-		if fig != "" and fig != "feet":
-			if fig.begins_with("duck"):
-				fig_low = 0.4 * fk
-			elif fig == "flaka":
-				# appel genoux pliés, extension en haut du saut, amorti à la réception
-				fig_low = 0.22 * (1.0 - smoothstep(0.0, 0.3, fig_t)) * smoothstep(0.0, 0.1, fig_t) + 0.26 * smoothstep(0.78, 0.92, fig_t) * (1.0 - smoothstep(0.92, 1.0, fig_t))
-			elif str(FIGS[fig].turn) != "":
-				fig_low = 0.26 * fsin
-			if absf(_fig_turn) > 0.0:
-				fig_tw = signf(_fig_turn) * 0.55 * fsin
-			crouch = maxf(crouch, 0.25 + fig_low)
-		tuck_y = maxf(tuck_y, fig_low)
-		if st == Windsurfer.S.TACK:
-			# changement de pieds : le pied arrière passe devant
-			front = ff.lerp(bf, 0.5 * sin(_tack_k() * PI))
+		if bk > 0.0:
+			fh_pose = fh_pose.lerp(bw["hands"][0], bk)
+			bh_pose = bh_pose.lerp(bw["hands"][1], bk)
+			front = front.lerp(bw["feet"][0], bk) if not (sw or toe) else bw["feet"][0]
+			back = back.lerp(bw["feet"][1], bk) if not (sw or toe) else bw["feet"][1]
 		w.rider.update_pose({
 			"dt": dt,   # pas du jeu, pas l'horloge réelle (voir Windsurfer._pdt)
 			"side": s,
@@ -1387,16 +1548,19 @@ func _visuals(dt: float) -> void:
 			"hang": 0.0,
 			"pump": pa * 6.0,
 			"hooked": false,
-			"back_free": smoothstep(0.55, 0.95, flag) if fig == "" else 0.0,
+			"back_free": smoothstep(0.55, 0.95, flag),
 			"tune_wing": true,   # réglages F4 propres au wingfoil
 			"crouch": crouch,
 			"back_lean": 0.18 * pw,
 			# corps sorti au vent avec la vitesse et la puissance (remi 14 déc.), réglable en F4
-			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k) * (1.0 - 0.6 * ov) * (1.0 - (1.25 * fk if (fig == "flaka" or fig == "back360") else 0.0)), -float(tw.get("b_low", 0.0)) - tuck_y, float(tw["b_back"])) * (1.0 - 0.7 * flag) - _pl_off,
+			"pelvis_add": Vector3(s * (float(tw["b_out"]) + float(tw["b_out_speed"]) * body_k) * (1.0 - 0.6 * ov), -float(tw.get("b_low", 0.0)) - tuck_y, float(tw["b_back"])) * (1.0 - 0.7 * flag) - _pl_off,
 			"torso_add": deg_to_rad(float(tw["b_lean"]) + float(tw["b_lean_speed"]) * body_k) * (1.0 - 0.7 * flag),
 			"absorb": 0.0,
 			# le buste se tord dans le sens de la rotation à plat et contre le roulis / tangage du saut
-			"air_twist": clampf(_sv / 6.8, -1.0, 1.0) if st == Windsurfer.S.AIR else fig_tw,
+			"air_twist": clampf(_sv / 6.8, -1.0, 1.0) if st == Windsurfer.S.AIR else 0.0,
+			"wing_body": bw,
+			"front_tan": bw.get("tan", Vector3.ZERO),
+			"back_tan": bw.get("tan", Vector3.ZERO),
 			"ctr": Vector2(-0.3 * sin(air_r), -0.25 * sin(air_p)) if st == Windsurfer.S.AIR else Vector2.ZERO,
 			"land_abs": _land_k,
 			"fast_crouch": st == Windsurfer.S.AIR,
