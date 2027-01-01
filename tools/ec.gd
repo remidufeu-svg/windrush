@@ -9,14 +9,24 @@ func _ready() -> void:
 	Terrain._set_id("bretagne")
 	m = FakeMain.new(); add_child(m)
 	m.wind = Wind.new(); m.waves = WaveField.new(); m.waves.wind = m.wind; m.waves.shore_on = false
+	if OS.get_environment("STORM") != "" and "rage" in m.waves:
+		m.waves.rage = 1.0
 	m.waves.rebuild(Settings.wind_to_dir(), Settings.wind_ms(), 0.6)
 	m.ocean = Ocean.new(); m.add_child(m.ocean); m.ocean.setup(m.waves, Terrain.new(), m.wind)
 	m.ocean.apply_settings(); m.ocean.update_waves()
 	var mt: ShaderMaterial = m.ocean.mat
 	mt.set_shader_parameter("depth_rect", Vector4(-1e6, -1e6, 1, 1))
 	mt.set_shader_parameter("sun_k", 1.0)
+	if OS.get_environment("RAW") != "" and mt.get_shader_parameter("foam_mat") != null:
+		var im: Image = (mt.get_shader_parameter("foam_mat") as Texture2D).get_image()
+		im.decompress(); im.clear_mipmaps(); im.convert(Image.FORMAT_RGBA8); im.generate_mipmaps()
+		mt.set_shader_parameter("foam_mat", ImageTexture.create_from_image(im))
+	if OS.get_environment("STORM") != "":
+		mt.set_shader_parameter("storm", 1.0); mt.set_shader_parameter("sun_k", 0.1)
 	var env := Environment.new(); var sky := Sky.new(); var sm := ProceduralSkyMaterial.new()
 	sm.sky_top_color = Color(0.3, 0.45, 0.7); sm.sky_horizon_color = Color(0.62, 0.74, 0.86); sm.ground_horizon_color = Color(0.62, 0.74, 0.86)
+	if OS.get_environment("STORM") != "":
+		sm.sky_top_color = Color(0.25, 0.28, 0.32); sm.sky_horizon_color = Color(0.5, 0.54, 0.57); sm.ground_horizon_color = Color(0.5, 0.54, 0.57)
 	sky.sky_material = sm; env.sky = sky; env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var we := WorldEnvironment.new(); we.environment = env; add_child(we)
@@ -49,6 +59,8 @@ func _ready() -> void:
 			"relb": cam.global_position = w.pos - rt * 6.5 * bd + bz * 2.5 + Vector3(0, 5.5, 0); cam.look_at(w.pos + Vector3(0, 0.3, 0))
 			"mer": cam.global_position = w.pos + Vector3(60, 5.0, 40); cam.look_at(cam.global_position + Vector3(wd.y, -0.16, -wd.x) * 40.0)
 			"vent": cam.global_position = w.pos + Vector3(60, 5.0, 40); cam.look_at(cam.global_position + Vector3(-wd.x, -0.2, -wd.y) * 40.0)
+			"face": cam.global_position = w.pos + Vector3(60, 9.0, 40); cam.look_at(cam.global_position + Vector3(-wd.x, -0.12, -wd.y) * 40.0)
+			"cote": cam.global_position = w.pos + Vector3(-90, 12.0, 70); cam.look_at(cam.global_position + Vector3(wd.y, -0.2, -wd.x) * 40.0)
 			"drone": cam.global_position = w.pos + Vector3(60, 45.0, 40); cam.look_at(cam.global_position + Vector3(wd.x, -1.0, wd.y) * 40.0)
 			"pres": cam.global_position = w.pos + Vector3(60, 2.6, 40); cam.look_at(cam.global_position + Vector3(wd.y, -0.45, -wd.x) * 20.0)
 			"film": n = 6; cam.global_position = w.pos + Vector3(60, 9.0, 40); cam.look_at(cam.global_position + Vector3(-wd.x, -0.6, -wd.y) * 20.0)

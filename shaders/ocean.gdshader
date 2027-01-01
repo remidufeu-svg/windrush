@@ -855,6 +855,25 @@ float ring_h(vec2 p) {
 	return h * smoothstep(1.3, 3.6, length(p - board_fx.xy));
 }
 // écume du même impact : tache bouillonnante qui s'ouvre, liseré blanc sur la première crête
+// Matière de l'écume en un point. q : position en m (x = sens du vent), p : position monde, dist : à la caméra.
+// x = ordre de disparition (garder x > 1 - c laisse la part c de mousse), y = relief (0 creux, 1 bosse), z = plaques.
+// Deux lectures à deux échelles et deux angles se relaient par plaques : bulles larges ici, serrées là, aucune
+// répétition. Étirée dans le vent, comme la mousse qui vieillit.
+vec3 foam_matter(vec2 q, vec2 p, float dist) {
+	vec3 a = texture(foam_mat, q * vec2(0.075, 0.115)).rgb;
+	vec3 b = texture(foam_mat, mat2(vec2(0.84, 0.54), vec2(-0.54, 0.84)) * q * vec2(0.21, 0.27) + 0.37).rgb;
+	float m = smoothstep(0.36, 0.64, texture(smooth_tex, p * 0.031 + 0.57).r);
+	vec2 r = vec2(mix(a.r * 0.8 + b.r * 0.2, b.r * 0.75 + a.r * 0.25, m), mix(a.g, b.g, 0.6));
+	if (dist < 45.0) {
+		// de près : petites bulles, qui grignotent les bords et piquent la nappe
+		vec3 c = texture(foam_mat, q * vec2(0.83, 0.91) + 0.11).rgb;
+		float nk = 1.0 - smoothstep(12.0, 45.0, dist);
+		r.x = clamp(r.x + (c.r - 0.5) * 0.34 * nk, 0.0, 1.0);
+		r.y = mix(r.y, c.g, 0.45 * nk);
+	}
+	return vec3(r, a.b);
+}
+
 float ring_foam(vec2 p, float blob) {
 	float c = 0.0;
 	int n = int(ring_box.w);
@@ -1552,22 +1571,10 @@ void fragment() {
 		vec2 fp = p + fw + grad * 1.5 - wd * time_s * 0.35;
 		// deux échelles de taches, l'une étirée dans le vent : pas de répétition visible
 		vec2 fs = vec2(dot(fp, wd), dot(fp, vec2(-wd.y, wd.x)));
-		// deux lectures de la même matière, à deux échelles et deux angles, qui se relaient par plaques : bulles
-		// larges ici, serrées là, aucune répétition. Étirée dans le vent, comme la mousse qui vieillit.
-		const mat2 FR = mat2(vec2(0.84, 0.54), vec2(-0.54, 0.84));
-		vec3 ea = texture(foam_mat, fs * vec2(0.075, 0.115)).rgb;
-		vec3 eb = texture(foam_mat, FR * fs * vec2(0.21, 0.27) + 0.37).rgb;
-		float blob = 0.14 + 0.62 * mix(texture(foam_mat, FR * fs * vec2(0.017, 0.026) + 0.31).b, ea.b, 0.4);
-		float fmix = smoothstep(0.36, 0.64, texture(smooth_tex, p * 0.031 + 0.57).r);
-		float lace = mix(ea.r * 0.8 + eb.r * 0.2, eb.r * 0.75 + ea.r * 0.25, fmix);
-		frel = mix(ea.g, eb.g, 0.6);
-		if (v_dist < 45.0) {
-			// de près : petites bulles, qui grignotent les bords et piquent la nappe
-			vec3 ec = texture(foam_mat, fs * vec2(0.83, 0.91) + 0.11).rgb;
-			float nk = 1.0 - smoothstep(12.0, 45.0, v_dist);
-			lace = clamp(lace + (ec.r - 0.5) * 0.34 * nk, 0.0, 1.0);
-			frel = mix(frel, ec.g, 0.45 * nk);
-		}
+		vec3 fm = foam_matter(fs, p, v_dist);
+		float lace = fm.x;
+		frel = fm.y;
+		float blob = 0.14 + 0.62 * mix(texture(foam_mat, mat2(vec2(0.84, 0.54), vec2(-0.54, 0.84)) * fs * vec2(0.017, 0.026) + 0.31).b, fm.z, 0.4);
 		// réseau de bulles des sillages (planche, ferries) : réglé et validé à part
 		float web = 0.0;
 		if (wk.y > 0.003 || bwk.w > 0.01) {
@@ -1713,6 +1720,7 @@ void fragment() {
 				float ls = texture(smooth_tex, vec2(fs.x * 0.0045, (fs.y + lz) * 0.052)).r * 0.65 + texture(smooth_tex, vec2(fs.x * 0.011, (fs.y + lz) * 0.17) + 0.4).r * 0.35;
 				sfoam = mix(sfoam, sfoam * 0.3 + 0.42 * smoothstep(0.52, 0.72, ls), rage);
 			}
+			sfoam *= 0.72;   // la matière garde exactement cette part de blanc : remi trouve vite la tempête trop blanche
 			foam_cov = clamp(foam_cov + sfoam * (1.0 - foam_cov), 0.0, 1.0);
 		}
 		// structure : plus la couverture baisse, plus il ne reste que les parois des bulles
