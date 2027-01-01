@@ -330,6 +330,8 @@ func _make_avatar(id: int) -> Windsurfer:
 	var lk: Dictionary = info.get("look", {})
 	if not lk.is_empty() and w.rider.has_method("set_look"):
 		w.rider.set_look(lk)
+	if w.rider.has_method("set_race_helmet"):
+		w.rider.set_race_helmet(main.mode == "race" and main.race.format == "foil")
 	var d = info.get("gear", {}).get("sail_design")
 	if w.rig != null and w.rig._mat_sail != null:
 		w.rig.use_lite_shader()

@@ -215,6 +215,15 @@ static func _cut_body(src: Mesh, fb: Dictionary = {}) -> Mesh:
 		for v in pv.size():
 			u2[v] = Vector2(0.5 + pv[v].x, 1.0 - pv[v].y * 0.5)
 		ar[Mesh.ARRAY_TEX_UV2] = u2
+		# COLOR = profondeur de repos (0,5 + 2 z, sur r puis b : 8 bits seuls traçaient des courbes de niveau dans les plis) et sens de la normale (g < 0,5 : dos), pour les
+		# plis de la combi et le logo du dos dans rider_skin
+		var nr: PackedVector3Array = ar[Mesh.ARRAY_NORMAL]
+		var rc := PackedColorArray()
+		rc.resize(pv.size())
+		for v in pv.size():
+			var z8 := clampf(0.5 + 2.0 * pv[v].z, 0.0, 1.0) * 255.0
+			rc[v] = Color(floorf(z8) / 255.0, clampf(0.5 + 0.5 * nr[v].z, 0.0, 1.0), z8 - floorf(z8))
+		ar[Mesh.ARRAY_COLOR] = rc
 		for v in pv.size():
 			if absf(pv[v].x) > CUT_X:
 				pv[v].x = signf(pv[v].x) * CUT_X
