@@ -1,0 +1,219 @@
+extends RefCounted
+## Catalogue du mode trailer (trailer_mode.gd) : actions des riders, mouvements de caméra, rythmes, lieux,
+## lumières et plans prêts à filmer. Ajouter un plan = ajouter une ligne ici.
+##
+## Repères de temps (secondes de jeu) d'une action : "deb", "tk" (décollage), "ap" (sommet), "ld" (réception), "fin".
+## Sans saut, "ap" est le milieu de l'action, "tk" et "ld" tombent 1,2 s avant et après.
+##
+## ACTIONS : v = vitesse (m/s), pre / post = durée avant le décollage / après la réception, h = hauteur du saut (m),
+##   fig = figure, autres = planchistes en plus : f, w = place (m devant, m au vent) ; rev = sur l'autre bord ;
+##   h, fig, dt = son saut et son retard (s) ; sommet = il passe sous le sommet du saut (f, w comptés de là).
+##   ondule = [degrés, période] : slalom ; jibe = empannage ; bateau = modèle posé sous le sommet.
+## CAMERAS : clés dans l'ordre du temps, [repère, décalage (s), {valeurs}] ; une valeur absente garde celle d'avant.
+##   az = angle autour du rider (0 devant, 90 au vent, -90 sous le vent, 180 derrière), d = distance,
+##   ou f, w = place en mètres (devant, au vent) avec "xy": true ; y = hauteur sur l'eau ;
+##   m = part de la hauteur du rider suivie ; k = 1 suit le rider, 0 reste sur place (au point b : "tk", "ap", "ld") ;
+##   fov, roll ; ox, oy = place du rider dans l'image (-1..1) ; lh = hauteur visée sur lui.
+##   cadre = angle qui sert à placer le décor derrière le rider. jeu = vue du jeu (numéro de CameraRig).
+## RYTHMES : [repère, décalage, vitesse] ; 1 = temps réel, 0,2 = cinq fois plus lent.
+
+const ACTIONS := [
+	{"id": "grand_saut", "nom": "Grand saut", "v": 13.0, "pre": 2.6, "post": 2.4, "h": 6.0, "fig": "droit"},
+	{"id": "saut_geant", "nom": "Saut géant", "v": 14.5, "pre": 2.6, "post": 2.4, "h": 10.0, "fig": "droit"},
+	{"id": "saut_vague", "nom": "Décollage sur la vague", "v": 12.0, "pre": 2.8, "post": 2.4, "h": 6.5, "fig": "droit", "crete": true},
+	{"id": "table_top", "nom": "Table top", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "table"},
+	{"id": "no_footer", "nom": "Pieds sortis", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.0, "fig": "pieds"},
+	{"id": "backflip", "nom": "Backflip", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 7.5, "fig": "back"},
+	{"id": "frontflip", "nom": "Frontflip", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 7.5, "fig": "front"},
+	{"id": "double_back", "nom": "Double backflip", "v": 14.0, "pre": 2.4, "post": 2.2, "h": 11.0, "fig": "back2"},
+	{"id": "helico", "nom": "Hélico 360", "v": 13.0, "pre": 2.4, "post": 2.2, "h": 6.5, "fig": "helico"},
+	{"id": "dessus_rider", "nom": "Par-dessus un planchiste", "v": 13.5, "pre": 2.6, "post": 2.4, "h": 9.0, "fig": "droit",
+		"autres": [{"sommet": true, "rev": true, "f": 0.0, "w": 0.0, "v": 9.0}]},
+	{"id": "dessus_peloton", "nom": "Par-dessus le peloton", "v": 14.0, "pre": 2.8, "post": 2.4, "h": 9.5, "fig": "droit",
+		"autres": [{"sommet": true, "rev": true, "f": 0.0, "w": 0.0, "v": 9.0}, {"sommet": true, "rev": true, "f": 7.5, "w": 2.5, "v": 9.0},
+			{"sommet": true, "rev": true, "f": -7.5, "w": -2.5, "v": 9.0}]},
+	{"id": "dessus_bateau", "nom": "Par-dessus un bateau", "v": 13.5, "pre": 2.6, "post": 2.4, "h": 7.5, "fig": "droit", "bateau": "deux_moteurs"},
+	{"id": "synchro", "nom": "Trois sauts synchro", "v": 13.0, "pre": 2.6, "post": 2.4, "h": 6.5, "fig": "droit",
+		"autres": [{"f": -3.5, "w": 7.0, "h": 6.5, "dt": 0.0}, {"f": -7.0, "w": 14.0, "h": 6.5, "dt": 0.0}]},
+	{"id": "synchro_back", "nom": "Backflips synchro", "v": 13.0, "pre": 2.6, "post": 2.4, "h": 8.0, "fig": "back",
+		"autres": [{"f": -2.5, "w": 8.0, "h": 8.0, "fig": "back", "dt": 0.0}]},
+	{"id": "cascade", "nom": "Sauts en cascade", "v": 13.0, "pre": 2.6, "post": 3.6, "h": 6.0, "fig": "droit",
+		"autres": [{"f": -5.0, "w": 5.5, "h": 6.5, "dt": 0.45}, {"f": -10.0, "w": -1.0, "h": 6.0, "dt": 0.9}, {"f": -15.0, "w": 5.0, "h": 7.0, "dt": 1.35}]},
+	{"id": "croisement", "nom": "Croisement en l'air", "v": 12.5, "pre": 2.6, "post": 2.4, "h": 7.0, "fig": "droit",
+		"autres": [{"sommet": true, "rev": true, "f": 0.0, "w": 6.5, "v": 12.5, "h": 8.5, "dt": 0.0}]},
+	{"id": "vitesse", "nom": "Pleine vitesse", "v": 17.5, "pre": 3.5, "post": 3.5},
+	{"id": "slalom_vagues", "nom": "Slalom au milieu des vagues", "v": 11.5, "pre": 4.0, "post": 4.0, "ondule": [20.0, 4.2]},
+	{"id": "croisiere", "nom": "Longue glisse droite", "v": 11.0, "pre": 9.0, "post": 9.0, "decor": 7.5},
+	{"id": "jibe", "nom": "Jibe lancé", "v": 12.5, "pre": 3.4, "post": 3.6, "jibe": true},
+	{"id": "peloton", "nom": "Peloton de course", "v": 14.0, "pre": 4.0, "post": 4.0,
+		"autres": [{"f": -6.0, "w": 4.5}, {"f": -9.0, "w": -3.0}, {"f": -14.5, "w": 3.0}, {"f": -18.0, "w": -4.5}, {"f": -23.0, "w": 5.5}]},
+	{"id": "coude_a_coude", "nom": "Coude à coude", "v": 14.5, "pre": 3.5, "post": 3.5, "autres": [{"f": -1.6, "w": 4.2, "dv": 0.35}]},
+	{"id": "formation", "nom": "Vol en formation", "v": 11.5, "pre": 4.0, "post": 4.0, "ondule": [9.0, 7.0],
+		"autres": [{"f": -4.5, "w": 5.0}, {"f": -4.5, "w": -5.0}, {"f": -9.0, "w": 10.0}, {"f": -9.0, "w": -10.0}]},
+	{"id": "balade", "nom": "Balade à plusieurs", "v": 7.5, "pre": 5.0, "post": 5.0,
+		"autres": [{"f": -14.0, "w": 9.0, "v": 7.2}, {"f": 15.0, "w": 16.0, "v": 7.8}, {"f": -32.0, "w": 24.0, "v": 7.0},
+			{"f": 34.0, "w": 32.0, "v": 7.0, "rev": true}]},
+	{"id": "croise", "nom": "Croisement au ras de l'eau", "v": 13.5, "pre": 3.5, "post": 3.5,
+		"autres": [{"sommet": true, "rev": true, "f": 0.0, "w": 4.0, "v": 13.5}]},
+]
+
+const CAMERAS := [
+	{"id": "tour360", "nom": "Tour complet 360", "cadre": -60.0, "cles": [
+		["deb", 0.0, {"az": -78.0, "d": 10.0, "y": 1.3, "m": 0.5, "fov": 42.0}], ["tk", 0.0, {"az": -60.0, "d": 9.0, "m": 0.85}],
+		["ld", 0.0, {"az": 300.0, "d": 9.0}], ["fin", 0.0, {"az": 322.0, "d": 10.5, "m": 0.5}]]},
+	{"id": "demi_tour", "nom": "Demi-tour autour du rider", "cadre": -90.0, "cles": [
+		["deb", 0.0, {"az": -18.0, "d": 9.0, "y": 1.0, "m": 0.4, "fov": 44.0}], ["tk", 0.0, {"az": -28.0, "d": 8.0, "m": 0.7}],
+		["ld", 0.0, {"az": -150.0, "d": 8.5}], ["fin", 0.0, {"az": -166.0, "d": 8.0, "m": 0.4}]]},
+	{"id": "spirale", "nom": "Spirale qui monte", "cadre": -60.0, "cles": [
+		["deb", 0.0, {"az": -50.0, "d": 7.0, "y": 0.7, "m": 0.3, "fov": 48.0}], ["tk", 0.0, {"az": -35.0, "m": 0.8}],
+		["ld", 0.0, {"az": -235.0, "d": 11.0, "y": 5.0}], ["fin", 0.0, {"az": -262.0, "d": 15.0, "y": 8.0}]]},
+	{"id": "dessous", "nom": "Passage sous le rider", "cadre": -12.0, "cles": [
+		["deb", 0.0, {"xy": true, "k": 0.0, "b": "ap", "f": 11.0, "w": -3.4, "y": 0.9, "m": 0.0, "fov": 58.0, "lh": 1.0}],
+		["tk", 0.0, {"f": 9.0, "w": -3.0}], ["ap", 0.0, {"f": 1.0, "w": -2.3, "y": 0.75, "fov": 52.0}],
+		["ld", 0.0, {"f": -6.0, "w": -2.8, "fov": 56.0}], ["fin", 0.0, {"f": -8.0, "w": -3.2}]]},
+	{"id": "franchir", "nom": "De côté, avec ce qu'il survole", "cadre": -78.0, "cles": [
+		["deb", 0.0, {"az": -66.0, "d": 15.0, "y": 1.2, "m": 0.1, "fov": 40.0, "lh": 1.7}], ["tk", 0.0, {"az": -70.0, "fov": 46.0, "lh": 0.8}],
+		["ap", 0.0, {"az": -80.0, "d": 16.5, "fov": 50.0, "lh": -2.6}], ["ld", 0.0, {"az": -90.0, "d": 15.0, "fov": 44.0, "lh": 1.2}],
+		["fin", 0.0, {"az": -96.0, "d": 14.0, "fov": 38.0, "lh": 1.7}]]},
+	{"id": "surplomb", "nom": "Par-dessus son épaule, vers l'eau", "cadre": -150.0, "cles": [
+		["deb", 0.0, {"az": -160.0, "d": 10.0, "y": 1.6, "m": 0.3, "fov": 48.0, "lh": 1.6}], ["tk", 0.0, {"az": -152.0, "d": 10.0, "y": 2.6, "m": 0.9}],
+		["ap", 0.0, {"az": -138.0, "d": 10.5, "y": 6.0, "m": 1.0, "fov": 58.0, "lh": -1.2}], ["ld", 0.0, {"az": -120.0, "d": 10.0, "y": 4.0, "m": 0.9, "lh": 1.0}],
+		["fin", 0.0, {"az": -104.0, "d": 10.0, "y": 1.6, "m": 0.3, "fov": 46.0, "lh": 1.6}]]},
+	{"id": "bullet", "nom": "Temps figé, caméra qui tourne", "cadre": -60.0, "ryt": "gel", "cles": [
+		["deb", 0.0, {"az": -72.0, "d": 11.0, "y": 1.2, "m": 0.5, "fov": 40.0}], ["tk", 0.0, {"az": -62.0, "d": 9.5, "m": 0.9}],
+		["ap", -0.14, {"az": -45.0, "d": 8.0}], ["ap", 0.14, {"az": 165.0, "d": 8.0}],
+		["ld", 0.0, {"az": 190.0, "d": 9.0, "m": 0.7}], ["fin", 0.0, {"az": 196.0, "m": 0.4}]]},
+	{"id": "lateral", "nom": "Travelling latéral", "cadre": -86.0, "cles": [
+		["deb", 0.0, {"az": -74.0, "d": 12.5, "y": 1.1, "m": 0.35, "fov": 33.0, "ox": 0.18}], ["ap", 0.0, {"az": -86.0, "d": 11.0}],
+		["fin", 0.0, {"az": -100.0, "d": 12.0, "ox": -0.12}]]},
+	{"id": "profil", "nom": "De profil, rider immobile dans l'image", "cadre": -90.0, "cles": [
+		["deb", 0.0, {"az": -90.0, "d": 15.0, "y": 1.7, "m": 0.0, "fov": 31.0, "lh": 2.1, "ox": -0.12}], ["fin", 0.0, {"az": -90.0}]]},
+	{"id": "avant", "nom": "Travelling devant le rider", "cadre": -22.0, "cles": [
+		["deb", 0.0, {"az": -26.0, "d": 11.0, "y": 0.8, "m": 0.25, "fov": 40.0, "ox": 0.1}], ["ap", 0.0, {"az": -20.0, "d": 8.5}],
+		["fin", 0.0, {"az": -12.0, "d": 7.0}]]},
+	{"id": "poursuite", "nom": "Poursuite au ras de l'eau", "cadre": 172.0, "cles": [
+		["deb", 0.0, {"az": -166.0, "d": 9.0, "y": 0.75, "m": 0.3, "fov": 62.0}], ["tk", 0.0, {"d": 6.0, "az": -170.0}],
+		["ap", 0.0, {"d": 6.5, "fov": 70.0}], ["fin", 0.0, {"d": 8.0, "az": -158.0, "fov": 62.0}]]},
+	{"id": "ras_fixe", "nom": "Posée sur l'eau, il décolle devant", "cadre": -150.0, "cles": [
+		["deb", 0.0, {"az": -28.0, "d": 7.5, "y": 0.45, "m": 0.0, "k": 0.0, "b": "tk", "fov": 50.0, "lh": 1.6}], ["tk", 0.0, {"fov": 54.0}],
+		["ap", 0.0, {"fov": 46.0}], ["ld", 0.0, {"y": 2.4}], ["fin", 0.0, {"fov": 34.0, "y": 3.2}]]},
+	{"id": "vers_camera", "nom": "Il fonce sur la caméra", "cadre": -4.0, "cles": [
+		["deb", 0.0, {"xy": true, "k": 0.0, "b": "ld", "f": 10.0, "w": -2.2, "y": 0.6, "m": 0.0, "fov": 26.0, "lh": 1.5}],
+		["ap", 0.0, {"fov": 36.0}], ["ld", 0.0, {"fov": 52.0}], ["fin", 0.0, {"fov": 56.0}]]},
+	{"id": "reception", "nom": "Réception dans l'écume", "cadre": -35.0, "cles": [
+		["deb", 0.0, {"az": -38.0, "d": 7.5, "y": 0.5, "m": 0.0, "k": 0.0, "b": "ld", "fov": 44.0, "lh": 1.4}], ["ld", 0.0, {"d": 6.5, "fov": 50.0}],
+		["fin", 0.0, {"d": 7.0, "fov": 40.0}]]},
+	{"id": "grue", "nom": "Grue, du ras de l'eau au ciel", "cadre": -50.0, "cles": [
+		["deb", 0.0, {"az": -46.0, "d": 9.0, "y": 0.5, "m": 0.0, "fov": 46.0}], ["tk", 0.0, {"y": 0.8}],
+		["ld", 0.0, {"az": -66.0, "y": 9.0, "d": 11.0}], ["fin", 0.0, {"y": 13.0, "d": 16.0, "az": -74.0}]]},
+	{"id": "drone", "nom": "Drone qui plonge", "cadre": -120.0, "cles": [
+		["deb", 0.0, {"az": -178.0, "d": 26.0, "y": 12.0, "m": 0.0, "fov": 46.0}], ["tk", 0.0, {"az": -150.0, "d": 15.0, "y": 8.0}],
+		["ap", 0.0, {"az": -112.0, "d": 9.0, "y": 2.2, "m": 0.5}], ["fin", 0.0, {"az": -62.0, "d": 9.0, "y": 1.0, "m": 0.2}]]},
+	{"id": "helico", "nom": "Hélicoptère", "cadre": 130.0, "cles": [
+		["deb", 0.0, {"az": 150.0, "d": 34.0, "y": 9.0, "m": 0.2, "fov": 27.0}], ["fin", 0.0, {"az": 98.0, "d": 27.0, "y": 6.5}]]},
+	{"id": "dessus", "nom": "Vue du dessus", "cadre": 180.0, "cles": [
+		["deb", 0.0, {"az": 180.0, "d": 4.0, "y": 17.0, "m": 0.4, "fov": 42.0, "ox": 0.0}], ["ap", 0.0, {"y": 15.0}], ["fin", 0.0, {"y": 21.0}]]},
+	{"id": "dolly_zoom", "nom": "Dolly zoom (effet vertigo)", "cadre": -64.0, "cles": [
+		["deb", 0.0, {"az": -64.0, "d": 27.0, "y": 1.8, "m": 0.6, "fov": 15.0}], ["tk", 0.0, {"d": 25.0, "fov": 16.0}],
+		["ld", 0.0, {"d": 6.3, "fov": 62.0}], ["fin", 0.0, {"d": 6.0, "fov": 64.0}]]},
+	{"id": "tele", "nom": "Téléobjectif depuis un bateau", "cadre": -72.0, "cles": [
+		["deb", 0.0, {"az": -72.0, "d": 62.0, "y": 1.9, "m": 0.0, "k": 0.0, "b": "ap", "fov": 9.5, "ox": 0.12, "lh": 1.9}], ["fin", 0.0, {"fov": 9.0, "ox": -0.08}]]},
+	{"id": "tele_face", "nom": "Téléobjectif de face", "cadre": -8.0, "cles": [
+		["deb", 0.0, {"xy": true, "f": 105.0, "w": -9.0, "y": 1.6, "m": 0.0, "k": 0.0, "b": "ap", "fov": 6.5, "lh": 1.9}], ["fin", 0.0, {"fov": 7.5}]]},
+	{"id": "large", "nom": "Plan large au loin", "cadre": -84.0, "cles": [
+		["deb", 0.0, {"az": -84.0, "d": 150.0, "y": 7.0, "m": 0.0, "k": 0.0, "b": "ap", "vise": 0.5, "fov": 17.0, "oy": -0.25, "lh": 3.0}],
+		["fin", 0.0, {"az": -88.0, "fov": 15.5}]]},
+	{"id": "decouverte", "nom": "Découverte du paysage", "cadre": -120.0, "cles": [
+		["deb", 0.0, {"az": -128.0, "d": 17.0, "y": 1.2, "m": 0.0, "fov": 40.0, "oy": -0.2}], ["fin", 0.0, {"az": -112.0, "d": 62.0, "y": 24.0}]]},
+	{"id": "nez", "nom": "Caméra au bout de la planche", "cadre": 0.0, "cles": [
+		["deb", 0.0, {"xy": true, "f": 2.7, "w": -1.3, "y": 0.85, "m": 1.0, "fov": 72.0, "lh": 1.25, "ox": 0.1}], ["fin", 0.0, {"f": 2.5}]]},
+	{"id": "gros_plan", "nom": "Gros plan sur le rider", "cadre": -50.0, "cles": [
+		["deb", 0.0, {"az": -58.0, "d": 7.0, "y": 1.5, "m": 0.9, "fov": 21.0, "lh": 1.35}], ["fin", 0.0, {"az": -42.0, "d": 6.0}]]},
+	{"id": "jeu_poursuite", "nom": "Vue du jeu", "cadre": 180.0, "jeu": 1, "cles": []},
+	{"id": "jeu_pov", "nom": "Vue du rider (POV)", "cadre": 180.0, "jeu": 3, "cles": []},
+]
+
+const RYTHMES := [
+	{"id": "normal", "nom": "Temps réel", "cles": [["deb", 0.0, 1.0]]},
+	{"id": "ralenti", "nom": "Ralenti pendant le saut", "cles": [["tk", 0.0, 1.0], ["tk", 0.35, 0.33], ["ld", -0.25, 0.33], ["ld", 0.15, 1.0]]},
+	{"id": "rampe", "nom": "Rampe sport (fonce, ralentit, repart)", "cles": [["deb", 0.0, 1.5], ["tk", -0.1, 1.5], ["tk", 0.3, 0.28], ["ld", -0.3, 0.28], ["ld", 0.1, 1.6], ["fin", 0.0, 1.5]]},
+	{"id": "super", "nom": "Super ralenti", "cles": [["tk", 0.1, 1.0], ["ap", -0.4, 0.11], ["ap", 0.4, 0.11], ["ld", -0.1, 1.0]]},
+	{"id": "gel", "nom": "Temps figé au sommet", "cles": [["tk", 0.0, 1.0], ["ap", -0.3, 0.5], ["ap", -0.07, 0.03], ["ap", 0.07, 0.03], ["ap", 0.3, 0.6], ["ld", 0.0, 1.0]]},
+	{"id": "double", "nom": "Décollage et réception au ralenti", "cles": [["tk", -0.35, 1.0], ["tk", -0.1, 0.25], ["tk", 0.25, 0.25], ["ap", 0.0, 1.0], ["ld", -0.3, 0.25], ["ld", 0.3, 0.2], ["ld", 0.6, 1.0]]},
+	{"id": "impact", "nom": "Ralenti à la réception", "cles": [["ld", -0.35, 1.0], ["ld", -0.1, 0.15], ["ld", 0.3, 0.15], ["ld", 0.7, 1.0]]},
+	{"id": "tout", "nom": "Tout au ralenti", "cles": [["deb", 0.0, 0.4]]},
+	{"id": "vite", "nom": "Accéléré", "cles": [["deb", 0.0, 1.7]]},
+]
+
+## l = décor visé, dist = distance du rider au décor ; p = place imposée du rider ; mer = réglages de la mer.
+const LIEUX := [
+	{"id": "phare_rouge", "nom": "Phare rouge", "l": Vector2(1713.6, -598.4), "dist": 190.0},
+	{"id": "phare_carre", "nom": "Phare carré", "l": Vector2(-1700.0, -544.0), "dist": 190.0},
+	{"id": "phare_damier", "nom": "Phare à damier", "l": Vector2(108.8, -680.0), "dist": 190.0},
+	{"id": "phare_pierre", "nom": "Phare de pierre", "l": Vector2(-986.0, -817.7), "dist": 190.0},
+	{"id": "fort", "nom": "Le fort", "l": Vector2(571.2, -892.0), "dist": 210.0},
+	{"id": "eoliennes", "nom": "Parc éolien", "l": Vector2(1275.0, -663.0), "dist": 260.0},
+	{"id": "vagues", "nom": "Les déferlantes", "p": Vector2(-1564.0, 230.0), "mer": {"shore": true, "chop": 1.5, "surf": 4.0, "swell": 3.2}},
+	{"id": "plage", "nom": "Grande plage", "l": Vector2(1030.0, 900.0), "dist": 330.0},
+	{"id": "large", "nom": "Au large", "p": Vector2(-500.0, -1350.0)},
+]
+
+## sol = soleil par rapport à l'image : 180 dans le dos de la caméra, 0 derrière le rider (contre-jour).
+const LUMIERES := [
+	{"id": "soleil", "nom": "Plein soleil", "h": 15.0, "el": 34.0, "sol": 130.0, "cover": 0.15, "kts": 20.0, "swell": 0.9},
+	{"id": "contre", "nom": "Contre-jour", "h": 16.5, "el": 17.0, "sol": 24.0, "cover": 0.2, "kts": 20.0, "swell": 0.9},
+	{"id": "doree", "nom": "Heure dorée", "h": 18.9, "el": 9.0, "sol": 62.0, "cover": 0.3, "kts": 18.0, "swell": 0.8},
+	{"id": "coucher", "nom": "Soleil couchant derrière lui", "h": 19.6, "el": 5.0, "sol": 14.0, "cover": 0.35, "kts": 14.0, "swell": 0.6},
+	{"id": "calme", "nom": "Matin calme", "h": 8.0, "el": 12.0, "sol": 70.0, "cover": 0.2, "kts": 11.0, "swell": 0.3},
+	{"id": "gris", "nom": "Ciel gris, vent fort", "h": 14.0, "el": 35.0, "sol": 110.0, "cover": 0.85, "dark": 0.25, "kts": 27.0, "swell": 1.8},
+	{"id": "tempete", "nom": "Tempête", "h": 14.0, "el": 32.0, "sol": 110.0, "cover": 0.97, "dark": 0.7, "rain": 0.55, "kts": 38.0, "swell": 3.4, "chop": 1.4},
+	{"id": "aube", "nom": "Aube", "h": 6.7, "el": 4.0, "sol": 28.0, "cover": 0.22, "kts": 12.0, "swell": 0.5},
+	{"id": "nuages", "nom": "Le ciel se couvre", "h": 14.0, "el": 34.0, "sol": 120.0, "cover": 0.72, "dark": 0.1, "kts": 24.0, "swell": 1.3},
+	{"id": "nuit", "nom": "Nuit, phares allumés", "h": 20.6, "el": 20.0, "sol": 120.0, "cover": 0.4, "dark": 0.1, "nuit": 1.0, "kts": 18.0, "swell": 0.9},
+	# le ciel change pendant le plan (part de la durée, 0..1) ; le vent et la houle restent ceux du début
+	{"id": "journee", "nom": "Temps qui évolue", "kts": 20.0, "swell": 0.9, "cles": [
+		[0.0, {"h": 6.6, "el": 3.0, "sol": 28.0, "cover": 0.2}], [0.25, {"h": 10.5, "el": 32.0, "sol": 80.0, "cover": 0.15}],
+		[0.42, {"h": 13.5, "el": 42.0, "sol": 110.0, "cover": 0.55}], [0.58, {"h": 15.5, "el": 34.0, "sol": 125.0, "cover": 0.97, "dark": 0.7, "rain": 0.6}],
+		[0.7, {"h": 18.0, "el": 16.0, "sol": 140.0, "cover": 0.85, "dark": 0.55, "rain": 0.3}],
+		[0.86, {"h": 20.6, "el": 14.0, "sol": 150.0, "cover": 0.45, "dark": 0.15, "nuit": 0.85}], [1.0, {"h": 20.6, "el": 20.0, "sol": 150.0, "cover": 0.4, "dark": 0.1, "nuit": 1.0}]]},
+	{"id": "orage_arrive", "nom": "L'orage arrive", "kts": 26.0, "swell": 1.6, "cles": [
+		[0.0, {"h": 15.0, "el": 34.0, "sol": 120.0, "cover": 0.2}], [0.35, {"h": 15.3, "el": 32.0, "sol": 120.0, "cover": 0.45}],
+		[1.0, {"h": 16.0, "el": 28.0, "sol": 120.0, "cover": 0.97, "dark": 0.75, "rain": 0.6}]]},
+]
+## Mer et vent communs des plans à raccorder, et les cinq temps proposés.
+const RACCORD := "soleil"
+const CINQ := ["aube", "soleil", "nuages", "tempete", "nuit"]
+
+const PLANS := [
+	{"nom": "Le temps qui évolue, de l'aube à la nuit", "act": "croisiere", "cam": "profil", "ryt": "normal", "lieu": "phare_rouge", "lum": "journee"},
+	{"nom": "360 autour du saut", "act": "grand_saut", "cam": "tour360", "ryt": "rampe", "lieu": "phare_rouge", "lum": "soleil"},
+	{"nom": "Sous le saut géant", "act": "saut_geant", "cam": "dessous", "ryt": "ralenti", "lieu": "phare_carre", "lum": "soleil"},
+	{"nom": "Temps figé au sommet", "act": "table_top", "cam": "bullet", "ryt": "gel", "lieu": "phare_damier", "lum": "soleil"},
+	{"nom": "Décollage sur la déferlante", "act": "saut_vague", "cam": "ras_fixe", "ryt": "ralenti", "lieu": "vagues", "lum": "soleil"},
+	{"nom": "Réception dans l'écume", "act": "grand_saut", "cam": "reception", "ryt": "impact", "lieu": "fort", "lum": "contre"},
+	{"nom": "Backflip en contre-jour", "act": "backflip", "cam": "lateral", "ryt": "rampe", "lieu": "phare_pierre", "lum": "contre"},
+	{"nom": "Par-dessus un planchiste", "act": "dessus_rider", "cam": "franchir", "ryt": "ralenti", "lieu": "phare_rouge", "lum": "soleil"},
+	{"nom": "Par-dessus le peloton", "act": "dessus_peloton", "cam": "surplomb", "ryt": "ralenti", "lieu": "eoliennes", "lum": "soleil"},
+	{"nom": "Par-dessus un bateau", "act": "dessus_bateau", "cam": "franchir", "ryt": "rampe", "lieu": "plage", "lum": "soleil"},
+	{"nom": "Trois sauts synchro", "act": "synchro", "cam": "avant", "ryt": "ralenti", "lieu": "phare_carre", "lum": "doree", "kd": 1.7},
+	{"nom": "Sauts en cascade", "act": "cascade", "cam": "tele", "ryt": "normal", "lieu": "phare_damier", "lum": "soleil"},
+	{"nom": "Croisement en l'air", "act": "croisement", "cam": "spirale", "ryt": "ralenti", "lieu": "phare_rouge", "lum": "contre"},
+	{"nom": "Hélico vu du dessus", "act": "helico", "cam": "dessus", "ryt": "ralenti", "lieu": "large", "lum": "soleil"},
+	{"nom": "Pleine vitesse au ras de l'eau", "act": "vitesse", "cam": "poursuite", "ryt": "normal", "lieu": "phare_rouge", "lum": "soleil"},
+	{"nom": "Il fonce sur la caméra", "act": "vitesse", "cam": "vers_camera", "ryt": "impact", "lieu": "fort", "lum": "contre"},
+	{"nom": "Slalom dans les vagues", "act": "slalom_vagues", "cam": "drone", "ryt": "normal", "lieu": "vagues", "lum": "soleil"},
+	{"nom": "Peloton de face", "act": "peloton", "cam": "tele_face", "ryt": "normal", "lieu": "eoliennes", "lum": "soleil"},
+	{"nom": "Peloton vu d'hélicoptère", "act": "peloton", "cam": "helico", "ryt": "normal", "lieu": "fort", "lum": "soleil", "recul": 11.0, "kd": 1.25},
+	{"nom": "Jibe lancé", "act": "jibe", "cam": "avant", "ryt": "normal", "lieu": "phare_pierre", "lum": "soleil"},
+	{"nom": "Balade au loin, lever du jour", "act": "balade", "cam": "large", "ryt": "normal", "lieu": "phare_carre", "lum": "calme"},
+	{"nom": "Le soleil se couche", "act": "balade", "cam": "decouverte", "ryt": "normal", "lieu": "phare_rouge", "lum": "coucher"},
+	{"nom": "Windfoil en formation", "act": "formation", "cam": "helico", "ryt": "normal", "lieu": "phare_damier", "lum": "doree", "recul": 4.5, "sport": "windfoil"},
+	{"nom": "Wingfoil, 360 autour du saut", "act": "grand_saut", "cam": "tour360", "ryt": "rampe", "lieu": "plage", "lum": "soleil", "sport": "wingfoil"},
+	{"nom": "Seul dans la tempête", "act": "saut_geant", "cam": "tele", "ryt": "ralenti", "lieu": "large", "lum": "tempete"},
+]
+
+static func by(list: Array, id: String) -> Dictionary:
+	for e: Dictionary in list:
+		if e.id == id:
+			return e
+	return list[0]

@@ -17,6 +17,7 @@ const RecMp4 := preload("res://scripts/player/rec_mp4.gd")
 const BLUE := Color(0.08, 0.47, 1.0)
 const PANEL_W := 470.0
 const SAVE_PATH := "user://cine_studio.json"
+const SAVE_V := 2           # 2 : flou de mouvement coupé d'office
 const FRAMES := {"9:16": 0.5625, "4:5": 0.8, "1:1": 1.0, "16:9": 1.7778}
 const PRE_ROLL := 1.5       # s entre le début de l'export et le début de la prise
 const END_TAIL := 0.8       # s gardées après le dernier keypoint
@@ -33,7 +34,8 @@ var kf: Array = []          # keypoints : {t, rel, p, yaw, pitch, fov, aim, ease
 var sel := -1
 var O := {"mode": "tour", "speed": 4.3, "amp": 130.0, "az0": 35.0, "dist": 9.0, "h": 1.8,
 		"fov": 52.0, "look_h": 1.1, "shots": true, "dur": 24.0}
-var M := {"on": true, "shutter": 180.0, "gain": 1.0, "n": 14, "sharp": 0.10, "soft": 0.16,
+# flou de mouvement : coupé d'office (remi 1er janv. 2027 : « en vidéo, enlève le flou de mouvement »)
+var M := {"on": false, "shutter": 180.0, "gain": 1.0, "n": 14, "sharp": 0.10, "soft": 0.16,
 		"smooth": 0.10, "zoom": 1.0}
 var F := {"on": true, "fmt": "9:16", "x": 0.0, "out": "1080", "fps": 30, "grid": true,
 		"hide_hud": true, "hq": true, "no_grain": true, "mp4": true, "locked": true}
@@ -95,6 +97,7 @@ var _o_shots_saved := true
 var _src_saved := "orbit"
 var _photo_busy := false
 var _rec_bar: PanelContainer
+var _win_saved: Array = []  # mise à l'échelle de la fenêtre avant une prise rendue à la taille de la vidéo
 var _rec_lbl: Label
 const STYLES := [["ORBITE", 21], ["SLALOM", 17], ["DRONE", 20], ["GOPRO", 19], ["ÉPIQUE", 18], ["1 MIN", 16]]
 var _ex_end := false        # prise verrouillée : durée atteinte, on attend la fin de l'encodage
@@ -301,6 +304,8 @@ func _process(delta: float) -> void:
 	else:
 		main.hud.visible = Settings.q.get("dbg_hud", true)
 	if _exporting:
+		if main.post_mat != null:
+			main.post_mat.set_shader_parameter("mblur_on", 0.0)   # flou de vitesse du jeu
 		_export_tick(dt)
 	_ui_tick()
 
@@ -764,13 +769,41 @@ func _export_start() -> void:
 	_root.visible = false
 	_overlay.visible = false
 	if bool(F["hq"]):
+		_direct_begin()
 		var vp := get_viewport()
 		vp.scaling_3d_scale = 1.0
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		main.perf.hold = true   # sinon la résolution dynamique reprend la main pendant la prise
 	main.paused = false
 	_run_state(true)
 	_rec_bar_show()
 	_fill()
+
+
+## Qualité max : tout le jeu est rendu à la taille de la vidéo (1080x1920 en TikTok) au lieu de filmer une
+## bande de 900x1600 de l'écran et de l'agrandir. Plus net, et la carte graphique ne calcule pas les côtés
+## hors cadre. Seulement si le cadre prend toute la hauteur de l'écran, centré : même champ de vision.
+func _direct_begin() -> void:
+	var vs := get_viewport_rect().size
+	var r := _crop_units(vs)
+	if not bool(F["on"]) or absf(float(F["x"])) > 0.001 or r.size.y < vs.y - 1.0:
+		return
+	var w := get_window()
+	_win_saved = [w.content_scale_mode, w.content_scale_aspect, w.content_scale_size]
+	var px := _out_size(_crop_px())
+	w.content_scale_size = px
+	w.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	w.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+
+
+func _direct_end() -> void:
+	if _win_saved.is_empty():
+		return
+	var w := get_window()
+	w.content_scale_mode = _win_saved[0]
+	w.content_scale_aspect = _win_saved[1]
+	w.content_scale_size = _win_saved[2]
+	_win_saved.clear()
 
 
 ## Compteur + ARRÊTER pendant la prise : seulement si le coin haut gauche est hors du cadre filmé.
@@ -857,6 +890,8 @@ func _export_stop() -> void:
 		rec.quiet = false
 		rec.locked = false
 		rec.hold = false
+	main.perf.hold = false
+	_direct_end()
 	main._apply_quality()
 	main.paused = true
 	_run_state(false)
@@ -867,9 +902,9 @@ func _export_stop() -> void:
 	_refresh_play()
 	_fill()
 	if vid != "":
-		_msg("Vidéo enregistrée : %s (dans Vidéos/WINDRUSH)" % vid.get_file())
+		_msg("Vidéo enregistrée : %s (dans Vidéos/WINDCHASERS)" % vid.get_file())
 	else:
-		_msg("Export terminé : la vidéo est dans Vidéos/WINDRUSH")
+		_msg("Export terminé : la vidéo est dans Vidéos/WINDCHASERS")
 	_mp4_launch(vid)
 
 
@@ -1399,7 +1434,7 @@ func _fill_photo_simple() -> void:
 		_ph_mm = x
 		_photo_apply()
 	_sl("ZOOM", _ph_mm, 14.0, 300.0, 1.0, " mm", cb_zoom, "%.0f", true)
-	_small("PRENDRE LA PHOTO enregistre l'image du cadre dans Images/WINDRUSH.", 0.55)
+	_small("PRENDRE LA PHOTO enregistre l'image du cadre dans Images/WINDCHASERS.", 0.55)
 
 
 func _fill_photo_adv() -> void:
@@ -1780,9 +1815,9 @@ func _mp4_launch(path: String) -> void:
 	if not bool(F["mp4"]) or path == "" or OS.get_name() != "Windows":
 		return
 	var crf := "12" if String(F["fmt"]) == "16:9" else "14"
-	if not RecMp4.launch([path], path.get_basename() + ".mp4", "-preset slow -crf %s -r 30" % crf, "-c:a aac -b:a 192k", false):
+	if not RecMp4.launch([path], path.get_basename() + ".mp4", "-preset slow -crf %s -r 30" % crf, "-c:a aac -b:a 192k"):
 		return
-	_msg("Conversion MP4 lancée : le fichier .mp4 apparaît à côté de l'AVI dans Vidéos/WINDRUSH")
+	_msg("Conversion MP4 lancée : le fichier .mp4 apparaît à côté de l'AVI dans Vidéos/WINDCHASERS")
 
 
 func _fill_frame() -> void:
@@ -2181,7 +2216,6 @@ func _apply_template(i: int) -> void:
 	if i >= 15:
 		_tiktok_setup()
 	_shake_preset(String(d["shake"]))
-	_blur_preset(String(d["blur"]))
 	L["on"] = true
 	L["af"] = true
 	src = "track"
@@ -2375,7 +2409,7 @@ func _save() -> void:
 				float(k["fov"]), bool(k["aim"]), bool(k["ease"]),
 				float(k.get("fstop", 2.8)), float(k.get("focus", 8.0)), bool(k.get("af", true)),
 				bool(k.get("cut", false))])
-	var data := {"src": src, "kf": arr, "O": O, "M": M, "F": F, "T": T, "S": S, "L": L}
+	var data := {"src": src, "kf": arr, "O": O, "M": M, "F": F, "T": T, "S": S, "L": L, "v": SAVE_V}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(data, "\t"))
@@ -2399,6 +2433,8 @@ func _load() -> void:
 			for key in (got as Dictionary).keys():
 				if dst.has(key):
 					dst[key] = (got as Dictionary)[key]
+	if int(d.get("v", 1)) < 2:
+		M["on"] = false
 	kf.clear()
 	var arr: Variant = d.get("kf", [])
 	if arr is Array:

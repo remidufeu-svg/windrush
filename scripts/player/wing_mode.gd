@@ -282,6 +282,8 @@ func tick(dt: float) -> void:
 	for i in n:
 		_step(dt / n)
 	w._fall_vib_tick(dt)
+	if w.scripted != null:
+		w.scripted.settle(w)
 	_visuals(dt)
 
 ## Planche réglée en F4 (onglet PLANCHE), dans le repère du rider : décalage puis rotation autour
@@ -621,6 +623,8 @@ func _side_check() -> void:
 	flag = 1.0
 
 func _crash(kind: String, msg: String) -> void:
+	if w.scripted != null:
+		return
 	fall_start()
 	w._fall(kind, msg)
 
@@ -1293,6 +1297,7 @@ func _body_first(dt: float, hb: Basis, lee: Vector3, beta: float, ff: Vector3, b
 		xf.origin += mv * 0.6
 	# mains : chacune sur sa poignée ; au changement de bord la main arrière rejoint l'avant, puis l'autre recule
 	var hands: Array[Vector3] = []    # droite, gauche
+	var airs: Array[float] = []       # main lâchée : doigts ouverts
 	for i in 2:
 		var sd := 1.0 if i == 0 else -1.0
 		var q := smoothstep(0.0, 1.0, clampf(-_bf_hd * sd, 0.0, 1.0))      # 0 poignée avant, 1 arrière
@@ -1301,12 +1306,13 @@ func _body_first(dt: float, hb: Basis, lee: Vector3, beta: float, ff: Vector3, b
 		var gp := xf * lp
 		var rest := ch - left * sd * 0.42 + chest * 0.22 - up * 0.1
 		var rel := maxf(free, _bf_one() * q)
+		airs.append(maxf(rel, sin(PI * q)) if gr <= 0.0 else 0.0)
 		if gr > 0.0:
 			rest = deck * Vector3(s * 0.2, Gear.deck_y(0.0, 0.8) + 0.05, 0.8)
 		hands.append(gp.lerp(rest, smoothstep(0.0, 1.0, rel)))
 	var r0 := 0 if s > 0.0 else 1      # main et pied avant = droite quand s > 0
 	return {"w": smoothstep(0.0, 1.0, _bf), "pelvis": pel, "up": bup, "face": face, "chest": chest,
-		"dirs": [dirs[r0], dirs[1 - r0]], "feet": [feet[r0], feet[1 - r0]], "hands": [hands[r0], hands[1 - r0]],
+		"dirs": [dirs[r0], dirs[1 - r0]], "feet": [feet[r0], feet[1 - r0]], "hands": [hands[r0], hands[1 - r0]], "airs": [airs[r0], airs[1 - r0]],
 		"wing": xf, "tan": -wb.z}
 
 # --- Visuels -----------------------------------------------------------------------
@@ -1559,6 +1565,8 @@ func _visuals(dt: float) -> void:
 			# le buste se tord dans le sens de la rotation à plat et contre le roulis / tangage du saut
 			"air_twist": clampf(_sv / 6.8, -1.0, 1.0) if st == Windsurfer.S.AIR else 0.0,
 			"wing_body": bw,
+			"front_air": float(bw["airs"][0]) * bk if bk > 0.0 else 0.0,
+			"back_air": float(bw["airs"][1]) * bk if bk > 0.0 else 0.0,
 			"front_tan": bw.get("tan", Vector3.ZERO),
 			"back_tan": bw.get("tan", Vector3.ZERO),
 			"ctr": Vector2(-0.3 * sin(air_r), -0.25 * sin(air_p)) if st == Windsurfer.S.AIR else Vector2.ZERO,

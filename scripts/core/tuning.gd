@@ -367,6 +367,10 @@ const BODY_DEFAULTS := {
 ## Réglages communs aux deux poses. harness_len = X : distance fixe entre le crochet et le
 ## milieu des attaches du bout sur le wishbone (le bout est toujours tendu quand on est crocheté).
 const BODY_G_PARAMS := [
+	["__", "NATUREL : réglages simples (0 = comme avant, 1 = conseillé)", 0, 0, 0, ""],
+	["nat_lay", "Racing jibe : voile couchée sur l'eau", 0.0, 1.5, 0.05, "x"],
+	["nat_low", "Racing jibe : rider accroupi au-dessus du wishbone", 0.0, 1.5, 0.05, "x"],
+	["nat_look", "Jibes : la tête regarde la sortie du virage", 0.0, 1.5, 0.05, "x"],
 	["__", "Harnais", 0, 0, 0, ""],
 	["harness_len", "Longueur des bouts de harnais (X)", 0.3, 1.2, 0.01, "m"],
 	["harness_k", "Le harnais place le corps (0 non, 1 oui)", 0.0, 1.0, 0.01, ""],
@@ -409,7 +413,7 @@ const BODY_G_PARAMS := [
 	["hg_lift_ar", "Main ARRIÈRE : paume au-dessus du tube", -15.0, 15.0, 0.5, "mm"],
 	["hg_slide_ar", "Main ARRIÈRE : doigts plus loin / plus près du tube", -25.0, 25.0, 0.5, "mm"],
 ]
-const BODY_G_DEFAULTS := {"line_pos": 0.0, "line_gap": 0.0, "harness_len": 0.5, "harness_k": 1.0, "free_body": 0.0,
+const BODY_G_DEFAULTS := {"nat_lay": 1.0, "nat_low": 1.0, "nat_look": 1.0, "line_pos": 0.0, "line_gap": 0.0, "harness_len": 0.5, "harness_k": 1.0, "free_body": 0.0,
 	"pose_v2": 1.0, "seat_len": 0.36, "body_line": 1.0, "seat_torso": -12.0, "seat_aft": 12, "limb_arms": 1.0, "limb_legs": 1.0, "seat_arms": 1.0, "v2_man": 1, "seat_reach": 1.0,
 	"ws_out": 0.75, "ws_depth": 0.45, "ws_lean": 62.0,
 	"head_turn": 1.0, "head_var": 7.0, "head_glance": 1.6, "head_glance_dist": 9.0, "head_speed": 2.4,
@@ -1304,7 +1308,7 @@ static func _export_bank(lines: Array[String], who: String, tc: Dictionary, tb: 
 static func export_text() -> String:
 	ensure()
 	var lines: Array[String] = []
-	lines.append("WINDRUSH - réglages caméra, voile et personnage")
+	lines.append("WINDCHASERS - réglages caméra, voile et personnage")
 	lines.append("Exporté le " + Time.get_datetime_string_from_system(false, true))
 	lines.append("Les lignes marquées * diffèrent des valeurs du code.")
 	lines.append("")
