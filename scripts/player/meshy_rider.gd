@@ -1700,7 +1700,10 @@ func _drive() -> void:
 	elif _sm_dt > 0.0:
 		_air_w = move_toward(_air_w, _air_t, (AIR_RATE if _air_t > _air_w else AIR_RATE_OUT) * _sm_dt)
 	var air_k := smoothstep(0.0, 1.0, _air_w)
-	_tw_base = 1.0 if on_board and _tune_base else 0.0
+	# F4 > NATUREL, « planing bas » (1er janv. 2027) : la pose du jeu à la place des retouches du
+	# joueur (corps et points), sans les effacer ; remis à 0, ses réglages reviennent tels quels
+	var nat_pose := _tune_w == 0 and float(Tuning.body_g_of().get("nat_pose", 0.0)) > 0.5
+	_tw_base = 1.0 if on_board and _tune_base and not nat_pose else 0.0
 	# étapes de manœuvre : poids cibles selon la phase, lissés
 	PerfLog.b()
 	var mw_t := Tuning.step_weights(_kf, _kf_k)
@@ -1728,6 +1731,18 @@ func _drive() -> void:
 		_plk = move_toward(_plk, plk_t, _sm_dt * PLK_RATE * (0.5 + absf(plk_t - _plk)))
 	_tk = smoothstep(0.0, 1.0, _plk)
 	_bp = Tuning.body_blend(_tk, _tune_w)
+	if nat_pose:
+		var mine := _bp
+		_bp = Tuning.BODY_G_DEFAULTS.duplicate()
+		var bl: Dictionary = Tuning.BODY_DEFAULTS["lent"]
+		var bpl: Dictionary = Tuning.BODY_DEFAULTS["planing"]
+		for bk in bl:
+			_bp[bk] = lerpf(float(bl[bk]), float(bpl.get(bk, bl[bk])), clampf(_tk, 0.0, 1.0))
+		# mains, tête, waterstart et curseurs NATUREL : ceux du joueur
+		for mk in mine:
+			var ms := String(mk)
+			if ms.begins_with("hg_") or ms.begins_with("nat_") or ms.begins_with("head_") or ms.begins_with("ws_"):
+				_bp[mk] = mine[mk]
 	var st_t := _stand_t if on_board and _tune_w == 0 else 0.0
 	if _sm_dt > 0.0 and _sm_init:
 		_st_w = move_toward(_st_w, st_t, STAND_RATE * _sm_dt)
