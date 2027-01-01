@@ -1022,7 +1022,8 @@ func start_race() -> void:
 	race.start()
 	player.respawn(race.get_spawn())
 	var lvl := int(Settings.q.get("ai_race", 2))
-	crowd.start_race(maxi(lvl, 1) if tour.active else lvl)   # un tournoi se court toujours contre des IA
+	# un tournoi et une partie en réseau simulée se courent toujours contre des IA
+	crowd.start_race(maxi(lvl, 1) if tour.active or not crowd.cast.is_empty() else lvl)
 	camera.reset()
 	split.on_mode_started()
 	_race_helmets(race.format == "foil")
@@ -1181,6 +1182,7 @@ func _launch_hold() -> float:
 		return 1.0
 	if mode != "free" and mode != "race":
 		_hold_ms = -1
+		_hold_events(false)
 		return 1.0
 	if _hold_pipes < 0:
 		var left: int = crowd.spots.prime() if crowd.mode == "free" and crowd.spots != null else 0
@@ -1203,10 +1205,23 @@ func _launch_hold() -> float:
 	_hold_n += 1
 	if _hold_calm >= HOLD_CALM or (_hold_n > HOLD_CALM and Time.get_ticks_msec() - _hold_ms > HOLD_MAX_MS):
 		_hold_fit = true
+		_hold_events(false)
 		if perf != null:
 			perf.fit_begin()
 		return 0.96
 	return 0.7 + 0.05 * float(_hold_calm)
+
+## Zodiacs et dauphins dessinés une fois devant la caméra de la partie, encore à couvert. Ils l'étaient seulement
+## pendant le chargement, dans le décor de l'accueil : leur ombre et leurs gerbes se préparaient donc encore à leur
+## première apparition en jeu (remi, 1er janv. : « freeze quand ya des dauphins »).
+var _hold_ev := false
+func _hold_events(on: bool) -> void:
+	if not on and not _hold_ev:
+		return
+	_hold_ev = on
+	var cam := camera.global_transform if on else Transform3D.IDENTITY
+	zodiacs.warm_up(cam, on)
+	dolphins.warm_up(cam, on)
 
 ## Pendant cette attente la partie ne tourne pas : rider, IA et caméra sont seulement mis à leur place de
 ## départ, pour que ce qui sera visible soit dessiné (donc compilé) d'avance. L'intro caméra attend.
@@ -1227,6 +1242,9 @@ func _hold_view() -> void:
 	if playing:
 		it.active = true
 		it._idle = 0.0
+	# la résolution se règle ensuite (_hold_fit) sans eux : elle doit mesurer la vraie scène
+	if _hold_ms >= 0 and _hold_pipes >= 0 and not _hold_fit:
+		_hold_events(true)
 
 ## Arrêt sur image du tutoriel : particules figées et filtre « freeze » du post-traitement.
 var _tuto_hold := false
@@ -2273,7 +2291,14 @@ func _on_died(reason: String) -> void:
 	_respawn_t = 0.0
 	_death = 0.0
 
+## Réglages sans effet sur l'image : rien à réappliquer. Avant le 1er janv., changer de musique à la radio repassait
+## par _apply_quality, qui recrée la sortie d'image (remi : « quand on change radio freeze du jeu »).
+const NOT_VISUAL := ["radio", "music_on", "sound_on", "mouse_sens", "controls", "keys", "pad_vibe", "pad_trigger",
+	"max_speed_kts", "energy_inf", "mode_gear", "parts_v", "rider_kg_set"]
+
 func _on_setting_changed(key: String) -> void:
+	if key in NOT_VISUAL or key.begins_with("vol_"):
+		return
 	if key.begins_with("jibe_"):
 		player.apply_jibe()   # rien à reconstruire
 		return
@@ -2520,7 +2545,10 @@ func _apply_quality() -> void:
 	elif int(fs) != _fs_applied and can_win:
 		_fs_applied = int(fs)
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fs else DisplayServer.WINDOW_MODE_WINDOWED)
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if Settings.get_q("vsync") else DisplayServer.VSYNC_DISABLED)
+	# seulement si ça change : même avec la même valeur, Godot recrée la sortie d'image (swapchain) et le jeu se fige
+	var vs := DisplayServer.VSYNC_ENABLED if Settings.get_q("vsync") else DisplayServer.VSYNC_DISABLED
+	if DisplayServer.window_get_vsync_mode() != vs:
+		DisplayServer.window_set_vsync_mode(vs)
 	if split != null:
 		split.apply_quality()
 

@@ -14,6 +14,7 @@ const BASE := Vector3(0.070, 0.090, 0.071) # rayon du bas du col : devant, côt�
 const SLOPE := 0.47                       # le haut du col descend vers l'avant, sous le menton
 const TOP_FRONT := Vector2(1.510, 0.032)  # haut du col devant (y, z)
 const LIFT := {"50": 0.003}               # cou de cette tête effiloché plus haut que les autres
+const SHADER := preload("res://shaders/rider_collar.gdshader")
 static var _mesh := {}
 
 
@@ -51,17 +52,10 @@ static func ensure(body: MeshInstance3D, head: String, col: Color) -> void:
 		mi.skin = body.skin
 		mi.skeleton = body.skeleton
 		mi.extra_cull_margin = 1.0
-		var m := StandardMaterial3D.new()
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		m.vertex_color_use_as_albedo = true   # couture du bas et ourlet plus sombres
-		m.roughness = 0.8
-		m.metallic_specular = 0.28
-		m.normal_enabled = true
-		m.normal_texture = load("res://assets/textures/gear/knit_n.jpg")
-		m.normal_scale = 0.35
-		m.uv1_scale = Vector3(16.0, 3.0, 1.0)
-		mi.material_override = m
-	mi.mesh = _mesh[id]
-	# même ton que le haut de la combi (désaturé et assombri comme dans rider_skin)
-	var l := col.get_luminance()
-	(mi.material_override as StandardMaterial3D).albedo_color = Color(l, l, l).lerp(col, 0.85).darkened(0.1)
+		var m := ShaderMaterial.new()
+		m.shader = SHADER
+		mi.set_meta("mat", m)
+	if mi.mesh != _mesh[id]:
+		mi.mesh = _mesh[id]
+	mi.set_surface_override_material(0, mi.get_meta("mat"))
+	(mi.get_meta("mat") as ShaderMaterial).set_shader_parameter("col", col)
