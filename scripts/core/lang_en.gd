@@ -8,6 +8,16 @@ extends Translation
 ## Ajouter un texte : une ligne dans D (français exact -> anglais).
 
 const D := {
+	# réglage d'une course
+	"Vent au hasard": "Random wind",
+	"Heure au hasard": "Random time",
+	"HEURE": "TIME OF DAY",
+	"6 h 30": "6:30",
+	"9 h": "9:00",
+	"13 h": "13:00",
+	"16 h": "16:00",
+	"20 h": "20:00",
+	"21 h 30": "21:30",
 	# manette
 	"Force des vibrations": "Vibration strength",
 	"Gâchettes": "Triggers",
