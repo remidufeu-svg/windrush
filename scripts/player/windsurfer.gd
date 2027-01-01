@@ -2307,6 +2307,32 @@ func ai_mood_step(dt: float, snap := false) -> void:
 	ai_sail_off = _ai_sail0 + Vector2(_mood[7], _mood[8])
 	ai_open = _ai_open0 + _mood[9]
 
+## Petits gestes du joueur quand il navigue droit sans rien demander (vue extérieure seulement). Une main ne
+## quitte le wishbone qu'accroché au harnais, en plein planing. La moindre manoeuvre les interrompt.
+var idle_gestures := true         # bancs : false
+var _pg_cd := 12.0
+var _pg_last := ""
+func _idle_gesture(dt: float) -> void:
+	var r := rider as MeshyRider
+	var calm: bool = state == S.SAILING and r.head_calm_base() and pump_anim <= 0.0 and flip_anim <= 0.0 and jump_charge <= 0.0 and vf > 2.5
+	if r.gesture_name() != "":
+		if not calm or (not r.gesture_name() in MeshyRider.GEST_HOLD and (not hooked or planing < 0.6)):
+			r.gesture_stop()
+		return
+	if not calm or r.head_life() <= 0.0:
+		_pg_cd = maxf(_pg_cd, 4.0)
+		return
+	_pg_cd -= dt
+	if _pg_cd > 0.0:
+		return
+	_pg_cd = _mood_rng.randf_range(14.0, 32.0)
+	var can := ["voile", "etire", "derriere"]
+	if hooked and planing > 0.95:
+		can.append_array(["visage", "harnais"])
+	can.erase(_pg_last)
+	_pg_last = can[_mood_rng.randi() % can.size()]
+	r.gesture(_pg_last, _mood_rng.randf_range(0.95, 1.15))
+
 ## Geste « main dans l'eau » : filet de gouttes sous les doigts (adversaires proches seulement).
 var _ge_drip := 0.0
 func ai_hand_drip(dt: float) -> void:
@@ -5166,6 +5192,8 @@ func _pose_rider(vis_side: float) -> void:
 		var hi := hull.global_transform.affine_inverse()
 		var n_l := (hi.basis * wn).normalized()
 		rider.ge_plane = Plane(n_l, hi * Vector3(global_position.x, water_h, global_position.z))
+	if ai == null and idle_gestures and rider is MeshyRider and not is_wing():
+		_idle_gesture(dt)
 	rider.update_pose({
 		"dt": _pose_dt,
 		"side": s,

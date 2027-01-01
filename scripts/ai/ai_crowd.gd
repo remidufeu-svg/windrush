@@ -1350,7 +1350,7 @@ func _gesture_tick(i: int, d: float, dt: float, full: bool) -> bool:
 			and (int(_kin_man[i]) == 0 if not full else w.force_ratio < 1.3 and p._pu_n <= 0)
 	if r.gesture_name() != "":
 		# les deux mains restent au wishbone pour regarder derrière : il peut pomper en même temps
-		if (w.state != Windsurfer.S.SAILING or p.busy()) if r.gesture_name() == "derriere" else (not calm or w.planing < 0.35):
+		if (w.state != Windsurfer.S.SAILING or p.busy()) if r.gesture_name() in MeshyRider.GEST_HOLD else (not calm or w.planing < 0.35):
 			r.gesture_stop()
 		if full:
 			w.ai_hand_drip(dt)
@@ -1364,7 +1364,7 @@ func _gesture_tick(i: int, d: float, dt: float, full: bool) -> bool:
 	_ge_cd[i] = _rng.randf_range(0.8, 2.5)
 	var race_on: bool = mode == "speed" or (mode == "race" and main.race.phase == "racing")
 	var in_h: bool = w.planing > 0.9 and w.hooked and w.foil_fly < 0.5      # le harnais tient la voile : une main peut lâcher
-	var w_k := {"derriere": 1.0}
+	var w_k := {"derriere": 1.0, "voile": 1.2, "etire": 0.0 if race_on else 0.8}
 	var fw := Vector3(-sin(w.yaw), 0.0, -cos(w.yaw))
 	var alone := true
 	for j in _active + 1:
@@ -1377,6 +1377,9 @@ func _gesture_tick(i: int, d: float, dt: float, full: bool) -> bool:
 		if rel.length() < 45.0 and rel.dot(fw) < -4.0:
 			w_k["derriere"] = 2.2      # quelqu'un le suit
 	if in_h:
+		w_k["visage"] = 0.5 if race_on else 1.1
+		if not alone and not race_on and mode != "race":
+			w_k["signe"] = 1.2
 		w_k["harnais"] = 0.5 if race_on else 1.0
 		if r.watch_sd == r._back_sd() and not race_on:
 			w_k["montre"] = 1.2
@@ -1397,7 +1400,7 @@ func _gesture_tick(i: int, d: float, dt: float, full: bool) -> bool:
 		if x <= 0.0:
 			if r.gesture(k, _rng.randf_range(0.92, 1.18)):
 				_ge_last[k] = main.time_s
-				_ge_cd[i] = _rng.randf_range(10.0, 32.0) * (1.6 if _late else 1.0)
+				_ge_cd[i] = _rng.randf_range(8.0, 24.0) * (1.6 if _late else 1.0)
 				if not full:
 					_live_i = i
 				return true
