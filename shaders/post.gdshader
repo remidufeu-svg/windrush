@@ -53,6 +53,7 @@ varying vec3 v_rays;
 varying float v_occ;
 // exposition locale : luminance moyenne autour du point, calculée elle aussi aux sommets de la grille
 varying float v_loc;
+const vec2 LOC_PTS[7] = { vec2(0.0450, 0.0000), vec2(-0.0468, 0.0429), vec2(0.0072, -0.0817), vec2(0.0611, 0.0798), vec2(-0.1172, -0.0207), vec2(0.1160, -0.0738), vec2(-0.0405, 0.1507) };
 
 void vertex() {
 	v_rays = vec3(0.0);
@@ -65,12 +66,10 @@ void vertex() {
 		float lc = dot(textureLod(screen, UV, 4.0).rgb, LU);
 		float sw = 1.0;
 		float sl = lc;
-		for (int i = 0; i < 12; i++) {
-			float an = float(i) * 2.399963;
-			float ra = 0.035 + 0.011 * float(i);
-			float ll = dot(textureLod(screen, clamp(UV + vec2(cos(an) / aspect, sin(an)) * ra, vec2(0.0), vec2(1.0)), 5.5).rgb, LU);
+		for (int i = 0; i < 7; i++) {
+			float ll = dot(textureLod(screen, clamp(UV + LOC_PTS[i] * vec2(1.0 / aspect, 1.0), vec2(0.0), vec2(1.0)), 6.0).rgb, LU);
 			float dl = (ll - lc) * 4.5;
-			float w = exp(-dl * dl) + 0.02;
+			float w = 1.0 / (1.0 + 2.0 * dl * dl * (1.0 + dl * dl));   // presque une gaussienne, sans exponentielle
 			sl += ll * w;
 			sw += w;
 		}

@@ -10,6 +10,9 @@ const SH := preload("res://shaders/relief_bake.gdshader")
 const PAS := 2.5              # m par texel
 const H_MIN := 1.2            # objets plus bas ignorés (m)
 const FORCE := 1.0
+## Portée des ombres du moteur (m) : la carte prend le relais plus tôt, ce qui rembourse son coût et affine les ombres proches.
+const PORTEE := 48.0
+const PORTEE_SANS := 60.0     # réglage coupé ou autre map
 ## Plantes qui font de l'ombre (en dôme) ; les maisons sont ajoutées à part (en boîte).
 const ARBRES := ["Pins", "Feuillus", "Masses", "Ajoncs", "Fourres"]
 
@@ -139,6 +142,9 @@ func _process(_dt: float) -> void:
 	if _etat.is_empty() or _etat[0] != k:
 		_etat = [k]
 		RenderingServer.global_shader_parameter_set("relief_force", k)
+		# le mode photo règle sa propre portée : ne pas y toucher
+		if sun != null and sun.directional_shadow_max_distance <= PORTEE_SANS:
+			sun.directional_shadow_max_distance = PORTEE if k > 0.0 else PORTEE_SANS
 
 func _dessiner(d: Vector3) -> void:
 	if _vp == null:

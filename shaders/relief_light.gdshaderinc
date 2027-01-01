@@ -1,5 +1,5 @@
 // Ombres longues du relief : falaises, collines, arbres et maisons, à toute distance (les ombres du moteur
-// s'arrêtent à 60 m et le terrain n'en projette pas). Une seule lecture d'une carte calculée une fois par
+// s'arrêtent à 48 m et le terrain n'en projette pas). Une seule lecture d'une carte calculée une fois par
 // position du soleil (scripts/world/relief_light.gd, shaders/relief_bake.gdshader).
 // Carte : r = hauteur (m) sous laquelle le relief cache le soleil, g = part de ciel visible du sol,
 // b = même chose que r pour les arbres et les bâtiments, a = hauteur du dessus de ces objets.
@@ -34,11 +34,11 @@ vec3 relief_fac(float ombre, float ciel, float ndl, float ny) {
 }
 
 // Sol, roches et buissons : dist = distance à la caméra. Les ombres des arbres et des maisons prennent le relais
-// de celles du moteur entre 40 et 60 m. w = ce qui reste du reflet du soleil.
+// de celles du moteur entre 32 et 48 m (distance réduite par relief_light.gd). w = ce qui reste du reflet du soleil.
 vec4 relief_sol4(vec3 p, vec3 n, float dist) {
 	if (relief_force <= 0.001) return vec4(1.0);
 	vec4 m = relief_lu(p.xz);
-	float s = max(smoothstep(-0.3, 1.5, m.r - p.y), 0.85 * smoothstep(0.0, 1.5, m.b - p.y) * smoothstep(40.0, 60.0, dist));
+	float s = max(smoothstep(-0.3, 1.5, m.r - p.y), 0.85 * smoothstep(0.0, 1.5, m.b - p.y) * smoothstep(32.0, 48.0, dist));
 	float ciel = mix(1.0, m.g, 0.75) * (1.0 - 0.4 * smoothstep(0.5, 4.0, m.a - p.y));
 	return vec4(relief_fac(s, ciel, max(dot(n, relief_dir), 0.0), n.y), 1.0 - 0.9 * s * relief_force);
 }
