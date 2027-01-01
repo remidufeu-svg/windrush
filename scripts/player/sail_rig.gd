@@ -120,6 +120,9 @@ var _boom_lbl: Array[Label3D] = []
 
 var _turn: Node3D
 var _sail_mi: MeshInstance3D
+var _foot_mi: MeshInstance3D
+## Écart entre le bas du gréement et le pied de mât (repère tourné) : voir set_foot_shift.
+var _foot_d := Vector3.ZERO
 var _mesh: ArrayMesh
 var _mat_sail: ShaderMaterial
 const SH_SAIL := preload("res://shaders/sail.gdshader")
@@ -155,6 +158,7 @@ var _kn := PackedVector3Array()
 var _ku := PackedVector2Array()    # UV du fourreau : (distance au milieu avant, hauteur y) en m
 var _ku2 := PackedVector2Array()   # UV2 : (distance milieu avant -> bord de fuite, hauteur au-dessus du pied)
 const SH_SLEEVE := preload("res://shaders/sleeve.gdshader")
+const SH_BATTEN := preload("res://shaders/batten.gdshader")
 var _ki := PackedInt32Array()
 var _lv := PackedVector3Array()
 var _ln := PackedVector3Array()
@@ -164,7 +168,7 @@ var _bv := PackedVector3Array()
 var _bn := PackedVector3Array()
 var _bc := PackedColorArray()
 var _bi := PackedInt32Array()
-var _mat_batten: StandardMaterial3D
+var _mat_batten: ShaderMaterial
 var _arr := []
 var _brand_lbl: Array[Label3D] = []
 var _size_lbl: Array[Label3D] = []   # taille de la voile en blanc, bas du fourreau
@@ -224,10 +228,10 @@ func _init() -> void:
 	_spars.name = "Spars"
 	_spars.mesh = _build_spars()
 	_turn.add_child(_spars)
-	var fj := MeshInstance3D.new()
-	fj.name = "FootJoint"
-	fj.mesh = G.build_foot_joint()
-	_turn.add_child(fj)
+	_foot_mi = MeshInstance3D.new()
+	_foot_mi.name = "FootJoint"
+	_foot_mi.mesh = G.build_foot_joint()
+	_turn.add_child(_foot_mi)
 	_clew_mi = MeshInstance3D.new()
 	_clew_mi.name = "ClewPiece"
 	var cm := StandardMaterial3D.new()
@@ -655,11 +659,31 @@ func harness_points(side: float) -> Array:
 	return _harness
 
 
+## Le gréement est amorti par rapport à la planche (clapot) : il descend ou monte de quelques cm, et la voile
+## s'enfonçait dans le pont. Le bas (mât, fourreau, toile sous le wishbone) se décale donc pour que le pied
+## reste posé sur la planche ; le wishbone, les mains et le haut de la voile ne bougent pas.
+## to_foot : position voulue du pied dans le repère du gréement (Vector3.ZERO = rien à rattraper).
+func set_foot_shift(to_foot: Vector3) -> void:
+	var d := _turn.transform.basis.inverse() * to_foot
+	if d.distance_squared_to(_foot_d) < 1e-7:
+		return
+	_foot_d = d
+	_foot_mi.position = d
+	var v := Vector4(d.x, d.y, d.z, BOOM_H - 0.06)
+	for mi: MeshInstance3D in [_sail_mi, _parts_mi, _spars]:
+		mi.set_instance_shader_parameter("foot_shift", v)
+
+
+## Même décalage que shaders/foot_shift.gdshaderinc.
+func _foot_shifted(p: Vector3) -> Vector3:
+	return p + _foot_d * clampf(1.0 - p.y / (BOOM_H - 0.06), 0.0, 1.0)
+
+
 ## Point de la bordure (u : 0 amure .. 1 point d'écoute) dans le monde, pour les bancs de mesure.
 func foot_world(u: float) -> Vector3:
 	var tack := _luff_point(0.0, _belly)
 	var clew := _clew_point()
-	return _to_global_turn(_wave_foot(int(round(u * (WAVE_FOOT.size() - 1))), tack, clew) if _wave else _foot(u, tack, clew))
+	return _to_global_turn(_foot_shifted(_wave_foot(int(round(u * (WAVE_FOOT.size() - 1))), tack, clew) if _wave else _foot(u, tack, clew)))
 
 
 func _to_global_turn(p: Vector3) -> Vector3:
@@ -1351,7 +1375,7 @@ func _step_uphaul(down: Vector3) -> void:
 		return
 	var fy := EXT_Y0 + 0.008
 	var top := Vector3(0.0, BOOM_H - 0.012, mast_z(BOOM_H) - HEAD_OFF + 0.014)
-	var bot := Vector3(0.0, fy, mast_z(fy) - Uphaul.FOOT_MAST_R - Uphaul.CORD_R)
+	var bot := _foot_shifted(Vector3(0.0, fy, mast_z(fy) - Uphaul.FOOT_MAST_R - Uphaul.CORD_R))
 	_uphaul.lod = 0 if follow_player else 1
 	_uphaul.rebuild_period = (1.0 / 30.0) if follow_player else 0.1
 	var dt := _ln_dt
@@ -2089,11 +2113,8 @@ func _make_materials() -> void:
 	_mat_line.cull_mode = BaseMaterial3D.CULL_DISABLED
 	G.add_micro_tri(_mat_line, "weave", 2.5, 60.0, 0.1)
 
-	_mat_batten = StandardMaterial3D.new()
-	_mat_batten.vertex_color_use_as_albedo = true
-	_mat_batten.roughness = 0.45
-	_mat_batten.metallic_specular = 0.5
-	G.add_micro_tri(_mat_batten, "weave", 1.4, 20.0, 0.12)
+	_mat_batten = ShaderMaterial.new()
+	_mat_batten.shader = SH_BATTEN
 
 
 ## Taille de voile écrite en petit au point d'écoute (masque des marquages, SailDesign.marks).
