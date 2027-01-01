@@ -1025,6 +1025,18 @@ func start_race() -> void:
 	crowd.start_race(maxi(lvl, 1) if tour.active else lvl)   # un tournoi se court toujours contre des IA
 	camera.reset()
 	split.on_mode_started()
+	_race_helmets(race.format == "foil")
+
+## Casque pour tous en course de foil (joueur, second joueur, IA et joueurs en ligne), tenue normale sinon.
+func _race_helmets(on: bool) -> void:
+	var ws := [player, split.p2 if split != null else null]
+	if crowd != null:
+		ws.append_array(crowd.riders)
+	if netgame != null:
+		ws.append_array(netgame._avatars.values())
+	for w in ws:
+		if w != null and is_instance_valid(w) and w.rider != null and w.rider.has_method("set_race_helmet"):
+			w.rider.set_race_helmet(on)
 
 ## STORM CHALLENGE : coup de vent forcé en tempête, grosses vagues de bord, ciel noir et pluie ;
 ## départ devant la plage et 3 minutes pour marquer un maximum de points en figures.
@@ -1135,6 +1147,7 @@ func _enter_game(intro: bool = true) -> void:
 	menu.hide_all()
 	forecast.visible = false
 	hud.visible = true
+	_race_helmets(false)
 	player.visible = true
 	player.score = 0
 	player.max_speed = 0.0
