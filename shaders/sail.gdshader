@@ -56,7 +56,10 @@ vec3 soft_rgb(vec3 c, float knee, float mx) {
 	return c * (soft_l(l, knee, mx) / l);
 }
 
+#include "res://shaders/foot_shift.gdshaderinc"
+
 void vertex() {
+	VERTEX = foot_shifted(VERTEX);
 	v_win = vec2(UV.x * 1000.0, UV.y * 1500.0);
 }
 

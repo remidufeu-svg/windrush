@@ -193,7 +193,7 @@ func _jibe(kd: String, side: float) -> void:
 		var mast_top: Vector3 = inv * w.rig.to_global(Vector3(0.0, 4.0, w.rig.mast_z(4.0)))
 		# bordure de la voile au-dessus du pont (négatif = elle le traverse)
 		for fi in 18:
-			var fp: Vector3 = w.to_local(w.rig.foot_world(fi / 20.0))
+			var fp: Vector3 = w.hull.to_local(w.rig.foot_world(fi / 20.0))
 			if absf(fp.x) < Gear.half_width_t(Gear.station_t(fp.z)):
 				var fg := fp.y - Gear.deck_y(fp.x, fp.z)
 				if fg < _foot_min:
