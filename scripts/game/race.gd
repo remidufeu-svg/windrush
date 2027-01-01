@@ -119,7 +119,6 @@ var _sweep := 0.0
 @warning_ignore("unused_private_class_variable")
 var _prev_ang := 0.0
 var _downwind_seen := false
-var _wrong_warned := false
 var _entry_speed := 0.0
 var _min_speed := 0.0
 var _min_dist := 0.0
@@ -804,7 +803,6 @@ func _reset_gybe() -> void:
 	_in_zone = false
 	_sweep = 0.0
 	_downwind_seen = false
-	_wrong_warned = false
 	_min_speed = 999.0
 	_min_dist = 999.0
 
@@ -906,9 +904,6 @@ func _track_mark(pp: Vector2) -> void:
 			_min_dist = dist
 		_min_speed = minf(_min_speed, _speed)
 		_min_dist = minf(_min_dist, dist)
-	if bool(_trk.get("wrong", false)) and not _wrong_warned:
-		_wrong_warned = true
-		message.emit("Mauvais côté", "warn")
 	if done:
 		_mark_done(k)
 
@@ -917,17 +912,18 @@ func _mark_done(k: int) -> void:
 	splits.append(elapsed)
 	var lt: float = splits[-1] - splits[-2]
 	leg_times.append(lt)
-	# court : le chrono est déjà en haut à gauche, il reste l'écart au record du bord
-	var txt := "Bouée %d" % [k + 1]
+	# seule info utile à la bouée : l'écart au record du bord
+	var txt := ""
 	var kind := "good"
 	if k < leg_best.size() and (leg_best[k] <= 0.0 or lt < leg_best[k]):
 		if leg_best[k] > 0.0:
-			txt += "  ·  %s s" % _fmt_delta(lt - leg_best[k])
+			txt = "%s s" % _fmt_delta(lt - leg_best[k])
 		leg_best[k] = lt
 		_save_best()
 	elif k < leg_best.size():
-		txt += "  ·  %s s" % _fmt_delta(lt - leg_best[k])
-	message.emit(txt, kind)
+		txt = "%s s" % _fmt_delta(lt - leg_best[k])
+	if txt != "":
+		message.emit(txt, kind)
 	sound.emit("beep")
 	# Empannage propre : vitesse gardée, pas d'arrêt, serré à la bouée.
 	var keep := _speed / maxf(_entry_speed, 0.1)
@@ -938,7 +934,6 @@ func _mark_done(k: int) -> void:
 		if _min_dist < 20.0:
 			bonus += 50
 		points += bonus
-		message.emit("+%d jibe propre" % bonus, "trick")
 	leg += 1
 	_reset_gybe()
 	_trk = new_tracker()
@@ -955,16 +950,9 @@ func _finish() -> void:
 	if k < leg_best.size() and (leg_best[k] <= 0.0 or leg_times[k] < leg_best[k]):
 		leg_best[k] = leg_times[k]
 	sound.emit("horn")
-	var txt := "Arrivée  ·  %s" % _fmt(elapsed)
-	if points > 0:
-		txt += "  ·  %d pts" % points
+	# temps, place et record : sur l'écran d'arrivée, pas en message
 	if best_s <= 0.0 or elapsed < best_s:
-		var had := best_s > 0.0
 		best_s = elapsed
-		message.emit(txt, "good")
-		message.emit("Nouveau record !" if had else "Premier temps", "trick")
-	else:
-		message.emit(txt, "good")
 	_save_best()
 
 

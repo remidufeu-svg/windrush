@@ -72,10 +72,15 @@ const TACK_R := 0.40              # virement : distance du bassin à l'axe du m�
 const TACK_LEG := 0.93            # virement : extension des jambes pendant le tour
 const TACK_RATE := 6.0            # 1/s : vitesse maxi du fondu navigation <-> tour du mât
 const SUPPLE := 1.0              # souplesse globale (0 = rigide)
-const SUS_FY := 2.1
-const SUS_ZY := 0.28
-const SUS_FX := 1.3
-const SUS_ZX := 0.35
+# remi 1er janv. (« le personnage tremblote, l'amorti doit être plus ample et plus doux ») : ressorts du
+# bassin plus lents et bien amortis (avant 2,1 Hz amorti 0,28 et 1,3 Hz amorti 0,35 : ils oscillaient)
+const SUS_FY := 1.25
+const SUS_ZY := 0.55
+const SUS_FX := 0.9
+const SUS_ZX := 0.6
+const SUS_GY := 0.36            # course pour 1 m/s² (avant 0,55 ; ressort plus souple : 1,8 fois plus de course)
+const SUS_GX := 0.19            # (avant 0,30 : 1,3 fois plus de course)
+const SUS_ACC := 6.0            # 1/s : lissage de l'accélération ressentie (avant 12)
 const BOOM_MIN_CHEST := 0.2   # distance mini poitrine/épaules - tube du wishbone (m)
 const FEET_MIN_GAP := 0.3      # écart mini pied avant / pied arrière le long de la planche (m)
 const BOOM_MIN_HEAD := 0.18    # distance mini tête - tube
@@ -721,6 +726,7 @@ func update_pose(p: Dictionary) -> void:
 	if _tack_on:
 		_tack = tk   # gardé ensuite : le fondu de sortie s'en sert encore
 	_plane = clampf(float(p.get("plane", 1.0)), 0.0, 1.0)
+	_foil_t = clampf(float(p.get("foil", 0.0)), 0.0, 1.0)
 	_stand_t = clampf(float(p.get("stand", 0.0)), 0.0, 1.0)
 	_carve = clampf(float(p.get("carve", 0.0)), 0.0, 1.0) if _man == "jibe" else 0.0
 	_rig_lines = p.get("rig_lines", PackedVector3Array())
@@ -757,6 +763,12 @@ func update_pose(p: Dictionary) -> void:
 	_tune_w = 1 if bool(p.get("tune_wing", false)) else 0
 	var now := Time.get_ticks_usec()
 	_sm_dt = clampf(float(now - _sm_us) / 1e6, 0.0, 0.1) if _sm_us > 0 else 0.0
+	# 1er janv. : le pas du jeu quand il est donné (celui dont la planche vient d'avancer). L'horloge
+	# réelle s'en écarte de quelques ms à chaque image : vitesses et accélérations du bassin faussées,
+	# le corps tremblait alors que la planche bougeait régulièrement.
+	var gdt := float(p.get("dt", 0.0))
+	if gdt > 0.0 and _sm_us > 0:
+		_sm_dt = minf(gdt, 0.1)
 	_sm_us = now
 	_wet_tick(_sm_dt)
 	if _fall_kind == "":
@@ -857,6 +869,19 @@ func _rx(mi: MeshInstance3D) -> Transform3D:
 
 ## Mode réglage : repère des décalages (X vers le vent, Y haut, Z vers le nez), qui suit le
 ## bord du rider. _tw = poids (0 si aucun décalage), _tk = part « planing ».
+## Pose de vol en windfoil (remi 1er janv. 2027) : appliquée par-dessus la pose de navigation, quel
+## que soit son calcul (assis au harnais ou « corps détaché »). Le bassin revient au-dessus des pieds
+## et vers le pied avant, le corps se redresse, le buste ne part plus vers l'arrière.
+const FOIL_OUT := 0.55         # part de l'écart au vent du bassin gardée en vol
+const FOIL_FWD := 0.08         # m : bassin avancé vers le pied avant
+const FOIL_LEG := 0.93         # jambes au moins aussi tendues (part de leur longueur)
+const FOIL_TORSO_OUT := 0.6    # part de l'inclinaison au vent du buste gardée
+const FOIL_TORSO_FWD := 8.0    # deg : buste penché au plus vers le nez de la planche
+const FOIL_TORSO_AFT := 10.0   # deg : et au plus vers l'arrière (en aileron : 17 à 30)
+const FOIL_SH_FWD := 0.04      # m : épaules en avant du milieu des deux mains
+const FOIL_W_RATE := 2.5       # 1/s
+var _foil_t := 0.0             # pose de vol demandée par la planche, 0..1
+var _foil_w := 0.0             # lissée ; coupée pendant les manœuvres et le saut
 var _pel_add := Vector3.ZERO   # wingfoil : décalage du bassin (repère rider)
 var _lean_add := 0.0           # wingfoil : buste penché au vent en plus (rad)
 var _tune_base := true
@@ -959,7 +984,7 @@ func _suspension(dt: float) -> void:
 	var acc := (vel - _sus_v) / dt
 	_sus_gp = gp
 	_sus_v = vel
-	var kf := 1.0 - exp(-12.0 * dt)
+	var kf := 1.0 - exp(-SUS_ACC * dt)
 	_sus_ay += (clampf(acc.y, -45.0, 45.0) - _sus_ay) * kf
 	var rx := global_transform.basis.x.normalized()
 	_sus_ax += (clampf(acc.dot(rx), -35.0, 35.0) - _sus_ax) * kf
@@ -968,9 +993,9 @@ func _suspension(dt: float) -> void:
 	var sub := maxi(1, int(ceil(dt / 0.008)))
 	var h := dt / float(sub)
 	for _i in sub:
-		_sus_yv += (-wy * wy * _sus_y - 2.0 * SUS_ZY * wy * _sus_yv - _sus_ay * 0.55) * h
+		_sus_yv += (-wy * wy * _sus_y - 2.0 * SUS_ZY * wy * _sus_yv - _sus_ay * SUS_GY) * h
 		_sus_y += _sus_yv * h
-		_sus_xv += (-wx * wx * _sus_x - 2.0 * SUS_ZX * wx * _sus_xv - _sus_ax * 0.30) * h
+		_sus_xv += (-wx * wx * _sus_x - 2.0 * SUS_ZX * wx * _sus_xv - _sus_ax * SUS_GX) * h
 		_sus_x += _sus_xv * h
 	_sus_y = clampf(_sus_y, -0.14, 0.09)
 	_sus_x = clampf(_sus_x, -0.10, 0.10)
@@ -2044,7 +2069,7 @@ func _drive() -> void:
 		var lf := _life
 		pelvis += Vector3(
 			lf * (0.028 * sin(lt * 1.7) + 0.014 * sin(lt * 3.3 + 1.0)),
-			lf * (0.016 * sin(lt * 2.4 + 0.5) - 0.018 * maxf(sin(lt * 5.6), 0.0)),
+			lf * (0.02 * sin(lt * 1.9 + 0.5) - 0.022 * pow(sin(lt * 1.4), 2.0)),
 			lf * 0.016 * sin(lt * 1.3 + 2.0))
 	if on_board and _fall_kind == "" and SUPPLE > 0.0:
 		_suspension(_sm_dt)
@@ -2240,6 +2265,36 @@ func _drive() -> void:
 					pelvis -= dl_t / ln_t * (ln_t - legs * 0.995)
 	else:
 		_st_ok = false
+
+	# --- windfoil en vol : debout sur la planche, vers l'avant ----------------------------------------
+	var foil_t := _foil_t if (on_board and _man == "" and _tune_w == 0 and _air_t <= 0.0) else 0.0
+	_foil_w = move_toward(_foil_w, foil_t, FOIL_W_RATE * _sm_dt) if _sm_dt > 0.0 else foil_t
+	var foil_k := smoothstep(0.0, 1.0, _foil_w) * (1.0 - _tack_w) * (1.0 - _carve) * (1.0 - air_k) if on_board else 0.0
+	if foil_k > 0.001:
+		var f_ax := _hflat(ank[0] - ank[1], nose)                 # vers le pied avant
+		var f_wd := Vector3(s, 0.0, 0.0) - f_ax * (f_ax.x * s)    # au vent, en travers des pieds
+		f_wd = f_wd.normalized() if f_wd.length_squared() > 1e-6 else Vector3(s, 0.0, 0.0)
+		var f_m := (ank[0] + ank[1]) * 0.5
+		var f_v := pelvis - f_m
+		var f_o := f_v.dot(f_wd) * FOIL_OUT
+		var f_a := f_v.dot(f_ax) + FOIL_FWD
+		var f_len := maxf(f_v.length(), legs * FOIL_LEG)
+		var f_p := f_m + f_wd * f_o + f_ax * f_a + Vector3.UP * sqrt(maxf(f_len * f_len - f_o * f_o - f_a * f_a, pow(0.4 * legs, 2.0)))
+		var f_tw := atan2(tup.dot(f_wd), maxf(tup.y, 0.05)) * FOIL_TORSO_OUT
+		# épaules en face du milieu des deux prises, le long de la planche : les deux bras restent longs
+		# (trop en avant, le bras avant se plie et l'autre tire le buste en arrière)
+		var f_sa := ((grip[0] + grip[1]) * 0.5 - f_m).dot(f_ax) + FOIL_SH_FWD
+		var f_tp := asin(clampf((f_sa - f_a) / TORSO_LEN, -sin(deg_to_rad(FOIL_TORSO_AFT)), sin(deg_to_rad(FOIL_TORSO_FWD))))
+		var f_t := (Vector3.UP + f_wd * tan(f_tw) + f_ax * tan(f_tp)).normalized()
+		pelvis = pelvis.lerp(f_p, foil_k)
+		tup = tup.slerp(f_t, foil_k).normalized()
+		var f_rh := _basis_lu(Vector3.UP.slerp(tup, 0.5).normalized(), lft)
+		for _i in 2:
+			for i in 2:
+				var f_dl := pelvis + f_rh * (HIP_JOINT * Vector3(-s if i == 0 else s, 1.0, 1.0)) - ank[i]
+				var f_ln := f_dl.length()
+				if f_ln > legs * 0.99:
+					pelvis -= f_dl / f_ln * (f_ln - legs * 0.99)
 
 	# distance mini buste / tête - wishbone : le haut du corps ne traverse jamais le tube
 	boom_push = 0.0
