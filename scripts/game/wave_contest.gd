@@ -63,8 +63,7 @@ func start() -> void:
 	_warned = {}
 	_reset_ride()
 	_air = false
-	var key := UITheme.key_label(FreestyleContest.ACTION)
-	message.emit("VAGUE  ·  5 min  ·  2 vagues + 1 saut + 1 figure (%s + direction)" % (key if key != "" else "G"), "info")
+	message.emit("2 vagues  ·  1 saut  ·  1 figure", "info")
 
 func stop() -> void:
 	active = false

@@ -2342,7 +2342,7 @@ func _race_duel(i: int, dt: float) -> bool:
 			if lt * ds < -1.5:
 				if al < 20.0 and _note_cd <= 0.0:
 					_note_cd = 6.0
-					main.hud.notify("%s vous fait une queue de poisson !" % p.nick, "info")
+					main.hud.notify("%s vous coupe la route" % p.nick, "info")
 				m.duel = ""
 			elif al < -2.0:
 				m.duel = "chase"      # le joueur a relancé : elle recommence
@@ -2518,7 +2518,7 @@ func race_finished_note() -> void:
 	if r.is_empty():
 		return
 	var rk := int(r.rank)
-	main.hud.notify("Classement : %s sur %d" % ["1er" if rk == 1 else "%de" % rk, int(r.field)], "good" if rk <= 3 else "info")
+	main.hud.notify("%s / %d" % ["1er" if rk == 1 else "%de" % rk, int(r.field)], "good" if rk <= 3 else "info")
 
 # --- Collisions ---------------------------------------------------------------------------------
 
@@ -2656,7 +2656,7 @@ func _close_pass(a: int, dc: float) -> void:
 		return
 	_pass_cd[a] = Time.get_ticks_msec() / 1000.0 + 8.0
 	if mode == "free" and str(mem[a].get("task", "")) == "buzz":
-		main.hud.notify("%s vous frôle pour frimer" % pilots[a].nick, "info")
+		main.hud.notify("%s vous frôle" % pilots[a].nick, "info")
 		_next_task(a, "circuit")
 	elif pl.vh.length() > wa.vh.length():
 		pl._award(150, "FRÔLÉ ! " + pilots[a].nick, "trick", true)

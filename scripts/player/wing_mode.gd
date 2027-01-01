@@ -589,7 +589,7 @@ func _bottom_check(dt: float) -> void:
 			w.vf = 0.0
 			w.vh = Vector3.ZERO
 	if drop_msg_cd <= 0.0:
-		w.notify.emit("Pas assez de fond : au large", "warn")
+		w.notify.emit("Pas assez de fond", "warn")
 		drop_msg_cd = 4.0
 
 ## Avancement du virement (0..1).
@@ -1381,7 +1381,7 @@ func tune_refresh() -> void:
 ## (pompage, hauteur, saut, fenêtre de jibe, virement).
 func prompt() -> Dictionary:
 	if w.state == Windsurfer.S.WATER:
-		return {"id": "wing_up", "action": "border", "text": "Maintenez : remontez", "fill": rise, "urgent": false}
+		return {"id": "wing_up", "action": "border", "text": "Maintenez", "fill": rise, "urgent": false}
 	if w.state == Windsurfer.S.SAILING and not fly and w.sheet < 0.35 and charge <= 0.0:
 		return {"id": "wing_sheet", "action": "border", "text": "Bordez", "fill": w.sheet / 0.35, "urgent": false}
 	return {}

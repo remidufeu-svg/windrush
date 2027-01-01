@@ -65,7 +65,7 @@ func start() -> void:
 	t_run = 0.0
 	runs = 0
 	_prev_u = -1e9
-	message.emit("VITESSE  ·  500 m au largue  ·  porte orange à fond", "info")
+	message.emit("VITESSE  ·  500 m", "info")
 
 func stop() -> void:
 	visible = false

@@ -64,7 +64,7 @@ func start() -> void:
 	var par = _parcours()
 	if par != null and not par.passed.is_connected(_on_parcours):
 		par.passed.connect(_on_parcours)
-	message.emit("TIDE BULL CHALLENGE  ·  4 min  ·  les points comptent dans la zone", "info")
+	message.emit("TIDE BULL CHALLENGE", "info")
 
 ## Anneaux : comptes comme des BULL PASS (les points arrivent deja par le score du planchiste).
 func _on_parcours(kind: String, _pts: int) -> void:
@@ -129,7 +129,7 @@ func update(dt: float, p: Windsurfer) -> void:
 			message.emit("Plus que %d s" % mark, "info")
 	if now_in != inside:
 		inside = now_in
-		message.emit("Zone TIDE BULL" if inside else "Hors zone : les points ne comptent pas", "info" if inside else "warn")
+		message.emit("Zone TIDE BULL" if inside else "Hors zone", "info" if inside else "warn")
 	_out_msg = maxf(_out_msg - dt, 0.0)
 	if ds > 0:
 		if inside:
@@ -138,7 +138,7 @@ func update(dt: float, p: Windsurfer) -> void:
 			lost_pts += ds
 			if _out_msg <= 0.0:
 				_out_msg = 5.0
-				message.emit("Hors zone : points perdus", "warn")
+				message.emit("Points perdus", "warn")
 	_passes(dt, p, c)
 	_check_medal()
 	if left <= 0.0:
@@ -217,7 +217,7 @@ func hud_data() -> Dictionary:
 				break
 	var sub := ("%d pts" % t) + ("" if done else nxt)
 	if not done and not inside:
-		sub = "hors zone  ·  retournez entre les bouées"
+		sub = "hors zone"
 	d["sub"] = sub
 	d["lines"] = ["score  %d  ·  passes  %d  ·  record  %d" % [t, passes, int(best)]]
 	return d
