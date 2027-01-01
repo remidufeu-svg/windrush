@@ -35,8 +35,8 @@ func _ready() -> void:
 			holder.basis = Basis.from_euler(Vector3(0.0, deg_to_rad(-25.0), 0.0))
 		var bb := GearStage.bounds(holder, Transform3D.IDENTITY)
 		holder.position -= bb.get_center()
-		# les ailerons gardent leur taille relative (48 cm = plein cadre)
-		cam.size = maxf(bb.size.x, bb.size.y) * 1.05 if str(it.cat) == "boom" else 0.52
+		# les ailerons gardent leur taille relative (48 cm et son talon = plein cadre)
+		cam.size = maxf(bb.size.x, bb.size.y) * 1.05 if str(it.cat) == "boom" else 0.57
 		for i in 6:
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
