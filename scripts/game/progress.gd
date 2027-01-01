@@ -210,8 +210,8 @@ func _in_game() -> bool:
 		return false
 	if not (main.mode == "free" or main.mode == "race"):
 		return false
-	# mode photo, replay (ancien) ou autre écran plein : rien ne compte
-	for k in ["photo", "replay"]:
+	# mode photo, mode trailer, replay (ancien) ou autre écran plein : rien ne compte
+	for k in ["photo", "replay", "trailer"]:
 		var o = main.get(k)
 		if o != null and bool(o.get("active")):
 			return false

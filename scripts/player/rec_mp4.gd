@@ -14,7 +14,7 @@ const FILTER := "-vf scale=in_range=pc:out_range=tv:out_color_matrix=bt709,forma
 
 ## Convertit les AVI (morceaux d'une même prise, dans l'ordre) en un seul MP4.
 ## trash_secs : durée filmée ; si elle est donnée, les AVI vont à la corbeille une fois le MP4 vérifié.
-static func launch(parts: PackedStringArray, out: String, x264: String, audio: String, hw := true, trash_secs := 0.0) -> bool:
+static func launch(parts: PackedStringArray, out: String, x264: String, audio: String, hw := true, trash_secs := 0.0, erase := false) -> bool:
 	if OS.get_name() != "Windows" or parts.is_empty():
 		return false
 	var txt := out.get_basename() + ".txt"
@@ -26,7 +26,7 @@ static func launch(parts: PackedStringArray, out: String, x264: String, audio: S
 	f.close()
 	var game := OS.get_executable_path().get_file().get_basename()
 	return OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command",
-		script_for(txt, out, game, x264, audio, hw) + (trash_for(parts, out, trash_secs) if trash_secs > 0.0 else "")]) > 0
+		script_for(txt, out, game, x264, audio, hw) + (trash_for(parts, out, trash_secs, erase) if trash_secs > 0.0 else "")]) > 0
 
 
 ## Pas de guillemet double dans le script : Godot ne les protège pas sur la ligne de commande.
@@ -53,7 +53,8 @@ static func script_for(txt: String, out: String, game: String, x264: String, aud
 
 ## Suite du script : AVI à la corbeille, seulement si l'image du MP4 dure le temps filmé. Au moindre
 ## doute (durée illisible, corbeille désactivée ou trop petite : Windows effacerait pour de bon), ils restent.
-static func trash_for(parts: PackedStringArray, out: String, secs: float) -> String:
+## erase : film entier du mode trailer, 20 Go d'AVI : effacés pour de bon, la corbeille remplirait le disque.
+static func trash_for(parts: PackedStringArray, out: String, secs: float, erase := false) -> String:
 	var dir := out.get_base_dir()
 	var files := PackedStringArray()
 	for p in parts:
@@ -62,6 +63,8 @@ static func trash_for(parts: PackedStringArray, out: String, secs: float) -> Str
 	ps += "$b=Join-Path (Split-Path $e) ((Split-Path $e -Leaf) -replace 'ffmpeg','ffprobe');"
 	ps += "$r=[string](& $b -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 $o);"
 	ps += "if([double]::TryParse($r.Trim(),[Globalization.NumberStyles]::Float,$inv,[ref]$s) -and [Math]::Abs($s-%.3f) -lt 0.5){" % secs
+	if erase:
+		return ps + "Remove-Item -LiteralPath $avi}}"
 	ps += "$mb=(Get-Item -LiteralPath $avi|Measure-Object Length -Sum).Sum/1MB;"
 	ps += "$v=[regex]::Match((Get-Volume -FilePath (Get-Item -LiteralPath $o).FullName).UniqueId,'\\{.*\\}').Value;"
 	ps += "$c=Get-ItemProperty ('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\'+$v) -ErrorAction SilentlyContinue;"
