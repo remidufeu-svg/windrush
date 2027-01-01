@@ -385,7 +385,7 @@ func _fs(v: float) -> int:
 	return maxi(9, roundi(v * _s * 1.2))
 
 func _text(pos: Vector2, s: String, sz: float, col: Color, caps: bool = false, ttl: bool = false, center: bool = false) -> float:
-	var f: Font = UITheme.font_title() if ttl else UITheme.font_hud()
+	var f: Font = UITheme.font_game()
 	s = Keybinds.subst(tr(s))
 	if caps:
 		s = s.to_upper()
@@ -393,9 +393,7 @@ func _text(pos: Vector2, s: String, sz: float, col: Color, caps: bool = false, t
 	var w := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	if center:
 		pos.x -= w * 0.5
-	var o := maxi(2, roundi(_p(5.0 if sz >= 20.0 else (4.0 if sz >= 15.0 else 2.5))))
-	draw_string_outline(f, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, o, Color(SHADE, SHADE.a * col.a))
-	draw_string(f, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	UITheme.game_text(self, f, pos, s, fs, col)
 	return w
 
 ## Direction de la flèche pour une action de direction ou d'écoute (selon le schéma).
@@ -417,7 +415,7 @@ func _key(x: float, y: float, action: String, a: float) -> float:
 		if label == "":
 			label = "?"
 		label = tr(label).to_upper()
-		w = maxf(_p(58), UITheme.font_hud().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(15)).x + _p(22))
+		w = maxf(_p(58), UITheme.font_game().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(15)).x + _p(22))
 	var box := PackedVector2Array([Vector2(x + sk, y - hh), Vector2(x + w + sk, y - hh),
 		Vector2(x + w - sk, y + hh), Vector2(x - sk, y + hh)])
 	draw_colored_polygon(box, Color(0.0, 0.03, 0.08, 0.45 * a))
@@ -430,7 +428,7 @@ func _key(x: float, y: float, action: String, a: float) -> float:
 		UITheme.arrow(self, c + Vector2(_p(1), _p(1.5)), dir, _p(19), _p(7.5), Color(SHADE, SHADE.a * a))
 		UITheme.arrow(self, c, dir, _p(19), _p(7.5), Color(WHITE, a))
 	else:
-		var f: Font = UITheme.font_hud()
+		var f: Font = UITheme.font_game()
 		var fs := _fs(15)
 		var tw := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		draw_string(f, Vector2(c.x - tw * 0.5, y + _p(6)), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(WHITE, 0.95 * a))
