@@ -35,6 +35,7 @@ var sel := 0
 var joue := false
 var cache_on := false
 var rend := false
+var _seule := false         # une prise, pas le film entier
 var _libre := {}            # plan réglé hors du film
 var _hist: Array = []
 var _sale := false          # à enregistrer
@@ -121,10 +122,14 @@ func _reprend() -> void:
 		if not s is Dictionary or not s.get("plan") is Dictionary:
 			continue
 		vus[s.id] = true
+		if s.plan.get("son") is Dictionary and (s.plan.son as Dictionary).is_empty():
+			s.plan.erase("son")      # écrit par la page du 2 janvier : pas une retouche
 		if empreinte(s) == str(s.get("o", "")):
 			if neuf.has(s.id):
 				l.append(neuf[s.id])      # pas touchée : la version du jeu
 		else:
+			if neuf.has(s.id):
+				_met_a_jour(s, neuf[s.id])
 			l.append(s)
 	# scènes ajoutées par une mise à jour : après celle qui les précède dans le film livré
 	var connus: Array = u.get("connus", [])
@@ -146,6 +151,32 @@ func _reprend() -> void:
 	if u.get("sons") is Array and bool(u.get("sons_mod", false)):
 		film.sons = u.sons
 		film["sons_mod"] = true
+
+## Scène retouchée par le joueur et changée depuis dans le jeu : ses valeurs restent, le reste prend la nouvelle version.
+## film.avant garde les versions livrées plus tôt des scènes changées, pour savoir ce qui vient de lui.
+func _met_a_jour(s: Dictionary, n: Dictionary) -> void:
+	for v: Dictionary in film.get("avant", []):
+		if v.id == s.id and empreinte(v) == str(s.get("o", "")):
+			s.plan = _trois(norme(v.plan), norme(s.plan), norme(n.plan))
+			if JSON.stringify(norme(s.temps)) == JSON.stringify(norme(v.temps)):
+				s.temps = n.temps
+			s["o"] = str(n.o)
+			return
+
+## a : ancienne version livrée ; lui : la sienne ; n : la nouvelle.
+static func _trois(a: Dictionary, lui: Dictionary, n: Dictionary) -> Dictionary:
+	var out := {}
+	for k in n.merged(lui):
+		var x = a.get(k)
+		var y = lui.get(k)
+		var z = n.get(k)
+		if y is Dictionary and z is Dictionary:
+			out[k] = _trois(x if x is Dictionary else {}, y, z)
+			continue
+		var r = z if JSON.stringify(x, "", true) == JSON.stringify(y, "", true) else y
+		if r != null:
+			out[k] = r
+	return out
 
 func _garde() -> void:
 	_sale = false
@@ -233,7 +264,7 @@ func note(c: Dictionary) -> void:
 		if k in ["nom", "_s", "_n", "_id", "_h"]:
 			continue
 		var n: Variant = tr_.NEUTRE.get(k, FIXE.get(k))
-		if k in ["looks", "look"] or (n != null and JSON.stringify(norme(n)) == JSON.stringify(norme(c[k]))) or (n == null and c[k] == null):
+		if k in ["looks", "look"] or (n != null and JSON.stringify(norme(n)) == JSON.stringify(norme(c[k]))) or (n == null and (c[k] == null or (c[k] is Dictionary and c[k].is_empty()))):
 			continue
 		p[k] = norme(c[k])
 	if p.has("coupe"):
@@ -904,6 +935,33 @@ func rendue(i: int) -> bool:
 func a_rendre() -> Array:
 	return range(film.scenes.size()).filter(func(i: int) -> bool: return not rendue(i))
 
+## Boutons FILMER du mode : la page disparaît de l'image. La scène en cours passe par le même rendu que le film entier.
+func filme(l: Array) -> void:
+	if rend or joue or capte or l.is_empty():
+		return
+	if l.size() == 1 and str(l[0].get("_s", "")) == str(scene().id):
+		_seule = true
+		rendre([sel])
+		_seule = rend
+		return
+	note(tr_.C)
+	_seule = true
+	_ecran_film()
+	tr_.film(l)
+
+func _ecran_film() -> void:
+	rend = true
+	tr_._pause = false
+	set_meta("son", tr_.X.son)
+	_gel.visible = false
+	_vue_c.visible = false
+	_noir.visible = false
+	_ui.visible = false
+	_prise.visible = false
+	_bords.visible = false
+	_etat.visible = false
+	tr_._cadre_off()
+
 func rendre(quoi: Array) -> void:
 	if rend or joue or capte:
 		return
@@ -924,14 +982,8 @@ func rendre(quoi: Array) -> void:
 		c["_id"] = scene(i).id
 		c["_h"] = _rendu_h(i)
 		l.append(c)
-	rend = true
-	tr_._pause = false
-	set_meta("son", tr_.X.son)
+	_ecran_film()
 	tr_.X.son = true
-	_gel.visible = false
-	_ui.visible = false
-	_prise.visible = false
-	tr_._cadre_off()
 	tr_.film(l)
 
 ## Go libres sur le disque des vidéos (0 = inconnu).
@@ -967,6 +1019,11 @@ func rendu_fini() -> void:
 	rend = false
 	tr_.X.son = get_meta("son")
 	_page(true)
+	if _seule:
+		_seule = false
+		tr_._msg("Prise rangée dans Vidéos/WINDCHASERS")
+		choisit(sel, false)
+		return
 	var n := a_rendre().size()
 	if n == 0:
 		assemble()

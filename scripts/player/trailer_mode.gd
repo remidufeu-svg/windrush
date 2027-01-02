@@ -137,7 +137,7 @@ var _saved := {}
 var _loading := false
 # préparation étalée : une scène demande 1 à 8 s de calcul, faites par tranches pour que la page réponde toujours
 const VIS_FIN := 0.5          # s
-const TRANCHE := 14000       # µs par image
+const TRANCHE := 20000       # µs par image
 var _etapes: Array[Callable] = []
 var _va := -1.0              # instant où s'arrêter (s), -1 = jouer
 var _fin_warm := 0.0
@@ -1794,6 +1794,10 @@ func _file_name() -> String:
 	return "trailer_%02d_%s" % [_qi + 1, o.trim_suffix("_")]
 
 func film(shots: Array) -> void:
+	if active and montage != null and montage.on and not montage.rend:
+		if not _loading and not phase in ["film", "fin", "son"] and not main.rec.recording:
+			montage.filme(shots)
+		return
 	if not active or _loading or phase in ["film", "fin", "son"] or shots.is_empty() or main.rec.recording:
 		return
 	_queue = shots.duplicate(true)

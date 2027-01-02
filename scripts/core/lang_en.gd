@@ -1093,6 +1093,7 @@ const D := {
 	"PLUS TARD": "LATER",
 	"PLUS TÔT": "EARLIER",
 	"POURSUITES": "CHASES",
+	"Prise rangée dans Vidéos/WINDCHASERS": "Shot saved in Videos/WINDCHASERS",
 	"VIDÉO D'APERÇU": "PREVIEW VIDEO",
 	"OUVRIR LE DOSSIER": "OPEN FOLDER",
 	"Point visé sur lui": "Aim point on the rider",

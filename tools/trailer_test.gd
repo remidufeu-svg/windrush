@@ -550,6 +550,18 @@ func _pret() -> int:
 		pire = maxi(pire, Time.get_ticks_msec() - z)
 	return pire
 
+## 3D coupée, une prise propre est toute noire : la moindre lumière est un bout de la page.
+func _page_filmee(nm: String, sorties: Array) -> void:
+	for o: String in sorties:
+		var png := _film + "/prise.png"
+		OS.execute("ffmpeg", ["-nostdin", "-y", "-loglevel", "error", "-sseof", "-0.2", "-i", o.get_basename() + ".avi", "-frames:v", "1", "-vf", "scale=320:180", png])
+		var im := Image.load_from_file(png)
+		var maxi_ := 0.0
+		for y in im.get_height():
+			for x in im.get_width():
+				maxi_ = maxf(maxi_, im.get_pixel(x, y).get_luminance())
+		print("%s %s : lumiere maxi %.3f, %s" % [nm, o.get_file(), maxi_, "PROPRE" if maxi_ < 0.06 else "LA PAGE EST FILMEE"])
+
 func _bouton(nm: String) -> void:
 	for o in tr.find_children("*", "Button", true, false):
 		if o.text == nm and o.is_visible_in_tree():
@@ -660,11 +672,20 @@ func _montage() -> void:
 	M.stoppe(false)
 	print("VIDEO D'APERCU en %d ms : %s" % [Time.get_ticks_msec() - t0, M._video])
 	M.choisit(0, false)
+	await _pret()
+	await _bouton("FILMER CE PLAN")
+	print("PRISE lancee=%s" % M.rend)
+	t0 = Time.get_ticks_msec()
+	while M.rend and Time.get_ticks_msec() - t0 < 100000:
+		await _images(1)
+	_page_filmee("PRISE SEULE", tr._made)
+	tr.X.qmax = not tr.X.qmax      # autre réglage : la scène est à refaire
 	M.rendre(M.a_rendre())
 	t0 = Time.get_ticks_msec()
 	while M.rend and Time.get_ticks_msec() - t0 < 200000:
 		await _images(1)
 	print("RENDU en %d ms, %d scenes, son remis=%s" % [Time.get_ticks_msec() - t0, M._rendu.size(), tr.X.son])
+	_page_filmee("FILM ENTIER", tr._made)
 	for id in M._rendu:
 		var o: String = M._rendu[id].out
 		OS.execute("ffmpeg", ["-nostdin", "-y", "-loglevel", "error", "-i", o.get_basename() + ".avi", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", o])
