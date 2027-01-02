@@ -22,6 +22,10 @@
      "kts": 38.0,
      "swell": 3.6,
      "chop": 1.5
+    },
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
     }
    }
   },
@@ -49,6 +53,10 @@
     },
     "ciel": {
      "dark": 0.55
+    },
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
     }
    }
   },
@@ -69,7 +77,11 @@
      "s": -0.22
     },
     "look": "heros",
-    "kd": 0.85
+    "kd": 0.85,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -89,8 +101,13 @@
      "s": -0.45
     },
     "look": "heros",
-    "kh": 1.45,
-    "kd": 0.8
+    "kh": 1.3,
+    "kd": 0.75,
+    "kup": 5.5,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
    }
   },
   {
@@ -118,7 +135,11 @@
      "chop": 0.25
     },
     "kd": 0.62,
-    "sec": 0.5
+    "sec": 0.5,
+    "img": {
+     "con": 1.14,
+     "sat": 1.1
+    }
    }
   },
   {
@@ -237,6 +258,9 @@
      "s": 0.0
     },
     "look": "t00",
+    "kaz": 34.0,
+    "kd": 1.5,
+    "kup": 0.8,
     "autres": 3
    }
   },
@@ -277,7 +301,12 @@
      "s": -0.2
     },
     "look": "t02",
-    "autres": 7
+    "autres": 7,
+    "img": {
+     "con": 1.25,
+     "sat": 1.25,
+     "lum": 0.92
+    }
    }
   },
   {
@@ -344,7 +373,9 @@
     "look": "t04",
     "autres": 13,
     "kd": 0.62,
-    "kup": -0.4
+    "kup": -0.3,
+    "cote": true,
+    "kaz": -18.0
    }
   },
   {
@@ -378,12 +409,13 @@
     "cam": "bouee_tele",
     "ryt": "normal",
     "lieu": "plage",
-    "lum": "contre",
+    "lum": "nuages",
     "coupe": {
      "r": "ap",
-     "s": -0.5
+     "s": 1.7
     },
     "look": "t06",
+    "kf": 1.4,
     "autres": 17
    }
   },
@@ -426,7 +458,8 @@
     "sport": "windfoil",
     "look": "methodique",
     "autres": 19,
-    "kd": 1.15
+    "kd": 1.15,
+    "kox": 0.3
    }
   },
   {
@@ -486,7 +519,8 @@
      "r": "ap",
      "s": 0.7
     },
-    "look": "t10"
+    "look": "t10",
+    "cote": true
    }
   },
   {
@@ -507,6 +541,1218 @@
     },
     "look": "t11",
     "autres": 21
+   }
+  },
+  {
+   "id": "r15",
+   "nom": "Le héros passe",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Une demi-seconde : il double, sans un regard.",
+   "plan": {
+    "act": "coude_a_coude",
+    "cam": "tele",
+    "ryt": "normal",
+    "lieu": "fort",
+    "lum": "gris",
+    "coupe": {
+     "r": "ap",
+     "s": -0.2
+    },
+    "look": "heros",
+    "autres": 23,
+    "kd": 0.7,
+    "cote": true
+   }
+  },
+  {
+   "id": "r16",
+   "nom": "Croisement",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Deux planches se frôlent à pleine vitesse.",
+   "plan": {
+    "act": "croise",
+    "cam": "vers_camera",
+    "ryt": "normal",
+    "lieu": "phare_rouge",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": -0.25
+    },
+    "look": "t12",
+    "autres": 25,
+    "kf": 1.9
+   }
+  },
+  {
+   "id": "r17",
+   "nom": "Regard",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Travelling sur un visage, tout le tour flou.",
+   "plan": {
+    "act": "formation",
+    "cam": "tete_travelling",
+    "ryt": "normal",
+    "lieu": "phare_pierre",
+    "lum": "doree",
+    "coupe": {
+     "r": "ap",
+     "s": -0.2
+    },
+    "sport": "windfoil",
+    "look": "t13",
+    "autres": 27
+   }
+  },
+  {
+   "id": "m1",
+   "nom": "Un style",
+   "acte": "COURSE",
+   "temps": 0.5,
+   "but": "Même bord, même vague : rider et matériel changent sur chaque demi-temps.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "profil",
+    "ryt": "normal",
+    "lieu": "phare_rouge",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": 0.0
+    },
+    "look": "t14",
+    "pos": {
+     "f": 0.0,
+     "w": 0.0,
+     "cap": 0.0
+    },
+    "kd": 0.72,
+    "cote": true
+   }
+  },
+  {
+   "id": "m2",
+   "nom": "Un autre",
+   "acte": "COURSE",
+   "temps": 0.5,
+   "but": "Même bord, même vague : rider et matériel changent sur chaque demi-temps.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "profil",
+    "ryt": "normal",
+    "lieu": "phare_rouge",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": 0.2344
+    },
+    "look": "t15",
+    "pos": {
+     "f": 0.0,
+     "w": 0.0,
+     "cap": 0.0
+    },
+    "kd": 0.72,
+    "cote": true
+   }
+  },
+  {
+   "id": "m3",
+   "nom": "Encore un autre",
+   "acte": "COURSE",
+   "temps": 0.5,
+   "but": "Même bord, même vague : rider et matériel changent sur chaque demi-temps.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "profil",
+    "ryt": "normal",
+    "lieu": "phare_rouge",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": 0.4688
+    },
+    "look": "t16",
+    "pos": {
+     "f": 0.0,
+     "w": 0.0,
+     "cap": 0.0
+    },
+    "kd": 0.72,
+    "cote": true
+   }
+  },
+  {
+   "id": "m4",
+   "nom": "Le tien",
+   "acte": "COURSE",
+   "temps": 0.5,
+   "but": "Même bord, même vague : rider et matériel changent sur chaque demi-temps.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "profil",
+    "ryt": "normal",
+    "lieu": "phare_rouge",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": 0.7031
+    },
+    "look": "t17",
+    "pos": {
+     "f": 0.0,
+     "w": 0.0,
+     "cap": 0.0
+    },
+    "kd": 0.72,
+    "cote": true
+   }
+  },
+  {
+   "id": "r18",
+   "nom": "Jibe en POV",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "La voile lui passe devant les yeux.",
+   "plan": {
+    "act": "jibe",
+    "cam": "jeu_pov",
+    "ryt": "normal",
+    "lieu": "fort",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": -0.08
+    },
+    "look": "t18"
+   }
+  },
+  {
+   "id": "r19",
+   "nom": "Par-dessus le peloton",
+   "acte": "COURSE",
+   "temps": 2,
+   "but": "Il s'envole au-dessus des autres.",
+   "plan": {
+    "act": "dessus_peloton",
+    "cam": "surplomb",
+    "ryt": "ralenti",
+    "lieu": "eoliennes",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": -0.4
+    },
+    "look": "t19",
+    "autres": 29
+   }
+  },
+  {
+   "id": "r20",
+   "nom": "Le drone plonge",
+   "acte": "COURSE",
+   "temps": 2,
+   "but": "Du ciel jusqu'à la planche de tête.",
+   "plan": {
+    "act": "peloton",
+    "cam": "drone",
+    "ryt": "normal",
+    "lieu": "phare_damier",
+    "lum": "contre",
+    "coupe": {
+     "r": "ap",
+     "s": -0.55
+    },
+    "look": "t20",
+    "autres": 31
+   }
+  },
+  {
+   "id": "r21",
+   "nom": "Trois wings vues du dessus",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Trois couleurs sur l'eau turquoise, à la verticale.",
+   "plan": {
+    "act": "formation",
+    "cam": "dessus",
+    "ryt": "normal",
+    "lieu": "plage",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": 0.1
+    },
+    "sport": "wingfoil",
+    "look": "t21",
+    "kup": 9.0,
+    "koy": 0.3,
+    "autres": 37,
+    "mer": {
+     "kts": 15.0,
+     "swell": 0.4
+    }
+   }
+  },
+  {
+   "id": "r22",
+   "nom": "Sauts en cascade",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Ils décollent l'un après l'autre.",
+   "plan": {
+    "act": "cascade",
+    "cam": "tele",
+    "ryt": "normal",
+    "lieu": "phare_rouge",
+    "lum": "nuages",
+    "coupe": {
+     "r": "ap",
+     "s": 0.15
+    },
+    "look": "t22",
+    "autres": 39,
+    "kd": 0.9
+   }
+  },
+  {
+   "id": "p1",
+   "nom": "Wing : la boucle",
+   "acte": "POURSUITES",
+   "temps": 2,
+   "but": "Backloop devant les dunes, caméra qui tourne.",
+   "plan": {
+    "act": "backloop",
+    "cam": "tour360",
+    "ryt": "rampe",
+    "lieu": "plage",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": -0.45
+    },
+    "sport": "wingfoil",
+    "look": "grosse_brise"
+   }
+  },
+  {
+   "id": "p2",
+   "nom": "Il le rattrape",
+   "acte": "POURSUITES",
+   "temps": 1,
+   "but": "Une deuxième wing entre dans l'image.",
+   "plan": {
+    "act": "formation",
+    "cam": "poursuite",
+    "ryt": "normal",
+    "lieu": "phare_carre",
+    "lum": "contre",
+    "coupe": {
+     "r": "ap",
+     "s": 0.1
+    },
+    "sport": "wingfoil",
+    "look": "t23",
+    "autres": 33,
+    "kd": 1.1,
+    "img": {
+     "lum": 0.86,
+     "con": 1.1
+    }
+   }
+  },
+  {
+   "id": "p3",
+   "nom": "La vague",
+   "acte": "POURSUITES",
+   "temps": 3,
+   "but": "Bottom turn et roller, photographe dans l'eau.",
+   "plan": {
+    "act": "surf_virages",
+    "cam": "surf_eau",
+    "ryt": "normal",
+    "lieu": "phare_pierre",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": -0.95
+    },
+    "look": "t24"
+   }
+  },
+  {
+   "id": "p4",
+   "nom": "Aérien sur la lèvre",
+   "acte": "POURSUITES",
+   "temps": 1,
+   "but": "Il tape la lèvre et s'envole.",
+   "plan": {
+    "act": "surf_aerien",
+    "cam": "surf_epaule",
+    "ryt": "ralenti",
+    "lieu": "phare_carre",
+    "lum": "contre",
+    "coupe": {
+     "r": "ap",
+     "s": -0.2
+    },
+    "look": "t25"
+   }
+  },
+  {
+   "id": "p5",
+   "nom": "Saut au Tide Bull",
+   "acte": "POURSUITES",
+   "temps": 2,
+   "but": "Le public, les bouées, les points.",
+   "plan": {
+    "act": "saut_tidebull",
+    "cam": "franchir",
+    "ryt": "ralenti",
+    "lieu": "tidebull",
+    "lum": "tidebull",
+    "coupe": {
+     "r": "ap",
+     "s": -0.45
+    },
+    "look": "t26",
+    "hud": true
+   }
+  },
+  {
+   "id": "p6",
+   "nom": "À côté de l'éolienne",
+   "acte": "POURSUITES",
+   "temps": 2,
+   "but": "Il monte le long du mât blanc.",
+   "plan": {
+    "act": "saut_eolienne",
+    "cam": "grue",
+    "ryt": "ralenti",
+    "lieu": "eoliennes",
+    "lum": "doree",
+    "coupe": {
+     "r": "ap",
+     "s": -0.5
+    },
+    "look": "t27",
+    "kh": 1.2,
+    "kd": 2.2
+   }
+  },
+  {
+   "id": "p7",
+   "nom": "Le héros, encore",
+   "acte": "POURSUITES",
+   "temps": 1,
+   "but": "Au fond, entre deux vagues, il file vers le gris.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "tele",
+    "ryt": "normal",
+    "lieu": "phare_damier",
+    "lum": "gris",
+    "coupe": {
+     "r": "ap",
+     "s": 0.0
+    },
+    "look": "heros",
+    "kd": 1.25,
+    "cote": true
+   }
+  },
+  {
+   "id": "p8",
+   "nom": "Par-dessus l'épave",
+   "acte": "POURSUITES",
+   "temps": 2,
+   "but": "Un saut au-dessus du bateau couché.",
+   "plan": {
+    "act": "saut_epave",
+    "cam": "franchir",
+    "ryt": "rampe",
+    "lieu": "epave",
+    "lum": "doree",
+    "coupe": {
+     "r": "ap",
+     "s": -0.4
+    },
+    "look": "t28",
+    "kd": 1.5
+   }
+  },
+  {
+   "id": "p9",
+   "nom": "Foil renversé",
+   "acte": "POURSUITES",
+   "temps": 1,
+   "but": "Tweak en contre-jour, le foil sort entier.",
+   "plan": {
+    "act": "tweak",
+    "cam": "lateral",
+    "ryt": "ralenti",
+    "lieu": "phare_rouge",
+    "lum": "coucher",
+    "coupe": {
+     "r": "ap",
+     "s": -0.2
+    },
+    "sport": "windfoil",
+    "look": "t29",
+    "kd": 0.9
+   }
+  },
+  {
+   "id": "p10",
+   "nom": "Par-dessus la jetée",
+   "acte": "POURSUITES",
+   "temps": 2,
+   "but": "Il retombe de ce côté, la jetée derrière lui.",
+   "plan": {
+    "act": "saut_jetee",
+    "cam": "reception",
+    "ryt": "ralenti",
+    "lieu": "jetee",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": -0.4
+    },
+    "look": "t30",
+    "kd": 1.7
+   }
+  },
+  {
+   "id": "p11",
+   "nom": "Minuscule",
+   "acte": "POURSUITES",
+   "temps": 1,
+   "but": "Très loin, un point dans la houle.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "hyper_loin",
+    "ryt": "normal",
+    "lieu": "vagues",
+    "lum": "gris",
+    "coupe": {
+     "r": "ap",
+     "s": 0.0
+    },
+    "look": "t31",
+    "kf": 1.5,
+    "mer": {
+     "swell": 4.0
+    }
+   }
+  },
+  {
+   "id": "p12",
+   "nom": "La caméra plonge",
+   "acte": "POURSUITES",
+   "temps": 2,
+   "but": "Elle passe sous la surface. Tout devient sourd.",
+   "plan": {
+    "act": "vitesse",
+    "cam": "plonge",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "gris",
+    "coupe": {
+     "r": "fin",
+     "s": 0.0,
+     "bout": true
+    },
+    "look": "t32",
+    "mer": {
+     "kts": 30.0,
+     "swell": 2.6
+    }
+   }
+  },
+  {
+   "id": "s1",
+   "nom": "On ressort dans la tempête",
+   "acte": "STORM",
+   "temps": 3,
+   "but": "La caméra crève la surface, une lame au-dessus.",
+   "plan": {
+    "act": "saut_geant",
+    "cam": "ressort",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "storm",
+    "coupe": {
+     "r": "deb",
+     "s": 0.0
+    },
+    "look": "t33",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s2",
+   "nom": "Visage dans la pluie",
+   "acte": "STORM",
+   "temps": 1,
+   "but": "Suivi au téléobjectif, il serre les dents.",
+   "plan": {
+    "act": "vitesse",
+    "cam": "suivi_f1",
+    "ryt": "normal",
+    "lieu": "vagues",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": 0.0
+    },
+    "look": "t34",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s3",
+   "nom": "Un point au-dessus des lames",
+   "acte": "STORM",
+   "temps": 2,
+   "but": "Saut géant vu de très loin.",
+   "plan": {
+    "act": "saut_geant",
+    "cam": "hyper_loin",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "tempete",
+    "coupe": {
+     "r": "ap",
+     "s": -0.45
+    },
+    "look": "t35",
+    "kh": 1.3,
+    "kf": 1.6,
+    "mer": {
+     "kts": 46.0,
+     "swell": 6.0,
+     "chop": 1.6
+    },
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s4",
+   "nom": "POV dans la lame",
+   "acte": "STORM",
+   "temps": 1,
+   "but": "Le nez monte, puis le vide.",
+   "plan": {
+    "act": "slalom_vagues",
+    "cam": "jeu_pov",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": -0.8
+    },
+    "look": "t36",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s5",
+   "nom": "Wing dans la pente",
+   "acte": "STORM",
+   "temps": 2,
+   "but": "Il descend la lame, la caméra au ras.",
+   "plan": {
+    "act": "slalom_vagues",
+    "cam": "poursuite",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": 0.3
+    },
+    "sport": "wingfoil",
+    "look": "t37",
+    "kup": 0.6,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s6",
+   "nom": "Le héros sur la crête",
+   "acte": "STORM",
+   "temps": 1,
+   "but": "Une silhouette qui passe, puis plus rien.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "profil",
+    "ryt": "normal",
+    "lieu": "phare_carre",
+    "lum": "tempete",
+    "coupe": {
+     "r": "ap",
+     "s": 0.0
+    },
+    "look": "heros",
+    "kd": 1.7,
+    "cote": true,
+    "mer": {
+     "kts": 44.0,
+     "swell": 5.2,
+     "chop": 1.6
+    },
+    "ciel": {
+     "dark": 0.8
+    },
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s7",
+   "nom": "L'éclair",
+   "acte": "STORM",
+   "temps": 2,
+   "but": "Saut en silhouette, l'éclair le fige.",
+   "plan": {
+    "act": "table_top",
+    "cam": "lateral",
+    "ryt": "eclair",
+    "lieu": "phare_rouge",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": -0.45
+    },
+    "look": "t38",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s8",
+   "nom": "Six dans la tempête",
+   "acte": "STORM",
+   "temps": 2,
+   "but": "Le peloton monte la lame, de face.",
+   "plan": {
+    "act": "peloton",
+    "cam": "avant",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": -0.5
+    },
+    "look": "t39",
+    "autres": 35,
+    "kd": 1.9,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s9",
+   "nom": "Front dans les embruns",
+   "acte": "STORM",
+   "temps": 2,
+   "but": "Frontflip, la caméra tourne autour.",
+   "plan": {
+    "act": "frontflip",
+    "cam": "demi_tour",
+    "ryt": "ralenti",
+    "lieu": "large",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": -0.5
+    },
+    "look": "t40",
+    "kh": 1.1,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s10",
+   "nom": "La chute",
+   "acte": "STORM",
+   "temps": 4,
+   "but": "Vue depuis la planche, la musique se coupe quand il touche l'eau.",
+   "plan": {
+    "act": "chute_violente",
+    "cam": "planche",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "storm",
+    "coupe": {
+     "r": "tk",
+     "s": -0.9375
+    },
+    "look": "t41",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s11",
+   "nom": "La lame vue d'en haut",
+   "acte": "STORM",
+   "temps": 1,
+   "but": "À la verticale, il remonte la pente.",
+   "plan": {
+    "act": "slalom_vagues",
+    "cam": "dessus",
+    "ryt": "normal",
+    "lieu": "vagues",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": 0.0
+    },
+    "look": "t42",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s12",
+   "nom": "Les yeux du héros",
+   "acte": "STORM",
+   "temps": 1,
+   "but": "Il a vu sa vague.",
+   "plan": {
+    "act": "vitesse",
+    "cam": "tete",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": -0.2
+    },
+    "look": "heros",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "s13",
+   "nom": "Il y va",
+   "acte": "STORM",
+   "temps": 2,
+   "but": "De dos, droit vers le mur d'eau.",
+   "plan": {
+    "act": "vitesse",
+    "cam": "poursuite",
+    "ryt": "vite",
+    "lieu": "vagues",
+    "lum": "storm",
+    "coupe": {
+     "r": "ap",
+     "s": 0.2
+    },
+    "look": "heros",
+    "kd": 1.3,
+    "cote": true,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "f1",
+   "nom": "Le plan continu",
+   "acte": "SILENCE",
+   "temps": 12,
+   "but": "Ses yeux, la caméra sort, tourne, recule jusqu'au point au-dessus de la lame. Il touche l'eau sur le retour de la musique.",
+   "plan": {
+    "act": "signature",
+    "cam": "plan_continu",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "storm",
+    "coupe": {
+     "r": "ld",
+     "s": 0.0,
+     "bout": true
+    },
+    "look": "heros",
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "f2",
+   "nom": "Impact",
+   "acte": "FIN",
+   "temps": 3,
+   "but": "La gerbe, et il en ressort debout.",
+   "plan": {
+    "act": "saut_geant",
+    "cam": "reception",
+    "ryt": "impact",
+    "lieu": "vagues",
+    "lum": "storm",
+    "coupe": {
+     "r": "ld",
+     "s": -0.05
+    },
+    "look": "heros",
+    "cote": true,
+    "img": {
+     "con": 1.14,
+     "sat": 1.12
+    }
+   }
+  },
+  {
+   "id": "f3",
+   "nom": "Le ciel s'ouvre",
+   "acte": "FIN",
+   "temps": 5,
+   "but": "Il quitte la tempête, la lumière revient.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "helico",
+    "ryt": "normal",
+    "lieu": "phare_damier",
+    "lum": "doree",
+    "coupe": {
+     "r": "ap",
+     "s": -1.1
+    },
+    "look": "heros",
+    "kd": 0.85,
+    "kup": -7.2,
+    "ciel": {
+     "cover": 0.6,
+     "dark": 0.15
+    },
+    "mer": {
+     "kts": 20.0,
+     "swell": 1.4
+    }
+   }
+  },
+  {
+   "id": "f4",
+   "nom": "WINDCHASERS",
+   "acte": "FIN",
+   "temps": 12,
+   "but": "Plan large au couchant. Il repart seul vers la prochaine tempête, devant le titre.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "titre_large",
+    "ryt": "normal",
+    "lieu": "phare_rouge",
+    "lum": "coucher",
+    "coupe": {
+     "r": "ap",
+     "s": -2.5
+    },
+    "look": "heros",
+    "kv": 0.85,
+    "sec": 0.4,
+    "flou": 0.0,
+    "ciel": {
+     "sol": 95.0,
+     "el": 6.0,
+     "cover": 0.8,
+     "dark": 0.42
+    },
+    "titre": {
+     "logo": true,
+     "dist": 150.0,
+     "larg": 72.0,
+     "haut": 17.0,
+     "x": 0.0,
+     "de": 0.5,
+     "txt": "WISHLIST NOW",
+     "txt_de": 2.6
+    }
+   }
+  }
+ ],
+ "avant": [
+  {
+   "id": "h1",
+   "nom": "Seul face à la tempête",
+   "acte": "HOOK",
+   "temps": 2.5,
+   "but": "Le héros de dos, la tempête devant lui.",
+   "plan": {
+    "act": "fuite",
+    "cam": "nuque",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "tempete",
+    "coupe": {
+     "r": "ap",
+     "s": -0.9
+    },
+    "look": "heros",
+    "mer": {
+     "kts": 38.0,
+     "swell": 3.6,
+     "chop": 1.5
+    }
+   }
+  },
+  {
+   "id": "h2",
+   "nom": "Les autres rentrent",
+   "acte": "HOOK",
+   "temps": 1,
+   "but": "Tout le monde fuit, en sens inverse.",
+   "plan": {
+    "act": "fuite",
+    "cam": "tele_face",
+    "ryt": "normal",
+    "lieu": "large",
+    "lum": "tempete",
+    "coupe": {
+     "r": "ap",
+     "s": 0.6
+    },
+    "look": "regatier",
+    "mer": {
+     "kts": 38.0,
+     "swell": 3.6,
+     "chop": 1.5
+    },
+    "ciel": {
+     "dark": 0.55
+    }
+   }
+  },
+  {
+   "id": "h3",
+   "nom": "Il décolle",
+   "acte": "HOOK",
+   "temps": 1,
+   "but": "Ras de l'eau, il part sur la lame.",
+   "plan": {
+    "act": "saut_vague",
+    "cam": "ras_fixe",
+    "ryt": "normal",
+    "lieu": "vagues",
+    "lum": "tempete",
+    "coupe": {
+     "r": "tk",
+     "s": -0.22
+    },
+    "look": "heros",
+    "kd": 0.85
+   }
+  },
+  {
+   "id": "h4",
+   "nom": "Tête en bas",
+   "acte": "HOOK",
+   "temps": 1.5,
+   "but": "Renversé au-dessus du vide. Coupe avant la réception.",
+   "plan": {
+    "act": "double_back",
+    "cam": "spirale",
+    "ryt": "ralenti",
+    "lieu": "large",
+    "lum": "tempete",
+    "coupe": {
+     "r": "ap",
+     "s": -0.45
+    },
+    "look": "heros",
+    "kh": 1.45,
+    "kd": 0.8
+   }
+  },
+  {
+   "id": "c1",
+   "nom": "Foil à l'aube",
+   "acte": "CHILL",
+   "temps": 6,
+   "but": "Mer plate, un point qui glisse devant le phare.",
+   "plan": {
+    "act": "croisiere",
+    "cam": "large",
+    "ryt": "normal",
+    "lieu": "phare_carre",
+    "lum": "aube",
+    "coupe": {
+     "r": "ap",
+     "s": -1.4
+    },
+    "sport": "windfoil",
+    "look": "lacustre",
+    "kv": 0.7,
+    "mer": {
+     "kts": 7.0,
+     "swell": 0.05,
+     "chop": 0.25
+    },
+    "kd": 0.62,
+    "sec": 0.5
+   }
+  },
+  {
+   "id": "r1",
+   "nom": "La voile découvre la course",
+   "acte": "COURSE",
+   "temps": 3,
+   "but": "La voile s'écarte : ils sont six, lancés.",
+   "plan": {
+    "act": "peloton",
+    "cam": "voile_entre",
+    "ryt": "normal",
+    "lieu": "fort",
+    "lum": "soleil",
+    "coupe": {
+     "r": "deb",
+     "s": 0.0
+    },
+    "look": "t00",
+    "autres": 3
+   }
+  },
+  {
+   "id": "r3",
+   "nom": "Suivi serré",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Comme une voiture de course : lui net, le reste file.",
+   "plan": {
+    "act": "coude_a_coude",
+    "cam": "suivi_f1",
+    "ryt": "normal",
+    "lieu": "phare_damier",
+    "lum": "contre",
+    "coupe": {
+     "r": "ap",
+     "s": -0.2
+    },
+    "look": "t02",
+    "autres": 7
+   }
+  },
+  {
+   "id": "r6",
+   "nom": "Flanc contre flanc",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Travelling au ras de l'eau, deux planches.",
+   "plan": {
+    "act": "coude_a_coude",
+    "cam": "lateral",
+    "ryt": "normal",
+    "lieu": "phare_pierre",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": -0.3
+    },
+    "look": "t04",
+    "autres": 13,
+    "kd": 0.62,
+    "kup": -0.4
+   }
+  },
+  {
+   "id": "r8",
+   "nom": "Dix voiles à la bouée",
+   "acte": "COURSE",
+   "temps": 2,
+   "but": "Au téléobjectif, en contre-jour : tout le monde tourne.",
+   "plan": {
+    "act": "bouee_dix",
+    "cam": "bouee_tele",
+    "ryt": "normal",
+    "lieu": "plage",
+    "lum": "contre",
+    "coupe": {
+     "r": "ap",
+     "s": -0.5
+    },
+    "look": "t06",
+    "autres": 17
+   }
+  },
+  {
+   "id": "r10",
+   "nom": "Foils en formation",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Trois foils penchés, vus de côté.",
+   "plan": {
+    "act": "formation",
+    "cam": "profil",
+    "ryt": "normal",
+    "lieu": "eoliennes",
+    "lum": "nuages",
+    "coupe": {
+     "r": "ap",
+     "s": 0.0
+    },
+    "sport": "windfoil",
+    "look": "methodique",
+    "autres": 19,
+    "kd": 1.15
+   }
+  },
+  {
+   "id": "r13",
+   "nom": "Au bout de la planche",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "Caméra sur le nez, l'eau explose.",
+   "plan": {
+    "act": "slalom_vagues",
+    "cam": "nez",
+    "ryt": "normal",
+    "lieu": "vagues",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": 0.7
+    },
+    "look": "t10"
    }
   },
   {
@@ -548,27 +1794,6 @@
     },
     "look": "t12",
     "autres": 25
-   }
-  },
-  {
-   "id": "r17",
-   "nom": "Regard",
-   "acte": "COURSE",
-   "temps": 1,
-   "but": "Travelling sur un visage, tout le tour flou.",
-   "plan": {
-    "act": "formation",
-    "cam": "tete_travelling",
-    "ryt": "normal",
-    "lieu": "phare_pierre",
-    "lum": "doree",
-    "coupe": {
-     "r": "ap",
-     "s": -0.2
-    },
-    "sport": "windfoil",
-    "look": "t13",
-    "autres": 27
    }
   },
   {
@@ -691,46 +1916,6 @@
    }
   },
   {
-   "id": "r19",
-   "nom": "Par-dessus le peloton",
-   "acte": "COURSE",
-   "temps": 2,
-   "but": "Il s'envole au-dessus des autres.",
-   "plan": {
-    "act": "dessus_peloton",
-    "cam": "surplomb",
-    "ryt": "ralenti",
-    "lieu": "eoliennes",
-    "lum": "soleil",
-    "coupe": {
-     "r": "ap",
-     "s": -0.4
-    },
-    "look": "t19",
-    "autres": 29
-   }
-  },
-  {
-   "id": "r20",
-   "nom": "Le drone plonge",
-   "acte": "COURSE",
-   "temps": 2,
-   "but": "Du ciel jusqu'à la planche de tête.",
-   "plan": {
-    "act": "peloton",
-    "cam": "drone",
-    "ryt": "normal",
-    "lieu": "phare_damier",
-    "lum": "contre",
-    "coupe": {
-     "r": "ap",
-     "s": -0.55
-    },
-    "look": "t20",
-    "autres": 31
-   }
-  },
-  {
    "id": "r21",
    "nom": "Trois wings vues du dessus",
    "acte": "COURSE",
@@ -756,47 +1941,6 @@
    }
   },
   {
-   "id": "r22",
-   "nom": "Sauts en cascade",
-   "acte": "COURSE",
-   "temps": 1,
-   "but": "Ils décollent l'un après l'autre.",
-   "plan": {
-    "act": "cascade",
-    "cam": "tele",
-    "ryt": "normal",
-    "lieu": "phare_rouge",
-    "lum": "nuages",
-    "coupe": {
-     "r": "ap",
-     "s": 0.15
-    },
-    "look": "t22",
-    "autres": 39,
-    "kd": 0.9
-   }
-  },
-  {
-   "id": "p1",
-   "nom": "Wing : la boucle",
-   "acte": "POURSUITES",
-   "temps": 2,
-   "but": "Backloop devant les dunes, caméra qui tourne.",
-   "plan": {
-    "act": "backloop",
-    "cam": "tour360",
-    "ryt": "rampe",
-    "lieu": "plage",
-    "lum": "soleil",
-    "coupe": {
-     "r": "ap",
-     "s": -0.45
-    },
-    "sport": "wingfoil",
-    "look": "grosse_brise"
-   }
-  },
-  {
    "id": "p2",
    "nom": "Il le rattrape",
    "acte": "POURSUITES",
@@ -816,64 +1960,6 @@
     "look": "t23",
     "autres": 33,
     "kd": 1.1
-   }
-  },
-  {
-   "id": "p3",
-   "nom": "La vague",
-   "acte": "POURSUITES",
-   "temps": 3,
-   "but": "Bottom turn et roller, photographe dans l'eau.",
-   "plan": {
-    "act": "surf_virages",
-    "cam": "surf_eau",
-    "ryt": "normal",
-    "lieu": "phare_pierre",
-    "lum": "soleil",
-    "coupe": {
-     "r": "ap",
-     "s": -0.95
-    },
-    "look": "t24"
-   }
-  },
-  {
-   "id": "p4",
-   "nom": "Aérien sur la lèvre",
-   "acte": "POURSUITES",
-   "temps": 1,
-   "but": "Il tape la lèvre et s'envole.",
-   "plan": {
-    "act": "surf_aerien",
-    "cam": "surf_epaule",
-    "ryt": "ralenti",
-    "lieu": "phare_carre",
-    "lum": "contre",
-    "coupe": {
-     "r": "ap",
-     "s": -0.2
-    },
-    "look": "t25"
-   }
-  },
-  {
-   "id": "p5",
-   "nom": "Saut au Tide Bull",
-   "acte": "POURSUITES",
-   "temps": 2,
-   "but": "Le public, les bouées, les points.",
-   "plan": {
-    "act": "saut_tidebull",
-    "cam": "franchir",
-    "ryt": "ralenti",
-    "lieu": "tidebull",
-    "lum": "tidebull",
-    "coupe": {
-     "r": "ap",
-     "s": -0.45
-    },
-    "look": "t26",
-    "hud": true
    }
   },
   {
@@ -897,27 +1983,6 @@
    }
   },
   {
-   "id": "p7",
-   "nom": "Le héros, encore",
-   "acte": "POURSUITES",
-   "temps": 1,
-   "but": "Au fond, entre deux vagues, il file vers le gris.",
-   "plan": {
-    "act": "croisiere",
-    "cam": "tele",
-    "ryt": "normal",
-    "lieu": "phare_damier",
-    "lum": "gris",
-    "coupe": {
-     "r": "ap",
-     "s": 0.0
-    },
-    "look": "heros",
-    "kd": 1.25,
-    "cote": true
-   }
-  },
-  {
    "id": "p8",
    "nom": "Par-dessus l'épave",
    "acte": "POURSUITES",
@@ -935,27 +2000,6 @@
     },
     "look": "t28",
     "cote": true
-   }
-  },
-  {
-   "id": "p9",
-   "nom": "Foil renversé",
-   "acte": "POURSUITES",
-   "temps": 1,
-   "but": "Tweak en contre-jour, le foil sort entier.",
-   "plan": {
-    "act": "tweak",
-    "cam": "lateral",
-    "ryt": "ralenti",
-    "lieu": "phare_rouge",
-    "lum": "coucher",
-    "coupe": {
-     "r": "ap",
-     "s": -0.2
-    },
-    "sport": "windfoil",
-    "look": "t29",
-    "kd": 0.9
    }
   },
   {
@@ -996,30 +2040,6 @@
     "look": "t31",
     "mer": {
      "swell": 4.0
-    }
-   }
-  },
-  {
-   "id": "p12",
-   "nom": "La caméra plonge",
-   "acte": "POURSUITES",
-   "temps": 2,
-   "but": "Elle passe sous la surface. Tout devient sourd.",
-   "plan": {
-    "act": "vitesse",
-    "cam": "plonge",
-    "ryt": "normal",
-    "lieu": "large",
-    "lum": "gris",
-    "coupe": {
-     "r": "fin",
-     "s": 0.0,
-     "bout": true
-    },
-    "look": "t32",
-    "mer": {
-     "kts": 30.0,
-     "swell": 2.6
     }
    }
   },

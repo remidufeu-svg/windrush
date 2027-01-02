@@ -422,6 +422,8 @@ func _ui() -> void:
 	await _key(KEY_ESCAPE)
 	for i in 30:
 		await get_tree().process_frame
+	for p in ["user://trailer_film.json", "user://trailer_rendu.json"]:
+		DirAccess.remove_absolute(p)      # le film d'essai ne doit pas servir au banc suivant
 	print("FERME actif=%s mode=%s pause=%s rider=%s" % [tr.active, main.mode, main.paused, main.player.state_name()])
 
 ## La vraie prise, du bouton FILMER au fichier : tools/trailer_export.py relit les numéros dans la vidéo.
@@ -538,6 +540,28 @@ func _images(n: int) -> void:
 		get_viewport().disable_3d = true
 		await get_tree().process_frame
 
+## Attend que la scène demandée soit calculée ; rend la plus longue image (ms).
+func _pret() -> int:
+	var pire := 0
+	await _images(2)
+	while tr.phase == "charge":
+		var z := Time.get_ticks_msec()
+		await _images(1)
+		pire = maxi(pire, Time.get_ticks_msec() - z)
+	return pire
+
+## 3D coupée, une prise propre est toute noire : la moindre lumière est un bout de la page.
+func _page_filmee(nm: String, sorties: Array) -> void:
+	for o: String in sorties:
+		var png := _film + "/prise.png"
+		OS.execute("ffmpeg", ["-nostdin", "-y", "-loglevel", "error", "-sseof", "-0.2", "-i", o.get_basename() + ".avi", "-frames:v", "1", "-vf", "scale=320:180", png])
+		var im := Image.load_from_file(png)
+		var maxi_ := 0.0
+		for y in im.get_height():
+			for x in im.get_width():
+				maxi_ = maxf(maxi_, im.get_pixel(x, y).get_luminance())
+		print("%s %s : lumiere maxi %.3f, %s" % [nm, o.get_file(), maxi_, "PROPRE" if maxi_ < 0.06 else "LA PAGE EST FILMEE"])
+
 func _bouton(nm: String) -> void:
 	for o in tr.find_children("*", "Button", true, false):
 		if o.text == nm and o.is_visible_in_tree():
@@ -571,7 +595,9 @@ func _montage() -> void:
 	var P: Control = M._piste
 	var ou := func(i: int, u: float, y: float) -> Vector2: return P.global_position + Vector2((M.temps_avant(i) + u * float(M.scene(i).temps) - P.x0) * P.ppt(), y * P.size.y)
 	await _clic(ou.call(6, 0.5, 0.45))
-	print("CLIC sur la scene 6 -> ", M.sel, " ", tr.C.nom)
+	var z := Time.get_ticks_msec()
+	var pire: int = await _pret()
+	print("CLIC sur la scene 6 -> ", M.sel, " ", tr.C.nom, ", prete en ", Time.get_ticks_msec() - z, " ms, plus longue image ", pire, " ms")
 	await _bouton("SCÈNE")
 	await _photo("scene")
 	var tot: float = M.temps_avant(M.film.scenes.size())
@@ -584,11 +610,13 @@ func _montage() -> void:
 	await _photo("camera")
 	var c: Vector2 = M.cadre().get_center()
 	var k0: float = tr.C.kaz
+	await _pret()
 	await _clic(c, MOUSE_BUTTON_RIGHT, c + Vector2(100, 0))
 	print("TOURNE kaz %.0f -> %.0f, garde dans la scene : %s" % [k0, tr.C.kaz, M.modifiee(M.scene())])
 	M.souris = "perso"
 	var p0: Vector2 = tr._place[0]
 	await _clic(c, MOUSE_BUTTON_LEFT, c + Vector2(60, 20))
+	await _pret()
 	print("RIDER deplace de %.1f m, pos=%s" % [p0.distance_to(tr._place[0]), tr.C.pos])
 	await _images(25)
 	print("ENREGISTRE ", M.scene().plan.get("pos"), " ", FileAccess.file_exists(M.PATH))
@@ -597,7 +625,9 @@ func _montage() -> void:
 	await _images(3)
 	await _key(KEY_P)
 	print("PAUSE ", tr._pause)
+	await _pret()
 	M.va_a(0.5)
+	await _pret()
 	await _images(3)
 	print("ARRET SUR %.2f s, pause=%s, rider=%s" % [tr._scr, tr._pause, main.player.state_name()])
 	await _bouton("DÉCOR")
@@ -632,13 +662,30 @@ func _montage() -> void:
 	# rendu et assemblage : trois scènes
 	tr.X.res = "1080"
 	tr.X.lisse = 1
+	M.note(tr.C)
 	M.film.scenes = [M.scene(1), M.scene(26), M.scene(27)]
+	M.sel = 0
+	M.prepare_apercu()
+	t0 = Time.get_ticks_msec()
+	while (M.capte or M._video_pid != 0) and Time.get_ticks_msec() - t0 < 120000:
+		await _images(1)
+	M.stoppe(false)
+	print("VIDEO D'APERCU en %d ms : %s" % [Time.get_ticks_msec() - t0, M._video])
 	M.choisit(0, false)
+	await _pret()
+	await _bouton("FILMER CE PLAN")
+	print("PRISE lancee=%s" % M.rend)
+	t0 = Time.get_ticks_msec()
+	while M.rend and Time.get_ticks_msec() - t0 < 100000:
+		await _images(1)
+	_page_filmee("PRISE SEULE", tr._made)
+	tr.X.qmax = not tr.X.qmax      # autre réglage : la scène est à refaire
 	M.rendre(M.a_rendre())
 	t0 = Time.get_ticks_msec()
 	while M.rend and Time.get_ticks_msec() - t0 < 200000:
 		await _images(1)
 	print("RENDU en %d ms, %d scenes, son remis=%s" % [Time.get_ticks_msec() - t0, M._rendu.size(), tr.X.son])
+	_page_filmee("FILM ENTIER", tr._made)
 	for id in M._rendu:
 		var o: String = M._rendu[id].out
 		OS.execute("ffmpeg", ["-nostdin", "-y", "-loglevel", "error", "-i", o.get_basename() + ".avi", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", o])

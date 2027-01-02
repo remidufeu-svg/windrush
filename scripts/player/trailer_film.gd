@@ -5,7 +5,8 @@ extends Control
 ##    catalogue donne un écran noir qui dit ce qui manque, et s'allume dès qu'il existe ;
 ##  - les changements du joueur vont dans user://trailer_film.json : une scène qu'il n'a pas touchée suit le fichier du jeu ;
 ##  - tous les onglets de trailer_mode.gd règlent la scène choisie ;
-##  - aperçu : chaque scène jouée une fois en direct est gardée (images et son), le film se lit alors sans pause ;
+##  - aperçu : chaque scène est gardée (toutes ses images, puis un passage pour le son), le film se lit alors sans pause et sort en MP4
+##    avec la musique et les bruitages dans Vidéos/WINDCHASERS ;
 ##  - RENDRE TOUT : scènes en 4K, puis film assemblé. Seules les scènes changées sont refaites.
 ## Script sans class_name : préchargé par trailer_mode.gd.
 
@@ -17,7 +18,7 @@ const PATH := "user://trailer_film.json"
 const RENDU := "user://trailer_rendu.json"
 const CACHE := "user://trailer_apercu"
 const VIGN := "res://data/trailer_vignettes/"
-const AP := Vector2i(960, 540)      # images de l'aperçu
+const AP := Vector2i(1280, 720)      # images de l'aperçu
 const AP_FPS := 30.0
 const BAS := 250.0                  # hauteur de la timeline
 const PAS := 0.5                    # les durées vont de demi-temps en demi-temps
@@ -34,6 +35,7 @@ var sel := 0
 var joue := false
 var cache_on := false
 var rend := false
+var _seule := false         # une prise, pas le film entier
 var _libre := {}            # plan réglé hors du film
 var _hist: Array = []
 var _sale := false          # à enregistrer
@@ -57,11 +59,14 @@ var _mu_mute := false
 var capte := false
 var _capt: Array = []
 var _capt_n := 0
+var _capt_son := false      # deuxième passage : le son, en temps réel
 var _slot := -1
 var _scr_dessine := 0.0
 var _sv: SubViewport
 var _wav: AudioEffectRecord
 var _ecrit: Array = []
+var _video := ""            # dernier MP4 de l'aperçu
+var _video_pid := 0         # son assemblage ; -1 = le son se mélange
 # --- page
 var _ui: Control
 var _piste: Piste
@@ -77,6 +82,7 @@ var _vign := {}
 var sans_3d := false        # banc : la page sans dessiner la 3D
 var souris := "cadre"       # ce que la souris déplace : "cadre" ou "perso"
 var _drag := {}
+var _n_riders := 0          # riders listés par la page
 
 # --- Données ----------------------------------------------------------------------------------------
 
@@ -116,10 +122,14 @@ func _reprend() -> void:
 		if not s is Dictionary or not s.get("plan") is Dictionary:
 			continue
 		vus[s.id] = true
+		if s.plan.get("son") is Dictionary and (s.plan.son as Dictionary).is_empty():
+			s.plan.erase("son")      # écrit par la page du 2 janvier : pas une retouche
 		if empreinte(s) == str(s.get("o", "")):
 			if neuf.has(s.id):
 				l.append(neuf[s.id])      # pas touchée : la version du jeu
 		else:
+			if neuf.has(s.id):
+				_met_a_jour(s, neuf[s.id])
 			l.append(s)
 	# scènes ajoutées par une mise à jour : après celle qui les précède dans le film livré
 	var connus: Array = u.get("connus", [])
@@ -141,6 +151,32 @@ func _reprend() -> void:
 	if u.get("sons") is Array and bool(u.get("sons_mod", false)):
 		film.sons = u.sons
 		film["sons_mod"] = true
+
+## Scène retouchée par le joueur et changée depuis dans le jeu : ses valeurs restent, le reste prend la nouvelle version.
+## film.avant garde les versions livrées plus tôt des scènes changées, pour savoir ce qui vient de lui.
+func _met_a_jour(s: Dictionary, n: Dictionary) -> void:
+	for v: Dictionary in film.get("avant", []):
+		if v.id == s.id and empreinte(v) == str(s.get("o", "")):
+			s.plan = _trois(norme(v.plan), norme(s.plan), norme(n.plan))
+			if JSON.stringify(norme(s.temps)) == JSON.stringify(norme(v.temps)):
+				s.temps = n.temps
+			s["o"] = str(n.o)
+			return
+
+## a : ancienne version livrée ; lui : la sienne ; n : la nouvelle.
+static func _trois(a: Dictionary, lui: Dictionary, n: Dictionary) -> Dictionary:
+	var out := {}
+	for k in n.merged(lui):
+		var x = a.get(k)
+		var y = lui.get(k)
+		var z = n.get(k)
+		if y is Dictionary and z is Dictionary:
+			out[k] = _trois(x if x is Dictionary else {}, y, z)
+			continue
+		var r = z if JSON.stringify(x, "", true) == JSON.stringify(y, "", true) else y
+		if r != null:
+			out[k] = r
+	return out
 
 func _garde() -> void:
 	_sale = false
@@ -228,7 +264,7 @@ func note(c: Dictionary) -> void:
 		if k in ["nom", "_s", "_n", "_id", "_h"]:
 			continue
 		var n: Variant = tr_.NEUTRE.get(k, FIXE.get(k))
-		if k in ["looks", "look"] or (n != null and JSON.stringify(norme(n)) == JSON.stringify(norme(c[k]))) or (n == null and c[k] == null):
+		if k in ["looks", "look"] or (n != null and JSON.stringify(norme(n)) == JSON.stringify(norme(c[k]))) or (n == null and (c[k] == null or (c[k] is Dictionary and c[k].is_empty()))):
 			continue
 		p[k] = norme(c[k])
 	if p.has("coupe"):
@@ -439,8 +475,7 @@ func _suivante() -> void:
 	get_viewport().disable_3d = sans_3d
 	_sons_jeu(true)
 	tr_.C = complet(_ji)
-	tr_._prepare(tr_.C)
-	tr_._start("pre")
+	tr_.lance(tr_.C)
 
 func _gele_cache() -> void:
 	if cache_on:
@@ -502,7 +537,7 @@ func scene_finie() -> void:
 			_saut = false
 			if on and not joue and not capte and tr_.phase == "vue":
 				_gele()
-				tr_._start("pre")).call_deferred()
+				tr_.relance()).call_deferred()
 
 ## Échap ou STOP. Vrai si quelque chose s'est arrêté.
 func stoppe(rejoue := true) -> bool:
@@ -626,42 +661,33 @@ func pause() -> void:
 func va_a(s: float) -> void:
 	tr_._pause = false
 	_gele()
-	tr_._prepare(tr_.C)
-	tr_._warm(0.0)
-	tr_.phase = "vue"
-	var k := 0.0
-	while k < s:
-		k = minf(k + 1.0 / 30.0, s)
-		var t0: float = tr_.t
-		tr_.t = tr_._time_at(k)
-		tr_._dt = maxf(tr_.t - t0, 0.0)
-		main.time_s = tr_._base + tr_.t
-		main.wind.t = main.time_s
-		tr_.pre_tick()
-		main.player.tick(tr_._dt)
-		tr_.tick(tr_._dt)
-	tr_._scr = s
-	tr_._last_us = 0
-	_gel.visible = false
-	_saut = false
-	tr_._pause = true
+	tr_.lance(tr_.C, s)
+
+## Trailer_mode : la scène est calculée, elle va se montrer (arret : figée sur un instant).
+func chargee(arret: bool) -> void:
+	if arret:
+		_gel.visible = false
+		_saut = false
+	if on and tr_.tab == "scene" and not joue and not capte and not rend and _n_riders != tr_.actors.size():
+		tr_._fill.call_deferred()      # la page liste les riders de la scène
 
 # --- Son ------------------------------------------------------------------------------------------------------
 
 func _mix_h() -> String:
 	return JSON.stringify([film.bpm, film.musique, film.sons, film.mix.musique, film.mix.sons, film.mix.punch, temps_avant(film.scenes.size())]).md5_text()
 
-func _mix_d(avec_jeu := false) -> Dictionary:
+## jeu : scène -> son du jeu enregistré ; vide, seulement la musique et les bruitages.
+func _mix_d(jeu := Callable()) -> Dictionary:
 	var d := {"duree": debut(film.scenes.size()), "bps": bps(), "musique": film.musique.duplicate(true), "sons": film.sons.duplicate(true),
 			"mix": film.mix.duplicate(), "stream": load(Mix.MUS), "fichiers": {}, "scenes": []}
 	for s in film.sons:
 		if not d.fichiers.has(s.f):
 			d.fichiers[s.f] = Mix.son(str(s.f))
-	if avec_jeu:
+	if jeu.is_valid():
 		for i in film.scenes.size():
-			var r: Dictionary = _rendu.get(scene(i).id, {})
-			if r.has("wav") and manque(complet(i)).is_empty():
-				d.scenes.append({"t": debut(i), "d": images(i) / fps(), "wav": r.wav, "db": float(scene(i).plan.get("son", {}).get("jeu", 0.0))})
+			var wav := str(jeu.call(i))
+			if FileAccess.file_exists(wav) and manque(complet(i)).is_empty():
+				d.scenes.append({"t": debut(i), "d": images(i) / fps(), "wav": wav, "db": float(scene(i).plan.get("son", {}).get("jeu", 0.0))})
 	return d
 
 ## Musique et bruitages, dans un fil à part.
@@ -678,7 +704,7 @@ func _mixe(cb: Callable) -> void:
 
 ## Dossier de l'aperçu d'une scène : il change dès qu'un réglage change.
 func dossier(i: int) -> String:
-	return "%s/%s" % [CACHE, JSON.stringify([norme(scene(i).plan), images(i), fps(), tr_.X.fmt, film.image, manque(complet(i))], "", true).md5_text()]
+	return "%s/%s" % [CACHE, JSON.stringify([2, norme(scene(i).plan), images(i), fps(), tr_.X.fmt, film.image, manque(complet(i))], "", true).md5_text()]
 
 func a_preparer() -> Array:
 	return range(film.scenes.size()).filter(func(i: int) -> bool: return not FileAccess.file_exists(dossier(i) + "/ok"))
@@ -688,7 +714,7 @@ func prepare_apercu() -> void:
 	stoppe(false)
 	_capt = a_preparer()
 	if _capt.is_empty():
-		tr_._msg("L'aperçu est à jour : lis le film")
+		film_apercu()
 		return
 	_menage()
 	_capt_n = _capt.size()
@@ -730,24 +756,39 @@ func _capte_suivante() -> void:
 	sel = int(_capt.pop_front())
 	_gele()
 	tr_.C = complet(sel)
-	tr_._prepare(tr_.C)
-	tr_._start("pre")
+	_capt_son = false
+	get_viewport().disable_3d = sans_3d
+	_sons_jeu(false)
+	tr_.lance(tr_.C)
 
 func _capte_part() -> void:
-	_cache_d = dossier(sel)
-	DirAccess.make_dir_recursive_absolute(_cache_d)
-	_slot = -1
-	_scr_dessine = -1.0
+	if not _capt_son:
+		_cache_d = dossier(sel)
+		DirAccess.make_dir_recursive_absolute(_cache_d)
+		_slot = -1
+		_scr_dessine = -1.0
+		return
+	_ji = sel
+	_cache_f = -1
+	_vue_c.visible = true
 	_wav = AudioEffectRecord.new()
 	AudioServer.add_bus_effect(0, _wav)
 	_wav.set_recording_active(true)
 
+## Temps suivant de la prise : image par image d'abord (aucune n'est sautée, même si le PC est lent), en temps réel pour le son.
+func pas_capte(avant: float, reel: float) -> float:
+	if not _capt_son:
+		return float(roundi(avant * AP_FPS) + 1) / AP_FPS
+	_jt = debut(sel) + avant + reel
+	_cache_tick()
+	return avant + reel
+
 func _capte_image() -> void:
-	if not capte or _wav == null or tr_.phase != "vue":
+	if not capte or _capt_son or tr_.phase != "vue":
 		return
 	var s := _scr_dessine      # l'image relue est celle d'avant
 	_scr_dessine = tr_._scr
-	var f := int(s * AP_FPS)
+	var f := roundi(s * AP_FPS)
 	if s < 0.0 or f == _slot or f >= ceili(images(sel) / fps() * AP_FPS):
 		return
 	_slot = f
@@ -758,22 +799,29 @@ func _capte_image() -> void:
 		im.save_jpg(p, 0.88)))
 
 func _capte_fin() -> void:
-	_saut = false
 	if not capte:
+		_saut = false
 		return
+	if not _capt_son:
+		await RenderingServer.frame_post_draw      # la dernière image se relit un dessin plus tard
+		_saut = false
+		if not capte:
+			return
+		for id in _ecrit:
+			WorkerThreadPool.wait_for_task_completion(id)
+		_ecrit.clear()
+		_capt_son = true
+		get_viewport().disable_3d = true
+		_sons_jeu(true)
+		tr_.relance()
+		return
+	_saut = false
 	_wav.set_recording_active(false)
 	var w := _wav.get_recording()
 	if w != null:
 		w.save_to_wav(_cache_d + "/son.wav")
 	_wav_off()
-	for id in _ecrit:
-		WorkerThreadPool.wait_for_task_completion(id)
-	_ecrit.clear()
-	if _slot >= 0:
-		# la première image existe toujours, même si elle a été sautée
-		var l := Array(DirAccess.get_files_at(_cache_d)).filter(func(e): return e.ends_with(".jpg"))
-		if not l.has("0000.jpg") and not l.is_empty():
-			DirAccess.copy_absolute(_cache_d + "/" + str(l[0]), _cache_d + "/0000.jpg")
+	if FileAccess.file_exists(_cache_d + "/0000.jpg"):
 		FileAccess.open(_cache_d + "/ok", FileAccess.WRITE).store_string(str(scene().nom))
 		_vign.erase(scene().id)
 	_capte_suivante()
@@ -796,12 +844,83 @@ func _capte_arret() -> void:
 	if _sv != null:
 		_sv.queue_free()
 		_sv = null
+	_vue_c.visible = false
+	get_viewport().disable_3d = sans_3d
+	_sons_jeu(true)
 	_page(true)
-	tr_._msg("Aperçu prêt : lis le film" if fini else "Aperçu arrêté, les scènes déjà faites sont gardées")
+	if not fini:
+		tr_._msg("Aperçu arrêté, les scènes déjà faites sont gardées")
 	if fini:
+		film_apercu()
 		lire(0)
 	else:
 		choisit(sel, false)
+
+## Dossier des vidéos du jeu.
+static func dossier_videos() -> String:
+	var mov := OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
+	var d := mov.path_join("WINDCHASERS") if mov != "" else ""
+	if d == "" or (DirAccess.make_dir_recursive_absolute(d) != OK and not DirAccess.dir_exists_absolute(d)):
+		d = ProjectSettings.globalize_path("user://videos")
+		DirAccess.make_dir_recursive_absolute(d)
+	return d
+
+func ouvre_dossier() -> void:
+	if _video != "" and FileAccess.file_exists(_video):
+		OS.shell_show_in_file_manager(_video)
+	else:
+		OS.shell_open(dossier_videos())
+
+## L'aperçu en un fichier MP4 : les images gardées, la musique, les bruitages et le son du jeu.
+func film_apercu() -> void:
+	if not a_preparer().is_empty():
+		return
+	if _video_pid != 0:
+		tr_._msg("La vidéo est déjà en cours d'assemblage")
+		return
+	_video_pid = -1
+	var base := dossier_videos().path_join("WINDCHASERS_APERCU_%s" % Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_"))
+	tr_._msg("La vidéo de l'aperçu s'assemble, une minute environ")
+	# chaque image du film reprend celle de sa scène au même instant : la musique reste calée même si une scène a un nombre impair d'images
+	var f := FileAccess.open(base + ".txt", FileAccess.WRITE)
+	var n := roundi(debut(film.scenes.size()) * AP_FPS)
+	var i := 0
+	var wavs := {}
+	for g in n:
+		var t := (float(g) + 0.01) / AP_FPS
+		while i + 1 < film.scenes.size() and t >= debut(i + 1):
+			i += 1
+		var d := ProjectSettings.globalize_path(dossier(i)) if not wavs.has(i) else str(wavs[i])
+		wavs[i] = d
+		var k := int((t - debut(i)) * AP_FPS)
+		while k > 0 and not FileAccess.file_exists("%s/%04d.jpg" % [d, k]):
+			k -= 1
+		f.store_line("file '%s/%04d.jpg'\nduration %.6f" % [d.replace("'", "'\\''"), k, 1.0 / AP_FPS])
+	f.close()
+	var th := Thread.new()
+	th.start(Mix.film.bind(_mix_d(func(j: int) -> String: return str(wavs.get(j, "")) + "/son.wav")))
+	while th.is_alive():
+		await get_tree().create_timer(0.2, true, false, true).timeout
+	var w: AudioStreamWAV = th.wait_to_finish()
+	w.save_to_wav(base + ".wav")
+	var args := args_apercu(base)
+	if OS.get_name() == "Windows":
+		_video_pid = OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script_colle(args, [base + ".txt", base + ".wav"])])
+	else:
+		_video_pid = OS.create_process("ffmpeg", args)
+	while _video_pid > 0 and OS.is_process_running(_video_pid):
+		await get_tree().create_timer(0.5, true, false, true).timeout
+	_video_pid = 0
+	if FileAccess.file_exists(base + ".mp4") and not FileAccess.file_exists(base + ".txt") or OS.get_name() != "Windows":
+		_video = base + ".mp4"
+		tr_._msg("Vidéo prête : Vidéos/WINDCHASERS/%s" % _video.get_file())
+	else:
+		tr_._msg("La vidéo n'a pas pu être assemblée : ffmpeg est introuvable ou a échoué")
+
+static func args_apercu(base: String) -> PackedStringArray:
+	return PackedStringArray(["-nostdin", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", base + ".txt", "-i", base + ".wav", "-map", "0:v", "-map", "1:a",
+			"-r", "30"]) + RecMp4.FILTER.split(" ") + PackedStringArray(["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-c:a", "aac", "-b:a", "256k", "-shortest",
+			"-movflags", "+faststart", base + ".mp4"])
 
 # --- Rendre tout ----------------------------------------------------------------------------------------------------
 
@@ -816,6 +935,33 @@ func rendue(i: int) -> bool:
 func a_rendre() -> Array:
 	return range(film.scenes.size()).filter(func(i: int) -> bool: return not rendue(i))
 
+## Boutons FILMER du mode : la page disparaît de l'image. La scène en cours passe par le même rendu que le film entier.
+func filme(l: Array) -> void:
+	if rend or joue or capte or l.is_empty():
+		return
+	if l.size() == 1 and str(l[0].get("_s", "")) == str(scene().id):
+		_seule = true
+		rendre([sel])
+		_seule = rend
+		return
+	note(tr_.C)
+	_seule = true
+	_ecran_film()
+	tr_.film(l)
+
+func _ecran_film() -> void:
+	rend = true
+	tr_._pause = false
+	set_meta("son", tr_.X.son)
+	_gel.visible = false
+	_vue_c.visible = false
+	_noir.visible = false
+	_ui.visible = false
+	_prise.visible = false
+	_bords.visible = false
+	_etat.visible = false
+	tr_._cadre_off()
+
 func rendre(quoi: Array) -> void:
 	if rend or joue or capte:
 		return
@@ -824,6 +970,11 @@ func rendre(quoi: Array) -> void:
 	if quoi.is_empty():
 		assemble()
 		return
+	var faut := place_utile(quoi)
+	var libre := place_libre()
+	if libre > 0.0 and libre < faut:
+		tr_._msg("Pas assez de place sur le disque : il faut %d Go, il en reste %d. Libère de la place puis relance." % [ceili(faut), floori(libre)])
+		return
 	var l := []
 	for i: int in quoi:
 		var c := complet(i)
@@ -831,15 +982,32 @@ func rendre(quoi: Array) -> void:
 		c["_id"] = scene(i).id
 		c["_h"] = _rendu_h(i)
 		l.append(c)
-	rend = true
-	tr_._pause = false
-	set_meta("son", tr_.X.son)
+	_ecran_film()
 	tr_.X.son = true
-	_gel.visible = false
-	_ui.visible = false
-	_prise.visible = false
-	tr_._cadre_off()
 	tr_.film(l)
+
+## Go libres sur le disque des vidéos (0 = inconnu).
+func place_libre() -> float:
+	var rep := OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
+	if rep == "" or not DirAccess.dir_exists_absolute(rep):
+		rep = OS.get_user_data_dir()
+	var d := DirAccess.open(rep)
+	return float(d.get_space_left()) / 1e9 if d != null else 0.0
+
+## Go nécessaires : deux AVI de la plus longue scène (l'un part quand sa copie MP4 est vérifiée), toutes les copies, le film
+## assemblé, et 3 Go pour que Windows respire. Mesuré en 4K : 5,5 Mo par image en AVI, 0,7 Mo en MP4.
+func place_utile(quoi: Array) -> float:
+	var o: Vector2i = tr_._out()
+	var k := float(o.x * o.y) / 8294400.0
+	var maxi_ := 0
+	var tout := 0
+	for i: int in quoi:
+		maxi_ = maxi(maxi_, images(i))
+		tout += images(i)
+	var film_ := 0
+	for i in film.scenes.size():
+		film_ += images(i)
+	return k * (2.0 * maxi_ * 0.0055 + (tout + film_) * 0.0007) + 3.0
 
 func scene_filmee(c: Dictionary, out: String) -> void:
 	_rendu[c._id] = {"h": c._h, "out": out, "wav": out.get_basename() + ".wav"}
@@ -851,6 +1019,11 @@ func rendu_fini() -> void:
 	rend = false
 	tr_.X.son = get_meta("son")
 	_page(true)
+	if _seule:
+		_seule = false
+		tr_._msg("Prise rangée dans Vidéos/WINDCHASERS")
+		choisit(sel, false)
+		return
 	var n := a_rendre().size()
 	if n == 0:
 		assemble()
@@ -868,13 +1041,13 @@ func assemble() -> void:
 		f.store_line("file '%s'" % str(_rendu[scene(i).id].out).get_file().replace("'", "'\\''"))
 	f.close()
 	var th := Thread.new()
-	th.start(Mix.film.bind(_mix_d(true)))
+	th.start(Mix.film.bind(_mix_d(func(i: int) -> String: return str(_rendu.get(scene(i).id, {}).get("wav", "")))))
 	while th.is_alive():
 		await get_tree().create_timer(0.2, true, false, true).timeout
 	var w: AudioStreamWAV = th.wait_to_finish()
 	w.save_to_wav(base + ".wav")
 	if OS.get_name() == "Windows":
-		OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script_colle(base)])
+		OS.create_process("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", script_colle(args_colle(base), [base + ".txt"])])
 	else:
 		OS.create_process("ffmpeg", args_colle(base))
 
@@ -883,11 +1056,11 @@ static func args_colle(base: String) -> PackedStringArray:
 			"-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", base + ".mp4"])
 
 ## Pas de guillemet double dans le script (voir rec_mp4.gd).
-static func script_colle(base: String) -> String:
+static func script_colle(args: PackedStringArray, efface: Array) -> String:
 	var ps := "$e=(Get-Command ffmpeg -ErrorAction SilentlyContinue).Source;"
 	ps += "if(-not $e){$e=(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\\WinGet\\Packages') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue|Select-Object -First 1).FullName};"
-	ps += "if($e){& $e %s;" % " ".join(Array(args_colle(base)).map(func(a: String) -> String: return RecMp4._q(a)))
-	ps += "if($LASTEXITCODE -eq 0){Remove-Item -LiteralPath %s}}" % RecMp4._q(base + ".txt")
+	ps += "if($e){& $e %s;" % " ".join(Array(args).map(func(a: String) -> String: return RecMp4._q(a)))
+	ps += "if($LASTEXITCODE -eq 0){Remove-Item -LiteralPath %s}}" % ",".join(efface.map(func(a: String) -> String: return RecMp4._q(a)))
 	return ps
 
 # --- Montage -----------------------------------------------------------------------------------------------------------
@@ -1015,7 +1188,8 @@ func _construit() -> void:
 	b.call("LIRE D'ICI", func() -> void: lire(sel))
 	b.call("LIRE AUTOUR", func() -> void: lire(maxi(sel - 2, 0), sel + 3))
 	b.call("PAUSE", pause)
-	b.call("PRÉPARER L'APERÇU FLUIDE", prepare_apercu)
+	b.call("VIDÉO D'APERÇU", prepare_apercu)
+	b.call("OUVRIR LE DOSSIER", ouvre_dossier)
 	_temps = Label.new()
 	_temps.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	_temps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1142,6 +1316,7 @@ func page_scene() -> void:
 	var grp := ButtonGroup.new()
 	for e in [["cadre", "SOURIS : LA CAMÉRA"], ["perso", "SOURIS : LES RIDERS"]]:
 		tr_._toggle(gs, e[1], souris == e[0], grp, func() -> void: souris = e[0])
+	_n_riders = tr_.actors.size()
 	if not tr_.actors.is_empty() and tr_.surf.w == null:
 		for a: Dictionary in tr_.actors:
 			var n := int(a.n)

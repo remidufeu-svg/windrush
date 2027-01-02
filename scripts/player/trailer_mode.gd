@@ -103,7 +103,7 @@ var _place := [Vector2.ZERO, Vector2.RIGHT]      # place et cap du héros au tem
 var _cadre_on := false         # la caméra filme dans un cadre de la fenêtre (trailer_film.gd)
 
 # --- plan en cours
-var phase := ""                # "", "pre", "vue", "film", "fin", "son"
+var phase := ""                # "", "charge", "pre", "vue", "film", "fin", "son"
 var t := 0.0                   # temps de jeu du plan
 var _net_on := false
 var _film_ms := 0              # début de la prise en cours (temps restant)
@@ -135,6 +135,12 @@ var _boat_nm := ""
 var _equipped := ""
 var _saved := {}
 var _loading := false
+# préparation étalée : une scène demande 1 à 8 s de calcul, faites par tranches pour que la page réponde toujours
+const VIS_FIN := 0.5          # s
+const TRANCHE := 20000       # µs par image
+var _etapes: Array[Callable] = []
+var _va := -1.0              # instant où s'arrêter (s), -1 = jouer
+var _fin_warm := 0.0
 var _man := {}                 # figure sur l'eau du plan : durée, virage, perte de vitesse (voir _plan_fig)
 var _fs: FreestyleContest      # pose des figures freestyle
 var _suite: Array = []         # « toutes les figures » en lecture : plans, l'un après l'autre
@@ -322,8 +328,7 @@ func play(suite := false) -> void:
 		_fill.call_deferred()
 	if montage != null and montage.on:
 		montage.note(C)
-	_prepare(C)
-	_start("pre")
+	lance(C)
 
 ## Toutes les figures du sport choisi, l'une après l'autre.
 func play_suite() -> void:
@@ -352,6 +357,44 @@ func _start(ph: String) -> void:
 	phase = ph
 	_scr = 0.0
 	_last_us = 0
+
+## va : s'arrête à cet instant (s) au lieu de jouer. Prépare une scène puis la joue, sans bloquer le jeu : une étape ou quelques pas par image (voir _charge).
+func lance(c: Dictionary, va := -1.0) -> void:
+	_end_shot()
+	phase = "charge"
+	_va = va
+	_etapes = [_sport.bind(c), _habille.bind(c)]
+	_etapes.append(func() -> void:
+		var act := _act_regle(special.avant(Shots.by(Shots.ACTIONS, c.act), Shots.by(Shots.CAMERAS, c.cam), c), c)
+		var l := _materiel(act, c)
+		l.append(_prepare.bind(c))
+		l.append(_warm_debut.bind(-1.0 if va < 0.0 else 0.0))
+		_etapes.append_array(l))
+
+## Rejoue la scène en place, sans bloquer.
+func relance() -> void:
+	phase = "charge"
+	_va = -1.0
+	_etapes = [_warm_debut]
+
+func _charge() -> void:
+	var z := Time.get_ticks_usec()
+	while not _etapes.is_empty() and Time.get_ticks_usec() - z < TRANCHE:
+		(_etapes.pop_front() as Callable).call()
+	if not _etapes.is_empty():
+		return
+	while _warm_pas():
+		if Time.get_ticks_usec() - z >= TRANCHE:
+			return
+	_last_us = 0
+	if _va < 0.0:
+		phase = "pre"
+		_scr = 0.0
+	else:
+		_scr = _va
+		_pause = true
+		phase = "vue"
+	montage.chargee(_va >= 0.0)
 
 func _sport(c: Dictionary) -> void:
 	var sp := str(c.get("sport", "windsurf"))
@@ -762,13 +805,8 @@ func _cast(act: Dictionary, p: Vector2, d: Vector2, c: Dictionary) -> void:
 		main.player.wing_ctl.toe = true
 	var top := tr.pos(ev.ap)
 	var autres: Array = act.get("autres", [])
-	var key := "%s|%s|%d" % [c.get("sport", "windsurf"), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", autres.size() * 1000 + int(c.get("autres", 0))]
-	key += str(autres.map(func(o: Dictionary) -> String: return str(o.get("sport", ""))))
-	main.crowd.build(maxi(MAX_AUTRES, mini(autres.size(), MAX_RIDERS)))
-	if key != _equipped:
-		_equipped = key
-		for i in mini(autres.size(), MAX_RIDERS):
-			_gear(i, str(autres[i].get("sport", c.get("sport", "windsurf"))), "race" if float(act.get("h", 0.0)) <= 0.0 else "jump", int(c.get("autres", 0)))
+	for e in _materiel(act, c):
+		e.call()
 	for i in mini(autres.size(), MAX_RIDERS):
 		var o: Dictionary = autres[i]
 		var dd := -d if bool(o.get("rev", false)) else d
@@ -784,6 +822,23 @@ func _cast(act: Dictionary, p: Vector2, d: Vector2, c: Dictionary) -> void:
 		var k0 := (float(ev.ap) - ta * 0.5) if at_top else 0.0
 		_actor(i, _track(q, dd, t_ref, v, oo), h, k0 + float(o.get("dt", 0.0)), str(o.get("fig", "droit")), o.has("jibe"))
 		actors[-1]["jt"] = float(o.get("jt", 0.0))
+
+## Ce qu'il reste à construire et à équiper pour les autres riders de ce plan, un rider par étape. Vide si tout est en place.
+func _materiel(act: Dictionary, c: Dictionary) -> Array[Callable]:
+	var out: Array[Callable] = []
+	var autres: Array = act.get("autres", [])
+	var n := mini(autres.size(), MAX_RIDERS)
+	for i in range(main.crowd.riders.size() + 1, maxi(MAX_AUTRES, n) + 1):
+		out.append(main.crowd.build.bind(i))
+	var st := "race" if float(act.get("h", 0.0)) <= 0.0 else "jump"
+	var key := "%s|%s|%d" % [c.get("sport", "windsurf"), st, autres.size() * 1000 + int(c.get("autres", 0))]
+	key += str(autres.map(func(o: Dictionary) -> String: return str(o.get("sport", ""))))
+	if key != _equipped:
+		_equipped = str(c.get("sport", "windsurf")) + "|"      # pas fini : à refaire si une autre scène est choisie entre-temps
+		for i in n:
+			out.append(_gear.bind(i, str(autres[i].get("sport", c.get("sport", "windsurf"))), st, int(c.get("autres", 0))))
+		out.append(func() -> void: _equipped = key)
+	return out
 
 func _gear(n: int, sport: String, style: String, tirage := 0) -> void:
 	var w: Windsurfer = main.crowd.riders[n]
@@ -1122,16 +1177,39 @@ func _ch(ch: String, s: float) -> float:
 
 ## Avant le plan : la simulation tourne sans rien dessiner.
 func _warm(reste := PRE_SEEN) -> void:
+	_va = -1.0
+	_warm_debut(reste)
+	while _warm_pas():
+		pass
+
+func _warm_debut(reste := -1.0) -> void:
+	if reste < 0.0:
+		reste = montage.reste() if montage != null else PRE_SEEN
 	t = _tgo
+	_fin_warm = _time_at(maxf(_va, 0.0)) - reste
+
+## Un pas de 1/30 s ; faux quand la scène est prête. Les corps et les voiles ne sont recalculés qu'un pas sur six,
+## sauf la dernière demi-seconde : ils retrouvent leur pose exacte avant d'être vus.
+func _warm_pas() -> bool:
+	if t >= _fin_warm:
+		return false
+	# après le début de la scène, un pas suit le ralenti du plan
 	var dt := 1.0 / 30.0
-	while t < _time_at(0.0) - reste:
-		t += dt
-		_dt = dt
-		main.time_s = _base + t
-		main.wind.t = main.time_s
-		pre_tick()
-		main.player.tick(dt)
-		tick(dt)
+	if _va > 0.0:
+		dt = minf(dt, _fin_warm - t)
+		if dt < 0.0005:
+			return false
+	t += dt
+	_dt = dt
+	main.time_s = _base + t
+	main.wind.t = main.time_s
+	var ve := 6 if t < _fin_warm - VIS_FIN else 1
+	for a: Dictionary in actors:
+		(a.w as Windsurfer).vis_every = ve
+	pre_tick()
+	main.player.tick(dt)
+	tick(dt)
+	return true
 
 ## Aperçu sans agrandissement : la résolution dynamique du jeu s'arrête tant que l'option est cochée.
 func _apercu(on: bool) -> void:
@@ -1167,6 +1245,8 @@ func frame_dt() -> float:
 			_scr += minf(real, 0.1) if phase == "vue" else whole      # le son doit durer autant que la vidéo
 			if phase == "vue" and montage.joue:
 				_scr = montage.avance(real)
+			elif phase == "vue" and montage.capte:
+				_scr = montage.pas_capte(_scr - minf(real, 0.1), real)
 			t = _time_at(minf(_scr, duration()))
 			if _scr >= duration():
 				if phase == "son":
@@ -1182,7 +1262,7 @@ func frame_dt() -> float:
 							_loading = false
 							_suite_next()).call_deferred()
 				else:
-					_start("pre")      # en boucle
+					relance()      # en boucle
 					old = t
 		"film":
 			_wait_encoder()
@@ -1216,6 +1296,12 @@ func frame_dt() -> float:
 ## Passes de lissage : la même image du jeu redessinée, caméra décalée d'une fraction de pixel. Vrai = rien d'autre
 ## ne doit avancer à cette image (appelé en tête de main._process).
 func sub_step() -> bool:
+	if phase == "charge":
+		Engine.time_scale = 0.001
+		if _black != null:
+			_black.visible = not montage.gele()
+		_charge()
+		return true
 	if phase == "attente" or montage.cache_on:
 		return true
 	if _pause and phase == "vue":
@@ -1708,6 +1794,10 @@ func _file_name() -> String:
 	return "trailer_%02d_%s" % [_qi + 1, o.trim_suffix("_")]
 
 func film(shots: Array) -> void:
+	if active and montage != null and montage.on and not montage.rend:
+		if not _loading and not phase in ["film", "fin", "son"] and not main.rec.recording:
+			montage.filme(shots)
+		return
 	if not active or _loading or phase in ["film", "fin", "son"] or shots.is_empty() or main.rec.recording:
 		return
 	_queue = shots.duplicate(true)

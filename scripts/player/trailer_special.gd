@@ -530,7 +530,10 @@ func _tete_de(j: int, dt: float) -> Vector3:
 	var base := Vector3.ZERO if tombe(w) else Vector3(q.x, 0.0, q.y)
 	var key := [w, tombe(w)]
 	var tau := 0.012 if cam.has("dlog") and tm._scr < tm._screen_at(float(tm.ev.tk)) + 0.3 else 0.09      # dans ses yeux : aucun retard
-	_hd[key] = (_hd[key] as Vector3).lerp(o, 1.0 - exp(-dt / tau)) if _hd.has(key) else o
+	var v: Vector3 = (_hd[key] as Vector3).lerp(o, 1.0 - exp(-dt / tau)) if _hd.has(key) else o
+	if _hd.has(key) and bool(tm._lum.get("storm", false)):
+		v.y = lerpf(_hd[key].y, o.y, 1.0 - exp(-dt / 0.02))      # lames énormes : il monte de 5 m/s, en gros plan le retard le sortait du cadre
+	_hd[key] = v
 	return base + _hd[key]
 
 func tete(i: float, dt: float) -> Vector3:
