@@ -725,7 +725,7 @@
     "lum": "soleil",
     "coupe": {
      "r": "ap",
-     "s": 0.1
+     "s": -0.08
     },
     "look": "t18"
    }
@@ -1894,6 +1894,25 @@
      "cap": 0.0
     },
     "kd": 0.72
+   }
+  },
+  {
+   "id": "r18",
+   "nom": "Jibe en POV",
+   "acte": "COURSE",
+   "temps": 1,
+   "but": "La voile lui passe devant les yeux.",
+   "plan": {
+    "act": "jibe",
+    "cam": "jeu_pov",
+    "ryt": "normal",
+    "lieu": "fort",
+    "lum": "soleil",
+    "coupe": {
+     "r": "ap",
+     "s": 0.1
+    },
+    "look": "t18"
    }
   },
   {
